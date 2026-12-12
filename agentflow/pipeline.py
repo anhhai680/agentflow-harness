@@ -63,7 +63,7 @@ from agentflow.autonomy import (
     runner_settles,
 )
 from agentflow import (
-    auto_merge, backlog_writes, claim_sync, claims_boards, constraint, doubt, finding_issues, governor, graph_pin, integrations_run, layers, overlays, pack, preflight, route_lane, run_env, safeio, slots, speculation,
+    auto_merge, backlog_writes, claim_sync, claims_boards, constraint, doubt, finding_issues, git_auth, governor, graph_pin, integrations_run, layers, overlays, pack, preflight, route_lane, run_env, safeio, slots, speculation,
     work_source, worktree_cleanup_run,
 )
 from agentflow.commit_checks import runner_head
@@ -245,7 +245,8 @@ def start(cfg: Config, repo: Path, pipeline: str, params: dict, opts: RunOptions
         # one hold of the slots lock: the check again, the run and its number, so a start that lost the last number
         # while it read its inputs raises `SlotsFull` with no run created
         with slots.starting(cfg, repo) as take:
-            run = Run.create(cfg, repo, pipeline, params, run_id=claimed[0] if claimed else None)
+            run = Run.create(cfg, repo, pipeline, params, run_id=claimed[0] if claimed else None,
+                             github_git_auth=git_auth.github_source(repo))
             if claimed:
                 claim_sync.record(cfg, run, claimed[1])
             take(run)

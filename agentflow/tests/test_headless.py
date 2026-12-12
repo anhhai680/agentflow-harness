@@ -8,12 +8,12 @@ import json
 
 import pytest
 
-from agentflow import lanes
-from agentflow.agents import RUNNER_ONLY_DENY, AgentCall, ClaudeAgent
+from agentflow import integrations_run, lanes, sizing
+from agentflow.agents import AZ_RUNNER_ONLY_DENY, RUNNER_ONLY_DENY, AgentCall, ClaudeAgent
 from agentflow.layers import user_config_path
 from agentflow.config import ConfigError, Gate, Phase, Step, load_config, resolve_model
 from agentflow.pack import ENGINE_PROMPTS, user_state_root
-from conftest import PYTHON_CONFIG
+from conftest import PYTHON_CONFIG, user_config_file
 from agentflow.gates import resolve, run_gates
 from agentflow.hitl import NotWaiting, approve, raise_hitl
 from agentflow.run_control import retry
@@ -171,6 +171,82 @@ def test_settings_hold_only_the_engine_floor_and_the_runner_only_denies_when_the
         f"Edit(/{user_config_path().parent}/**)",  # and the user's own config file, which a live run reloads
         f"Edit(/{user_state_root()}/usage_window.*)",  # and the machine-wide usage window file
     ]}}
+
+
+# --------------------------------------------------------------------------- the az rules (issue-163, C8)
+
+AZ_ORIGIN = "https://dev.azure.com/contoso/Fabrikam/_git/repo"
+AZ_ANSWER = {"final_text": json.dumps({"answers": dict.fromkeys(sizing.QUESTIONS, "no"), "reason": "r"})}
+
+
+def az_repo(flow_repo, monkeypatch, token: str, *, azure: bool = True) -> None:
+    """`flow_repo` as an Azure Repos repository whose one connection says `token`; no token is read and no `az` runs."""
+    write_user_file(token, azure=azure)
+    monkeypatch.setattr(integrations_run, "_origin_url", lambda repo: AZ_ORIGIN)
+    flow_repo.configure({"forge": {"host": "azure_repos"}}, autopilot=True)
+
+
+def write_user_file(token: str, *, azure: bool = True) -> None:
+    user_config_file().write_text(
+        f"github:\n  enabled: true\nazure_devops:\n  enabled: {str(azure).lower()}\n"
+        f"  connections:\n    - url: https://dev.azure.com/contoso/Fabrikam\n      token: {token}\n",
+        encoding="utf-8")
+
+
+def deny_of(call: dict) -> list[str]:
+    argv = call["argv"]
+    return json.loads(argv[argv.index("--settings") + 1])["permissions"]["deny"]
+
+
+def one_run(flow_repo) -> list[str]:
+    run = flow_repo.new_run()
+    flow_repo.script({KEY: [{"result": {"status": "done", "summary": "ok"}}]})
+    run_impl(flow_repo, run)
+    return deny_of(flow_repo.calls()[0])
+
+
+def test_an_az_cli_run_denies_az(flow_repo, monkeypatch):
+    az_repo(flow_repo, monkeypatch, "az_cli")
+    deny = one_run(flow_repo)
+    at = deny.index(RUNNER_ONLY_DENY[-1])
+    assert deny[at + 1:at + 1 + len(AZ_RUNNER_ONLY_DENY)] == list(AZ_RUNNER_ONLY_DENY)
+
+
+@pytest.mark.parametrize("how", ["env", "github"])
+def test_a_pat_or_github_run_does_not(flow_repo, monkeypatch, how):
+    # (A run whose host is switched off is held before any agent call, so it has no argv to check.)
+    if how == "github":
+        write_user_file("az_cli")
+        monkeypatch.setattr(integrations_run, "_origin_url", lambda repo: "https://github.com/acme/repo.git")
+        flow_repo.configure({}, autopilot=True)
+    else:
+        az_repo(flow_repo, monkeypatch, "env:AGENTFLOW_ADO_TEST_PAT")
+    assert not [rule for rule in one_run(flow_repo) if rule.startswith("Bash(az")]
+
+
+def test_deny_az_follows_the_user_file_per_call(flow_repo, monkeypatch):
+    az_repo(flow_repo, monkeypatch, "az_cli")
+    run = flow_repo.new_run()
+    flow_repo.script({KEY: [blocked()]})
+    assert run_impl(flow_repo, run) == ("stopped", True)
+    write_user_file("keychain")  # the user switches the connection between two calls of one run
+    approve(run, KEY, by="me", note="go on")
+    flow_repo.script({KEY: [{"result": {"status": "done", "summary": "ok"}}]})
+    run_impl(flow_repo, run)
+    first, second = (deny_of(c) for c in flow_repo.calls()[:2])
+    assert set(AZ_RUNNER_ONLY_DENY) <= set(first)
+    assert not set(AZ_RUNNER_ONLY_DENY) & set(second)
+
+
+def test_a_sizer_call_carries_deny_az(flow_repo, monkeypatch):
+    az_repo(flow_repo, monkeypatch, "az_cli")
+    flow_repo.configure({"forge": {"host": "azure_repos"}, "effort": {"sizing": True}}, autopilot=True)
+    run = flow_repo.new_run()
+    flow_repo.script({f"{KEY}/size": [AZ_ANSWER], KEY: [{"result": {"status": "done", "summary": "ok"}}]})
+    run_impl(flow_repo, run)
+    sizer, work = flow_repo.calls()[:2]
+    assert sizer["step"] == f"{KEY}/size"
+    assert set(AZ_RUNNER_ONLY_DENY) <= set(deny_of(sizer)) and set(AZ_RUNNER_ONLY_DENY) <= set(deny_of(work))
 
 
 def test_the_settings_come_before_the_prompt(flow_repo):

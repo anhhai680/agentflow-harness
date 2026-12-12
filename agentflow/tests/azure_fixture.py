@@ -5,9 +5,11 @@ URL the engine reads for host detection is the Azure one."""
 from __future__ import annotations
 
 import sys
+import tempfile
+from pathlib import Path
 
 from conftest import user_config_file
-from fake_ado import SENTINEL
+from fake_ado import AZ_SENTINEL, SENTINEL
 from fake_ado import env as ado_env
 
 from agentflow import integrations_run
@@ -27,17 +29,32 @@ def setup(
     github: bool = True,
     git_auth: str = "credential_manager",
     patch: dict | None = None,
-) -> None:
+    token: str = "env",
+):
     """Make `flow` (a `FlowRepo`) an Azure Repos repository served by `fake`: the user file (both switches, one
     connection), the token and the seam in the environment, an Azure `origin` URL for host detection, empty
-    `forge_azure` caches, and the `feature` lane as shipped (autopilot) with `forge.host: azure_repos`."""
+    `forge_azure` caches, and the `feature` lane as shipped (autopilot) with `forge.host: azure_repos`.
+
+    `token="env"` (the default) gives the connection `token: env:<TOKEN_ENV>` and the PAT sentinel in that variable.
+    `token="az_cli"` writes `token: az_cli`, sets no token variable, puts the fake `az` (scripted to hand out
+    `AZ_SENTINEL`) first on `PATH` with a fresh config folder, makes `fake` accept only `Bearer AZ_SENTINEL`, and returns
+    the `FakeAz`."""
+    source = "az_cli" if token == "az_cli" else f"env:{TOKEN_ENV}"
     user_config_file().write_text(
         f"github:\n  enabled: {str(github).lower()}\n"
         "azure_devops:\n  enabled: true\n"
-        f"  connections:\n    - url: {CONNECTION_URL}\n      token: env:{TOKEN_ENV}\n      git_auth: {git_auth}\n",
+        f"  connections:\n    - url: {CONNECTION_URL}\n      token: {source}\n      git_auth: {git_auth}\n",
         encoding="utf-8",
     )
-    monkeypatch.setenv(TOKEN_ENV, SENTINEL)
+    fake_az = None
+    if token == "az_cli":
+        import fake_az as fake_az_module  # imported here: it pulls in `ado_auth`, which a test of the Azure-off path must not load early
+
+        monkeypatch.delenv(TOKEN_ENV, raising=False)
+        fake_az = fake_az_module.install(monkeypatch, Path(tempfile.mkdtemp()) / "az")
+        fake.require_auth(f"Bearer {AZ_SENTINEL}")
+    else:
+        monkeypatch.setenv(TOKEN_ENV, SENTINEL)
     for name, value in ado_env(fake).items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(integrations_run, "_origin_url", lambda repo: AZURE_ORIGIN)
@@ -48,3 +65,4 @@ def setup(
                 if hasattr(module, name):
                     monkeypatch.setattr(module, name, {})
     flow.configure({"forge": {"host": "azure_repos"}, **(patch or {})}, autopilot=True)
+    return fake_az

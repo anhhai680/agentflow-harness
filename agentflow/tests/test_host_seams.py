@@ -1,6 +1,6 @@
 """The seam rule (spec C6, issue 155): the engine talks to a code host only through `forge` and `tracker`.
 
-Outside `forge_github.py`, `tracker_github.py`, `vuln.py` and `doctor.py`, no engine module may run `gh`, name its
+Outside `forge_github.py`, `tracker_github.py`, `vuln.py`, `doctor.py` and `github_auth.py`, no engine module may run `gh`, name its
 helpers, spell a `gh` command, or import a host module. The scan is an `ast` walk over `agentflow/*.py` (never the
 tests), so a string in a docstring or a comment cannot trip it, and a lookalike (`["issue", "task", "after"]`) does not.
 """
@@ -17,7 +17,7 @@ import pytest
 ENGINE = Path(__file__).resolve().parent.parent
 TESTS = ENGINE / "tests"
 
-ALLOWED = {"forge_github.py", "tracker_github.py", "vuln.py", "doctor.py"}
+ALLOWED = {"forge_github.py", "tracker_github.py", "vuln.py", "doctor.py", "github_auth.py"}
 HOST_MODULES = {"forge_github", "tracker_github"}
 GH_HELPERS = {"gh_json", "_gh", "_gh_out"}
 GH_NOUNS = {"pr", "issue", "run", "label"}
@@ -100,7 +100,7 @@ def test_no_engine_module_runs_gh_outside_the_host_modules():
 
 
 def test_allowed_modules_are_exactly_these():
-    assert ALLOWED == {"forge_github.py", "tracker_github.py", "vuln.py", "doctor.py"}
+    assert ALLOWED == {"forge_github.py", "tracker_github.py", "vuln.py", "doctor.py", "github_auth.py"}
     for name in ALLOWED:
         assert (ENGINE / name).is_file(), name
 

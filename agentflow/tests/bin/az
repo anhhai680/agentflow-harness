@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""A stand-in for the Azure CLI (`az`) in agentflow tests (tests put this directory first on PATH).
+
+`ado_auth` hands `az` only an allow-listed environment, so a `FAKE_AZ_*` variable would never arrive: the fake is
+scripted through `AZURE_CONFIG_DIR` (allow-listed, `az`'s own config folder). It reads `$AZURE_CONFIG_DIR/fake-az.json`:
+`{"show": {"exit": 0, "sleep": 0}, "token": [{"reply": <object or string>, "raw": "<stdout text, wins over reply>", "stderr": "...",
+"exit": 0, "sleep": 0}]}`. `account show --output none` uses `show` (default exit 0, prints nothing).
+`account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798 --output json` plays the next `token` entry
+(the last one repeats; the place is kept in `$AZURE_CONFIG_DIR/fake-az.cursor`). Any other argv writes
+`fake az: unexpected argv` to stderr and exits 2. Every call appends `{"argv": [...], "env": [sorted names]}` as one JSON
+line to `$AZURE_CONFIG_DIR/fake-az-calls.jsonl` (names only, never values).
+"""
+
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+root = Path(os.environ["AZURE_CONFIG_DIR"])
+root.mkdir(parents=True, exist_ok=True)
+with open(root / "fake-az-calls.jsonl", "a", encoding="utf-8") as log:
+    log.write(json.dumps({"argv": sys.argv, "env": sorted(os.environ)}) + "\n")
+
+script_file = root / "fake-az.json"
+script = json.loads(script_file.read_text()) if script_file.exists() else {}
+args = sys.argv[1:]
+TOKEN_ARGS = ["account", "get-access-token", "--resource", "499b84ac-1321-427f-aa17-267ca6975798", "--output", "json"]
+
+if args == ["account", "show", "--output", "none"]:
+    show = script.get("show", {})
+    time.sleep(float(show.get("sleep", 0)))
+    sys.exit(int(show.get("exit", 0)))
+if args == TOKEN_ARGS:
+    entries = script.get("token") or [{"exit": 1}]
+    cursor_file = root / "fake-az.cursor"
+    place = int(cursor_file.read_text()) if cursor_file.exists() else 0
+    entry = entries[min(place, len(entries) - 1)]
+    cursor_file.write_text(str(place + 1))
+    time.sleep(float(entry.get("sleep", 0)))
+    if entry.get("stderr"):
+        print(entry["stderr"], file=sys.stderr)
+    if "raw" in entry:
+        sys.stdout.write(entry["raw"])
+    elif "reply" in entry:
+        reply = entry["reply"]
+        sys.stdout.write(reply if isinstance(reply, str) else json.dumps(reply))
+    sys.exit(int(entry.get("exit", 0)))
+print("fake az: unexpected argv", file=sys.stderr)
+sys.exit(2)

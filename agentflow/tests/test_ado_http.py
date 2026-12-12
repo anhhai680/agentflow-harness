@@ -2,21 +2,27 @@
 
 from __future__ import annotations
 
+import base64
 import json
 
+import fake_az
 import pytest
 
-from agentflow import ado_http
+from agentflow import ado_auth, ado_http
 from agentflow.ado_http import AdoError
 from agentflow.integrations import Connection
 from agentflow.tests import fake_ado
-from agentflow.tests.fake_ado import SENTINEL, FakeAdo, leaks
+from agentflow.tests.fake_ado import AZ_SENTINEL, AZ_SENTINEL2, SENTINEL, FakeAdo, leaks
 
 TOKEN = "tok0123456789abcdefghij"
 
 
 def conn(project: str | None = "Fabrikam", origin: str = "https://dev.azure.com", org: str = "contoso") -> Connection:
     return Connection(index=0, org=org, project=project, origin=origin, token="env:ADO_PAT", git_auth="pat")
+
+
+def az_conn() -> Connection:
+    return Connection(index=0, org="contoso", project="Fabrikam", origin="https://dev.azure.com", token="az_cli", git_auth="pat")
 
 
 @pytest.fixture
@@ -255,6 +261,79 @@ def test_a_reply_is_redacted_before_it_is_returned(fake):
 
     fake.reply("GET", "/contoso/Fabrikam/_apis/echo", 200, echo)
     got = ado_http.request(conn(), SENTINEL, "GET", ["echo"])
+    assert not leaks(json.dumps(got))
+    assert got["fine"] == "kept"
+    assert got["token"] == "[redacted]"
+
+
+PATH_X = "/contoso/Fabrikam/_apis/x"
+
+
+def az_reply(token: str) -> dict:
+    return {"reply": {"accessToken": token, "tokenType": "Bearer", "expires_on": 1_900_003_600}}
+
+
+def test_az_cli_sends_bearer(fake):
+    fake.reply("GET", PATH_X, 200, {"ok": True})
+    fake.require_auth(f"Bearer {AZ_SENTINEL}")
+    assert ado_http.request(az_conn(), AZ_SENTINEL, "GET", ["x"]) == {"ok": True}
+    assert fake.requests[0]["headers"]["authorization"] == f"Bearer {AZ_SENTINEL}"
+
+
+def test_a_wrong_bearer_is_refused_by_the_fake(fake):
+    fake.reply("GET", PATH_X, 200, {"ok": True})
+    fake.require_auth(f"Bearer {AZ_SENTINEL2}")
+    with pytest.raises(AdoError) as caught:
+        ado_http.request(az_conn(), AZ_SENTINEL, "GET", ["x"])
+    assert (caught.value.kind, caught.value.status) == ("auth", 401)
+
+
+def test_pat_still_sends_basic(fake):
+    fake.reply("GET", PATH_X, 200, {"ok": True})
+    fake.require_auth("Basic " + base64.b64encode(f":{SENTINEL}".encode()).decode())
+    assert ado_http.request(conn(), SENTINEL, "GET", ["x"]) == {"ok": True}
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_401_and_403_drop_the_kept_token(fake, monkeypatch, tmp_path, status):
+    az = fake_az.install(monkeypatch, tmp_path / "azcfg")
+    az.script([az_reply(AZ_SENTINEL), az_reply(AZ_SENTINEL2)])
+    c = az_conn()
+    assert ado_auth.token(c) == AZ_SENTINEL
+    if status == 401:
+        fake.require_auth(f"Bearer {AZ_SENTINEL2}")
+        fake.reply("GET", PATH_X, 200, {"ok": True})
+    else:
+        fake.reply("GET", PATH_X, 403, {"message": "No access."})
+        fake.reply("GET", PATH_X, 200, {"ok": True})
+    with pytest.raises(AdoError) as caught:
+        ado_http.request(c, AZ_SENTINEL, "GET", ["x"])
+    assert (caught.value.kind, caught.value.status) == ("auth", status)
+    assert len(fake.requests) == 1  # no retry
+    fresh = ado_auth.token(c)  # the kept token is gone, so `az` runs again
+    assert fresh == AZ_SENTINEL2
+    assert ado_http.request(c, fresh, "GET", ["x"]) == {"ok": True}
+
+
+def test_a_pat_401_drops_nothing(fake, monkeypatch, tmp_path):
+    az = fake_az.install(monkeypatch, tmp_path / "azcfg")
+    az.script([az_reply(AZ_SENTINEL)])
+    assert ado_auth.token(az_conn()) == AZ_SENTINEL
+    kept = dict(ado_auth._KEPT)
+    assert kept
+    fake.reply("GET", PATH_X, 401, {"message": "no"})
+    with pytest.raises(AdoError):
+        ado_http.request(conn(), SENTINEL, "GET", ["x"])
+    assert ado_auth._KEPT == kept
+
+
+def test_a_reply_echoing_the_bearer_token_is_redacted(fake):
+    def echo(request):
+        header = request["headers"]["authorization"]
+        return {"header": header, "token": AZ_SENTINEL, "fine": "kept"}
+
+    fake.reply("GET", "/contoso/Fabrikam/_apis/echo", 200, echo)
+    got = ado_http.request(az_conn(), AZ_SENTINEL, "GET", ["echo"])
     assert not leaks(json.dumps(got))
     assert got["fine"] == "kept"
     assert got["token"] == "[redacted]"

@@ -486,6 +486,7 @@ class SizingLane:
                 env_base=run_env.base(self.cfg), forbidden_paths=list(self.cfg.guardrails.forbidden_paths),
                 max_turns=turns, read_only=True, self_contained=True,
                 usage_windows=dict(self.run.state.get("usage_window") or {}), on_reading=self._on_reading,
+                deny_az=self._deny_az(),
             )
             seen: dict[str, object] = {"pid": None}
 

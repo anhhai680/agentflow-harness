@@ -2574,6 +2574,15 @@ def test_user_both_off_refused():
     assert yaml.safe_load(_user_text(path)) == {"azure_devops": {"enabled": True}, "github": {"enabled": False}}
 
 
+def test_user_connections_field_saves_az_cli():
+    conns = [{"url": "https://dev.azure.com/contoso", "token": "az_cli"}]
+    _user_save((["azure_devops", "connections"], conns))
+    saved = yaml.safe_load(_user_text())
+    assert saved["azure_devops"]["connections"] == conns
+    assert saved["azure_devops"]["connections"][0]["token"] == "az_cli"
+    assert set(saved) == {"azure_devops"} and set(saved["azure_devops"]) == {"connections"}
+
+
 def test_user_connections_field():
     good = [{"url": _ORG_URL}, {"url": "https://dev.azure.com/acme/Web", "token": "env:ADO_TOKEN", "git_auth": "pat"}]
     _user_save((["azure_devops", "connections"], good))
@@ -2616,3 +2625,22 @@ def test_pack_form_refuses_host_keys(shipped):
         assert key in config_edit.PROTECTED or f"{key}.{value.split(':')[0]}" in config_edit.PROTECTED
         with pytest.raises(Refused, match="protected"):
             config_edit.propose(shipped, sha, text=SHIPPED + f"{key}: {{{value}}}\n", repo=REPO)
+
+
+def test_github_token_is_protected(shipped):
+    assert "github.token" in config_edit._PROTECTED_KEYS
+    assert ("github", "token") not in config_edit.USER_FIELD_KEYS
+    with pytest.raises(Refused):
+        form(shipped, (["github", "token"], "gh"))
+
+
+def test_a_hand_written_github_token_survives_a_your_settings_save():
+    from agentflow import layers
+
+    path = layers.user_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("github:\n  token: gh\n", encoding="utf-8")
+    _user_save((["workspace", "digest"], True))
+    text = path.read_text(encoding="utf-8")
+    assert "token: gh" in text
+    assert yaml.safe_load(text) == {"github": {"token": "gh"}, "workspace": {"digest": True}}

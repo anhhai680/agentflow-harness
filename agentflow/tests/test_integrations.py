@@ -204,10 +204,24 @@ def _parse(*entries):
             {"url": "https://dev.azure.com/contoso", "token": "file"},
             Connection(0, "contoso", None, "https://dev.azure.com", "file", "credential_manager"),
         ),
+        (
+            {"url": "https://dev.azure.com/contoso", "token": "az_cli"},
+            Connection(0, "contoso", None, "https://dev.azure.com", "az_cli", "credential_manager"),
+        ),
     ],
 )
 def test_parse_connections_valid_forms(entry, want):
     assert _parse(entry) == ([want], [])
+
+
+def test_az_cli_is_the_one_spelling():
+    assert integrations.AZ_CLI == "az_cli"
+    assert integrations._TOKEN_SOURCES == ("keychain", "file", "az_cli")
+
+
+def test_bad_token_message_names_az_cli():
+    _, errors = integrations.parse_connections([{"url": "https://dev.azure.com/contoso", "token": "AZ_CLI"}])
+    assert errors[0][1] == "must be keychain, file, az_cli, or env:NAME with NAME in capitals, digits and _"
 
 
 HOSTILE = [

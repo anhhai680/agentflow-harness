@@ -149,8 +149,14 @@ const azureFirstOn = (wasOn, data) => !wasOn && azureOn(data) && azureStatuses(d
 // The status of the connection a row shows: the listed one with this position and URL, else null.
 const statusFor = (data, index, url) => azureStatuses(data).find((c) => c.index === index && c.url === url) || null;
 
+const AZ_CLI = "az_cli";  // the token source that signs in with the Azure CLI
+const TOKEN_SOURCES_ID = "conn-token-sources";
+
 // What is stored for a connection, in one line: "a token is stored, last checked 2026-12-09, scopes OK".
 function connectionLine(c) {
+  if (c && c.token === AZ_CLI) {
+    return "Azure CLI sign-in; nothing is stored" + (typeof c.checked_at === "string" ? ", last checked " + c.checked_at.slice(0, 10) : "");
+  }
   if (!c || c.stored !== true) return "no token stored";
   const parts = ["a token is stored"];
   if (typeof c.checked_at === "string") parts.push("last checked " + c.checked_at.slice(0, 10));
@@ -202,7 +208,7 @@ async function refreshIntegrations() {
 // One request of the panel: `action` is "test" or "token". The pasted token is sent only in the body, and the field is
 // cleared when the request is over, whatever it answered.
 async function azureRequest(action, conn, input, out) {
-  const pat = String(input.value || "");
+  const pat = input ? String(input.value || "") : "";
   if (action === "token" && !pat) { showAzure(conn.url, out, [{ level: "muted", text: "Paste a token first." }]); return; }
   const body = { url: conn.url };
   if (pat) body.pat = pat;
@@ -214,7 +220,7 @@ async function azureRequest(action, conn, input, out) {
   } catch (err) {
     failure = err;
   } finally {
-    input.value = "";
+    if (input) input.value = "";
   }
   if (failure) {
     const hint = action === "token" && failure.status === 400 ? " Use Test to see which check failed." : "";
@@ -247,7 +253,7 @@ function removeConnection(conn) {
       return false;
     }
     userSettings.azureShown.delete(conn.url);
-    toast(answer.token_forgotten === false ? "Connection removed; its token could not be forgotten: " + String(answer.error || "") : "Connection removed");
+    toast(answer.token_forgotten === false && answer.error ? "Connection removed; its token could not be forgotten: " + String(answer.error) : "Connection removed");
     await afterUserSave();
     return true;
   }, "Remove", false);
@@ -282,7 +288,7 @@ function recordsInput(field, id, scope) {
   const addRow = (orig, status) => {
     const url = el("input", { type: "text", value: orig.url || "", "aria-label": "Azure DevOps URL", disabled: ro,
       placeholder: "https URL of the organization or project, on dev.azure.com or <organization>.visualstudio.com" });
-    const token = el("input", { type: "text", value: orig.token || "", "aria-label": "Token source", disabled: ro, placeholder: "keychain, file or env:NAME" });
+    const token = el("input", { type: "text", value: orig.token || "", "aria-label": "Token source", disabled: ro, placeholder: "keychain, file, az_cli or env:NAME", list: TOKEN_SOURCES_ID });
     const auth = el("select", { "aria-label": "Git sign-in", disabled: ro }, GIT_AUTHS.map((o) => el("option", { value: o, text: o })));
     auth.value = orig.git_auth || GIT_AUTHS[0];
     const entry = { orig: orig, url: url, token: token, auth: auth, gone: false };
@@ -295,10 +301,11 @@ function recordsInput(field, id, scope) {
       onclick: () => { entry.gone = true; row.remove(); collect(); } });
     let actions = null;
     if (status) {
-      const pat = patInput();
+      const signIn = status.token === AZ_CLI;  // the Azure CLI gives the token: there is nothing to paste or save
+      const pat = signIn ? null : patInput();
       actions = el("div", { class: "map-row" }, pat,
         el("button", { type: "button", text: "Test", onclick: () => sendTest(status, pat, out) }),
-        el("button", { type: "button", text: "Save token", onclick: () => sendToken(status, pat, out) }),
+        signIn ? null : el("button", { type: "button", text: "Save token", onclick: () => sendToken(status, pat, out) }),
         el("button", { type: "button", class: "danger", text: "Remove", onclick: () => removeConnection(status) }));
     }
     const row = el("div", { class: "conn-row" }, el("div", { class: "map-row" }, url, token, auth, discard),
@@ -314,6 +321,8 @@ function recordsInput(field, id, scope) {
   }
   const add = el("button", { type: "button", text: "+ Add a connection", disabled: ro || live().length >= (field.max || 8),
     onclick: () => { addRow({}, null).url.focus(); } });
-  box.append(rows, el("div", { class: "opts" }, add));
+  const sources = el("datalist", { id: TOKEN_SOURCES_ID }, el("option", { value: "keychain" }), el("option", { value: "file" }),
+    el("option", { value: AZ_CLI, label: "Azure CLI sign-in" }));
+  box.append(rows, sources, el("div", { class: "opts" }, add));
   return box;
 }

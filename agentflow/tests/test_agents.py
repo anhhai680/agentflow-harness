@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from agentflow.agents import (
+    AZ_RUNNER_ONLY_DENY,
     BASH_OUTPUT_ENV,
     EDIT_TOOLS,
     GRAPH_BARE,
@@ -149,6 +150,29 @@ def test_claude_argv_denies_runner_only_commands(claude, call):
         deny = json.loads(a[a.index("--settings") + 1])["permissions"]["deny"]
         assert set(RUNNER_ONLY_DENY) <= set(deny)
         assert all(f"Edit(./{p})" in deny for p in c.forbidden_paths)
+
+
+def test_deny_az_adds_the_six_rules_after_gh(claude, call, tmp_path):
+    # An `az_cli` repository's run: Claude may not reach Azure DevOps or print a token through `az` (issue-163, C8).
+    for base in (call, dataclasses.replace(call, read_only_role=True, add_dirs=[tmp_path / "ws"])):
+        deny = deny_rules(claude.argv(dataclasses.replace(base, deny_az=True)))
+        at = deny.index("Bash(gh *)")
+        assert deny[at + 1:at + 1 + len(AZ_RUNNER_ONLY_DENY)] == list(AZ_RUNNER_ONLY_DENY)
+    assert AZ_RUNNER_ONLY_DENY == ("Bash(az account get-access-token*)", "Bash(az rest*)", "Bash(az devops*)",
+                                   "Bash(az repos*)", "Bash(az boards*)", "Bash(az pipelines*)")
+
+
+def test_without_deny_az_the_argv_is_unchanged(claude, call):
+    assert claude.argv(dataclasses.replace(call, deny_az=False)) == claude.argv(call)
+    assert not [rule for rule in deny_rules(claude.argv(call)) if rule.startswith("Bash(az")]
+
+
+def test_codex_argv_ignores_deny_az(codex, call):
+    assert codex.argv(dataclasses.replace(call, deny_az=True)) == codex.argv(call)
+
+
+def test_az_rules_name_no_value():
+    assert all(re.fullmatch(r"Bash\(az [a-z -]+\*\)", rule) for rule in AZ_RUNNER_ONLY_DENY)
 
 
 def claude_argv_for(repo: Path) -> list[str]:

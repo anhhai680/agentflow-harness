@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -4761,6 +4763,56 @@ def test_validate_keychain_tool_present(tmp_cfg, monkeypatch, tmp_path):
     assert _integration_issues(validate(cfg, path.parent.parent), "azure_devops.connections[0].token") == []
 
 
+def _az_setup(tmp_cfg, monkeypatch, tmp_path, *, azure=True, with_az=False):
+    _user(azure=azure, connections=[{"url": "https://dev.azure.com/contoso", "token": "az_cli"}])
+    path = tmp_cfg()
+    cfg = load_config(path)
+    tools = tmp_path / "az-bin"
+    tools.mkdir()
+    if with_az:
+        tool = tools / "az"
+        tool.write_text("#!/bin/sh\n", encoding="utf-8")
+        tool.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tools))
+    return cfg, path.parent.parent
+
+
+def test_validate_az_tool_missing_is_a_warning(tmp_cfg, monkeypatch, tmp_path):
+    cfg, repo = _az_setup(tmp_cfg, monkeypatch, tmp_path)
+    found = validate(cfg, repo)
+    at = "azure_devops.connections[0].token"
+    assert [(i.level, i.fixable, i.message) for i in found if i.path == at] == [
+        ("warning", False, "token: az_cli needs the Azure CLI (`az`) on PATH, and it is missing; "
+                           "install it, or use keychain, file or env:NAME")]
+
+
+def test_validate_az_tool_present(tmp_cfg, monkeypatch, tmp_path):
+    cfg, repo = _az_setup(tmp_cfg, monkeypatch, tmp_path, with_az=True)
+    assert _integration_issues(validate(cfg, repo), "azure_devops.connections[0].token") == []
+
+
+def test_validate_az_tool_runs_no_program(tmp_cfg, monkeypatch, tmp_path):
+    cfg, repo = _az_setup(tmp_cfg, monkeypatch, tmp_path)
+
+    real_run, real_popen = subprocess.run, subprocess.Popen
+
+    def guard(real):
+        def wrapped(args, *more, **kwargs):
+            assert Path(str(args[0] if isinstance(args, (list, tuple)) else args)).name != "az", "validate ran az"
+            return real(args, *more, **kwargs)
+        return wrapped
+
+    monkeypatch.setattr(subprocess, "run", guard(real_run))
+    monkeypatch.setattr(subprocess, "Popen", guard(real_popen))
+    found = validate(cfg, repo)
+    assert len(_integration_issues(found, "azure_devops.connections[0].token", "warning")) == 1
+
+
+def test_validate_az_tool_off_with_azure_off(tmp_cfg, monkeypatch, tmp_path):
+    cfg, repo = _az_setup(tmp_cfg, monkeypatch, tmp_path, azure=False)
+    assert _integration_issues(validate(cfg, repo), "azure_devops.connections[0].token") == []
+
+
 @pytest.mark.parametrize("sample", [_CLASSIC_PAT_SAMPLE, _NEW_PAT_SAMPLE])
 def test_validate_pat_shaped_values(tmp_cfg, sample):
     found = _validated(tmp_cfg, {"project": {"name": sample}})
@@ -4893,3 +4945,48 @@ def test_texts_are_the_spec_texts():
     assert integrations.AZURE_VULN_LANE == _AZ_LANES
     assert integrations.AZURE_VULN_SYNC == _AZ_SYNC
     assert integrations.AZURE_VULN_REVIEW == _AZ_REVIEW
+
+
+# ---- issue-177: `github.token`, a user-only token source
+
+_SENTINEL = "ghp_SENTINEL0123456789abcdefghijklmnopqrstuv"
+
+
+def _github_token_user(value) -> Path:
+    return _write_user_file({"github": {"token": value}})
+
+
+def test_github_token_in_pack_is_an_error(tmp_cfg):
+    found = _validated(tmp_cfg, {"github": {"token": _SENTINEL}})
+    mine = _integration_issues(found, "github.token")
+    assert [i.level for i in mine] == ["error"]
+    assert "is a personal setting a pack may never hold" in mine[0].message
+    assert not [i for i in found if _SENTINEL in i.message or _SENTINEL in i.path]
+
+
+@pytest.mark.parametrize("value", ["env:lower", "token123", []])
+def test_github_token_user_value_must_match(tmp_cfg, value):
+    _github_token_user(value)
+    mine = _integration_issues(_validated(tmp_cfg), "github.token", "error")
+    assert len(mine) == 1
+    assert "keychain, file, gh, none or env:NAME" in mine[0].message
+    assert "lower" not in mine[0].message and "token123" not in mine[0].message
+
+
+def test_github_token_keychain_needs_the_tool(tmp_cfg, monkeypatch):
+    import sys
+
+    tool = "security" if sys.platform == "darwin" else "secret-tool"
+    real = shutil.which
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: None if name == tool else real(name, *a, **k))
+    _write_user_file({"github": {"token": "keychain"}})
+    mine = _integration_issues(_validated(tmp_cfg), "github.token", "error")
+    assert len(mine) == 1 and f"`{tool}`" in mine[0].message
+    _write_user_file({"github": {"token": "keychain", "enabled": False}, "azure_devops": {"enabled": True}})
+    assert _integration_issues(_validated(tmp_cfg), "github.token") == []
+
+
+@pytest.mark.parametrize("value", ["gh", "env:MY_GH", "file", "none"])
+def test_github_token_valid_user_value_is_quiet(tmp_cfg, value):
+    _github_token_user(value)
+    assert _integration_issues(_validated(tmp_cfg), "github.token") == []

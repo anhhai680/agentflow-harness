@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from fake_ado import FakeAdo, leaks, relation
+from fake_ado import AZ_SENTINEL, FakeAdo, leaks, relation
 from test_azure_boards_run import boards_repo
 from test_tracker_azure import RUN_ID, WHEN, note_progress
 
@@ -30,10 +30,10 @@ def ado():
         yield fake
 
 
-def rig(flow_repo, ado, monkeypatch, extra=None):
+def rig(flow_repo, ado, monkeypatch, extra=None, token="env"):
     """An Azure Repos + Azure Boards repository that syncs every item of three types; returns the fake's Boards state
-    with no work item on it."""
-    state = boards_repo(flow_repo, ado, monkeypatch, patch={**PACK, **(extra or {})})
+    with no work item on it. `token="az_cli"` signs in with the (fake) Azure CLI; the state's `az` is its handle."""
+    state = boards_repo(flow_repo, ado, monkeypatch, patch={**PACK, **(extra or {})}, token=token)
     state.items.clear()
     return state
 
@@ -62,6 +62,25 @@ def test_stories_become_cards_with_lane_epic_and_blocked_by(flow_repo, ado, monk
     assert cards["issue:7"]["deps"] == ["issue:5"] and cards["issue:7"]["status"] == "blocked"
     assert cards["issue:5"]["blocks"] == [{"key": "issue:7", "label": "AB#7"}]
     assert cards["issue:7"]["url"].endswith("/_workitems/edit/7")
+
+
+def test_sync_with_az_cli(flow_repo, ado, monkeypatch):
+    state = rig(flow_repo, ado, monkeypatch, token="az_cli")
+    state.add_item(5, kind="Bug", title="Crash on login", relations=[relation(SUCC, 7)])
+    state.add_item(7, kind="User Story", title="Login with SSO", relations=[relation(PRED, 5)])
+    state.add_item(9, kind="Epic", title="Single sign-on")
+    assert backlog.sync_issues(flow_repo.cfg, flow_repo.root) == ""
+    cards, snap = cards_of(flow_repo)  # the cards of test_stories_become_cards_with_lane_epic_and_blocked_by
+    assert sorted(cards) == ["issue:5", "issue:7", "issue:9"]
+    assert [cards[k]["lane"] for k in ("issue:5", "issue:7", "issue:9")] == ["bug", "feature", "feature"]
+    assert cards["issue:7"]["label"] == "AB#7 · Login with SSO"
+    assert [cards[k]["epic"] for k in ("issue:5", "issue:7", "issue:9")] == [False, False, True]
+    assert cards["issue:7"]["deps"] == ["issue:5"] and cards["issue:7"]["status"] == "blocked"
+    assert cards["issue:5"]["blocks"] == [{"key": "issue:7", "label": "AB#7"}]
+    assert state.az.calls() and {r["headers"].get("authorization") for r in ado.requests} == {f"Bearer {AZ_SENTINEL}"}
+    root = Path(os.environ["XDG_STATE_HOME"])
+    files = [p.read_bytes().decode("utf-8", "replace") for p in root.rglob("*") if p.is_file()]
+    assert not leaks(snap, *files, state.az.calls())  # both Entra sentinels, over what sync left behind and az's log
 
 
 def test_an_empty_title_is_the_bare_reference(flow_repo, ado, monkeypatch):
@@ -293,8 +312,8 @@ def started(flow_repo, key="issue:7"):
     return job, backlog.run_start(flow_repo.cfg, flow_repo.root, job, spawn=spawn), seen
 
 
-def fresh(flow_repo, ado, monkeypatch, extra=None, **items):
-    state = rig(flow_repo, ado, monkeypatch, extra)
+def fresh(flow_repo, ado, monkeypatch, extra=None, token="env", **items):
+    state = rig(flow_repo, ado, monkeypatch, extra, token)
     for number, kw in items.items():
         state.add_item(int(number.lstrip("n")), **kw)
     backlog.sync_issues(flow_repo.cfg, flow_repo.root)

@@ -147,6 +147,15 @@ def _log_text(reply: object, token: str) -> str:
     return "\n".join(kept[-azure_checks.LOG_LINES_MAX :])
 
 
+def _token(conn: Connection) -> str:
+    """The connection's token, a local of the caller. A token that cannot be had is a `HostError` whose text, for the
+    Azure CLI, says what to do ("run `az login`"), so a stopped run tells the person."""
+    try:
+        return ado_auth.token(conn)
+    except ado_auth.AdoAuthError as exc:
+        raise HostError(ado_auth.stop_text(exc)) from None
+
+
 def _quote(segment: str) -> str:
     return urllib.parse.quote(segment, safe="")
 
@@ -290,7 +299,7 @@ class AzureForge:
         """After the URL check: the connection, the token (a local of the caller), the repository GUID and the id."""
         pr_id = self._pr_id(url)
         remote, conn = self._where()
-        token = ado_auth.token(conn)
+        token = _token(conn)
         return conn, token, self._repo_id(conn, token, remote), pr_id
 
     def _read_pr(self, conn: Connection, token: str, repo_id: str, pr_id: int) -> dict:
@@ -366,7 +375,7 @@ class AzureForge:
     ) -> str:
         body = _read_body(body_file)
         remote, conn = self._where()
-        token = ado_auth.token(conn)
+        token = _token(conn)
         repo_id = self._repo_id(conn, token, remote)
         source, target = f"refs/heads/{branch}", f"refs/heads/{base}"
         sent: dict[str, object] = {
@@ -636,7 +645,7 @@ class AzureForge:
         if not isinstance(evaluation, str) or _GUID.fullmatch(evaluation) is None:
             return Requeue("refused", None)
         conn = self._where()[1]
-        token = ado_auth.token(conn)
+        token = _token(conn)
         try:
             ado_http.request(conn, token, "PATCH", ["policy", "evaluations", evaluation])
         except ado_http.AdoError as exc:
@@ -658,7 +667,7 @@ class AzureForge:
         try:
             pr_id = self._pr_id(url)
             remote, conn = self._where()
-            token = ado_auth.token(conn)
+            token = _token(conn)
             repo_id = self._repo_id(conn, token, remote)
         except (HostError, ValueError, OSError):
             return nothing
@@ -773,7 +782,7 @@ class AzureForge:
             return _log_unavailable(NO_BUILD)
         try:
             conn = self._where()[1]
-            token = ado_auth.token(conn)
+            token = _token(conn)
             timeline = ado_http.request(conn, token, "GET", ["build", "builds", ident, "timeline"])
         except HostError as exc:
             return _log_unavailable(str(exc))
@@ -890,7 +899,7 @@ class AzureForge:
         """One page of the completed pull requests into `project.fork_from`, narrowed by `query`: the rows of the
         reply's `value`. A failed read or a reply with no list raises."""
         remote, conn = self._where()
-        token = ado_auth.token(conn)
+        token = _token(conn)
         repo_id = self._repo_id(conn, token, remote)
         criteria = {
             "searchCriteria.status": "completed",
