@@ -139,10 +139,10 @@ After the PR is open the `ci` step polls the PR's checks, gives failures to a fi
 - **Code:** [ci_lane.py](../agentflow/ci_lane.py), [ci_evidence.py](../agentflow/ci_evidence.py)
 
 ### `auto-merge`: Merge a ready PR by itself
-For the lanes `ci.auto_merge` lists, the `ci` step merges the PR when every check passed and every obligation holds, pinned to the pushed commit; a refusal stops the run as `merge_failed`.
+For the lanes `ci.auto_merge` lists, the `ci` step merges the PR when every check passed and every obligation holds, pinned to the pushed commit; a refusal stops the run as `merge_failed`. A listed lane merges only after 20 settled merged PRs at a revert rate of at most `ci.max_revert_rate`, and never when the PR changes a CI path or a `ci.auto_merge_exclude` glob.
 - **GitHub:** the merge of the PR, never with `--admin` or `--auto`
-- **See it work:** `bin/agentflow config show --effective ci.auto_merge` prints the lanes allowed to merge (this repository's pack lists `bug`), and a run that did not merge records an `auto_merge_skipped` event with its reason.
-- **Code:** [auto_merge.py](../agentflow/auto_merge.py), [ci_lane.py](../agentflow/ci_lane.py)
+- **See it work:** `bin/agentflow config show --effective ci.auto_merge` prints the lanes allowed to merge (this repository's pack lists none), `bin/agentflow scorecard` prints the "Revert rate" section, and a run that did not merge records an `auto_merge_skipped` event with its reason (`excluded_path` or `revert_rate` for the two doors).
+- **Code:** [auto_merge.py](../agentflow/auto_merge.py), [ci_lane.py](../agentflow/ci_lane.py), [reverts.py](../agentflow/reverts.py), [reverts_run.py](../agentflow/reverts_run.py)
 
 ### `worktree-cleanup`: Remove a merged run's worktree
 Once a done run's PR has merged, the runner removes the run's git worktree, keeping the branch, the state and the events.

@@ -486,22 +486,22 @@ Expected: pass; `All checks passed!`
 - Modify: `CHANGELOG.md`, `pyproject.toml:7`, `agentflow/pack.py:27`
 - Test: `agentflow/tests/test_feature_map.py`, `agentflow/tests/test_packaging.py`
 
-- [ ] **Step 1: Edit the feature map entry**
+- [x] **Step 1: Edit the feature map entry**
   - Add to the description: a listed lane merges only after 20 settled merged PRs at a revert rate of at most `ci.max_revert_rate`, and never when the PR changes a CI path or a `ci.auto_merge_exclude` glob.
   - **See it work:** `bin/agentflow scorecard` prints the "Revert rate" section, and a held run records `auto_merge_skipped` with `excluded_path` or `revert_rate`. Fix the stale claim that this pack lists `bug`: it lists none.
   - **Code:** add [reverts.py](../agentflow/reverts.py) and [reverts_run.py](../agentflow/reverts_run.py).
-- [ ] **Step 2: Edit `ARCHITECTURES.md` §5 and `CLAUDE.md`** (find the sections with `grep -n '^## '`).
-- [ ] **Step 3: Bump the version.** Check `git show origin/main:agentflow/pack.py | grep ENGINE_VERSION`, and take the next minor past both it and `3.71` (expected `3.72`).
+- [x] **Step 2: Edit `ARCHITECTURES.md` §5 and `CLAUDE.md`** (find the sections with `grep -n '^## '`).
+- [x] **Step 3: Bump the version.** Check `git show origin/main:agentflow/pack.py | grep ENGINE_VERSION`, and take the next minor past both it and `3.71` (expected `3.72`).
   - Set `pyproject.toml` and `pack.ENGINE_VERSION` to that version.
   - Under `## [Unreleased]`, add a `Changed` line: "`ci.auto_merge` merges a listed lane's PR only after 20 settled merged PRs at a revert rate of at most `ci.max_revert_rate` (0.05), and never one that changes a CI path or a `ci.auto_merge_exclude` glob; `agentflow scorecard` and the Metrics tab show each lane's revert rate".
   - Add an `Added` line for the two keys.
   - Rename `[Unreleased]` to `## [<version>] - 2026-12-12` and open a fresh, empty `## [Unreleased]` above it.
-- [ ] **Step 4: Run the checks**
+- [x] **Step 4: Run the checks**
 
 Run: `PYTEST agentflow/tests/test_feature_map.py agentflow/tests/test_packaging.py agentflow/tests/test_portability.py agentflow/tests/test_invariants.py agentflow/tests/test_explain_golden.py`, then `uvx ruff@0.17.4 check .`, then `bin/agentflow validate`
 Expected: all pass; `All checks passed!`; `0 warnings`.
 
-- [ ] **Step 5: Commit**: `Document the merge doors and bump the engine version`
+- [x] **Step 5: Commit**: `Document the merge doors and bump the engine version`
 
 ---
 

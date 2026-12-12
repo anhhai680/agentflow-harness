@@ -7,6 +7,16 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.72] - 2026-12-12
+
+### Added
+
+- Two protected `ci` keys: `ci.max_revert_rate` (default 0.05) and `ci.auto_merge_exclude` (globs of paths whose change keeps a PR from merging itself), with `validate` warnings for a listed lane without enough settled merged PRs or over the rate.
+
+### Changed
+
+- `ci.auto_merge` merges a listed lane's PR only after 20 settled merged PRs at a revert rate of at most `ci.max_revert_rate` (0.05), and never one that changes a CI path or a `ci.auto_merge_exclude` glob; `agentflow scorecard` and the Metrics tab show each lane's revert rate.
+
 ## [3.71] - 2026-12-12
 
 ### Added
