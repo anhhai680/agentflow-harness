@@ -1029,6 +1029,7 @@ class FakeAdo:
         self._boards: BoardsState | None = None
         self._git: tuple[Path, str | None] | None = None
         self._requests: list[dict[str, Any]] = []
+        self._require_auth: str | None = None
         self._lock = threading.Lock()
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -1081,6 +1082,12 @@ class FakeAdo:
         answer only what no scripted reply and no Azure Repos route matches."""
         self._boards = BoardsState(org, project)
         return self._boards
+
+    def require_auth(self, value: str | None) -> None:
+        """With a value, a REST request whose `Authorization` header is not exactly it gets a 401 with an empty body
+        (recorded like any request); None turns the check off. Git requests keep `serve_git`'s own check."""
+        with self._lock:
+            self._require_auth = value
 
     def serve_git(self, bare: Path, *, auth: str | None) -> str:
         """Serve the bare repository `bare` over smart HTTP at `/contoso/Fabrikam/_git/repo/` (`git http-backend` as a
@@ -1178,6 +1185,13 @@ class FakeAdo:
                 fake._record(request)
                 if fake._git is not None and path.startswith(GIT_PREFIX):
                     self._git(path[len(GIT_PREFIX) :], query, raw)
+                    return
+                with fake._lock:
+                    required = fake._require_auth
+                if required is not None and self.headers.get("Authorization") != required:
+                    self.send_response(401)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
                     return
                 scripted = fake._take(self.command, path)
                 if scripted is None and fake._state is not None:

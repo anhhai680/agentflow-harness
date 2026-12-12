@@ -212,7 +212,7 @@ Run: the Step 2 command. Expected: PASS (the existing keychain, file and env tes
 - Consumes: `ado_auth.drop_cached`, `AZ_SENTINEL`, `AZ_SENTINEL2`, the fake `az` (Task 2).
 - Produces: C3 (no signature change); `ado_auth.git_env(conn, token, index=0)` giving `"Authorization: Bearer <token>"` for az_cli; `git_auth._BEARER = "Authorization: Bearer "`; `FakeAdo.require_auth(value: str | None) -> None`: with a value, a REST request whose `Authorization` header is not exactly it gets a 401 with an empty body (recorded like any request); `None` turns the check off (the default).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 `test_ado_http.py` (the existing `fake` fixture, plus `fake_az.install` from Task 2):
 - `test_az_cli_sends_bearer`: `fake.require_auth(f"Bearer {AZ_SENTINEL}")`; `ado_http.request(az_conn, AZ_SENTINEL, "GET", ["connectionData"], project=False)` succeeds.
@@ -228,23 +228,23 @@ Run: the Step 2 command. Expected: PASS (the existing keychain, file and env tes
 - `test_redact_scrubs_the_bearer_token`: `redact(f"fatal: {AZ_SENTINEL} refused", env)` → no `AZ_SENTINEL`.
 - `test_env_for_az_failure_is_loud`: like `test_env_for_token_failure_is_loud`, with `az` exiting 1 → the same error path, text says "run `az login`" (from the fix) and holds no sentinel.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ado_http.py agentflow/tests/test_ado_auth.py agentflow/tests/test_git_auth.py --import-mode=prepend -q`
 Expected: FAIL (Basic sent for az_cli, no `require_auth`, no drop).
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 - `_call`: `headers["Authorization"]` is `f"Bearer {token}"` when `conn.token == integrations.AZ_CLI`, else today's Basic. Before `raise _status_error(...)`, build the error; when `err.kind in ("auth", "policy")` and the connection is az_cli, `from agentflow import ado_auth` (function-level) and `ado_auth.drop_cached(conn, token)`; then raise it.
 - `git_env`: the value's header part picks Bearer for az_cli; keys and scope unchanged.
 - `git_auth.redact`: collect values starting with `_BASIC` (as today) and with `_BEARER`; for a Bearer value scrub `value[len(_BEARER):]` with `ado_http.redact`.
 - `FakeAdo.require_auth`: store the value under the lock; the REST handler checks it before routing (git requests keep `serve_git`'s own check).
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: the Step 2 command. Expected: PASS. `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 5: Commit**: `Send the Entra token as a Bearer header to Azure DevOps and git`
+- [x] **Step 5: Commit**: `Send the Entra token as a Bearer header to Azure DevOps and git`
 
 ---
 

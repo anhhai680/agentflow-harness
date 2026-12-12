@@ -21,7 +21,7 @@ from typing import Mapping, Sequence
 from urllib.parse import quote, urlencode
 
 from agentflow.forge import HostError
-from agentflow.integrations import Connection
+from agentflow.integrations import AZ_CLI, Connection
 
 TIMEOUT_S = 30
 REPLY_MAX = 8 * 1024 * 1024
@@ -260,8 +260,11 @@ def _call(
             data = json.dumps(body).encode("utf-8")
         except (TypeError, ValueError, RecursionError):
             raise ValueError("the body is not JSON data") from None
-    auth = base64.b64encode(f":{token}".encode()).decode("ascii")
-    headers = {"Authorization": f"Basic {auth}", "Accept": "application/json", "User-Agent": "agentflow"}
+    if conn.token == AZ_CLI:
+        authorization = f"Bearer {token}"
+    else:
+        authorization = "Basic " + base64.b64encode(f":{token}".encode()).decode("ascii")
+    headers = {"Authorization": authorization, "Accept": "application/json", "User-Agent": "agentflow"}
     if data is not None:
         headers["Content-Type"] = "application/json-patch+json" if patch else "application/json"
     for attempt in range(2):
@@ -280,7 +283,12 @@ def _call(
                 raise AdoError("throttled", status, wait)
             time.sleep(wait)
             continue
-        raise _status_error(status, raw[:ERROR_BODY_MAX], token)
+        error = _status_error(status, raw[:ERROR_BODY_MAX], token)
+        if error.kind in ("auth", "policy") and conn.token == AZ_CLI:
+            from agentflow import ado_auth  # here: only an az_cli failure needs the kept token
+
+            ado_auth.drop_cached(conn, token)  # the next call asks `az` again; this one is never retried
+        raise error
     raise AdoError("throttled", 429)  # unreachable: the second attempt always returns or raises
 
 

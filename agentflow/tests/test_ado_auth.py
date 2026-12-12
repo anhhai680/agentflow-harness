@@ -396,6 +396,15 @@ def test_git_env():
     assert set(env) == {"GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"}
 
 
+def test_git_env_az_cli_is_bearer():
+    env = ado_auth.git_env(az_conn(), AZ_SENTINEL)
+    assert env == {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "http.https://dev.azure.com/contoso/.extraheader",
+        "GIT_CONFIG_VALUE_0": f"Authorization: Bearer {AZ_SENTINEL}",
+    }
+
+
 def test_git_env_index_zero_is_unchanged():
     assert ado_auth.git_env(conn(), "t") == ado_auth.git_env(conn(), "t", 0)
     assert ado_auth.git_env(conn(), "t") == {
