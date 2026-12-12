@@ -331,7 +331,7 @@ Spec: section 8, C5. Model: `doctor._git_auth_row` at `agentflow/doctor.py:378`.
 - Consumes: `gitops._origin_env`, `gitops.NETWORK`, `git_auth.redact`, `git_auth.explain`, `github_auth.configured`/`source_name`/`GitHubAuthError`, `doctor.run_bounded(argv, cwd, env) -> tuple[int | None, str]`, `doctor._last_line`, `integrations_run.switches`, `integrations_run._origin_url`.
 - Produces: `_github_git_auth_row(repo: Path) -> Check | None`.
 
-- [ ] **Step 1: Write the failing tests** in `test_doctor.py` (patch `doctor.run_bounded` with a recorder unless noted):
+- [x] **Step 1: Write the failing tests** in `test_doctor.py` (patch `doctor.run_bounded` with a recorder unless noted):
   - `test_github_git_auth_row_ok_with_token`: `env:MY_GH` set, origin `GH_ORIGIN`, `run_bounded` → `(0, "")` → `Check("github git auth", "ok", "git reads origin (token from env)")`; the recorded argv is `["git", *gitops.NETWORK, "ls-remote", "origin", "HEAD"]` and holds no sentinel; the env carries `GIT_TERMINAL_PROMPT=0` and the GitHub variables.
   - `test_github_git_auth_row_ok_without_token`: unset, no `gh` login → `"git reads origin (no token)"`.
   - `test_github_git_auth_row_source_error`: `github.token: gh`, no `gh` on `PATH` → fail, detail `str(GitHubAuthError)`, `fix == err.fix`; `run_bounded` never called.
@@ -339,19 +339,19 @@ Spec: section 8, C5. Model: `doctor._git_auth_row` at `agentflow/doctor.py:378`.
   - `test_github_git_auth_row_timeout`: `(None, "timed out")` → `"git could not read origin: timed out"`.
   - `test_github_git_auth_row_absent`: SSH, Azure origin, `https://ghe.example.com/a/b`, GitHub off → `None`; `run_checks` has no `github git auth` row then, and has it right after `remote` for `GH_ORIGIN`.
 
-- [ ] **Step 2: Run to see them fail**
+- [x] **Step 2: Run to see them fail**
 
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_doctor.py --import-mode=prepend -q`
   Expected: FAIL on the new tests.
 
-- [ ] **Step 3: Implement**: `None` unless `integrations_run.switches().github` (any `LayerError` → `None`) and the origin is `github.com` over HTTPS (reuse `git_auth.github_source(repo) is not None` for the test). `env = gitops._origin_env(repo, {**os.environ, "GIT_TERMINAL_PROMPT": "0"})`; a `GitError` → fail with `str(cause)`/`cause.fix` when `__cause__` is a `GitHubAuthError`, else `str(exc)` and the generic fix. `run_bounded(["git", *gitops.NETWORK, "ls-remote", "origin", "HEAD"], repo, env)`. ok text names `source_name(configured())` when `env` carries the GitHub key, else `(no token)`. Fail detail: `redacted = git_auth.redact(output, env)`, `explained = git_auth.explain(redacted, env)`; detail = the first line of `explained` when `explained != redacted`, else `_last_line(redacted)` or `f"exit {code}"`. Fix: ``"set `github.token` in your user config to a token that may read this repository, or run `gh auth login`"``.
+- [x] **Step 3: Implement**: `None` unless `integrations_run.switches().github` (any `LayerError` → `None`) and the origin is `github.com` over HTTPS (reuse `git_auth.github_source(repo) is not None` for the test). `env = gitops._origin_env(repo, {**os.environ, "GIT_TERMINAL_PROMPT": "0"})`; a `GitError` → fail with `str(cause)`/`cause.fix` when `__cause__` is a `GitHubAuthError`, else `str(exc)` and the generic fix. `run_bounded(["git", *gitops.NETWORK, "ls-remote", "origin", "HEAD"], repo, env)`. ok text names `source_name(configured())` when `env` carries the GitHub key, else `(no token)`. Fail detail: `redacted = git_auth.redact(output, env)`, `explained = git_auth.explain(redacted, env)`; detail = the first line of `explained` when `explained != redacted`, else `_last_line(redacted)` or `f"exit {code}"`. Fix: ``"set `github.token` in your user config to a token that may read this repository, or run `gh auth login`"``.
 
-- [ ] **Step 4: Run to see them pass**
+- [x] **Step 4: Run to see them pass**
 
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_doctor.py agentflow/tests/test_host_seams.py --import-mode=prepend -q`
   Expected: PASS. `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 5: Hand to the runner**: "Add doctor's github git auth row".
+- [x] **Step 5: Hand to the runner**: "Add doctor's github git auth row".
 
 **Depends on:** Task 4
 

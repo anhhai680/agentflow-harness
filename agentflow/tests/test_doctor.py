@@ -13,7 +13,7 @@ import pytest
 import yaml
 from conftest import user_config_file
 
-from agentflow import boards_sync, doctor, flow, graph_build, graph_parse, graph_store, keepawake, layers, pack
+from agentflow import boards_sync, doctor, flow, git_auth, graph_build, graph_parse, graph_store, keepawake, layers, pack
 from agentflow.config import AzureBoardsPolicy, load_config
 from agentflow.doctor import Check, gate_programs, render, run_checks
 from agentflow.integrations import NO_CONNECTION_LINE, PARKED_LINE
@@ -1593,3 +1593,98 @@ def test_scope_touches_pure():
         assert doctor._scope_touches(junk, guid, PREFIX) is False
     assert doctor._scope_touches([{"refName": "refs/heads/main", "matchKind": "Exact"}], guid, PREFIX) is False
     assert doctor._scope_touches([{"refName": "refs/heads/agentflow/other/", "matchKind": "Prefix"}], guid, PREFIX) is False
+
+
+GH_ORIGIN = "https://github.com/acme/private.git"
+GH_SENTINEL = "ghp_SENTINELsentinel0123456789"
+GH_FIX = "set `github.token` in your user config to a token that may read this repository, or run `gh auth login`"
+
+
+@pytest.fixture
+def gh_git(monkeypatch, tmp_path):
+    """A GitHub user file, `origin` read as `GH_ORIGIN`, no `gh` on PATH, and a recorder for `doctor.run_bounded`."""
+    from agentflow import integrations_run
+
+    monkeypatch.setattr(integrations_run, "_origin_url", lambda repo: GH_ORIGIN)
+    (tmp_path / "nobin").mkdir()
+    monkeypatch.setenv("PATH", str(tmp_path / "nobin"))
+    calls: list[tuple[list[str], dict[str, str]]] = []
+    reply: list[tuple[int | None, str]] = [(0, "")]
+
+    def run(argv, cwd, env=None):
+        calls.append((argv, env or {}))
+        return reply[0]
+
+    monkeypatch.setattr(doctor, "run_bounded", run)
+    return calls, reply
+
+
+def test_github_git_auth_row_ok_with_token(gh_git, repo, monkeypatch):
+    from agentflow import gitops
+
+    calls, _ = gh_git
+    _user("github:\n  enabled: true\n  token: env:MY_GH\n")
+    monkeypatch.setenv("MY_GH", GH_SENTINEL)
+    assert doctor._github_git_auth_row(repo) == Check("github git auth", "ok", "git reads origin (token from env)")
+    argv, env = calls[0]
+    assert argv == ["git", *gitops.NETWORK, "ls-remote", "origin", "HEAD"]
+    assert GH_SENTINEL not in " ".join(argv)
+    assert env["GIT_TERMINAL_PROMPT"] == "0"
+    assert env["GIT_CONFIG_COUNT"] == "1" and env["GIT_CONFIG_KEY_0"].endswith(".extraheader")
+
+
+def test_github_git_auth_row_ok_without_token(gh_git, repo):
+    _user("github:\n  enabled: true\n")
+    assert doctor._github_git_auth_row(repo) == Check("github git auth", "ok", "git reads origin (no token)")
+    assert "GIT_CONFIG_KEY_0" not in gh_git[0][0][1]
+
+
+def test_github_git_auth_row_source_error(gh_git, repo):
+    from agentflow import github_auth
+
+    _user("github:\n  enabled: true\n  token: gh\n")
+    row = doctor._github_git_auth_row(repo)
+    with pytest.raises(github_auth.GitHubAuthError) as caught:
+        github_auth.token("gh")
+    assert row.status == "fail" and row.name == "github git auth"
+    assert row.detail == str(caught.value) and row.fix == caught.value.fix
+    assert gh_git[0] == []
+
+
+def test_github_git_auth_row_explained(gh_git, repo, monkeypatch):
+    _, reply = gh_git
+    _user("github:\n  enabled: true\n")
+    reply[0] = (128, "fatal: could not read Username for 'https://github.com': terminal prompts disabled")
+    row = doctor._github_git_auth_row(repo)
+    assert row.status == "fail"
+    assert row.detail == "git could not read origin: " + git_auth.GITHUB_NO_TOKEN_LINE.format(source="unset")
+    assert row.fix == GH_FIX
+    _user("github:\n  enabled: true\n  token: env:MY_GH\n")
+    monkeypatch.setenv("MY_GH", GH_SENTINEL)
+    reply[0] = (128, f"fatal: something odd {GH_SENTINEL}\nfatal: other {GH_SENTINEL} failure")
+    row = doctor._github_git_auth_row(repo)
+    assert row.detail == "git could not read origin: fatal: other [redacted] failure"
+    assert GH_SENTINEL not in row.detail
+
+
+def test_github_git_auth_row_timeout(gh_git, repo):
+    _user("github:\n  enabled: true\n")
+    gh_git[1][0] = (None, "timed out")
+    assert doctor._github_git_auth_row(repo).detail == "git could not read origin: timed out"
+
+
+def test_github_git_auth_row_absent(gh_git, repo, tmp_cfg, monkeypatch):
+    from agentflow import integrations_run
+
+    _user("github:\n  enabled: true\n")
+    for url in ("git@github.com:acme/x.git", "https://dev.azure.com/o/p/_git/r", "https://ghe.example.com/a/b"):
+        monkeypatch.setattr(integrations_run, "_origin_url", lambda repo, url=url: url)
+        assert doctor._github_git_auth_row(repo) is None
+    monkeypatch.setattr(integrations_run, "_origin_url", lambda repo: GH_ORIGIN)
+    _user("github:\n  enabled: false\n")
+    assert doctor._github_git_auth_row(repo) is None
+    _user("github:\n  enabled: true\n")
+    names = [c.name for c in run_checks(load_config(tmp_cfg()), repo)]
+    assert names[names.index("remote") + 1] == "github git auth"
+    monkeypatch.setattr(integrations_run, "_origin_url", lambda repo: "git@github.com:acme/x.git")
+    assert "github git auth" not in [c.name for c in run_checks(load_config(tmp_cfg()), repo)]
