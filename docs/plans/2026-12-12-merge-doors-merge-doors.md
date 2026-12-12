@@ -156,7 +156,7 @@ Expected: all pass; `All checks passed!`
 - Consumes: Task 1's records and functions; `retro.finished_runs(repo, None) -> list[Run]` (each has `id`, `state` with `pipeline` and `base_sha`, and `events.read()`); `events.parse_iso`; `guards.HARDENED`; `auto_merge.listed(cfg, lane)`; `lessons.RUN_ERRORS` (an unreadable log).
 - Produces: `rates(repo: Path, cfg: Config, now: datetime, lanes: Collection[str] | None = None) -> dict[str, Rate]` (keys sorted). Later tasks call it as `reverts_run.rates(...)` through the module, so tests can patch `agentflow.reverts_run.rates`.
 
-- [ ] **Step 1: Write the failing tests** in `agentflow/tests/test_reverts_run.py`.
+- [x] **Step 1: Write the failing tests** in `agentflow/tests/test_reverts_run.py`.
 
   Setup:
   - The `tmp_git` fixture plus a bare `origin`. Build the base history with `run_git`, using `GIT_COMMITTER_DATE` set per commit (through `env=` on `subprocess.run`, or `git commit --date` plus `GIT_COMMITTER_DATE`) so the committer times are exact.
@@ -178,12 +178,12 @@ Expected: all pass; `All checks passed!`
   - `test_bar_defaults_when_null`: `max_revert_rate: None` gives `rate.bar == 0.05`. A value of `0.2` gives `0.2`.
   - `test_git_calls_are_hardened_and_never_fetch`: wrap `subprocess.run` to record the argv. Every git argv starts with `["git", *guards.HARDENED]`, and none contains `fetch`, `push` or `pull`.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
 
 Run: `PYTEST agentflow/tests/test_reverts_run.py`
 Expected: `ModuleNotFoundError: agentflow.reverts_run`.
 
-- [ ] **Step 3: Implement `agentflow/reverts_run.py`**
+- [x] **Step 3: Implement `agentflow/reverts_run.py`**
 
   The flow, wrapped so that any `OSError`, `subprocess.CalledProcessError` or `ValueError` gives `UNREADABLE` for every wanted lane:
   1. **Runs.** `finished_runs`, keeping runs of a wanted lane (or any lane when `lanes is None`). Turn each into a `RunPr` with `_run_pr`: no `pr_opened`, or `pr_number(...)` is None, gives no `RunPr`. `opened_ts` comes from the first `pr_opened`'s `parse_iso(ts).timestamp()`. `pushed` holds the `sha` of the six event types `ci_lane._pushed_sha` reads. `auto` is whether any `pr_merged` exists. An unreadable log (`lessons.RUN_ERRORS`) is skipped.
@@ -197,12 +197,12 @@ Expected: `ModuleNotFoundError: agentflow.reverts_run`.
 
   `bar` is `cfg.ci.get("max_revert_rate")` when it is a number and not a bool, else `DEFAULT_MAX_REVERT_RATE`.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_reverts_run.py agentflow/tests/test_reverts.py`, then `uvx ruff@0.17.4 check .`
 Expected: all pass; `All checks passed!`
 
-- [ ] **Step 5: Commit**: `Read each lane's revert rate from git`
+- [x] **Step 5: Commit**: `Read each lane's revert rate from git`
 
 ---
 
