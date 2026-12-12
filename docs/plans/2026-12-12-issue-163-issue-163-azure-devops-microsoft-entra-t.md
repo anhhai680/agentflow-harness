@@ -346,7 +346,7 @@ Run: the Step 2 command. Expected: PASS. `uvx ruff@0.17.4 check .` → `All chec
 - Consumes: `user_status`' `"token"` value (unchanged route).
 - Produces: one `<datalist id="conn-token-sources">` per panel with options `keychain`, `file`, `az_cli` (label `Azure CLI sign-in`); the token input's `list` attribute names it and its placeholder is `"keychain, file, az_cli or env:NAME"`; `connectionLine(c)` for `c.token === "az_cli"` returns `"Azure CLI sign-in; nothing is stored"` plus `", last checked YYYY-MM-DD"` when `checked_at` is a string; `azureRequest(action, conn, input, out)` accepts `input === null` (sends no `pat`).
 
-- [ ] **Step 1: Write the failing tests** (the file's existing harness)
+- [x] **Step 1: Write the failing tests** (the file's existing harness)
 - `test_token_field_offers_az_cli`: the datalist holds the three options, `az_cli`'s label is `Azure CLI sign-in`, the placeholder is the new text.
 - `test_an_az_cli_row_has_no_pat_and_no_save_token`: a saved row with `token: "az_cli"` draws no password input and no "Save token" button, keeps "Test" and "Remove"; its line reads `"Azure CLI sign-in; nothing is stored"` (and `", last checked 2026-12-09"` with `checked_at`).
 - `test_az_cli_test_sends_no_pat`: pressing Test posts `{"url": ...}` only.
@@ -354,18 +354,18 @@ Run: the Step 2 command. Expected: PASS. `uvx ruff@0.17.4 check .` → `All chec
 - A keychain row still draws the PAT input and "Save token" (`test_the_connections_field_sends_the_list_it_shows` unchanged).
 - The file's label scan (`innerHTML` and the like) still passes.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py -k "connection or az_cli or token_field" --import-mode=prepend -q`
 Expected: FAIL.
 
-- [ ] **Step 3: Implement** with `el(...)` and text labels only; `azureRequest` reads `input ? input.value : ""` and clears only a given input; the remove toast shows the failure text only when `answer.token_forgotten === false && answer.error`.
+- [x] **Step 3: Implement** with `el(...)` and text labels only; `azureRequest` reads `input ? input.value : ""` and clears only a given input; the remove toast shows the failure text only when `answer.token_forgotten === false && answer.error`.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: the Step 2 command, then the whole `test_dashboard_js.py`. Expected: PASS. `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 5: Commit**: `Offer Azure CLI sign-in as a token source in the Integrations panel`
+- [x] **Step 5: Commit**: `Offer Azure CLI sign-in as a token source in the Integrations panel`
 
 ---
 
