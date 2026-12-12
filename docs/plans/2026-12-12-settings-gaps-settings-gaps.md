@@ -207,25 +207,25 @@ Spec: Behaviour §3 ("Page"); §5 (the prices line); D1, D2, D4, D5.
 - Consumes: the field shape from Task 3 (`kind: "table"`, `columns`, `value_kind: "number"`, `min: 0`, `value`, `present`, `inherited`); `numberOf(input, "number")`, `setEdit`, `valueOf`, `el`.
 - Produces: `tableInput(field, id, scope)` returning `el("div", {class: "full", id}, table, el("div", {class: "opts"}, addButton))`; the add button's text is `"+ Add a model"`; edits of shape `{model: {column: number | null | text}}`.
 
-- [ ] **Step 1: Write the failing tests** (`FIELD = {"key": ["agents", "claude", "prices"], "label": "Prices (USD per 1M tokens)", "kind": "table", "columns": [the five PRICE_KEYS], "value_kind": "number", "min": 0, "target": "project"}`)
+- [x] **Step 1: Write the failing tests** (`FIELD = {"key": ["agents", "claude", "prices"], "label": "Prices (USD per 1M tokens)", "kind": "table", "columns": [the five PRICE_KEYS], "value_kind": "number", "min": 0, "target": "project"}`)
   - `test_a_price_table_problem_mirrors_the_server`: `problemOf(FIELD, rows)` is `null` for a full row of numbers ≥ 0; `"m input needs a value"` for `input: null`; `"m input must be at least 0"` for `-1`; `"m input must be a number"` for `"abc"`; `"m has an unknown column batch"` for an extra key; `"m must hold exactly input, output, cache_read, cache_write_5m, cache_write_1h"` for a row missing a column; `"must map names to rows"` for `[]`.
   - `test_the_price_table_collects_every_cell_it_shows` (a `TREE_EL` variant): with `FIELD` + `value: {a: ROW}`, `present: false`: the header texts are `["model", *columns, ""]`; row `a` has no remove button and an `inherited` text (D1); clicking `+ Add a model`, typing `m` in the new name input and `1`..`5` in its cells (setting `.value`, firing `input`) puts `{a: ROW, m: {input: 1, output: 2, cache_read: 3, cache_write_5m: 4, cache_write_1h: 5}}` in `scope.edits`; leaving one cell blank gives `null` for it (D2); a row with a blank name is left out.
   - `test_a_pack_price_row_can_be_removed`: with `present: true`, `value: {a: ROW, b: ROW}`, `inherited: {a: ROW}`: row `b` has a remove button and `a` none; clicking it leaves `{a: ROW}` in `scope.edits`.
   - `test_price_table_labels_are_text`: a model named `<img src=x>` shows as the name input's `value` and inside an `aria-label` (`"Prices (USD per 1M tokens): <img src=x> input"`), never through `innerHTML` (the existing scan test for `innerHTML` in `dashboard_ui` keeps passing).
 
-- [ ] **Step 2: Run to see them fail**
+- [x] **Step 2: Run to see them fail**
 
   Run: the `test_dashboard_js.py` command with `-k "price"`.
   Expected: FAIL (`tableInput is not defined`; `problemOf` returns null).
 
-- [ ] **Step 3: Implement** `problemOf`'s `table` branch (D4, using `problemOf({kind: field.value_kind, min: field.min}, cell)` for a cell), `tableInput` (D1, D2, D5; inputs `type: "number"`, `step: "any"`, `min: field.min`, `disabled: !!field.readonly`; header cells `el("th", {text: column})`), the `fieldInput` dispatch, the `fieldRow` label change, the §14 line.
+- [x] **Step 3: Implement** `problemOf`'s `table` branch (D4, using `problemOf({kind: field.value_kind, min: field.min}, cell)` for a cell), `tableInput` (D1, D2, D5; inputs `type: "number"`, `step: "any"`, `min: field.min`, `disabled: !!field.readonly`; header cells `el("th", {text: column})`), the `fieldInput` dispatch, the `fieldRow` label change, the §14 line.
 
-- [ ] **Step 4: Run to see them pass**
+- [x] **Step 4: Run to see them pass**
 
   Run: the `test_dashboard_js.py` command, the portability gate command, `uvx ruff@0.17.4 check .`.
   Expected: PASS; `All checks passed!`.
 
-- [ ] **Step 5: Hand to the runner**: "Show the claude prices as an editable table on the Settings page".
+- [x] **Step 5: Hand to the runner**: "Show the claude prices as an editable table on the Settings page".
 
 **Depends on:** Task 3
 
