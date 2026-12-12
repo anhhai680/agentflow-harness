@@ -370,18 +370,27 @@ def test_without_a_resource_two_processes_do_overlap(tmp_git, tmp_path):
     assert sorted(r["passed"] for r in results) == [False, True]
 
 
-def test_an_ungrouped_gate_with_a_resource_still_takes_the_lock(tmp_git, tmp_path):
+def test_an_ungrouped_gate_with_a_resource_still_takes_the_lock(tmp_git, tmp_path, monkeypatch):
     import threading
     import time
+    from types import SimpleNamespace
 
+    from agentflow import gates
     from agentflow.gates import resource_lock
 
-    held, release = threading.Event(), threading.Event()
+    held, waiting = threading.Event(), threading.Event()
+
+    def polling_sleep(seconds):  # the gate found the lock taken and polls: it is waiting from here on
+        waiting.set()
+        time.sleep(seconds)
+
+    monkeypatch.setattr(gates, "time", SimpleNamespace(monotonic=time.monotonic, sleep=polling_sleep))
 
     def hold():
         with resource_lock(tmp_git, "db"):
             held.set()
-            release.wait(0.6)
+            if waiting.wait(5):  # hold 0.6 s from the gate's first wait, not from here: a slow runner can't eat it
+                time.sleep(0.6)
 
     thread = threading.Thread(target=hold)
     thread.start()
