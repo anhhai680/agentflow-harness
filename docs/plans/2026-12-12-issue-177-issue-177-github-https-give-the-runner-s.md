@@ -190,7 +190,7 @@ Spec: sections 3, 5, 6, C2, D9, D14, D15.
 - Consumes: Task 1's `github_auth.configured`, `token`, `git_env`, `seam_scope`, `DEFAULT_SCOPE`, `source_name`, `GitHubAuthError`.
 - Produces: `env_for(repo: Path) -> dict[str, str]` (now also GitHub), `redact(text: str, env: Mapping[str, str]) -> str` (GitHub entries), `github_source(repo: Path) -> str | None`, `SOURCE_UNKNOWN = "unknown"`.
 
-- [ ] **Step 1: Write the failing tests** in `test_git_auth.py` (new section "GitHub"; constants `GH_ORIGIN = "https://github.com/acme/private.git"`, `GH_SENTINEL = "ghp_SENTINELsentinel0123456789"`, `GH_B64 = b64("x-access-token:" + GH_SENTINEL)`; a `write_gh_user(token=..., github=True, azure=False)` helper; extend `_clean_env` with `AGENTFLOW_GITHUB_GIT_BASE`):
+- [x] **Step 1: Write the failing tests** in `test_git_auth.py` (new section "GitHub"; constants `GH_ORIGIN = "https://github.com/acme/private.git"`, `GH_SENTINEL = "ghp_SENTINELsentinel0123456789"`, `GH_B64 = b64("x-access-token:" + GH_SENTINEL)`; a `write_gh_user(token=..., github=True, azure=False)` helper; extend `_clean_env` with `AGENTFLOW_GITHUB_GIT_BASE`):
   - `test_env_for_github_gives_the_three_variables`: `env:MY_GH` → exactly `github_auth.git_env(GH_SENTINEL, 0)`; no `followRedirects` anywhere (D14).
   - `test_env_for_github_host_is_exact` (Review Focus 1): `https://GitHub.COM/acme/repo` → three variables; `https://github.com.evil.example/a/b`, `https://evil.example/github.com/a/b`, `http://github.com/a/b`, `git@github.com:a/b.git`, `ssh://git@github.com/a/b.git`, `https://ghe.example.com/a/b`, the Azure HTTPS origin with Azure off, `None` → `{}`, and `github_auth.token` (patched recorder) was never called.
   - `test_env_for_github_off_loads_nothing`: subprocess like `test_env_for_is_empty_when_azure_is_off` with `github: {enabled: false}`, Azure on, origin forced to `GH_ORIGIN` via a tiny wrapper → `[{}, False]` for `'agentflow.github_auth' in sys.modules`.
@@ -207,23 +207,23 @@ Spec: sections 3, 5, 6, C2, D9, D14, D15.
   - `test_every_origin_call_takes_github_env_for`: as `test_every_origin_call_takes_env_for`, with `Spy(monkeypatch, github_auth.git_env(GH_SENTINEL))`; each network call's env carries the three GitHub variables and the `NETWORK` flags.
   - `test_run_env.py::test_base_never_carries_git_config`: after `git_auth.env_for` runs for `GH_ORIGIN` with `env:MY_GH` set, `os.environ` and `run_env.base(...)`'s result hold no `GIT_CONFIG_*` name.
 
-- [ ] **Step 2: Run to see them fail**
+- [x] **Step 2: Run to see them fail**
 
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_git_auth.py agentflow/tests/test_run_env.py --import-mode=prepend -q`
   Expected: FAIL on the new tests; the existing Azure tests pass.
 
-- [ ] **Step 3: Implement** in `git_auth.py`:
+- [x] **Step 3: Implement** in `git_auth.py`:
   - P1 restructure; Azure checks and behaviour byte-for-byte the same once the host is Azure.
   - GitHub branch, after `switches.github`: `urlsplit(url)`: scheme `https` and `hostname` (lowercased) exactly `github.com`, else `{}`; `github_auth.configured()` (`LayerError` → `GitError(str(exc))`, `GitHubAuthError` → `GitError(f"{exc} {exc.fix}")`, both `from exc`); `"none"` → `{}`; the `GIT_CONFIG_COUNT` check as for Azure; `github_auth.token(source)` (`None` → `{}`, `GitHubAuthError` → `GitError(f"{exc} {exc.fix}") from exc`); return `github_auth.git_env(token, index, github_auth.seam_scope() or github_auth.DEFAULT_SCOPE)`.
   - `redact`: for each `Authorization: Basic ` value, decode; when it decodes to `x-access-token:<secret>`, replace the base64, the decoded form and `<secret>` with `[redacted]` by plain `str.replace` and import nothing; otherwise the existing Azure path (`ado_http` imported only then).
   - `github_source(repo)`: never raises; `switches()` failure or GitHub off → `None`; origin not `github.com` HTTPS → `None`; `configured()` raising `LayerError`/`GitHubAuthError` → `SOURCE_UNKNOWN`; else `github_auth.source_name(source)`.
 
-- [ ] **Step 4: Run to see them pass**
+- [x] **Step 4: Run to see them pass**
 
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_git_auth.py agentflow/tests/test_run_env.py agentflow/tests/test_github_auth.py agentflow/tests/test_claims.py agentflow/tests/test_gitops.py --import-mode=prepend -q`
   Expected: PASS. `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 5: Hand to the runner**: "Give git calls to a github.com HTTPS origin the token header".
+- [x] **Step 5: Hand to the runner**: "Give git calls to a github.com HTTPS origin the token header".
 
 **Depends on:** Task 1
 

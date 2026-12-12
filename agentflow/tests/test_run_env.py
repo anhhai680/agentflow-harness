@@ -259,3 +259,17 @@ def test_a_malformed_azure_connections_list_does_not_stop_the_github_name(main, 
 def test_a_github_token_that_names_no_variable_drops_nothing(main, make, value):
     write_user(f"github:\n  token: {value}\n")
     assert run_env.floor_names(GITHUB_ENVIRON) == set()
+
+
+def test_base_never_carries_git_config(main, make, monkeypatch):
+    """`git_auth.env_for` builds the header for one subprocess: it never lands in this process or a run's base env."""
+    from agentflow import git_auth, integrations_run
+
+    write_user("github:\n  token: env:MY_GH\n")
+    monkeypatch.setenv("MY_GH", "ghp_SENTINELsentinel0123456789")
+    monkeypatch.setattr(integrations_run, "_origin_url", lambda repo: "https://github.com/acme/private.git")
+    env = git_auth.env_for(main)
+    assert "GIT_CONFIG_COUNT" in env
+    assert not [name for name in os.environ if name.startswith("GIT_CONFIG_")]
+    cfg = make()
+    assert not [name for name in run_env.base(cfg, dict(os.environ)) if name.startswith("GIT_CONFIG_")]
