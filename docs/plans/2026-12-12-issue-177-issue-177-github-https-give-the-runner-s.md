@@ -243,7 +243,7 @@ Spec: section 4, C2 (`explain`, the two lines, callers), D2, D10, D12, Assumptio
 - Consumes: Task 1 (`configured`, `source_label`, `source_name`, `forget`, `seam_scope`, `DEFAULT_SCOPE`), Task 3 (`env_for`, `redact`).
 - Produces: `explain(text: str, env: Mapping[str, str]) -> str`; `gitops._scrubbed(text, env) == git_auth.explain(git_auth.redact(text, env or {}), env or {})`, with `explain` running even when `env` is empty or `None`.
 
-- [ ] **Step 1: Write the failing tests** in `test_git_auth.py`:
+- [x] **Step 1: Write the failing tests** in `test_git_auth.py`:
   - `test_lines_are_the_spec_texts`: extend with `GITHUB_REJECTED_LINE` and `GITHUB_NO_TOKEN_LINE` equal to C2's strings.
   - `test_explain_rejected`: env `git_env(GH_SENTINEL)`, user `env:MY_GH`, text `"fatal: Authentication failed for 'https://github.com/acme/private.git/'"` → result's first line `GITHUB_REJECTED_LINE.format(label="the environment variable MY_GH", source="env")`, then the text; `github_auth.forget` (recorder) called once.
   - `test_explain_no_token`: env `{}`, unset key, text `"fatal: could not read Username for 'https://github.com': terminal prompts disabled"` → first line `GITHUB_NO_TOKEN_LINE.format(source="unset")`; with `github.token: gh` → `source="gh"`; same for an `Authentication failed for 'https://github.com/...` text with no key; `forget` not called.
@@ -258,22 +258,22 @@ Spec: section 4, C2 (`explain`, the two lines, callers), D2, D10, D12, Assumptio
     - `test_wrong_token_forgets_and_tries_nothing_else` (Review Focus 5): `env:MY_GH` = a wrong token, a `fake_token` present for `gh` → `sync_branch`'s line contains `"GitHub refused the token from the environment variable MY_GH (github.token: env)"`; `$GH_CONFIG_DIR/auth.log` is absent (gh never run); `MY_GH` fixed → the next `sync_branch` succeeds without `forget()` being called by the test (the 401 dropped the cache).
     - `test_explicit_gh_without_gh_names_the_source`: `github.token: gh`, `PATH` without `gh` → `sync_branch`'s line contains `"gh auth token"` and the `no_gh` fix; no token leaks anywhere (`leaks` over the returned text).
 
-- [ ] **Step 2: Run to see them fail**
+- [x] **Step 2: Run to see them fail**
 
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_git_auth.py --import-mode=prepend -q`
   Expected: FAIL on the new tests.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
   - `git_auth.explain`: wrap everything in `try/except Exception` → return `text` (never raises). `switches().github` false → `text` (no `github_auth` import). Scopes = `DEFAULT_SCOPE` plus `seam_scope()` when set; "carries the key" = any `GIT_CONFIG_KEY_<n>` value equal to `f"http.{scope}.extraheader"`. Read `configured()` (`LayerError`/`GitHubAuthError` → source `"unknown"`, label `"an unreadable source"`). Rejected: key present and `f"Authentication failed for '{scope}"` in text → `forget()`, line = `GITHUB_REJECTED_LINE.format(label=source_label(src), source=source_name(src))`. No token: key absent and (`f"could not read Username for '{scope.rstrip('/')}'"` or `f"Authentication failed for '{scope}"`) in text → line = `GITHUB_NO_TOKEN_LINE.format(source="unset" if src is None else source_name(src))` (or `"unknown"`). Return `f"{line}\n{text}"`.
   - `gitops._scrubbed`: `explain(redact(text, env or {}), env or {})`.
   - `claims._run`: keep the redact rule; then apply `git_auth.explain(text, env or {})` to `proc.stderr` on every call whose `env` came from `claims._origin_env` (i.e. `env is not None`). `_detail`: P5.
 
-- [ ] **Step 4: Run to see them pass**
+- [x] **Step 4: Run to see them pass**
 
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_git_auth.py agentflow/tests/test_claims.py agentflow/tests/test_gitops.py agentflow/tests/test_claim_runs.py --import-mode=prepend -q`
   Expected: PASS. `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 5: Hand to the runner**: "Explain GitHub's authentication failures on origin calls".
+- [x] **Step 5: Hand to the runner**: "Explain GitHub's authentication failures on origin calls".
 
 **Depends on:** Task 3
 

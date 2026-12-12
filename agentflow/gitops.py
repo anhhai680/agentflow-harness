@@ -87,12 +87,13 @@ def _origin_env(repo: Path, base: Mapping[str, str]) -> dict[str, str]:
 
 
 def _scrubbed(text: str, env: Mapping[str, str] | None) -> str:
-    """`text` with the token `env` carries (a result of `_origin_env`) replaced, for a message built from git's output."""
-    if not env:
-        return text
+    """`text` with the token `env` carries (a result of `_origin_env`) replaced, then explained when it is GitHub's
+    authentication failing (also for an empty or no `env`: that is the no-token case), for a message built from git's
+    output."""
     from agentflow import git_auth
 
-    return git_auth.redact(text, env)
+    held = env or {}
+    return git_auth.explain(git_auth.redact(text, held), held)
 
 
 def changed_files(repo: Path, base_ref: str) -> list[str] | None:

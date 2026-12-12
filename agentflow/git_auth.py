@@ -28,6 +28,17 @@ _VALUE = re.compile(r"GIT_CONFIG_VALUE_[0-9]+")
 _BASIC = "Authorization: Basic "
 _GITHUB_USER = "x-access-token:"  # what `github_auth.git_env` puts before the token
 SOURCE_UNKNOWN = "unknown"  # `github_source` for a `github.token` that cannot be read
+GITHUB_REJECTED_LINE = (
+    "GitHub refused the token from {label} (github.token: {source}); replace it there or check that it may read "
+    "this repository. No other source was tried."
+)
+GITHUB_NO_TOKEN_LINE = (
+    "No GitHub token for git over HTTPS (github.token: {source}): set `github.token` in your user config, or run "
+    "`gh auth login`."
+)
+_KEY = re.compile(r"GIT_CONFIG_KEY_[0-9]+")
+_FAILED = "Authentication failed for '"  # git's words when a server answers 401 to a request
+_NO_USER = "could not read Username for '"  # git's words when it has no credentials and may not prompt
 
 
 def _git_error(text: str) -> Exception:
@@ -178,4 +189,46 @@ def redact(text: str, env: Mapping[str, str]) -> str:
         text = ado_http.redact(text.replace(encoded, "[redacted]"), encoded)
         if secret is not None:
             text = ado_http.redact(text, secret.removeprefix(":"))
+    return text
+
+
+def explain(text: str, env: Mapping[str, str]) -> str:
+    """`text` (git's output, already redacted) with one line in front when it is GitHub's authentication failing:
+    the token `env` carried was refused (the cache is emptied, so the next call reads the source again), or no token
+    was sent at all. Any other text, and every call with GitHub off, comes back unchanged. Reads the configured source's
+    name only: no token lookup and no program. Never raises."""
+    if _FAILED not in text and _NO_USER not in text:
+        return text
+    try:
+        return _explain(text, env)
+    except Exception:  # a message helper must never turn one failure into another
+        return text
+
+
+def _explain(text: str, env: Mapping[str, str]) -> str:
+    if not integrations_run.switches().github:  # LayerError: the switches cannot be read, so nothing is explained
+        return text
+    from agentflow import github_auth  # here: with GitHub off, nothing of it loads
+
+    scopes = [github_auth.DEFAULT_SCOPE]
+    seam = github_auth.seam_scope()
+    if seam is not None:
+        scopes.append(seam)
+    keys = {value for name, value in env.items() if _KEY.fullmatch(name)}
+    sent = any(f"http.{scope}.extraheader" in keys for scope in scopes)
+    try:
+        source: str | None = github_auth.configured()
+        label, name = github_auth.source_label(source), github_auth.source_name(source)
+        unset = "unset" if source is None else name
+    except (layers.LayerError, github_auth.GitHubAuthError):
+        label, name, unset = "an unreadable source", SOURCE_UNKNOWN, SOURCE_UNKNOWN
+    refused = any(f"{_FAILED}{scope}" in text for scope in scopes)
+    unread = any(f"{_NO_USER}{scope.rstrip('/')}'" in text for scope in scopes)
+    # A 401 to a request that carried the header (`http.<scope>.extraheader`) makes git ask for a username, so with a
+    # header sent both of git's words mean the same thing: the server refused the token.
+    if sent and (refused or unread):
+        github_auth.forget()
+        return f"{GITHUB_REJECTED_LINE.format(label=label, source=name)}\n{text}"
+    if not sent and (unread or refused):
+        return f"{GITHUB_NO_TOKEN_LINE.format(source=unset)}\n{text}"
     return text

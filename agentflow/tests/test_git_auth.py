@@ -7,6 +7,7 @@ import base64
 import contextlib
 import json
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -227,6 +228,14 @@ def test_redact_scrubs_the_header_token(reads, origin):
 def test_lines_are_the_spec_texts():
     assert git_auth.GIT_CONFIG_COUNT_LINE == (
         "GIT_CONFIG_COUNT in agentflow's environment is not a number from 0 to 999; fix or unset it."
+    )
+    assert git_auth.GITHUB_REJECTED_LINE == (
+        "GitHub refused the token from {label} (github.token: {source}); replace it there or check that it may read "
+        "this repository. No other source was tried."
+    )
+    assert git_auth.GITHUB_NO_TOKEN_LINE == (
+        "No GitHub token for git over HTTPS (github.token: {source}): set `github.token` in your user config, or run "
+        "`gh auth login`."
     )
 
 
@@ -826,3 +835,202 @@ def test_github_sources_reach_a_remote_that_requires_the_header(gh_served, monke
     assert not gh_leaks((gh_served.bare / "config").read_text(encoding="utf-8"))
     assert not [name for name in os.environ if name.startswith("GIT_CONFIG_")]
     assert not [name for name, value in os.environ.items() if name != "MY_GH" and gh_leaks(value)]
+
+
+# ---------------------------------------------------------------- GitHub, explain (issue-177, C2)
+
+REJECTED_TEXT = "fatal: Authentication failed for 'https://github.com/acme/private.git/'"
+NO_USER_TEXT = "fatal: could not read Username for 'https://github.com': terminal prompts disabled"
+AZURE_TEXT = "fatal: could not read Username for 'https://dev.azure.com': terminal prompts disabled"
+
+
+@pytest.fixture
+def forgot(monkeypatch):
+    """A recorder for `github_auth.forget`: how many times the token cache was emptied."""
+    calls: list[int] = []
+    monkeypatch.setattr(github_auth, "forget", lambda: calls.append(1))
+    return calls
+
+
+def test_explain_rejected(forgot):
+    write_gh_user("env:MY_GH")
+    env = github_auth.git_env(GH_SENTINEL)
+    out = git_auth.explain(REJECTED_TEXT, env)
+    line = git_auth.GITHUB_REJECTED_LINE.format(label="the environment variable MY_GH", source="env")
+    assert out == f"{line}\n{REJECTED_TEXT}"
+    assert forgot == [1]
+    # git asks for a username after a 401 to a request that carried the header: the same verdict
+    assert git_auth.explain(NO_USER_TEXT, env) == f"{line}\n{NO_USER_TEXT}"
+    assert forgot == [1, 1]
+
+
+def test_explain_no_token(forgot):
+    write_gh_user(None)
+    unset = git_auth.GITHUB_NO_TOKEN_LINE.format(source="unset")
+    assert git_auth.explain(NO_USER_TEXT, {}) == f"{unset}\n{NO_USER_TEXT}"
+    assert git_auth.explain(REJECTED_TEXT, {}) == f"{unset}\n{REJECTED_TEXT}"
+    write_gh_user("gh")
+    named = git_auth.GITHUB_NO_TOKEN_LINE.format(source="gh")
+    assert git_auth.explain(NO_USER_TEXT, {}) == f"{named}\n{NO_USER_TEXT}"
+    assert forgot == []
+
+
+def test_explain_leaves_other_failures(forgot):
+    write_gh_user("env:MY_GH")
+    env = github_auth.git_env(GH_SENTINEL)
+    assert git_auth.explain(AZURE_TEXT, {}) == AZURE_TEXT
+    assert git_auth.explain(AZURE_TEXT, env) == AZURE_TEXT
+    for text in ("remote: Repository not found.", "fatal: repository 'https://github.com/a/b/' not found"):
+        assert git_auth.explain(text, env) == text
+    assert forgot == []
+
+
+def test_explain_with_github_off_imports_nothing():
+    code = (
+        "import json, sys\n"
+        "from agentflow import git_auth\n"
+        f"texts = [{REJECTED_TEXT!r}, {NO_USER_TEXT!r}]\n"
+        "print(json.dumps([[git_auth.explain(t, {}) for t in texts], 'agentflow.github_auth' in sys.modules]))\n"
+    )
+    write_gh_user(github=False, azure=True)
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=SERVER_ROOT,
+                          env={**os.environ, "PYTHONPATH": str(SERVER_ROOT)}, timeout=60)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == [[REJECTED_TEXT, NO_USER_TEXT], False]
+
+
+def test_explain_never_raises(forgot, monkeypatch):
+    unknown = git_auth.GITHUB_NO_TOKEN_LINE.format(source="unknown")
+    write_gh_user("bogus")  # malformed: configured() raises GitHubAuthError
+    assert git_auth.explain(NO_USER_TEXT, {}) == f"{unknown}\n{NO_USER_TEXT}"
+    write_gh_user("env:MY_GH")
+
+    def broken():
+        raise layers.LayerError("github", "cannot read")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(github_auth, "configured", broken)
+        assert git_auth.explain(NO_USER_TEXT, {}) == f"{unknown}\n{NO_USER_TEXT}"
+        rejected = git_auth.explain(REJECTED_TEXT, github_auth.git_env(GH_SENTINEL))
+    assert rejected.splitlines()[0] == git_auth.GITHUB_REJECTED_LINE.format(
+        label="an unreadable source", source="unknown")
+    user_config_file().write_text("github: [unclosed\n", encoding="utf-8")
+    assert git_auth.explain(NO_USER_TEXT, {}) == NO_USER_TEXT  # the switches cannot be read
+
+
+def test_explain_seam(monkeypatch):
+    write_gh_user("env:MY_GH")
+    seam_texts = ["fatal: could not read Username for 'http://127.0.0.1:8080': terminal prompts disabled",
+                  "fatal: Authentication failed for 'http://127.0.0.1:8080/x'"]
+    for text in seam_texts:
+        assert git_auth.explain(text, {}) == text
+    monkeypatch.setenv("AGENTFLOW_TESTING", "1")
+    monkeypatch.setenv("AGENTFLOW_GITHUB_GIT_BASE", "http://127.0.0.1:8080/")
+    line = git_auth.GITHUB_NO_TOKEN_LINE.format(source="env")
+    for text in seam_texts:
+        assert git_auth.explain(text, {}) == f"{line}\n{text}"
+    other = "fatal: Authentication failed for 'http://127.0.0.1:9090/x'"
+    assert git_auth.explain(other, {}) == other
+    assert git_auth.explain(AZURE_TEXT, {}) == AZURE_TEXT
+
+
+@pytest.mark.parametrize("env", [None, {}])
+def test_scrubbed_explains_with_empty_env(env):
+    write_gh_user(None)
+    line = git_auth.GITHUB_NO_TOKEN_LINE.format(source="unset")
+    assert gitops._scrubbed(NO_USER_TEXT, env) == f"{line}\n{NO_USER_TEXT}"
+    assert gitops._scrubbed("fatal: nothing to see", env) == "fatal: nothing to see"
+
+
+def test_scrubbed_redacts_then_explains(forgot):
+    write_gh_user("env:MY_GH")
+    env = github_auth.git_env(GH_SENTINEL)
+    out = gitops._scrubbed(f"{REJECTED_TEXT} {GH_SENTINEL}", env)
+    assert not gh_leaks(out)
+    assert out.splitlines()[0].startswith("GitHub refused the token from the environment variable MY_GH")
+    assert forgot == [1]
+
+
+def test_claims_detail_keeps_the_line():
+    line = git_auth.GITHUB_NO_TOKEN_LINE.format(source="unset")
+    stderr = f"{line}\n{NO_USER_TEXT}\n"
+    proc = subprocess.CompletedProcess(["git"], 128, "", stderr)
+    detail = claims._detail(proc)
+    assert detail == f"{line} ({NO_USER_TEXT})"
+    assert len(detail) <= claims._DETAIL_MAX
+    plain = subprocess.CompletedProcess(["git"], 128, "", f"remote: x\n{NO_USER_TEXT}\n")
+    assert claims._detail(plain) == NO_USER_TEXT
+    refused = git_auth.GITHUB_REJECTED_LINE.format(label="the environment variable MY_GH", source="env")
+    long = subprocess.CompletedProcess(["git"], 128, "", f"{refused}\nfatal: {'x' * 400}\n")
+    assert claims._detail(long).startswith("GitHub refused the token from ")
+    assert len(claims._detail(long)) == claims._DETAIL_MAX
+    single = subprocess.CompletedProcess(["git"], 128, "", f"{line}\n")
+    assert claims._detail(single) == line
+
+
+# ---------------------------------------------------------------- GitHub, explain, real git (issue-177, C2)
+
+
+def test_real_git_pins_the_two_messages(gh_served):
+    """What git says (Assumption 6, as observed): a server's 401 to a request with no credentials, or only with the
+    header, makes git ask for a username (`could not read Username`), so only the env tells "no token" from "refused";
+    `Authentication failed` is what git says when a username and password it was given are refused."""
+    work = gh_served.work
+    scope = github_auth.seam_scope()
+    assert scope is not None
+    port = scope.rsplit(":", 1)[1].rstrip("/")
+    no_user = rf"could not read Username for 'http://127\.0\.0\.1:{port}': terminal prompts disabled"
+    bare = git(work, "ls-remote", "origin", check=False)
+    assert bare.returncode != 0
+    last = bare.stderr.strip().splitlines()[-1]
+    assert re.search(no_user, last), last
+    wrong = {**os.environ, **github_auth.git_env("wrongtoken0123", 0, scope)}
+    bad = git(work, "ls-remote", "origin", check=False, env=wrong)
+    assert bad.returncode != 0
+    last = bad.stderr.strip().splitlines()[-1]
+    assert re.search(no_user, last), last
+    url = git(work, "config", "remote.origin.url").stdout.strip().replace("http://", "http://user:pw@")
+    given = git(work, "ls-remote", url, check=False)
+    assert given.returncode != 0
+    last = given.stderr.strip().splitlines()[-1]
+    assert re.search(rf"Authentication failed for 'http://127\.0\.0\.1:{port}/", last), last
+
+
+def test_unset_and_no_gh_names_the_fix(gh_served, gh, _gh_config_dir):
+    write_gh_user(None)  # no fake_token: the fake `gh auth token` fails, so no header is sent
+    line = gitops.sync_branch(gh_served.work, "main")
+    assert line
+    assert "`github.token`" in line
+    assert "`gh auth login`" in line
+    assert "could not read Username" in line
+    with pytest.raises(claims.Unreachable) as caught:
+        claims._ls_remote(gh_served.work, "refs/agentflow/claims/x")
+    assert "github.token" in str(caught.value)
+
+
+def test_wrong_token_forgets_and_tries_nothing_else(gh_served, gh, _gh_config_dir, monkeypatch):
+    write_gh_user("env:MY_GH")
+    monkeypatch.setenv("MY_GH", "wrongtoken0123")
+    (_gh_config_dir / "fake_token").write_text(GH_SENTINEL + "\n", encoding="utf-8")
+    line = gitops.sync_branch(gh_served.work, "main")
+    assert "GitHub refused the token from the environment variable MY_GH (github.token: env)" in line
+    assert not (_gh_config_dir / "auth.log").exists()  # `gh` was never asked
+    assert not gh_leaks(line)
+    monkeypatch.setenv("MY_GH", GH_SENTINEL)  # the user fixed it; nothing here calls `forget()`
+    gitops.push(gh_served.work, "main")  # the remote was empty; the push proves the fixed token is the one sent
+    assert git(gh_served.bare, "rev-parse", "refs/heads/main").stdout.strip() == gh_served.sha
+    assert gitops.sync_branch(gh_served.work, "main") == ""
+
+
+def test_explicit_gh_without_gh_names_the_source(gh_served, monkeypatch):
+    write_gh_user("gh")
+    real = github_auth.shutil.which
+
+    def which(name, *args, **kwargs):
+        return None if name == "gh" else real(name, *args, **kwargs)
+
+    monkeypatch.setattr(github_auth.shutil, "which", which)
+    line = gitops.sync_branch(gh_served.work, "main")
+    assert "gh auth token" in line
+    assert "Install `gh` and run `gh auth login`" in line
+    assert not gh_leaks(line)
