@@ -73,8 +73,11 @@ set.
    non-zero when no account is logged in. With `GH_TOKEN` or `GITHUB_TOKEN` in its environment it prints that instead,
    which is why the runner calls it with a minimal environment.
 6. git's messages for the two failures are, on their last line: `fatal: could not read Username for
-   'https://github.com': terminal prompts disabled` (no credential), and `fatal: Authentication failed for
-   'https://github.com/…'` (a credential GitHub refused). The plan pins both from a real git in a test.
+   'https://github.com': terminal prompts disabled` and `fatal: Authentication failed for 'https://github.com/…'`.
+   Which one git prints does not tell the two causes apart: after a 401 to a request that carried the extraheader,
+   a real git also prints `could not read Username` (it cannot prompt). So the runner decides by whether the env it
+   gave git carried the `http.<scope>.extraheader` key: header sent plus either text means GitHub refused the token;
+   no header plus either text means no token was found. The plan pins both texts from a real git in a test.
 
 ## Design
 
@@ -185,11 +188,12 @@ header goes to the same host; the playbook (section 9) tells the user to update 
 - `explain(text: str, env: Mapping[str, str]) -> str`, new, called after `redact` wherever a `GitError` text, an
   `Unreachable` text or `sync_branch`'s line is built from an `origin` call's output (`gitops._scrubbed`,
   `claims._run`/`_detail`, `sync_branch`, the doctor row):
-  - **rejected:** `env` carries the GitHub-scoped key (section 3) and `text` holds `Authentication failed for
-    'https://github.com/` (or the seam's URL): the result is one line, "GitHub refused the token from <label>
+  - **rejected:** `env` carries the GitHub-scoped key (section 3, the header was sent) and `text` holds either
+    `Authentication failed for 'https://github.com/` (or the seam's URL) or `could not read Username for
+    'https://github.com'`: the result is one line, "GitHub refused the token from <label>
     (github.token: <source name>); replace it there or check that it may read this repository. No other source was
     tried.", then git's text as detail. It calls `github_auth.forget()`.
-  - **no token:** `env` carries no GitHub-scoped key and `text` holds `could not read Username for
+  - **no token:** `env` carries no GitHub-scoped key (no header was sent) and `text` holds `could not read Username for
     'https://github.com'` or `Authentication failed for 'https://github.com/`: the result is one line, "No GitHub token
     for git over HTTPS (github.token: <source name, or unset>): set `github.token` in your user config, or run
     `gh auth login`.", then git's text as detail (D10).
