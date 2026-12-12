@@ -43,6 +43,7 @@ from agentflow.guards import changed_paths, path_matches, snapshot
 from agentflow.hitl import clean_fact, raise_hitl
 from agentflow.policy import applicable, phase_where, step_phase
 from agentflow.state import MARKED_DONE_SKIP, Run
+from agentflow.verify_proof import UNPROVEN
 
 Status = Literal["satisfied", "waived", "missing", "not_applicable", "waiting_ci"]
 
@@ -259,6 +260,56 @@ def _advisory_cleared(events: list[dict], final_tree: str) -> _Item:
     return _Item(False, note=f"no {ADVISORY_CLEARED} check on the final tree after a passing {ADVISORY_PRESENT} one")
 
 
+NO_PROOF = "verify left no proof check"
+
+
+def _numbers(value: Any) -> list[int]:
+    """The whole numbers of a recorded list; anything else in it, or a value that is no list, is ignored."""
+    if not isinstance(value, list):
+        return []
+    return [n for n in value if isinstance(n, int) and not isinstance(n, bool)]
+
+
+def _names(value: Any) -> list[str]:
+    return [n for n in value if isinstance(n, str)] if isinstance(value, list) else []
+
+
+def _plural(count: int, noun: str) -> str:
+    return f"{count} {noun}" + ("" if count == 1 else "s")
+
+
+def _proof(cfg: Config, events: list[dict], changes: list[dict]) -> _Item:
+    """`proof:verify`: the latest `verify_proof` event (the runner's own check of verify's claims against the gate
+    results and the step's commands) names no unproven claim and no criterion or touched feature left unaccounted.
+    `unchecked` claims never fail it. The event goes stale as a `step:` item does: by a code change after it that
+    is not its own step's commit. Counts are read defensively: a malformed field counts as nothing."""
+    phase = step_phase(cfg, "verify")
+    found = _last([e for e in events if e.get("type") == "verify_proof"])
+    if found is None:
+        return _Item(False, note=NO_PROOF, phase=phase)
+    change = _stale_by(changes, found)
+    if change:
+        return _Item(False, note=f"verify's proof check at {found['seq']} is older than the last code change at "
+                                 f"{change}", phase=phase)
+    claims = found.get("claims")
+    unproven = sum(1 for c in claims if isinstance(c, dict) and c.get("verdict") == UNPROVEN) \
+        if isinstance(claims, list) else 0
+    criteria, features = found.get("criteria"), found.get("features")
+    numbers = _numbers(criteria.get("missing")) if isinstance(criteria, dict) else []
+    names = _names(features.get("missing")) if isinstance(features, dict) else []
+    notes: list[str] = []
+    if unproven:
+        notes.append(_plural(unproven, "unproven claim"))
+    if numbers:
+        notes.append(f"{'criterion' if len(numbers) == 1 else 'criteria'} "
+                     f"{', '.join(str(n) for n in numbers)} unaccounted")
+    if names:
+        notes.append(f"{'feature' if len(names) == 1 else 'features'} {', '.join(names)} unaccounted")
+    if notes:
+        return _Item(False, [found["seq"]], "; ".join(notes), phase=phase)
+    return _Item(True, [found["seq"]])
+
+
 def _ci_event(events: list[dict], sha: str) -> dict | None:
     """The last `ci_evidence` event for exactly `sha`, or None. An empty or other sha never matches."""
     if not sha:
@@ -298,6 +349,8 @@ def _item(cfg: Config, events: list[dict], evidence: Evidence, final_tree: str, 
         return _red_then_green(cfg, events, changes)
     if evidence.kind == "expect" and evidence.arg == ADVISORY_CLEARED:
         return _advisory_cleared(events, final_tree)
+    if evidence.kind == "proof" and evidence.arg == "verify":
+        return _proof(cfg, events, changes)
     return _Item(False, note="unrecognised evidence item")  # `config.UNRECOGNISED`, or a kind this engine lacks
 
 

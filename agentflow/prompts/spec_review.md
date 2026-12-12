@@ -18,7 +18,7 @@ Look for:
 - failure modes that are missing: untrusted input, partial failure, concurrency, rollback
 - a decision that was guessed instead of listed under Open Questions
 - a conflict with a dependency's contract or with a decision record
-- success criteria that are missing
+- success criteria that are missing or not a numbered list under `## Success criteria`
 
 Do not edit anything. Put every finding in the result's `findings` list as `{"severity": "high", "file": "path", "line": 12, "text": "what is wrong and why"}`. Rate each one:
 - `critical`: the artifact cannot be built as written, or building it would do harm (a contradiction, a security hole, a missing core requirement).

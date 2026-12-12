@@ -22,7 +22,7 @@ from agentflow.config import (
     Evidence,
     Obligation,
 )
-from agentflow.conformance import evaluate, last_code_change, missing_gates, render_section, satisfied_by_ci
+from agentflow.conformance import NO_PROOF, evaluate, last_code_change, missing_gates, render_section, satisfied_by_ci
 from agentflow.flow import main
 from agentflow.hitl import approve
 from agentflow.pipeline import RunOptions, advance, start
@@ -305,6 +305,88 @@ def test_red_then_green(cfg):
     assert evaluate(cfg, [red, fix, failed_green], [rtg], "t")[0].status == "missing"
     green_before_red = {**green, "seq": 2}
     assert evaluate(cfg, [green_before_red, red], [rtg], "t")[0].status == "missing"
+
+
+PROVEN = ob("proven", "proof:verify")
+
+
+def proof(seq: int, *, claims=(), missing=(), features=(), **over) -> dict:
+    fields = {"key": "verify/verify", "tree": "t", "agent": "claude", "claims": list(claims),
+              "criteria": {"numbered": 7, "missing": list(missing)},
+              "features": {"touched": list(features), "missing": list(features)}, "reminded": False, **over}
+    return ev(seq, "verify_proof", **fields)
+
+
+def claim(index: int, verdict: str) -> dict:
+    return {"list": "verified", "index": index, "verdict": verdict, "reason": "" if verdict != "unproven" else "no"}
+
+
+def test_proof_met(cfg):
+    event = proof(5, claims=[claim(0, "backed"), claim(1, "unchecked")], features=())
+    finding = evaluate(cfg, [event], [PROVEN], "t")[0]
+    assert finding.status == "satisfied" and finding.evidence == [5]
+
+
+def test_proof_missing_reasons(cfg):
+    both = proof(5, claims=[claim(0, "unproven"), claim(1, "unproven"), claim(2, "backed")], missing=[4, 7],
+                 features=["board"])
+    finding = evaluate(cfg, [both], [PROVEN], "t")[0]
+    assert finding.status == "missing"
+    assert finding.note == "2 unproven claims; criteria 4, 7 unaccounted; feature board unaccounted"
+    one = proof(5, claims=[claim(0, "unproven")])
+    assert evaluate(cfg, [one], [PROVEN], "t")[0].note == "1 unproven claim"
+    criterion = proof(5, missing=[4])
+    assert evaluate(cfg, [criterion], [PROVEN], "t")[0].note == "criterion 4 unaccounted"
+
+
+def test_proof_ignores_malformed_counts(cfg):
+    odd = ev(5, "verify_proof", key="verify/verify", claims="x", criteria={"missing": ["a", True, 4.5]},
+             features={"missing": [3, "board"]})
+    finding = evaluate(cfg, [odd], [PROVEN], "t")[0]
+    assert finding.status == "missing" and finding.note == "feature board unaccounted"
+    assert evaluate(cfg, [ev(5, "verify_proof", key="verify/verify", claims=[3, None])], [PROVEN], "t")[0].status == "satisfied"
+
+
+def test_no_proof_event(cfg):
+    finding = evaluate(cfg, [finished(3, "verify/verify")], [PROVEN], "t")[0]
+    assert finding.status == "missing" and finding.note == NO_PROOF
+
+
+def test_the_latest_proof_event_counts(cfg):
+    events = [proof(5, claims=[claim(0, "unproven")]), proof(9, claims=[claim(0, "backed")])]
+    finding = evaluate(cfg, events, [PROVEN], "t")[0]
+    assert finding.status == "satisfied" and finding.evidence == [9]
+
+
+def test_proof_stale(cfg):
+    event = proof(5, claims=[claim(0, "backed")])
+    late = ev(8, "step_committed", key="build/implement", sha="a")
+    finding = evaluate(cfg, [event, late], [PROVEN], "t")[0]
+    assert finding.status == "missing"
+    assert finding.note == "verify's proof check at 5 is older than the last code change at 8"
+    own = ev(8, "step_committed", key="verify/verify", sha="a")
+    assert evaluate(cfg, [event, own], [PROVEN], "t")[0].status == "satisfied"
+
+
+def test_a_marked_done_run_waives_a_missing_proof(cfg):
+    events = [ev(3, "run_marked_done", by="me"), ev(4, "phase_skipped", phase=step_phase(cfg, "verify"),
+                                                    reason="marked done after the build")]
+    assert evaluate(cfg, events, [PROVEN], "t")[0].status == "waived"
+
+
+def test_proof_block_stops_finish(flow_repo, gh, git):
+    run = begin_finish(flow_repo)
+    def only_proven(data: dict) -> None:
+        obligations = data.setdefault("policy", {}).setdefault("obligations", {})
+        obligations.update({"verified": None, "reviewed": None, "plan_approved": None})
+
+    flow_repo.configure({**SMALL, "policy": {"enforce": "block"}}, edit=only_proven)
+    run.emit("verify_proof", **{k: v for k, v in proof(0, claims=[claim(0, "unproven")]).items()
+                                if k not in ("seq", "ts", "type")})
+    assert advance(run, flow_repo.cfg, RunOptions()) == "waiting_human"
+    raised = last(flow_repo, run, "hitl_raised")
+    assert raised["kind"] == "conformance_failed" and not pushed(git, flow_repo, run)
+    assert "1 obligation(s) have no evidence on the tree to be pushed: proven." in raised["summary"]
 
 
 ADVISORY = ob(ADVISORY_FLOOR_ID, f"expect:{ADVISORY_CLEARED}")
@@ -592,7 +674,15 @@ def conformance_section(body: str) -> list[str]:
 def other_evidence(run) -> None:
     """What a walked run would show for every default obligation but `reviewed`: a verify step, a human's plan."""
     run.emit("step_finished", key="verify/verify", status="done", summary="")
+    run.emit("verify_proof", **{k: v for k, v in proof(0, claims=[claim(0, "backed")]).items()
+                                if k not in ("seq", "ts", "type")})
     run.emit("phase_approved", phase="plan", by="me")
+
+
+def without_proof(data: dict) -> None:
+    """A config edit for a run the test walks with a scripted verify step that makes no proof check (yet): the
+    `proven` default is switched off, as a pack would."""
+    data.setdefault("policy", {}).setdefault("obligations", {})["proven"] = None
 
 
 def test_finish_audits_and_reports_in_report_mode(flow_repo, gh, git):
@@ -927,7 +1017,7 @@ def test_a_whole_feature_run_meets_every_obligation(flow_repo, ci_gh):
     from test_ci import PIPE
 
     spec, plan = "docs/specs/SPEC-demo.md", "docs/plans/2026-10-29-demo.md"
-    flow_repo.configure(PIPE, autopilot=True)
+    flow_repo.configure(PIPE, autopilot=True, edit=without_proof)
     flow_repo.script({
         "define/draft": [{"write": {spec: "# Spec: `demo`\n\n**Status: approved** 2026-10-01\n\n## Open Questions\n\n"
                                           "None for this module.\n"}, "result": {"status": "done", "summary": "drafted"}}],
@@ -943,7 +1033,7 @@ def test_a_whole_feature_run_meets_every_obligation(flow_repo, ci_gh):
 def begin_bug_to_finish(flow_repo, acts: dict):
     from test_ci import FIXED, GOOD_TEST, PIPE, RED
 
-    flow_repo.configure(PIPE, autopilot=True)
+    flow_repo.configure(PIPE, autopilot=True, edit=without_proof)
     flow_repo.script({RED: [GOOD_TEST], "build/fix": [FIXED], **acts})
     return start(flow_repo.cfg, flow_repo.root, "bug", {"task": "đăng nhập lỗi"}, RunOptions())
 
@@ -1021,6 +1111,7 @@ def tiered(flow_repo, run_cmd: str = "echo fine", sync: dict | None = None, patc
     run the affected tier; the run ends at `finish` (no `ci` step), whose `sync` step gets `sync` on top. `patch`
     goes on top of the config."""
     def edit(data: dict) -> None:
+        without_proof(data)
         for phase in ("verify", "review"):
             for step in data["phases"][phase]["steps"]:
                 if isinstance(step, dict) and step.get("id") == "fix_findings":
