@@ -80,11 +80,12 @@ RAMP_SAMPLES_MIN, RAMP_SAMPLES_MAX = 3, 50
 # The `kind` of a `needs_human` question. `boundary`: the repository's docs reserve the decision for a human.
 QUESTION_KINDS = ("spec_gap", "ambiguity", "conflict", "review_dispute", "boundary", "other")
 CI_KEYS = ("poll_s", "appear_min", "timeout_min", "fix_rounds", "rerun_rounds", "sync_rounds", "watch_max_h",
-           "early_pr_after", "auto_merge", "merge_method", "keep_mergeable")
+           "early_pr_after", "auto_merge", "merge_method", "keep_mergeable", "max_revert_rate", "auto_merge_exclude")
 # missing from a pack that writes its own `ci` block: off
-CI_OPTIONAL = ("watch_max_h", "early_pr_after", "auto_merge", "merge_method", "keep_mergeable")
+CI_OPTIONAL = ("watch_max_h", "early_pr_after", "auto_merge", "merge_method", "keep_mergeable", "max_revert_rate",
+               "auto_merge_exclude")
 CI_TEXT = ("early_pr_after", "merge_method")  # the `ci` keys that are not numbers
-CI_LISTS = ("auto_merge", "keep_mergeable")  # ...and the ones that are lists
+CI_LISTS = ("auto_merge", "keep_mergeable", "auto_merge_exclude")  # ...and the ones that are lists
 CI_WATCH_MAX_H = 720  # `ci.watch_max_h` above this (30 days) is a typo, not a plan
 FLOOR_BLOCKING = ("critical", "high", "medium")  # severities that always block, whatever `non_blocking_severities` lists
 STEP_KEYS = (
@@ -3773,7 +3774,7 @@ class _Validator:
                 self.error(f"autonomy.resolve_kinds.{kind}", "attempts must be a whole number of at least 1")
         for key in CI_KEYS:
             value = cfg.ci.get(key)
-            if key in CI_TEXT or key in CI_LISTS:
+            if key in CI_TEXT or key in CI_LISTS or key == "max_revert_rate":  # the last is checked in auto_merge()
                 continue
             if value is None and key in CI_OPTIONAL:  # a pack that writes its own `ci` block may leave it out: off
                 continue
@@ -3823,6 +3824,13 @@ class _Validator:
         method = ci.get("merge_method")
         if method is not None and method not in MERGE_METHODS:
             self.error("ci.merge_method", f"merge_method must be one of {', '.join(MERGE_METHODS)}")
+        rate = ci.get("max_revert_rate")
+        if rate is not None and (isinstance(rate, bool) or not _finite(rate) or not 0 <= rate <= 1):
+            self.error("ci.max_revert_rate", "max_revert_rate must be a number from 0 to 1")
+        globs = ci.get("auto_merge_exclude")
+        if globs is not None and (not isinstance(globs, list)
+                                  or any(not isinstance(g, str) or not g for g in globs)):
+            self.error("ci.auto_merge_exclude", "auto_merge_exclude must be a list of path globs (non-empty strings)")
 
     def ramp(self) -> None:
         """`autonomy.speculate`, `autonomy.approvals` and `autonomy.ramp_samples`: one error per key path."""

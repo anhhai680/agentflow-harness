@@ -2293,6 +2293,32 @@ def test_ci_auto_merge_validate(tmp_cfg):
         assert not [i for i in issues_for(tmp_cfg, {"ci": good}) if i.path.startswith("ci")], good
 
 
+def test_merge_door_keys_default(sparse_repo):
+    ci = load_config(pack.pack_config(sparse_repo)).ci  # the engine layer supplies both keys
+    assert ci["max_revert_rate"] == 0.05
+    assert ci["auto_merge_exclude"] == []
+
+
+def test_merge_door_keys_validate(tmp_cfg):
+    rate_text = "max_revert_rate must be a number from 0 to 1"
+    for bad in (2, -0.1, "0.05", True, float("nan")):
+        found = [i for i in issues_for(tmp_cfg, {"ci": {"max_revert_rate": bad}}) if i.path.startswith("ci")]
+        assert [(i.level, i.path, i.message) for i in found] == [("error", "ci.max_revert_rate", rate_text)], bad
+    glob_text = "auto_merge_exclude must be a list of path globs (non-empty strings)"
+    for bad in ("deploy/**", [""], [3]):
+        found = [i for i in issues_for(tmp_cfg, {"ci": {"auto_merge_exclude": bad}}) if i.path.startswith("ci")]
+        assert [(i.level, i.path, i.message) for i in found] == [("error", "ci.auto_merge_exclude", glob_text)], bad
+    for good in ({"max_revert_rate": 0}, {"max_revert_rate": 1}, {"max_revert_rate": 0.05}, {"max_revert_rate": None},
+                 {"auto_merge_exclude": []}, {"auto_merge_exclude": ["deploy/**"]}, {"auto_merge_exclude": None}):
+        assert not [i for i in issues_for(tmp_cfg, {"ci": good}) if i.path.startswith("ci")], good
+
+
+def test_ci_block_without_merge_door_keys(tmp_cfg):
+    owned = load_config(tmp_cfg())  # a pack that writes its own `ci` block, with neither key
+    assert "max_revert_rate" not in owned.ci and "auto_merge_exclude" not in owned.ci
+    assert [i for i in validate(owned, tmp_cfg().parent.parent) if i.path.startswith("ci")] == []
+
+
 def test_keep_mergeable_defaults_empty(sparse_repo):
     assert load_config(pack.pack_config(sparse_repo)).ci.get("keep_mergeable") == []  # the engine layer: no lane
 

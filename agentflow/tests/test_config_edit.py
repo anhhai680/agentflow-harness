@@ -2317,6 +2317,13 @@ def test_ci_keep_mergeable_is_protected(shipped):
         form(shipped, (["ci", "keep_mergeable"], ["feature"]))
 
 
+def test_merge_door_keys_are_protected(shipped):
+    for key, value in (("max_revert_rate", 0.5), ("auto_merge_exclude", ["deploy/**"])):
+        assert f"ci.{key}" in config_edit._PROTECTED_KEYS
+        with pytest.raises(Refused):
+            form(shipped, (["ci", key], value))
+
+
 def test_ci_merge_method_field(shipped):
     shipped.write_text(SHIPPED.replace("  sync_rounds:", "  merge_method: squash  # how the PR merges\n  sync_rounds:", 1),
                        encoding="utf-8")

@@ -301,6 +301,8 @@ ci:
   auto_merge: []  # lanes whose runs merge their PR when every check passes (protected: lists lanes, and a run never changes it); [] = never
   merge_method: squash  # merge | squash | rebase: the method the auto-merge uses
   keep_mergeable: []  # lanes whose finished runs' ready PRs `agentflow sync-prs` keeps mergeable (protected: lists lanes); [] = none
+  max_revert_rate: 0.05  # a listed lane merges only at or under this revert rate over its newest 100 settled merged PRs, after 20 (protected)
+  auto_merge_exclude: []  # path globs whose change a person must merge; the CI paths floor always applies (protected)
 
 phases:
   define:

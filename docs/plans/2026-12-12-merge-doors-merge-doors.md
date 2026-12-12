@@ -220,7 +220,7 @@ Expected: all pass; `All checks passed!`
 **Interfaces:**
 - Produces: `cfg.ci["max_revert_rate"]` (number or None) and `cfg.ci["auto_merge_exclude"]` (list or None), read by Tasks 2 and 4.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `test_config_edit.py::test_merge_door_keys_are_protected`: for each of `"ci.max_revert_rate"` and `"ci.auto_merge_exclude"`, the key is in `config_edit._PROTECTED_KEYS`, and `form(shipped, (["ci", key], value))` raises, following the pattern of `test_ci_auto_merge_is_protected`.
   - `test_config.py::test_merge_door_keys_default` (with `sparse_repo`): `ci["max_revert_rate"] == 0.05` and `ci["auto_merge_exclude"] == []`.
   - `test_config.py::test_merge_door_keys_validate`:
@@ -229,12 +229,12 @@ Expected: all pass; `All checks passed!`
     - `0`, `1`, `0.05` and `None`, and `[]`, `["deploy/**"]` and `None`, give no `ci.*` issue.
   - `test_config.py::test_ci_block_without_merge_door_keys`: a pack's own `ci:` block that lacks both keys validates with no `ci.*` error, following `test_ci_block_without_auto_merge_keys`.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
 
 Run: `PYTEST agentflow/tests/test_config_edit.py -k merge_door agentflow/tests/test_config.py -k merge_door`
 Expected: FAIL (the keys are unknown, and there is no default).
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
   - `defaults/config.yaml`:
     - `max_revert_rate: 0.05  # a listed lane merges only at or under this revert rate over its newest 100 settled merged PRs, after 20 (protected)`
     - `auto_merge_exclude: []  # path globs whose change a person must merge; the CI paths floor always applies (protected)`
@@ -242,12 +242,12 @@ Expected: FAIL (the keys are unknown, and there is no default).
   - `config_edit._PROTECTED_KEYS`: add `"ci.max_revert_rate", "ci.auto_merge_exclude"`.
   - Playbook §14: one line each, giving the default, the range or shape, that a missing or `null` value reads as `0.05` or `[]`, the `validate` error, and `Protected: a hand-edited key.` Point to §8 "Auto-merge".
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_config_edit.py agentflow/tests/test_config.py agentflow/tests/test_invariants.py` (whole files: a test that snapshots the `ci` defaults or the Settings form must still pass, so update its expected keys if it lists them), then `bin/agentflow config show --effective ci`, then `uvx ruff@0.17.4 check .`
 Expected: pass. The `config show` output lists `max_revert_rate: 0.05` and `auto_merge_exclude: []` from the engine layer. `All checks passed!`
 
-- [ ] **Step 5: Commit**: `Add the ci.max_revert_rate and ci.auto_merge_exclude keys`
+- [x] **Step 5: Commit**: `Add the ci.max_revert_rate and ci.auto_merge_exclude keys`
 
 ---
 
