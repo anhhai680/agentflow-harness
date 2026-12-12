@@ -171,6 +171,10 @@ ignored.
 
 `env_for` never writes `os.environ`; every caller merges its result into the env of the one subprocess it starts.
 
+Redirects (D14): the variables set no `http.followRedirects`, so git's default (`initial`: it follows a redirect on a
+call's first request) applies, as on the Azure path. GitHub redirects a renamed repository within `github.com`, so the
+header goes to the same host; the playbook (section 9) tells the user to update `origin` after a rename.
+
 ### 4. Redaction and the error text (`git_auth.redact`, `git_auth.explain`)
 
 - `redact(text, env)` scrubs, for each `GIT_CONFIG_VALUE_<n>` that starts with `Authorization: Basic `, the base64
@@ -219,8 +223,12 @@ calls (PRs, CI, issues) are untouched: `GH_TOKEN` is never set for them (out of 
 `run_started` gains one additive field, `github_git_auth`: `github_auth.source_name(configured())` (`keychain`, `file`,
 `env`, `gh` or `none`; unset reads as `gh`), written only when GitHub is on and `origin` is a `github.com` HTTPS remote;
 otherwise the field is absent (D11). `pipeline.start` computes it with `git_auth.github_source(repo)` and passes it
-to `Run.create`'s new keyword `github_git_auth` (C2, C4). It is computed without reading a token or running `gh`. It never carries the
-token, its length, a prefix or an `env:` variable's name. `state.py`'s required fields for `run_started` are
+to `Run.create`'s new keyword `github_git_auth` (C2, C4). It is computed without reading a token or running `gh`. When the user file cannot
+be read (`layers.LayerError`) or its `github.token` is malformed (`configured()` raises), the run still starts as today
+and `github_source` returns `"unknown"` (`git_auth.SOURCE_UNKNOWN`, joined to the event's allowed values only, never
+`source_name`'s result; D15), so the log says the source could not be read; the run's first `origin` call then stops
+with the `GitError` that names the key (section 3, C2). It never carries the token, its length, a prefix or an `env:`
+variable's name. `state.py`'s required fields for `run_started` are
 unchanged, and the reducer ignores the field.
 
 ### 8. Doctor: the `github git auth` row (`doctor.py`)
@@ -244,7 +252,8 @@ probe that uses the user's own git setup).
 - Playbook §12 gains "Could not read Username for 'https://github.com'": the cause (the runner blanks the credential
   helper and turns prompts off), the fix (`github.token` in the user config: each source with an example; or
   `gh auth login` with the key unset), the SSH workaround (`git remote set-url origin git@github.com:OWNER/REPO.git`),
-  the `~/.gitconfig` `url.<https>.insteadOf git@github.com:` rewrite that silently turns SSH back into HTTPS, and how
+  the `~/.gitconfig` `url.<https>.insteadOf git@github.com:` rewrite that silently turns SSH back into HTTPS, a note
+  that a renamed repository should have its `origin` updated (git follows GitHub's redirect; D14), and how
   to store a token by hand (D4): `security add-generic-password -U -s agentflow-github -a github.com -w` (macOS, which
   prompts for the value), `secret-tool store --label "agentflow GitHub token" service agentflow-github host github.com`
   (Linux, which reads it from the prompt), or the `0600` file `<user state root>/secrets/github.token` created with
@@ -255,7 +264,10 @@ probe that uses the user's own git setup).
   `pack.ENGINE_VERSION`, with the changelog section renamed and a fresh `[Unreleased]`.
 - `CLAUDE.md` and `ARCHITECTURES.md`: `git_auth.py`'s GitHub branch, `github_auth.py`, and `github_auth.py` added to
   the list of modules allowed to run `gh` (D6).
-- `docs/feature-map.md`: see Open Questions, OQ1.
+- `docs/feature-map.md` (D13): a `github-https` entry ("Reach a private GitHub repository over HTTPS") under "Hosts
+  and lanes", beside `azure-repos`, naming the user key `github.token`, the `github git auth` doctor row and the code
+  (`github_auth.py`, `git_auth.py`); G2 extends the same entry with the Settings field (the id never changes).
+  `test_feature_map.py` stays green.
 
 ## Contracts
 
@@ -321,7 +333,8 @@ def explain(text: str, env: Mapping[str, str]) -> str: ...
 def github_source(repo: Path) -> str | None: ...
     # For run_started (C4): None when GitHub is off, the switches are unreadable, or origin is not a github.com
     # HTTPS remote; else github_auth.source_name(github_auth.configured()). Reads no token, runs no gh. Never
-    # raises: see OQ3 for a user file that cannot be read or a malformed value.
+    # raises: a user file that cannot be read (LayerError) or a malformed value gives SOURCE_UNKNOWN (D15).
+SOURCE_UNKNOWN = "unknown"   # for run_started.github_git_auth only; not in github_auth.SOURCE_NAMES, never source_name's result
 GITHUB_REJECTED_LINE = ("GitHub refused the token from {label} (github.token: {source}); replace it there or check "
                         "that it may read this repository. No other source was tried.")
 GITHUB_NO_TOKEN_LINE = ("No GitHub token for git over HTTPS (github.token: {source}): set `github.token` in your user "
@@ -340,8 +353,8 @@ GITHUB_NO_TOKEN_LINE = ("No GitHub token for git over HTTPS (github.token: {sour
 #      USER_FIELD_KEYS (G2). validate (section 1) reports at the path "github.token"; no message echoes the value.
 #      The keychain-tool error reuses _Validator.keychain_tool's rule (`security` on darwin, else `secret-tool`).
 
-# C4 — events: run_started gains `github_git_auth`, a SOURCE_NAMES member, optional (absent when github_source is
-#      None); required fields unchanged; the reducer ignores it.
+# C4 — events: run_started gains `github_git_auth`, a SOURCE_NAMES member or git_auth.SOURCE_UNKNOWN ("unknown",
+#      the source could not be read; D15), optional (absent when github_source is None); required fields unchanged; the reducer ignores it.
 #      state.Run.create(..., *, github_git_auth: str | None = None): emitted only when not None. Only pipeline.start
 #      passes it (git_auth.github_source(repo)); the retro, ask and pr_sync records pass nothing, so state.py never
 #      imports git_auth.
@@ -408,6 +421,7 @@ agentflow/tests/bin/gh             → `auth token --hostname github.com` (scrip
 agentflow/tests/test_github_auth.py → new
 agentflow/tests/test_*.py          → see Testing strategy
 CHANGELOG.md, pyproject.toml, agentflow/pack.py, CLAUDE.md, ARCHITECTURES.md, docs/agentflow-playbook.md
+docs/feature-map.md                → `github-https` entry (D13)
 ```
 
 ## Testing strategy
@@ -443,8 +457,11 @@ No test calls GitHub, a real keychain or a real `gh`: `gh` is `tests/bin/gh`, th
   `Unreachable` text, `run_env.base` output, or agent or gate environment; `os.environ` holds no `GIT_CONFIG_*` after.
 - **`run_env`**: `github.token: env:MY_GH` drops `MY_GH` from `base`; `GH_TOKEN`/`GITHUB_TOKEN` stay unless named; a
   `NEVER_DROPPED` name stays.
-- **`run_started`**: the field for each source on a GitHub HTTPS origin; absent for SSH, Azure and GitHub off; never
-  the token.
+- **`run_started`**: the field for each source on a GitHub HTTPS origin; `"unknown"` (and the run still starts) for an
+  unreadable user file or a malformed `github.token`, with the first `origin` call then raising the `GitError` that
+  names the key; absent for SSH, Azure and GitHub off; never the token.
+- **Redirects**: `env_for`'s three variables hold no `followRedirects` entry (D14).
+- **Feature map**: `test_feature_map.py` passes with the `github-https` entry (D13).
 - **Validate and config**: `github.token` in the pack is an error and the message holds no part of the value; each
   invalid user value is an error without the value; `keychain` with no tool; the `USER_KEYS` acceptance in
   `test_layers`; a `test_config_edit.py` case (the key is protected on the pack page, and saving Your settings keeps
@@ -485,7 +502,8 @@ No test calls GitHub, a real keychain or a real `gh`: `gh` is `tests/bin/gh`, th
 - [ ] `test_every_origin_call_takes_env_for` and `test_origin_calls_are_listed` still pass, with a GitHub variant.
 - [ ] `doctor` shows the `github git auth` row; `run_started` records the source name only.
 - [ ] The four obligations for `github.token` (protected key, `validate`, `test_config_edit.py` case, §14 line);
-      playbook §12; changelog and version `3.71`; `uvx ruff@0.17.4 check .` passes.
+      playbook §12; the `github-https` feature-map entry; changelog and version `3.71`; `uvx ruff@0.17.4 check .`
+      passes.
 
 ## Out of scope (deferred)
 
@@ -514,37 +532,31 @@ No test calls GitHub, a real keychain or a real `gh`: `gh` is `tests/bin/gh`, th
 | D10 | In G1 the no-token line says "set `github.token` in your user config, or run `gh auth login`"; G2 may change it to name Your settings → Integrations once that field exists. |
 | D11 | `run_started.github_git_auth` is the *configured* source's name (unset reads as `gh`), computed without a lookup, and only for a `github.com` HTTPS `origin` with GitHub on. |
 | D12 | `explain` reads git's text and the env, never the repository, and needs no token lookup: the GitHub-scoped key in the env says a token was sent, and git's own URL in the text says the remote was GitHub. |
+| D13 | G1 adds the `github-https` feature-map entry ("Reach a private GitHub repository over HTTPS") under "Hosts and lanes"; G2 extends it with the Settings field. The repository invariant outranks the issue's rollout, which put the entry in G2. (grill OQ1) |
+| D14 | The GitHub variables do not touch `http.followRedirects`: git's default applies, as on the Azure path, and the playbook says to update `origin` after a rename. (grill OQ2) |
+| D15 | When the user file cannot be read or `github.token` is malformed, the run still starts and `git_auth.github_source` returns `"unknown"` (`SOURCE_UNKNOWN`, valid for `run_started.github_git_auth` only, never `source_name`'s result); the first `origin` call stops the run with the `GitError` naming the key. No new start-refusal kind. (grill OQ3) |
 
 ## Open Questions
 
-- **OQ1 — The feature-map entry in G1.** `CLAUDE.md`'s invariants say a new operator-facing behaviour updates
-  `docs/feature-map.md` in the same change, and G1 adds one (a user key and a `doctor` row), while the issue's rollout
-  puts the feature-map entry in G2.
-  - **A (recommended):** G1 adds a `github-https` entry ("Reach a private GitHub repository over HTTPS") under
-    "Hosts and lanes", naming `github.token`, the `doctor` row and the code; G2 extends the same entry with the
-    Settings field (a feature id never changes once on `main`).
-  - B: follow the issue: no feature-map change in G1; G2 adds the entry.
-- **OQ2 — Redirects.** git follows an HTTP redirect on the first request of a call (`http.followRedirects`'s default,
-  `initial`) and then sends later requests, with the configured extra header, to the new base URL. The Azure path
-  has the same exposure today. GitHub redirects a renamed repository within `github.com`.
-  - **A (recommended):** keep git's default, as the Azure path does; the playbook notes that a renamed repository
-    should have its `origin` updated.
-  - B: add a fourth scoped entry, `http.https://github.com/.followRedirects=false`, to the GitHub variables, so a
-    redirect fails instead of being followed (a renamed repository's `origin` then fails until it is updated).
-- **OQ3 — `run_started` when `github.token` cannot be read (API review).** Section 7 and D11 say the field holds the
-  configured source's name, and C4 lists only `keychain | file | env | gh | none`. Neither says what
-  `git_auth.github_source` (C2) gives, or whether the run starts at all, when the user file cannot be read
-  (`layers.LayerError`) or its `github.token` is malformed (`configured()` raises). Section 4's `explain` already
-  names that source `unknown`. In either case the run's first `origin` call raises `GitError` anyway (C2, `env_for`).
-  - **A (recommended):** the run starts as today; `github_source` returns `"unknown"`, which joins `SOURCE_NAMES`
-    for the event only (never `source_name`'s result). The log records that the source could not be read, and the
-    first `origin` call stops the run with the `GitError` that names the key.
-  - B: the run starts and the field is absent, as for a non-GitHub `origin`.
-  - C: `pipeline.start_refusal` refuses the start (nothing created) with the error that names `github.token`, like a
-    parked host.
+None open.
+
+**Resolved (2026-12-12, grilling, each as recommended)**
+
+- **OQ1 — The feature-map entry in G1.** A: G1 adds the `github-https` entry under "Hosts and lanes", because the
+  repository's "feature map stays current" invariant binds and `test_feature_map.py` checks it; G2 extends the same
+  entry (D13; section 9, Testing strategy, Success criteria).
+- **OQ2 — Redirects.** A: keep git's default `http.followRedirects`, as the Azure path does; renamed repositories keep
+  working and the playbook says to update `origin` (D14; section 3).
+
+**Resolved (2026-12-12, API review, each as recommended)**
+
+- **OQ3 — `run_started` when `github.token` cannot be read.** The run starts as today and `github_source` returns
+  `"unknown"` (`git_auth.SOURCE_UNKNOWN`, for the event only, not in `SOURCE_NAMES`), so the log tells an unreadable
+  source from a non-GitHub origin; the first `origin` call stops the run with the `GitError` that names the key (D15;
+  section 7, C2, C4, Testing strategy).
 
 ## Next step
 
-A human answers the open questions and approves this spec (`Status: proposed` → `approved`), then `writing-plans`.
+A human approves this spec (`Status: proposed` → `approved`), then `writing-plans`.
 The work touches the security overlay's paths (`layers.py`) and handles a credential, so the plan adds
 `security-and-hardening` and the review uses the `security-auditor` agent.
