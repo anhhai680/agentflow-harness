@@ -136,7 +136,8 @@ _TOKEN_ENV = re.compile(r"env:[A-Z_][A-Z0-9_]{0,63}")
 _ENCODED_SLASH = re.compile(r"%(?:2f|5c)", re.IGNORECASE)
 _CLASSIC_PAT = re.compile(r"[a-z2-7]{52}")
 _NEW_PAT = re.compile(r"[A-Za-z0-9]{84}")
-_TOKEN_SOURCES = ("keychain", "file")
+AZ_CLI = "az_cli"
+_TOKEN_SOURCES = ("keychain", "file", AZ_CLI)
 _GIT_AUTHS = ("credential_manager", "pat")
 _KEYS = ("url", "token", "git_auth")
 _AT = "azure_devops.connections"
@@ -254,7 +255,7 @@ def parse_connections(raw: object) -> tuple[list[Connection], list[tuple[str, st
                 bad = True
         token = entry.get("token", "keychain")
         if not isinstance(token, str) or not (token in _TOKEN_SOURCES or _TOKEN_ENV.fullmatch(token)):
-            errors.append((f"{at}.token", "must be keychain, file, or env:NAME with NAME in capitals, digits and _"))
+            errors.append((f"{at}.token", "must be keychain, file, az_cli, or env:NAME with NAME in capitals, digits and _"))
             bad = True
         git_auth = entry.get("git_auth", "credential_manager")
         if not isinstance(git_auth, str) or git_auth not in _GIT_AUTHS:

@@ -3940,7 +3940,7 @@ def test_labels_are_text():
               {"data": _user_data(True, [hostile]), "field": field})
     texts = [n["p"]["text"] for n in walk([node]) if "text" in n["p"]]
     assert "a token is stored, last checked 2026-12-09, scopes OK" in texts
-    assert all(n["tag"] in ("div", "input", "select", "option", "button") for n in walk([node]))  # nothing is parsed into markup
+    assert all(n["tag"] in ("div", "input", "select", "option", "button", "datalist") for n in walk([node]))  # nothing is parsed into markup
 
 
 def test_a_connection_line_says_what_is_stored_and_what_passed():
@@ -3950,6 +3950,65 @@ def test_a_connection_line_says_what_is_stored_and_what_passed():
     assert js(USER_UI, line, {**AZ_CONN, "scopes": ["Code"]}) == \
         "a token is stored, last checked 2026-12-09, scopes OK: Code (missing Build, Work Items)"
     assert js(USER_UI, line, {**AZ_CONN, "checked_at": None, "scopes": []}) == "a token is stored, no scope passed"
+
+
+AZ_CLI_CONN = {**AZ_CONN, "token": "az_cli", "stored": False, "checked_at": None, "scopes": None}
+AZ_CLI_FIELD = {**CONN_FIELD, "value": [{"url": AZ_URL, "token": "az_cli"}]}
+
+
+def test_token_field_offers_az_cli():
+    node = js(USER_UI, AZ_EL + "userSettings.data = args.data; recordsInput(args.field, 'f', scope)",
+              {"data": _user_data(True), "field": CONN_FIELD})
+    (datalist,) = _walk_tags(node, "datalist")
+    options = [(o["p"]["value"], o["p"].get("label")) for o in _walk_tags(datalist, "option")]
+    assert options == [("keychain", None), ("file", None), ("az_cli", "Azure CLI sign-in")]
+    (field,) = [n for n in _walk_tags(node, "input") if n["p"].get("aria-label") == "Token source"]
+    assert field["p"]["list"] == datalist["p"]["id"] == "conn-token-sources"
+    assert field["p"]["placeholder"] == "keychain, file, az_cli or env:NAME"
+
+
+def test_an_az_cli_row_has_no_pat_and_no_save_token():
+    node = js(USER_UI, AZ_EL + "userSettings.data = args.data; recordsInput(args.field, 'f', scope)",
+              {"data": _user_data(True, [AZ_CLI_CONN]), "field": AZ_CLI_FIELD})
+    assert "Personal access token" not in [n["p"].get("aria-label") for n in _walk_tags(node, "input")]
+    assert not [n for n in _walk_tags(node, "input") if n["p"].get("type") == "password"]
+    assert [b["p"]["text"] for b in _walk_tags(node, "button")] == ["Test", "Remove", "+ Add a connection"]
+    texts = [n["p"]["text"] for n in walk([node]) if "text" in n["p"]]
+    assert "Azure CLI sign-in; nothing is stored" in texts
+    line = "connectionLine(args)"
+    assert js(USER_UI, line, AZ_CLI_CONN) == "Azure CLI sign-in; nothing is stored"
+    assert js(USER_UI, line, {**AZ_CLI_CONN, "checked_at": "2026-12-09T10:00:00+00:00"}) == \
+        "Azure CLI sign-in; nothing is stored, last checked 2026-12-09"
+    assert js(USER_UI, line, {**AZ_CLI_CONN, "checked_at": None}) == "Azure CLI sign-in; nothing is stored"
+
+
+def test_a_keychain_row_keeps_the_pat_input_and_save_token():
+    node = js(USER_UI, AZ_EL + "userSettings.data = args.data; recordsInput(args.field, 'f', scope)",
+              {"data": _user_data(True), "field": CONN_FIELD})
+    assert [n["p"]["type"] for n in _walk_tags(node, "input") if n["p"].get("aria-label") == "Personal access token"] == ["password"]
+    assert "Save token" in [b["p"]["text"] for b in _walk_tags(node, "button")]
+
+
+def test_az_cli_test_sends_no_pat():
+    got = js_async(USER_UI, AZ_EL + """userSettings.data = args.data; var seen = []; refreshIntegrations = async () => {};
+      api = async (path, body) => { seen.push([path, body]); return {ok: true, checks: []}; };
+      (async () => {
+        const node = recordsInput(args.field, 'f', scope);
+        const test = (function find(n) { if (n.p && n.p.text === 'Test') return n; for (const k of n.c || []) { const f = find(k); if (f) return f; } return null; })(node);
+        test.p.onclick(); for (let i = 0; i < 10; i++) await null;
+        return seen; })()""", {"data": _user_data(True, [AZ_CLI_CONN]), "field": AZ_CLI_FIELD})
+    assert got == [["/api/user-config/azure/test", {"url": AZ_URL}]]
+
+
+def test_removing_an_az_cli_connection_says_removed():
+    run = AZ_EL + """userSettings.data = args.data; var ok = null; dialog = (title, body, onOk) => { ok = onOk; };
+      afterUserSave = async () => {}; api = async () => args.answer;
+      (async () => { removeConnection(args.conn); await ok(); return toasts; })()"""
+    got = js_async(USER_UI, run, {"data": _user_data(True), "conn": AZ_CLI_CONN, "answer": {"ok": True, "token_forgotten": False}})
+    assert got == ["Connection removed"]
+    failed = js_async(USER_UI, run, {"data": _user_data(True), "conn": AZ_CONN,
+                                    "answer": {"ok": True, "token_forgotten": False, "error": "the keychain tool failed"}})
+    assert failed == ["Connection removed; its token could not be forgotten: the keychain tool failed"]
 
 
 def test_the_connections_field_sends_the_list_it_shows():

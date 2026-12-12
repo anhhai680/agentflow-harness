@@ -112,6 +112,7 @@ NO_CONNECTION = "no connection in your user config has that URL"
 USER_FILE_UNREADABLE = "your user config could not be read"
 NOT_PASSED = "the token did not pass; nothing was stored"
 BAD_PAT = "pat must be 20 to 256 letters and digits"
+AZ_NO_PAT = "this connection signs in with the Azure CLI; it takes no PAT"
 NEEDS_CONFIRM = "send confirm: true to remove the connection"
 _CONNECTIONS = ["azure_devops", "connections"]
 
@@ -226,6 +227,8 @@ def azure_test(body: dict) -> tuple[int, dict]:
     pat = body.get("pat")
     if pat is not None and PAT_SHAPE.fullmatch(pat) is None:
         return 400, {"error": BAD_PAT}
+    if pat is not None and mine is not None and mine.token == integrations.AZ_CLI:
+        return 400, {"error": AZ_NO_PAT}
     if pat is None and mine is None:
         return 400, {"error": NO_CONNECTION}
     conn = mine or wanted
@@ -271,8 +274,8 @@ def azure_token(body: dict, repos: Sequence[tuple[Path, Config]]) -> tuple[int, 
     if PAT_SHAPE.fullmatch(pat) is None:
         return 400, {"error": BAD_PAT}
     try:
-        if mine.token.startswith("env:"):
-            ado_auth.store(mine, pat)  # refused (env_source) before any request: a token from the environment is never stored
+        if mine.token.startswith("env:") or mine.token == integrations.AZ_CLI:
+            ado_auth.store(mine, pat)  # refused (env_source, az_source) before any request: such a connection stores no PAT
         rows, passed = _rows(mine, pat)
         failed = {scope for scope, row in zip(doctor.SCOPES, rows[1:]) if row.status == "fail"}
         if rows[0].status != "ok" or failed & _needed_scopes(mine, repos):

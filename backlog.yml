@@ -405,6 +405,12 @@ items:
     title: "GitHub issue #162"
     status: done
     issue: 162
+  - id: issue-163
+    plan: docs/plans/2026-12-12-issue-163-issue-163-azure-devops-microsoft-entra-t.md
+    spec: docs/specs/agentflow-issue-163.md
+    title: "GitHub issue #163"
+    status: done
+    issue: 163
   - id: issue-177
     plan: docs/plans/2026-12-12-issue-177-issue-177-github-https-give-the-runner-s.md
     spec: docs/specs/agentflow-issue-177.md

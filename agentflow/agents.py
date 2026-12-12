@@ -150,6 +150,9 @@ class AgentCall:
     graph_snapshot: Path | None = None
     graph_cmd: str | None = None
     graph_dir: Path | None = None
+    # The run's repository signs in to Azure DevOps through `az` (`token: az_cli`): Claude's `--settings` also deny
+    # `AZ_RUNNER_ONLY_DENY`. Codex has no such rules. False: the argv is what it was.
+    deny_az: bool = False
 
 
 @dataclass
@@ -1029,6 +1032,13 @@ class _CliAgent(abc.ABC):
 # permission mode, `bypassPermissions` included, so these stay out of an agent's reach in a run. The
 # `git push*` / `gh pr *` ask rules in .claude/settings.json are denied headless anyway.
 RUNNER_ONLY_DENY = ("Bash(gh *)",)
+# Added in the runs of a repository whose Azure DevOps connection says `token: az_cli` (`AgentCall.deny_az`): the
+# `az` commands that print a token or reach Azure DevOps stay the runner's. Other `az` commands remain allowed.
+# Best effort (a pattern is not a sandbox), and Codex has no such rules.
+AZ_RUNNER_ONLY_DENY = (
+    "Bash(az account get-access-token*)", "Bash(az rest*)", "Bash(az devops*)",
+    "Bash(az repos*)", "Bash(az boards*)", "Bash(az pipelines*)",
+)
 
 
 def _without_mcp_config(args: list[str]) -> list[str]:
@@ -1133,7 +1143,8 @@ class ClaudeAgent(_CliAgent):
             argv += ["--permission-mode", spec.permission_mode]
         argv += ["--permission-prompts", "none"]
         # `./`: `claude` ignores the project-root form `Edit(/path)` in --settings. The guards stay the backstop.
-        deny = [*(f"Edit(./{path})" for path in call.forbidden_paths), *RUNNER_ONLY_DENY]
+        deny = [*(f"Edit(./{path})" for path in call.forbidden_paths), *RUNNER_ONLY_DENY,
+                *(AZ_RUNNER_ONLY_DENY if call.deny_az else ())]
         if call.runs_root is not None:  # `//` + an absolute path is an absolute path in a permission rule
             deny.append(f"Edit(/{call.runs_root}/**)")
         if call.graph_dir is not None:  # the live graph store: no session rebuilds or rewrites the index
