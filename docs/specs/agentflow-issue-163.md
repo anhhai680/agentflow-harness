@@ -222,8 +222,11 @@ keeps today's row text. The rows for Boards, CI, merge method, claims and findin
 
 ```python
 # C1 — integrations.py (pure)
-AZ_CLI = "az_cli"
+AZ_CLI = "az_cli"                                      # the one spelling; every other module compares with it
 _TOKEN_SOURCES = ("keychain", "file", AZ_CLI)          # parse_connections accepts token: az_cli
+# Connection.token: "keychain" | "file" | "az_cli" | "env:NAME" (the field, its type and Connection's shape are unchanged)
+# parse_connections' bad-token message: "must be keychain, file, az_cli, or env:NAME with NAME in capitals, digits and _"
+# config_edit's connections field refuses through parse_connections, so it accepts az_cli with no change of its own
 
 # C2 — ado_auth.py
 AZ_RESOURCE = "499b84ac-1321-427f-aa17-267ca6975798"
@@ -231,41 +234,97 @@ AZ_TIMEOUT_S = 30
 AZ_STDOUT_MAX = 65536
 AZ_TOKEN_MAX = 16384
 AZ_EARLY_S = 300
+AZ_ENV_NAMES: tuple[str, ...]                          # section 2's allow list (D7), PATH and HOME first
 
 @dataclass(frozen=True)
 class AzToken:
-    token: str = field(repr=False)
-    expires_on: int | None
+    token: str = field(repr=False)                     # matches _JWT; ASCII only
+    expires_on: int | None                             # POSIX seconds, or None when az gave no usable expires_on
 
-def parse_az(raw: bytes) -> AzToken | None: ...           # pure; None for any other shape (the caller raises az_reply)
-def token(conn: Connection) -> str: ...                  # + the az_cli branch (in-memory reuse)
-def drop_cached(conn: Connection, token: str) -> None: ...
-def last_expiry_known(conn: Connection) -> bool | None: ...
-def az_signed_in(conn: Connection) -> bool: ...          # `az account show --output none`; AdoAuthError("no_az") when az is missing
-def store(conn, pat) -> None: ...                        # az_cli: AdoAuthError("az_source"), before any process runs
-def forget(conn, remaining) -> bool: ...                 # az_cli: False, drops the kept token
-def git_env(conn, token, index=0) -> dict[str, str]: ... # az_cli: "Authorization: Bearer <token>"
-# AdoAuthError kinds gain: no_az, az_failed, az_reply, az_source
+def parse_az(raw: bytes) -> AzToken | None: ...        # pure; None for any other shape (the caller raises az_reply)
+def token(conn: Connection) -> str: ...                # + the az_cli branch: the kept token, else one `az` run (D2, D3)
+def drop_cached(conn: Connection, token: str) -> None: ...  # drops (origin, org)'s kept token only when it equals `token`
+def last_expiry_known(conn: Connection) -> bool | None: ... # the last successful az fetch for (origin, org) had a usable
+                                                       # expires_on; None before one (a failed fetch changes nothing)
+def az_signed_in(conn: Connection) -> bool: ...        # `az account show --output none`, section 2's env, timeout and
+                                                       # stdin; True on exit 0; False on a non-zero exit, a timeout or a
+                                                       # start failure; AdoAuthError("no_az") when az is not found;
+                                                       # never reads stdout or stderr; keeps nothing
+def store(conn: Connection, pat: str) -> None: ...     # az_cli: AdoAuthError("az_source") after the PAT shape check
+                                                       # (a bad PAT is still `malformed`), as env_source is; no process runs
+def forget(conn: Connection, remaining: Sequence[Connection]) -> bool: ...  # az_cli: drops the kept token, returns
+                                                       # False, runs no tool and touches no file
+def git_env(conn: Connection, token: str, index: int = 0) -> dict[str, str]: ...
+                                                       # same three keys; az_cli: VALUE is "Authorization: Bearer <token>"
 
-# C3 — ado_http.py
-# _call: Bearer for conn.token == AZ_CLI, Basic otherwise; on 401/403 with AZ_CLI, ado_auth.drop_cached(conn, token)
+# _source(conn) gains ("az_cli", "the Azure CLI sign-in"), so every message reads
+#   "Azure DevOps token for organization <org> (the Azure CLI sign-in): <reason>."
+# AdoAuthError kinds gain (the class, its `kind` and `fix` attributes are unchanged; the docstring lists them):
+_REASONS_ADDED = {
+    "no_az": "the Azure CLI (`az`) is not on PATH",
+    "az_failed": "the Azure CLI could not give a token",
+    "az_reply": "the Azure CLI's reply is not a token agentflow can use",
+    "az_source": "a connection that signs in with the Azure CLI stores no token",
+}
+# each kind's `fix` is section 2's text for it, with <org> = conn.org; neither text ever holds a value from az
+
+# C3 — ado_http.py (no signature changes)
+# _call(conn, token, ...): headers["Authorization"] = f"Bearer {token}" when conn.token == integrations.AZ_CLI,
+#   else f"Basic {base64(':' + token)}" as today. A 429 retry reuses the same header.
+# On a 401 or 403 (the `auth` or `policy` AdoError, from _status_error) with conn.token == AZ_CLI, _call calls
+#   ado_auth.drop_cached(conn, token) and then raises the same AdoError (kind, status and message unchanged).
+# KINDS, MESSAGES, _forms and redact are unchanged.
 
 # C4 — git_auth.py
-# redact: also scrubs "Authorization: Bearer " values
+_BEARER = "Authorization: Bearer "
+# redact(text, env): for each GIT_CONFIG_VALUE_<n> value that starts with _BEARER, the rest of the value (the raw
+#   token) is scrubbed with ado_http.redact(text, token); the _BASIC values are scrubbed as today. Signature unchanged.
+# env_for(repo): unchanged; it returns what ado_auth.git_env gives.
 
 # C5 — config.py validate
-# warning at azure_devops.connections[<i>].token when token is az_cli and `az` is not on PATH
+def az_tool(self, conns: list[Connection]) -> None: ...  # called beside keychain_tool with the same user connections
+# self.add("warning", f"azure_devops.connections[{conn.index}].token",   # not fixable
+#   "token: az_cli needs the Azure CLI (`az`) on PATH, and it is missing; install it, or use keychain, file or env:NAME")
+#   for each az_cli connection, when shutil.which("az") is None. It runs no program (D9).
 
-# C6 — integrations_view.py
+# C6 — integrations_view.py (routes, bodies and reply shapes unchanged; error body stays {"error": <fixed text>})
 AZ_NO_PAT = "this connection signs in with the Azure CLI; it takes no PAT"
-# azure_test: 400 AZ_NO_PAT for a pat on an az_cli connection; azure_token: 409 with the az_source fix;
-# azure_remove: token_forgotten false, no error, for az_cli
+# POST /api/user-config/azure/test {"url", "pat"?}: the order of refusals is _lookup (400 URL_REFUSED /
+#   USER_FILE_UNREADABLE), BAD_PAT (400), then, when `pat` is sent and the user's connection is az_cli,
+#   400 {"error": AZ_NO_PAT}, then NO_CONNECTION (400); all before any process or request.
+#   With no `pat` on an az_cli connection: ado_auth.token(conn); an AdoAuthError gives
+#   200 {"ok": false, "checks": [{"name": "ado token", "status": "fail", "detail": str(exc), "fix": exc.fix}]} as today;
+#   else _rows(conn, token) (with C7's az_cli wording) and 200 {"ok", "checks"}, logging ado_connection_tested as today.
+#   Test draws no `ado az` row and no expiry warning (those are doctor's).
+# POST /api/user-config/azure/token {"url", "pat"}: after NO_CONNECTION and BAD_PAT, an az_cli connection answers
+#   409 {"error": <az_source fix>} (ado_auth.store raises it, as for env:NAME), before any request; nothing is stored
+#   and no ado_token_replaced line is written.
+# POST /api/user-config/azure/remove {"base_sha256", "url", "confirm"}: for az_cli, forget returns False, so the
+#   answer is the save's answer plus "token_forgotten": false, with no "error" key and no ado_token_removed line.
+# user_status / ConnectionStatus: unchanged keys; "token" is "az_cli" for such a connection, and "stored" keeps its
+#   meaning (the organization's newest token log line), which the browser does not draw for an az_cli row.
 
 # C7 — doctor.py
-# the `ado az` row; `ado token`'s expiry warning; az_cli wording on `ado token valid`, `ado scopes`, `ado git auth`
+def _ado_refusal(name: str, exc: BaseException, scope: str = "", az: bool = False) -> Check: ...
+#   az=True rewords the `auth` rows only (section 7's table); `policy` and the warn row keep today's text.
+#   ado_valid_row and ado_scope_rows (signatures unchanged) pass az=conn.token == integrations.AZ_CLI, so the
+#   dashboard's Test, which calls them, shows the same wording.
+def _source_label(conn: Connection) -> str: ...        # also names "az_cli"
+# _ado_checks for an az_cli connection, rows in order (a fail skips the rest, as today):
+#   Check("ado connection", "ok", f"{where}, token from the Azure CLI sign-in (az_cli), git auth {conn.git_auth}")
+#   Check("ado az", "fail", "az is not on PATH", <no_az fix>)               # az_signed_in raised no_az
+#   Check("ado az", "fail", "az is not signed in", "run `az login` (add --allow-no-subscriptions for an account with no Azure subscription)")
+#   Check("ado az", "ok", "az is signed in")
+#   Check("ado token", "fail", str(exc), exc.fix)                          # as today
+#   Check("ado token", "warn", "az prints no expires_on, so the token is fetched again for every call",
+#         "update the Azure CLI (`az upgrade`)")                           # last_expiry_known(conn) is False; not a stop
+#   Check("ado token", "ok", "fetched from the Azure CLI sign-in")
+#   then `ado token valid`, `ado scopes`, `ado git auth` and the later rows as today, with section 7's az_cli fixes.
+# _git_auth_row: for az_cli with git_auth: pat, fix "run `az login`, and check that your account can read the repository".
 ```
 
-No event, route, state field or config key is added; `token`'s value set widens.
+No event, route, state field, stop kind or config key is added, and no existing signature changes apart from
+`_ado_refusal`'s new keyword (default `False`, so its callers stay valid); `token`'s value set widens.
 
 ### Contracts this module needs
 
@@ -434,6 +493,15 @@ No test calls Azure, Microsoft Entra or a real `az`. Every Azure test uses `fake
   - **B:** deny `Bash(az *)` in every run whose repository's connection is `az_cli`.
   - **C:** add no deny rule; the playbook says an agent can use the person's own `az` sign-in, as it can their other
     tools.
+
+**Resolved (2026-12-12, API review)**
+- Checked C1–C7 against the code they extend (`integrations.Connection`/`parse_connections`, `ado_auth._source`/
+  `_REASONS`/`store`/`forget`/`git_env`, `ado_http._call`/`_status_error`, `git_auth.redact`, `config`'s validator
+  `add`, `integrations_view`'s three Azure routes and `user_status`, `doctor.Check`/`_ado_refusal`/`_ado_checks`) and
+  the reused conventions (the routes' `{"error": <fixed text>}` body, their status codes and refusal order, `Check`
+  rows). No other spec needs anything from issue-163. No new question: the contracts were made exact in place (the
+  `_source` label and the four reasons, the refusal order of `azure_test` and `azure_token`, `az_signed_in`'s results,
+  `_ado_refusal`'s `az` keyword, the doctor row texts, the validate call) without changing a decision. Q1 stays open.
 
 ## Next step
 
