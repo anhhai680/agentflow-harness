@@ -1066,6 +1066,7 @@ def cmd_scorecard(args: argparse.Namespace) -> int:
     import json as _json
     from datetime import UTC, date, datetime
 
+    from agentflow import reverts_run
     from agentflow.config import check_lane
     from agentflow.scorecard import freeze, scorecard_table, scorecard_view
 
@@ -1083,7 +1084,9 @@ def cmd_scorecard(args: argparse.Namespace) -> int:
             data = freeze(repo, args.lane, date_from, date_to, args.replace, now, full_suite=full_suite)
             print(f"froze the baseline of {', '.join(data['lanes']) or 'no lanes'}")
             return 0
-        view = scorecard_view(repo, args.lane, date_from, date_to, now, full_suite=full_suite, cfg=cfg)
+        rates = reverts_run.rates(repo, cfg, now, [args.lane] if args.lane else None)
+        view = scorecard_view(repo, args.lane, date_from, date_to, now, full_suite=full_suite, cfg=cfg,
+                              revert_rate=rates)
     except FileExistsError as exc:
         print(f"error: {exc}")
         return 1

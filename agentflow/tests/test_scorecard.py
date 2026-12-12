@@ -136,9 +136,114 @@ def test_cli_scorecard_json(flow_repo, capsys):
     from agentflow.flow import main
 
     assert main(["scorecard", "--json", "--config", str(flow_repo.cfg.path)]) == 0
-    assert json.loads(capsys.readouterr().out)["baseline"] is False
+    data = json.loads(capsys.readouterr().out)
+    assert data["baseline"] is False and isinstance(data["revert_rate"], dict)
     assert main(["scorecard", "--config", str(flow_repo.cfg.path)]) == 0
-    assert capsys.readouterr().out.strip() == "No baseline yet: run `agentflow scorecard --freeze` first."
+    assert capsys.readouterr().out.strip().startswith(
+        "No baseline yet: run `agentflow scorecard --freeze` first.\nRevert rate (newest 100 settled merged PRs")
+
+
+def test_cli_scorecard_passes_lane_not_dates(flow_repo, fake_runs, capsys, monkeypatch):
+    from agentflow import reverts_run
+    from agentflow.flow import main
+
+    _baseline_runs(fake_runs)
+    seen: list = []
+
+    def rates(_repo, _cfg, _now, lanes=None):
+        seen.append(lanes)
+        return {}
+
+    monkeypatch.setattr(reverts_run, "rates", rates)
+    cfg = ["--config", str(flow_repo.cfg.path)]
+    assert main(["scorecard", "--lane", "bug", "--from", "2026-01-01", *cfg]) == 0
+    assert main(["scorecard", *cfg]) == 0
+    assert main(["scorecard", "--freeze", *cfg]) == 0
+    capsys.readouterr()
+    assert seen == [["bug"], None]
+
+
+def _rate(lane="bug", *, listed=True, all_=(25, 21, 1, 4), auto=(5, 5, 0, 0), verdict="eligible", unknown=""):
+    from agentflow import reverts
+
+    def counts(m, s, r, p):
+        return reverts.Counts(m, s, r, p, r / s if s else None)
+
+    return reverts.Rate(lane, listed, counts(*all_), counts(*auto), verdict, unknown, 0.05, 20, 100)
+
+
+def test_view_without_revert_rate_is_unchanged(tmp_git, fake_runs):
+    assert "revert_rate" not in scorecard.scorecard_view(tmp_git, None, None, None, NOW)
+    assert scorecard.scorecard_table({"baseline": False, "lanes": {}}) == scorecard.NO_BASELINE
+    _baseline_runs(fake_runs)
+    scorecard.freeze(tmp_git, None, None, None, False, NOW)
+    view = scorecard.scorecard_view(tmp_git, None, None, None, NOW)
+    assert "revert_rate" not in view
+    text = scorecard.scorecard_table(view)
+    assert text.startswith("feature\n") and "Revert rate" not in text
+
+
+HEADER = "Revert rate (newest 100 settled merged PRs, reverts within 30 days; a listed lane needs 20 settled at most 5.0%)"
+
+
+def test_revert_rate_section_with_and_without_baseline(tmp_git, fake_runs):
+    from agentflow import reverts
+
+    r = _rate()
+    view = scorecard.scorecard_view(tmp_git, None, None, None, NOW, revert_rate={"bug": r})
+    assert view == {"baseline": False, "lanes": {}, "revert_rate": {"bug": reverts.as_json(r)}}
+    text = scorecard.scorecard_table(view)
+    lines = text.splitlines()
+    assert lines[0] == scorecard.NO_BASELINE and lines[1] == HEADER
+    assert lines[2].split() == ["lane", "listed", "merged", "settled", "reverted", "pending", "rate", "auto-merged",
+                                "verdict"]
+    assert lines[3].split(None, 7)[:7] == ["bug", "yes", "25", "21", "1", "4", "4.8%"]
+    assert lines[3].endswith("0 of 5 settled (0.0%)  eligible") and len(lines) == 4
+    assert lines[2].startswith("  lane  ") and lines[3].startswith("  bug   ")
+    _baseline_runs(fake_runs)
+    scorecard.freeze(tmp_git, None, None, None, False, NOW)
+    view = scorecard.scorecard_view(tmp_git, None, None, None, NOW, revert_rate={"bug": r})
+    assert view["baseline"] is True and view["revert_rate"]["bug"] == reverts.as_json(r)
+    text = scorecard.scorecard_table(view)
+    assert text.index("gate_first_pass:lint") < text.index(HEADER) and "bug" in text.split(HEADER)[1]
+
+
+def test_revert_rate_section_follows_the_ramp(tmp_git, fake_runs, monkeypatch):
+    from agentflow import approval_ramp
+
+    _baseline_runs(fake_runs)
+    scorecard.freeze(tmp_git, None, None, None, False, NOW)
+    rows = [{"lane": "feature", "phase": "plan", "profile": "XS", "mode": "observe", "human": 5, "agreeing": 5,
+             "auto": 0, "regressions": 0, "eligible": True, "why": "w"}]
+    monkeypatch.setattr(approval_ramp, "ramp_view", lambda repo, cfg, now: rows)
+    view = scorecard.scorecard_view(tmp_git, None, None, None, NOW, cfg=object(), revert_rate={"bug": _rate()})
+    text = scorecard.scorecard_table(view)
+    assert text.index("Approval ramp") < text.index(HEADER)
+
+
+def test_revert_rate_section_unknown_and_empty(tmp_git, fake_runs):
+    cut = _rate("feature", listed=False, all_=(0, 0, 0, 0), auto=(0, 0, 0, 0), verdict="unknown", unknown="cut")
+    text = scorecard.scorecard_table(scorecard.scorecard_view(tmp_git, None, None, None, NOW,
+                                                              revert_rate={"feature": cut}))
+    row = text.splitlines()[3]
+    assert row.split()[:7] == ["feature", "no", "0", "0", "0", "0", "-"] and row.endswith("unknown (cut)")
+    empty = scorecard.scorecard_table(scorecard.scorecard_view(tmp_git, None, None, None, NOW, revert_rate={}))
+    assert empty.splitlines()[1:] == [HEADER, "  (no merged PRs)"]
+
+
+def test_revert_rate_lane_filter(tmp_git, fake_runs):
+    view = scorecard.scorecard_view(tmp_git, "bug", None, None, NOW,
+                                    revert_rate={"bug": _rate("bug"), "feature": _rate("feature")})
+    assert list(view["revert_rate"]) == ["bug"]
+
+
+def test_scorecard_json_carries_only_the_c1_fields(tmp_git, fake_runs):
+    view = scorecard.scorecard_view(tmp_git, None, None, None, NOW,
+                                    revert_rate={"feature": _rate("feature"), "bug": _rate("bug")})
+    assert list(view["revert_rate"]) == ["bug", "feature"]
+    for value in view["revert_rate"].values():
+        assert set(value) == {"lane", "listed", "merged", "settled", "reverted", "pending", "rate", "auto_merged",
+                              "verdict", "unknown", "bar", "minimum", "horizon", "window_days"}
 
 
 def test_cli_freeze_refuses_a_second_freeze_without_replace(flow_repo, fake_runs, capsys):

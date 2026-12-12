@@ -393,7 +393,7 @@ Expected: pass. `validate` prints `0 warnings` (this pack lists no lane). `All c
   - `scorecard_view(repo, lane, date_from, date_to, now, *, full_suite=(), cfg=None, revert_rate: Mapping[str, Rate] | None = None) -> dict`, whose view gains `"revert_rate": {lane: as_json(rate)}`.
   - `scorecard_table(view)` gains the section. Task 7 reads the same JSON shape.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `test_scorecard.py::test_view_without_revert_rate_is_unchanged`: with and without a baseline, `"revert_rate" not in scorecard_view(...)`, and `scorecard_table` returns exactly what it returned before (`NO_BASELINE`, and the existing lane text).
   - `test_revert_rate_section_with_and_without_baseline`: pass `revert_rate={"bug": r}` where `r` has 25 merged, 21 settled, 1 reverted, 4 pending, and `auto_merged` 0 of 5 settled.
     - Without a baseline, `scorecard_table(view)` starts with `NO_BASELINE` and then contains the header line `"Revert rate (newest 100 settled merged PRs, reverts within 30 days; a listed lane needs 20 settled at most 5.0%)"`, the column line (`lane  listed  merged  settled  reverted  pending  rate  auto-merged  verdict`, left-aligned to width) and a row containing `bug`, `yes`, `25`, `21`, `1`, `4`, `4.8%`, `0 of 5 settled (0.0%)` and `eligible`.
@@ -409,12 +409,12 @@ Expected: pass. `validate` prints `0 warnings` (this pack lists no lane). `All c
     - `?lane=nope` gives 404, and `from > to` gives 400, as today.
     - There is no `ramp` key.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
 
 Run: `PYTEST agentflow/tests/test_scorecard.py agentflow/tests/test_dashboard.py -k "scorecard or revert"`
 Expected: the new tests FAIL.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
   - **`scorecard_view`:** build the `revert_rate` dict (sorted, filtered by `lane`) and add it to both returns. The no-baseline return becomes `{"baseline": False, "lanes": {}, "revert_rate": ...}` only when the argument is given.
   - **`scorecard_table`:** compute `section = _revert_rate_lines(view["revert_rate"])` when the key exists.
     - No baseline: return `NO_BASELINE + "\n" + section`.
@@ -423,12 +423,12 @@ Expected: the new tests FAIL.
   - **`flow.cmd_scorecard`:** `revert_rate=reverts_run.rates(repo, cfg, now, [args.lane] if args.lane else None)`, in the non-freeze branch only.
   - **`dashboard._scorecard`:** pass `revert_rate=reverts_run.rates(self._ctx.repo, self._ctx.cfg, now, [lane] if lane else None)` with the same `now`. Do not pass `cfg`.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_scorecard.py agentflow/tests/test_dashboard.py agentflow/tests/test_approval_ramp.py`, then `bin/agentflow scorecard`, then `uvx ruff@0.17.4 check .`
 Expected: pass. The CLI prints a "Revert rate" section. `All checks passed!`
 
-- [ ] **Step 5: Commit**: `Show each lane's revert rate in the scorecard and its API`
+- [x] **Step 5: Commit**: `Show each lane's revert rate in the scorecard and its API`
 
 ---
 

@@ -16,12 +16,12 @@ time). Nothing here changes a run.
 from __future__ import annotations
 
 import json
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
-from agentflow import safeio
+from agentflow import reverts, safeio
 from agentflow.config import Config
 from agentflow.events import parse_iso
 from agentflow.metrics import run_metrics
@@ -39,6 +39,7 @@ EFFICIENCY: dict[str, tuple[str, bool]] = {"cost_usd": ("lower", False), "wall_h
                                            "human_wait_h": ("lower", False)}
 
 
+REVERT_COLUMNS = ("lane", "listed", "merged", "settled", "reverted", "pending", "rate", "auto-merged", "verdict")
 RAMP_COLUMNS = ("lane", "phase", "profile", "mode", "human", "agreeing", "auto", "regressions", "eligible")
 
 
@@ -141,14 +142,21 @@ def _compare(base: dict, current: dict) -> list[dict]:
 
 
 def scorecard_view(repo: Path, lane: str | None, date_from: date | None, date_to: date | None,
-                   now: datetime, *, full_suite: Collection[str] = (), cfg: Config | None = None) -> dict:
+                   now: datetime, *, full_suite: Collection[str] = (), cfg: Config | None = None,
+                   revert_rate: Mapping[str, reverts.Rate] | None = None) -> dict:
     """`{"baseline": bool, "lanes": {lane: [row, ...]}}`. With no dates, a lane's current runs are those that ended
     after its baseline's `to`; with a date, the runs that ended in that range (the baseline's own runs included).
     With `cfg`, a `"ramp"` key holds `approval_ramp.ramp_view` (the approval ramp's rows, imported here because
-    `approval_ramp` itself imports this module)."""
+    `approval_ramp` itself imports this module). With `revert_rate` (`reverts_run.rates`), a `"revert_rate"` key
+    holds each wanted lane's `reverts.as_json`, with or without a baseline."""
+    rates = None if revert_rate is None else {name: reverts.as_json(rate) for name, rate in sorted(revert_rate.items())
+                                              if lane is None or name == lane}
     base = load_baseline(repo)
     if base is None:
-        return {"baseline": False, "lanes": {}}
+        view: dict = {"baseline": False, "lanes": {}}
+        if rates is not None:
+            view["revert_rate"] = rates
+        return view
     dated = date_from is not None or date_to is not None
     frozen_lanes = base["lanes"]
     lanes: dict[str, list[dict]] = {}
@@ -166,7 +174,9 @@ def scorecard_view(repo: Path, lane: str | None, date_from: date | None, date_to
             extra.setdefault(name, []).append(run_row(run, now, full_suite=full_suite))
     for name, rows in sorted(extra.items()):
         lanes[name] = _compare({}, aggregate_signals(rows))
-    view: dict = {"baseline": True, "lanes": lanes}
+    view = {"baseline": True, "lanes": lanes}
+    if rates is not None:
+        view["revert_rate"] = rates
     if cfg is not None:
         from agentflow import approval_ramp
 
@@ -178,9 +188,37 @@ def _num(value: float | None) -> str:
     return "-" if value is None else f"{value:.3g}"
 
 
+def _revert_rate_lines(rates: dict) -> list[str]:
+    """The "Revert rate" section: a header from the first row's constants, a column line and one row per lane."""
+    first = next(iter(rates.values()), None)
+    horizon = first["horizon"] if first else reverts.HORIZON
+    days = first["window_days"] if first else reverts.WINDOW_DAYS
+    minimum = first["minimum"] if first else reverts.MIN_SETTLED
+    bar = first["bar"] if first else reverts.DEFAULT_MAX_REVERT_RATE
+    out = [f"Revert rate (newest {horizon} settled merged PRs, reverts within {days} days; "
+           f"a listed lane needs {minimum} settled at most {bar:.1%})"]
+    if not rates:
+        return [*out, "  (no merged PRs)"]
+
+    def pct(value: float | None) -> str:
+        return "-" if value is None else f"{value:.1%}"
+
+    table = [list(REVERT_COLUMNS)]
+    for r in rates.values():
+        auto = r["auto_merged"]
+        verdict = f"{r['verdict']} ({r['unknown']})" if r["unknown"] else r["verdict"]
+        table.append([str(c) for c in (r["lane"], "yes" if r["listed"] else "no", r["merged"], r["settled"],
+                                       r["reverted"], r["pending"], pct(r["rate"]),
+                                       f"{auto['reverted']} of {auto['settled']} settled ({pct(auto['rate'])})",
+                                       verdict)])
+    widths = [max(len(row[i]) for row in table) for i in range(len(REVERT_COLUMNS))]
+    return out + ["  " + "  ".join(c.ljust(w) for c, w in zip(row, widths)).rstrip() for row in table]
+
+
 def scorecard_table(view: dict) -> str:
+    section = _revert_rate_lines(view["revert_rate"]) if "revert_rate" in view else []
     if not view.get("baseline"):
-        return NO_BASELINE
+        return "\n".join([NO_BASELINE, *section])
     out = []
     for name, rows in view["lanes"].items():
         out.append(f"{name}")
@@ -204,4 +242,5 @@ def scorecard_table(view: dict) -> str:
             out.append("  " + "  ".join(c.ljust(w) for c, w in zip(cells, widths)).rstrip())
             if not r["eligible"]:
                 out.append(f"    why: {r['why']}")
+    out.extend(section)
     return "\n".join(out) if out else "The baseline holds no lanes."

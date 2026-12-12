@@ -176,6 +176,7 @@ from agentflow import (
     preflight,
     repo_context,
     repo_set,
+    reverts_run,
     worktree_cleanup_run,
 )
 from agentflow.artifacts import (
@@ -1319,8 +1320,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._error(400, f"bad date range: {exc}")
             return
         full_suite = tuple(self._ctx.cfg.gate_sets.get("verify") or ())
-        self._json(200, scorecard_view(self._ctx.repo, lane, days["from"], days["to"], datetime.now(UTC),
-                                       full_suite=full_suite))
+        now = datetime.now(UTC)
+        rates = reverts_run.rates(self._ctx.repo, self._ctx.cfg, now, [lane] if lane else None)
+        self._json(200, scorecard_view(self._ctx.repo, lane, days["from"], days["to"], now,
+                                       full_suite=full_suite, revert_rate=rates))
 
     def _page(self) -> None:
         nonce = secrets.token_urlsafe(18)
