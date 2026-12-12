@@ -2800,3 +2800,15 @@ def test_a_negative_price_names_its_cell(shipped):
 def test_a_bad_prices_value_is_refused(shipped, value):
     with pytest.raises(EditError, match=f"^{re.escape(PRICES_LABEL)}"):
         form(shipped, (list(PRICES), value))
+
+
+def test_the_four_b2_keys_have_a_field_or_protection(shipped):
+    form_keys = {
+        tuple(f["key"]) for s in config_edit.form_fields(shipped)["sections"] for f in s["fields"]
+    }
+    for key in [("agents", "claude", "prices"), ("ci", "sync_rounds"), ("checkpoints",)]:
+        assert any(key[:n] in form_keys for n in range(1, len(key) + 1)), key
+    raw = yaml.safe_load(SHIPPED)
+    changed = json.loads(json.dumps(raw))
+    changed["lanes"] = ["feature"]
+    assert "lanes" in config_edit._protected_changes(raw, changed)

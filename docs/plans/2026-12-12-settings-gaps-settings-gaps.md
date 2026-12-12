@@ -244,18 +244,18 @@ Spec: Testing strategy (the four keys together), Success criteria 1 and 7, Behav
 - Consumes: Tasks 1–4's fields and `"lanes"` protection; `config_edit._protected_changes(old, new)`.
 - Produces: nothing new.
 
-- [ ] **Step 1: Write the test** `test_the_four_b2_keys_have_a_field_or_protection(shipped)`: `form_keys = {tuple(f["key"]) for s in config_edit.form_fields(shipped)["sections"] for f in s["fields"]}`; for each of `("agents", "claude", "prices")`, `("ci", "sync_rounds")`, `("checkpoints",)`: some prefix `key[:n]` (n ≥ 1) is in `form_keys`; for `lanes`: with `raw = yaml.safe_load(SHIPPED)` and a deep copy whose `lanes` is `["feature"]`, `"lanes" in config_edit._protected_changes(raw, changed)`. It does not read `baseline.json`.
+- [x] **Step 1: Write the test** `test_the_four_b2_keys_have_a_field_or_protection(shipped)`: `form_keys = {tuple(f["key"]) for s in config_edit.form_fields(shipped)["sections"] for f in s["fields"]}`; for each of `("agents", "claude", "prices")`, `("ci", "sync_rounds")`, `("checkpoints",)`: some prefix `key[:n]` (n ≥ 1) is in `form_keys`; for `lanes`: with `raw = yaml.safe_load(SHIPPED)` and a deep copy whose `lanes` is `["feature"]`, `"lanes" in config_edit._protected_changes(raw, changed)`. It does not read `baseline.json`.
 
-- [ ] **Step 2: Run it** — the `test_config_edit.py` command with `-k four_b2_keys`. Expected: PASS (Tasks 1–4 are in).
+- [x] **Step 2: Run it** — the `test_config_edit.py` command with `-k four_b2_keys`. Expected: PASS (Tasks 1–4 are in).
 
-- [ ] **Step 3: Changelog and bump**: in `CHANGELOG.md` under `## [Unreleased]`, add `Added`: "The Settings page edits `ci.sync_rounds` (CI), `checkpoints` (Autonomy, `human` or `runner` per name) and `agents.claude.prices` (a table on the claude agent's section)." and `Changed`: "`lanes` is protected: a person who changed it in the Settings page's YAML tab now edits `.agentflow/config.yaml` in git." (only the changelog text names that file; this task does not edit it). Then rename `[Unreleased]` to `## [3.73] - 2026-12-12`, open a fresh empty `## [Unreleased]` above it, and set the two versions listed above.
+- [x] **Step 3: Changelog and bump**: in `CHANGELOG.md` under `## [Unreleased]`, add `Added`: "The Settings page edits `ci.sync_rounds` (CI), `checkpoints` (Autonomy, `human` or `runner` per name) and `agents.claude.prices` (a table on the claude agent's section)." and `Changed`: "`lanes` is protected: a person who changed it in the Settings page's YAML tab now edits `.agentflow/config.yaml` in git." (only the changelog text names that file; this task does not edit it). Then rename `[Unreleased]` to `## [3.73] - 2026-12-12`, open a fresh empty `## [Unreleased]` above it, and set the two versions listed above.
 
-- [ ] **Step 4: Verify**
+- [x] **Step 4: Verify**
 
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_explain_golden.py --import-mode=prepend -q`, the portability gate command, `bin/agentflow validate`, `uvx ruff@0.17.4 check .`.
   Expected: PASS; `0 warnings`; `All checks passed!`.
 
-- [ ] **Step 5: Hand to the runner**: "Record the settings-gaps change in the changelog and bump the version to 3.73". The PR description says the four keys are closed and asks the reviewer to empty `settings_gaps` in `agentflow/tests/fixtures/invariants/baseline.json` (a forbidden path the run can't edit).
+- [x] **Step 5: Hand to the runner**: "Record the settings-gaps change in the changelog and bump the version to 3.73". The PR description says the four keys are closed and asks the reviewer to empty `settings_gaps` in `agentflow/tests/fixtures/invariants/baseline.json` (a forbidden path the run can't edit).
 
 **Depends on:** Task 1, Task 2, Task 3, Task 4
 
