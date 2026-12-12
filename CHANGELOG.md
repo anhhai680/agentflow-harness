@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.77] - 2026-12-12
+
+### Fixed
+
+- The runner's own git calls to `origin` (claims, fetch, pull, push) no longer fail with `could not read Password ... terminal prompts disabled` when no token header is sent (an Azure DevOps connection with `git_auth: credential_manager`, or a GitHub `github.token` of `none`). They cleared every credential helper, so git had no credentials at all; they now run with the `credential.*` settings of your own system and global git config (never the repository's `.git/config`). New module `git_network.py`.
+
 ## [3.76] - 2026-12-12
 
 ### Added

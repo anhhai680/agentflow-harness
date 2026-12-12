@@ -25,7 +25,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import gitops
+from agentflow import git_network, gitops
 from agentflow.sources import MODULE_ID
 
 if TYPE_CHECKING:
@@ -325,20 +325,23 @@ def _origin_env(repo: Path) -> dict[str, str]:
         raise Unreachable(f"could not reach origin: {exc}") from exc
 
 
-# What `gitops.NETWORK` adds to `HARDENED` (no credential helper, no gc or maintenance): the three verbs that are handed the
-# token header run with it.
-_NET = gitops.NETWORK[len(gitops.HARDENED):]
+def _net(repo: Path, env: Mapping[str, str]) -> tuple[str, ...]:
+    """What `git_network.network_args` adds to `HARDENED` for the three verbs that talk to `origin` (no credential helper
+    of the repository, no gc or maintenance; the user's own credential settings when `env` has no token header)."""
+    return git_network.network_args(repo, env)[len(gitops.HARDENED):]
 
 
 def _push(repo: Path, name: str, expected: str, source: str) -> subprocess.CompletedProcess:
     """Push `source` (a sha, or "" to delete) to `name` on `origin`, leased on `expected` ("": must not exist)."""
-    return _run(repo, *_NET, "push", "--no-verify", "--no-signed", "--recurse-submodules=no",
-                f"--force-with-lease={name}:{expected}", "origin", f"{source}:{name}", env=_origin_env(repo))
+    env = _origin_env(repo)
+    return _run(repo, *_net(repo, env), "push", "--no-verify", "--no-signed", "--recurse-submodules=no",
+                f"--force-with-lease={name}:{expected}", "origin", f"{source}:{name}", env=env)
 
 
 def _ls_remote(repo: Path, *patterns: str) -> dict[str, str]:
     """`{ref: sha}` on `origin` of the refs `patterns` match; `Unreachable` when `origin` can't be read."""
-    proc = _run(repo, *_NET, "ls-remote", "--refs", "origin", *patterns, env=_origin_env(repo))
+    env = _origin_env(repo)
+    proc = _run(repo, *_net(repo, env), "ls-remote", "--refs", "origin", *patterns, env=env)
     if proc.returncode != 0:
         raise Unreachable(f"could not reach origin: {_detail(proc)}")
     found: dict[str, str] = {}
@@ -359,7 +362,7 @@ def _fetch(repo: Path, wanted: Mapping[str, str]) -> dict[str, str] | None:
         env = _origin_env(repo)
     except Unreachable:
         return None
-    proc = _run(repo, *_NET, "fetch", "-q", "--no-tags",
+    proc = _run(repo, *_net(repo, env), "fetch", "-q", "--no-tags",
                 "--no-write-fetch-head", "--recurse-submodules=no", "origin", *specs, env=env)
     if proc.returncode != 0:
         return None
