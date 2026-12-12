@@ -97,7 +97,7 @@ def initial_state() -> dict:
         "waiting_queue": [],
         "parked": {},
         "queued_findings": [],  # every finding a `findings_queued` event queued for a GitHub issue, in event order
-        "finding_issues": {},  # digest -> the issue a `finding_issue_opened` filed for it (issue, url, key, severity)
+        "finding_issues": {},  # digest -> the issue a `finding_issue_opened` filed for it (issue, url, key, severity, link)
         "malformed_events": [],
         "last_seq": 0,
         "updated_at": None,
@@ -964,7 +964,8 @@ def _on_findings_queued(state: dict, ev: dict) -> None:
 
 def _on_finding_issue_opened(state: dict, ev: dict) -> None:
     state.setdefault("finding_issues", {})[ev["digest"]] = {
-        "issue": ev.get("issue"), "url": ev["url"], "key": ev.get("key"), "severity": ev.get("severity")}
+        "issue": ev.get("issue"), "url": ev["url"], "key": ev.get("key"), "severity": ev.get("severity"),
+        "link": ev.get("link") or ""}
 
 
 def _on_backlog_updated(state: dict, ev: dict) -> None:
@@ -1229,6 +1230,7 @@ REQUIRED: dict[str, tuple[Any, ...]] = {
     "findings_queued": ("findings",),
     "finding_issue_opened": ("digest", "url"),
     "finding_issue_failed": ("digest",),
+    "finding_link_failed": ("digest",),
     "finding_label_failed": ("label",),
 }
 TEXT_FIELDS = ("key", "step", "phase", "model", "kind")

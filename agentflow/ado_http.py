@@ -249,8 +249,8 @@ def _call(
         raise ValueError(f"unsupported method {method!r}")
     if body is not None and method not in ("POST", "PATCH"):
         raise ValueError("only POST and PATCH carry a body")
-    if patch and not (method == "PATCH" and isinstance(body, list)):
-        raise ValueError("a JSON Patch is a PATCH with a list body")
+    if patch and not (method in ("PATCH", "POST") and isinstance(body, list)):  # a POST creates a work item
+        raise ValueError("a JSON Patch is a PATCH or a POST with a list body")
     if api_version is not None and api_version not in API_VERSIONS:
         raise ValueError(f"unsupported api-version {api_version!r}")
     url = _url(conn, path, query, project, api_version or API_VERSION)
@@ -310,9 +310,10 @@ def request(
     api_version: str | None = None,
 ) -> object:
     """One call: the parsed JSON reply, or None for an empty 2xx. `body` (POST and PATCH only) is sent as JSON, or
-    with `patch=True` (a PATCH with a list body) as a JSON Patch. `api_version` is one of `API_VERSIONS` (None is
-    `API_VERSION`). Raises `AdoError`; a call that is wrong in itself (a bad method, a body on a GET, a patch that is
-    not a PATCH with a list, an api-version outside `API_VERSIONS`) raises `ValueError` first."""
+    with `patch=True` (a PATCH, or a POST that creates a work item, with a list body) as a JSON Patch. `api_version` is
+    one of `API_VERSIONS` (None is `API_VERSION`). Raises `AdoError`; a call that is wrong in itself (a bad method, a
+    body on a GET, a patch that is not a PATCH or POST with a list, an api-version outside `API_VERSIONS`) raises
+    `ValueError` first."""
     return _call(conn, token, method, path, query, body, project, limit, patch, api_version)[0]
 
 

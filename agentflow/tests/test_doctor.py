@@ -1518,6 +1518,46 @@ def test_boards_row_a_value_the_query_cannot_hold_is_the_grammar_text(tmp_cfg, r
     assert len([r for r in ado.requests if r["path"] == WIQL_PATH]) == 1  # only the scope probe; none for the sync
 
 
+def _finding_rows(tmp_cfg, repo, ado, *, residual="issue", **overrides) -> list[Check]:
+    """The `ado finding type` rows of a run of the checks; `overrides` patch other top-level keys."""
+    ado._replies.pop(("POST", WIQL_PATH), None)
+    cfg = load_config(tmp_cfg(_patch(autonomy={"residual_findings": residual}, **overrides)))
+    return [c for c in run_checks(cfg, repo) if c.name == "ado finding type"]
+
+
+def test_ado_finding_type_ok(tmp_cfg, repo, ado):
+    ado.board.states["Task"] = list(ado.board.states["Bug"])
+    assert _finding_rows(tmp_cfg, repo, ado) == [Check("ado finding type", "ok", "type 'Task' exists")]
+
+
+def test_ado_finding_type_warns_when_missing(tmp_cfg, repo, ado):
+    rows = _finding_rows(tmp_cfg, repo, ado, azure_boards={"finding_type": "Chore"})
+    assert rows == [Check("ado finding type", "warn", "project Fabrikam has no work item type 'Chore'",
+                          "findings would stop as finding_untracked: add the type or set azure_boards.finding_type")]
+
+
+def test_ado_finding_type_absent(tmp_cfg, repo, ado):
+    assert _finding_rows(tmp_cfg, repo, ado, residual="carry") == []
+    assert _finding_rows(tmp_cfg, repo, ado, tracker={"kind": "github"}) == []
+    _user("github:\n  enabled: true\nazure_devops:\n  enabled: false\n")
+    assert _finding_rows(tmp_cfg, repo, ado) == []
+
+
+def test_ado_finding_type_absent_when_the_types_read_fails(tmp_cfg, repo, ado):
+    ado.board.fail("GET", "wit/workitemtypes", 500, times=10)
+    ado._replies.pop(("POST", WIQL_PATH), None)
+    cfg = load_config(tmp_cfg(_patch(autonomy={"residual_findings": "issue"})))
+    rows = [c for c in run_checks(cfg, repo) if c.name.startswith("ado boards") or c.name == "ado finding type"]
+    assert [(c.name, c.status) for c in rows] == [("ado boards", "warn")]
+
+
+def test_ado_finding_type_reads_types_once(tmp_cfg, repo, ado):
+    ado.board.states["Task"] = list(ado.board.states["Bug"])
+    assert _finding_rows(tmp_cfg, repo, ado)
+    reads = [r for r in ado.requests if r["method"] == "GET" and r["path"].endswith("/wit/workitemtypes")]
+    assert len(reads) == 1
+
+
 def test_no_boards_row_without_the_boards_tracker(tmp_cfg, repo, ado):
     cfg = load_config(tmp_cfg(_patch(tracker={"kind": "github"})))
     assert [c for c in run_checks(cfg, repo) if c.name == "ado boards"] == []

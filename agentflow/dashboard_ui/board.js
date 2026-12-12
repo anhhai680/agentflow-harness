@@ -305,6 +305,32 @@ function showParkedNote(line) {
   box.textContent = line;
 }
 
+// The hosts line above the Board's columns: one badge per host the selected repository uses, or nothing (hidden).
+function showHostBadges(hosts) {
+  const box = $("board-hosts");
+  if (!box) return;
+  const nodes = hostBadgeNodes(hosts);
+  box.replaceChildren(...nodes);
+  box.hidden = nodes.length === 0;
+}
+
+// An Azure Boards card's work item URL when it can be a link: only a Boards card (it carries `epic`) with an https URL.
+function boardsLink(item) {
+  if (!item || typeof item !== "object" || !("epic" in item) || item.url === null || item.url === undefined) return null;
+  const url = String(item.url);
+  return /^https:\/\//.test(url) ? url : null;  // a regex, as `linkNode`'s: the page holds no URL literal
+}
+
+// A Boards card's title: its label as a link to the work item (the click opens it and never the card's own handler), or
+// plain text when the URL is not https and for every other card.
+function cardTitle(item) {
+  const url = boardsLink(item);
+  if (url === null) return el("div", { class: "title", text: item.label });
+  const link = el("a", { href: url, target: "_blank", rel: "noopener noreferrer", text: item.label, onclick: (ev) => ev.stopPropagation() });
+  link.addEventListener("keydown", (ev) => ev.stopPropagation());
+  return el("div", { class: "title" }, link);
+}
+
 function backlogNode(item) {
   const parked = parkedLine();
   const canStart = !parked && (item.status === "parallel" || item.status === "ready") && item.startable !== false;
@@ -322,8 +348,8 @@ function backlogNode(item) {
   const boards = item.kind === "issue" && "epic" in item;  // only an Azure Boards card carries the `epic` key
   const stale = boards && item.status === "taken" && item.stale === true;
   const node = el("article", { class: "card backlog " + item.status + (stale ? " stale" : "") + (item.failure ? " failed-start" : ""), draggable: canStart ? "true" : null },
-    el("div", { class: "title", text: item.label }),
-    sev ? el("span", { class: "pill " + sev, text: item.severity }) : null,
+    cardTitle(item),
+    sev ?el("span", { class: "pill " + sev, text: item.severity }) : null,
     backlogMark(item),
     boards && item.epic === true ? el("span", { class: "badge", text: "Epic" }) : null,
     stale ? el("span", { class: "badge stale-mark", text: "stale", title: "No phase or status change for a while: the claimant may have stopped" }) : null,

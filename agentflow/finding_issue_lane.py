@@ -1,4 +1,4 @@
-"""Filing the queued review findings as GitHub issues once `finish` has opened the pull request.
+"""Filing the queued review findings as issues or work items once `finish` has opened the pull request.
 
 `autonomy.residual_findings: issue` queues the medium and high findings a review leaves open (`findings_queued`); the
 rules of what an issue holds are `finding_issues.py`'s. `file_findings` is the step that acts on them: it creates the
@@ -45,14 +45,15 @@ class FindingIssueLane:
         if not owed:
             return "done"
         if self.run.state["pipeline"] == "vuln" or overlays.security_path(self.cfg, self.ctx):
-            return self._untracked(key, owed, "this run's findings need a person: they are not filed as issues here.")
+            return self._untracked(key, owed, "this run's findings need a person: they are not filed as issues or work items here.")
         attempts = _attempts(events)
-        labels = self._labels(owed)
+        host = tracker.for_repo(self.run.repo, self.cfg)
+        labels = self._labels(owed, host)
         opened = 0
         unfiled: list[dict] = []
         for finding in owed:
             try:
-                self._file(finding, labels, attempts.get(str(finding.get("digest")), 1))
+                self._file(host, finding, labels, attempts.get(str(finding.get("digest")), 1))
             except (HostError, OSError, ValueError) as exc:
                 self.run.emit("finding_issue_failed", digest=finding["digest"], error=str(exc)[:ERROR_CAP])
                 unfiled.append(finding)
@@ -68,7 +69,7 @@ class FindingIssueLane:
                            f"Findings were filed as issues, but the pull request's description could not be updated: {exc}")
                 return "stopped"
         if unfiled:
-            return self._untracked(key, unfiled, f"{len(unfiled)} finding(s) could not be filed as GitHub issues.")
+            return self._untracked(key, unfiled, f"{len(unfiled)} finding(s) could not be filed as issues or work items.")
         return "done"
 
     # ------------------------------------------------------------------ steps
@@ -78,12 +79,11 @@ class FindingIssueLane:
                    extra="\n".join(finding_line(f) for f in findings))
         return "stopped"
 
-    def _labels(self, findings: list[dict]) -> set[str]:
+    def _labels(self, findings: list[dict], host: tracker.Tracker) -> set[str]:
         """The labels the issues will carry that exist after this call: each is created once (a label that already
         exists is no failure), and one that could not be created is left off, never the reason an issue is not filed."""
         wanted = dict.fromkeys(label for f in findings for label in finding_issues.labels(f))
         usable: set[str] = set()
-        host = tracker.for_repo(self.run.repo, self.cfg)
         for label in wanted:
             try:
                 host.create_label(self.worktree, label)
@@ -97,20 +97,28 @@ class FindingIssueLane:
                 usable.add(label)
         return usable
 
-    def _file(self, finding: dict, usable: set[str], attempts: int) -> None:
-        """Open one issue for `finding` and record it; raises `HostError`, `OSError` or `ValueError` when it cannot."""
+    def _file(self, host: tracker.Tracker, finding: dict, usable: set[str], attempts: int) -> None:
+        """File one issue or work item for `finding` and record it; raises `HostError`, `OSError` or `ValueError` when
+        it cannot. A link the host refused is an event (`finding_link_failed`), never a failure: the item exists."""
         run = self.run
         digest = str(finding["digest"])
         params = run.state.get("params") or {}
-        source = f"#{params['issue']}" if params.get("issue") else (
+        source = f"{host.ref_prefix}{params['issue']}" if params.get("issue") else (
             f"Backlog item {params['module']}" if params.get("module") else "")
-        ctx = {"run_id": run.id, "pr_url": run.state.get("pr_url") or "", "source": source, "attempts": attempts}
-        path = safeio.write_text(run.dir / "finding-issues" / f"{digest}.md", finding_issues.body(finding, ctx))
-        labels = [label for label in finding_issues.labels(finding) if label in usable]
-        url = tracker.for_repo(run.repo, self.cfg).create_issue(self.worktree, finding_issues.title(finding), path, labels)
-        number = finding_issues.issue_number(url)
-        run.emit("finding_issue_opened", digest=digest, issue=number, url=url, key=finding.get("key"),
-                 severity=finding.get("severity"))
+        pr_url = str(run.state.get("pr_url") or "")
+        ctx = {"run_id": run.id, "pr_url": pr_url, "source": source, "attempts": attempts}
+        if host.finding_format == "html":
+            path = safeio.write_text(run.dir / "finding-issues" / f"{digest}.html", finding_issues.html_body(finding, ctx))
+        else:
+            path = safeio.write_text(run.dir / "finding-issues" / f"{digest}.md", finding_issues.body(finding, ctx))
+        labels = tuple(label for label in finding_issues.labels(finding) if label in usable)
+        filing = tracker.Filing(finding_issues.title(finding), path, labels,
+                                str(params["issue"]) if params.get("issue") else "", pr_url)
+        filed = host.file_finding(self.worktree, filing)
+        run.emit("finding_issue_opened", digest=digest, issue=filed.number, url=filed.url, key=finding.get("key"),
+                 severity=finding.get("severity"), link=filed.link)
+        if filed.link == "failed":
+            run.emit("finding_link_failed", digest=digest, error=filed.error[:ERROR_CAP])
 
 
 def _attempts(events: list[dict]) -> dict[str, int]:

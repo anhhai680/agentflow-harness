@@ -53,14 +53,30 @@ function parkedBadge(line) {
   return "parked";
 }
 
+// The names the badges show for the hosts a repository uses (`{forge, tracker}`, as `/api/repos` rows and `/api/info`
+// give them). It equals `repo_context.HOST_LABELS`; a host with no label here draws no badge.
+const HOST_LABELS = { github: "GitHub", azure_repos: "Azure Repos", azure_boards: "Azure Boards" };
+
+// The badge texts of one repository's hosts: its forge, then its tracker when that is another host. `[]` for anything
+// that is not an object with a known host, so a page that cannot read the hosts draws nothing.
+function hostBadges(hosts) {
+  if (!hosts || typeof hosts !== "object" || Array.isArray(hosts)) return [];
+  const forge = Object.prototype.hasOwnProperty.call(HOST_LABELS, hosts.forge) ? HOST_LABELS[hosts.forge] : null;
+  const tracker = Object.prototype.hasOwnProperty.call(HOST_LABELS, hosts.tracker) ? HOST_LABELS[hosts.tracker] : null;
+  return [forge, tracker && tracker !== forge ? tracker : null].filter(Boolean);
+}
+
+const hostBadgeNodes = (hosts) => hostBadges(hosts).map((text) => el("span", { class: "badge host", text }));
+
 // The dropdown's rows, as data: the live, broken and missing repositories in the server's order, then the ones not set
-// up. `preferred` marks the user's saved default; `parked` is the badge text of a repository that needs a host that is off.
+// up. `preferred` marks the user's saved default; `parked` is the badge text of a repository that needs a host that is off;
+// `hosts` are its host badge texts.
 function chipModel(view, selected) {
   const rows = (view && Array.isArray(view.repos)) ? view.repos : [];
   const ordered = [...rows.filter((r) => r.state !== "not_set_up"), ...rows.filter((r) => r.state === "not_set_up")];
   return ordered.map((r) => ({ id: r.id, name: r.name || r.id, waiting: typeof r.waiting === "number" ? r.waiting : 0, state: r.state,
     selected: r.id === selected, disabled: !selectable(r), note: r.error || null, preferred: !!view.preferred && r.id === view.preferred,
-    parked: parkedBadge(r.parked), parked_line: typeof r.parked === "string" ? r.parked : null }));
+    hosts: hostBadges(r.hosts), parked: parkedBadge(r.parked), parked_line: typeof r.parked === "string" ? r.parked : null }));
 }
 
 // The rows whose name holds every word of `query`, in any case and any order ("pgb client" finds "Tiva.PGB.Client").
@@ -240,6 +256,7 @@ function repoOptionNode(row) {
     "data-active": String(row.id === picker.active), "data-id": row.id, title: rowTitle(row),
     onclick: () => { if (!row.disabled) pickFromList(row.id); } },
   el("span", { class: "repo-name", text: row.name }),
+  row.hosts.map((text) => el("span", { class: "badge host", text })),
   row.preferred ? el("span", { class: "repo-tag", text: "default" }) : null,
   row.disabled ? el("span", { class: "repo-note", text: row.state === "not_set_up" ? "not set up" : row.state }) : null,
   !row.disabled && row.parked ? el("span", { class: "repo-note", text: row.parked }) : null,
@@ -376,6 +393,8 @@ function applyRepo(id) {
   if (id === ui.repo) return;
   ui.repo = id;
   storeRepo(id);
+  ui.hosts = null;  // the old repository's hosts: `loadInfo` below brings the new one's
+  showHostBadges(null);
   ui.board = null;
   ui.workflow = null;
   ui.agents = null;

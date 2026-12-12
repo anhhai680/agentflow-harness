@@ -1731,6 +1731,20 @@ def _workspace_or_error():
         return None
 
 
+def _host_line(path: Path) -> str | None:
+    """The `host:` line of the repository at `path` (its forge and tracker, and why it is parked); None when its pack
+    cannot be read: the command's own error says so."""
+    from agentflow.config import load_config
+    from agentflow.pack import pack_config
+    from agentflow.repo_context import host_line, parked_line
+
+    try:
+        cfg = load_config(pack_config(path))
+        return host_line(cfg.hosts, parked_line(cfg, path))
+    except Exception:  # a header line must never end the loop
+        return None
+
+
 def _run_all(args: argparse.Namespace) -> int:
     """`--all`: the command's own function, once in each live repository of the workspace. It is not a refactor of
     any command: the working directory is the repository, and a command that fails prints its own error and counts
@@ -1758,6 +1772,9 @@ def _run_all(args: argparse.Namespace) -> int:
             continue
         try:
             os.chdir(repo.path)
+            line = _host_line(repo.path)
+            if line:
+                print(printable(line))
             if args.func(argparse.Namespace(**{**vars(args), "all_repos": False})):
                 failed = True
         except Exception as exc:  # one repository's failure is one line, never the end of the others

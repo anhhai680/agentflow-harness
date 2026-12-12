@@ -100,9 +100,6 @@ def test_lines_are_the_spec_texts():
     )
     assert not hasattr(integrations, "NOT_YET_FORGE")  # Azure Repos runs are built (issue-157)
     assert integrations.BOTH_OFF == "At least one integration must stay on."
-    assert integrations.NOT_YET_FINDINGS == (
-        "Filing findings as Azure Boards work items arrives in a later release; use `human` or `carry`."
-    )
     assert integrations.NOTE_NO_CARDS == (
         "GitHub issue cards are not synced here: this repository's tracker is Azure Boards; set "
         "azure_boards.sync_tag to sync work items."
@@ -132,13 +129,15 @@ def test_unbuilt_tracker(monkeypatch):
     t = UnbuiltTracker()
     repo = Path("/nonexistent")
     assert t.name == "azure_boards"
-    with pytest.raises(HostError) as err:
-        t.create_issue(repo, "title", repo / "body.md", ["a"])
-    assert str(err.value) == integrations.NOT_YET_FINDINGS
     assert t.issue_status_facts(repo, "7") == (None, False)
     assert t.open_issues(repo, "label", 10) == ([], False)
     for gone in ("issue", "issue_state", "add_label", "remove_label", "create_label", "comment", "link_pr", "closing_line"):
         assert not hasattr(UnbuiltTracker, gone), gone  # the Boards tracker (tracker_azure) implements these
+
+
+def test_unbuilt_tracker_has_no_create_issue():
+    assert not hasattr(integrations.UnbuiltTracker, "create_issue")  # findings are filed through file_finding (issue-162)
+    assert not hasattr(integrations, "NOT_YET_FINDINGS")
 
 
 def test_integrations_module_is_pure():

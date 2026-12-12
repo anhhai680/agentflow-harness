@@ -11,17 +11,21 @@ callers: a method here only asks the host, and a failure of the host is a `HostE
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from agentflow.forge import HostError
 
 if TYPE_CHECKING:
     from agentflow.config import Config
 
-__all__ = ["HostError", "Tracker", "WorkItem", "for_repo"]
+__all__ = ["Filed", "Filing", "FindingFormat", "FindingLink", "HostError", "Tracker", "WorkItem", "for_repo"]
+
+FindingFormat = Literal["markdown", "html"]  # how a tracker renders a finding's body
+# how a filed finding relates to the item the run started from: "" (no link was tried), a `parent` or `related` link,
+# `none` (nothing to link to) or `failed` (the host refused it; the finding itself is filed)
+FindingLink = Literal["", "parent", "related", "none", "failed"]
 
 
 @dataclass(frozen=True)
@@ -39,11 +43,37 @@ class WorkItem:
     text: str = ""
 
 
+@dataclass(frozen=True)
+class Filing:
+    """What the engine hands a tracker to file one review finding: a `title`, the file holding the `body` (in the
+    tracker's `finding_format`, never put on a command line), the `labels` it carries, the work item the run started
+    from (`parent`, "" for none) and the run's pull request (`pr_url`, "" for none)."""
+
+    title: str
+    body_file: Path
+    labels: tuple[str, ...]
+    parent: str = ""
+    pr_url: str = ""
+
+
+@dataclass(frozen=True)
+class Filed:
+    """What a tracker made of a `Filing`: the new item's `number` and `url`, and how it was linked (`link`; `error` is
+    the host's reason when `link` is `failed`)."""
+
+    number: int
+    url: str
+    link: FindingLink = ""
+    error: str = ""
+
+
 class Tracker(Protocol):
     """What the engine asks of an issue tracker. `repo` is the directory the host's command runs in. Every method
     raises `HostError` when the host call fails, unless its line says otherwise."""
 
     name: str
+    finding_format: FindingFormat
+    ref_prefix: Literal["#", "AB#"]  # what a reference to an item of this tracker starts with
 
     def issue(self, repo: Path, number: str) -> dict:
         """The issue's fields as the host reports them; raises when the reply is no object."""
@@ -76,8 +106,10 @@ class Tracker(Protocol):
         raises `ValueError` (an odd reply, a bad node id, a link the host does not list) or `RecursionError`."""
         ...
 
-    def create_issue(self, repo: Path, title: str, body_file: Path, labels: Sequence[str]) -> str:
-        """Open an issue and return its URL."""
+    def file_finding(self, repo: Path, filing: Filing) -> Filed:
+        """File one review finding as an issue or work item and link it as far as the host allows. A failure to create
+        it raises `HostError` (or `ValueError` for a reply that names no item); a failure only of the link is
+        `Filed.link == "failed"`, never a raise, because the item exists."""
         ...
 
     def closing_line(self, number: str, epic: bool) -> str:

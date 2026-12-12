@@ -172,7 +172,8 @@ azure_boards:
   types: [User Story, Product Backlog Item, Requirement, Issue, Bug]  # the work item types the Backlog shows
   sync_tag: ""                 # work items with this tag become Backlog cards ("*": every item of these types; "" turns the sync off)
   type_lanes: {Bug: bug}       # work item type: lane, for a synced work item; a tag_lanes entry wins over it
-  tag_lanes: {}                # work item tag: lane, for a synced work item
+  tag_lanes: {agentflow:review-finding: bug}  # work item tag: lane, for a synced work item (a finding the engine filed starts in the bug lane)
+  finding_type: Task           # the work item type a residual review finding is filed as (`autonomy.residual_findings: issue`)
 
 policy:                        # what a finished run must show before it counts as conformant; a pack's own entries merge by id
   enforce: report              # report | block (`block` stops `finish` with `conformance_failed` when an obligation is missing)
@@ -256,7 +257,7 @@ retro_step:                    # the one session of a retro run (`agentflow retr
 autonomy:
   non_blocking_severities: [minor, low, info, nit]
   finding_rounds: 2
-  residual_findings: issue  # human | carry | issue: `issue` files one GitHub issue per `medium` or `high` finding left after its rounds and goes on; `carry` goes on with only `medium` ones, in the PR text
+  residual_findings: issue  # human | carry | issue: `issue` files one issue or work item per `medium` or `high` finding left after its rounds and goes on; `carry` goes on with only `medium` ones, in the PR text
   answer_recommended: true  # in every phase, except kinds in human_question_kinds
   human_question_kinds: [boundary]  # never answered by the runner
   precedent: "off"  # off | observe: look for earlier human decisions when a run asks (K4)
