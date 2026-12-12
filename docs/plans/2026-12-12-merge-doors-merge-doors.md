@@ -83,7 +83,7 @@ Private helpers this plan adds (not contracts):
   - `detail(rate) -> str`
   - `as_json(rate) -> dict`
 
-- [ ] **Step 1: Write the failing tests** in `agentflow/tests/test_reverts.py`. Build helpers `C(sha_char, parents=(), ts=0.0, subject="")` (a `Commit` with `sha = c*40`) and `R(run, number, opened=0.0, pushed=(), own=(), auto=False)`. Tests:
+- [x] **Step 1: Write the failing tests** in `agentflow/tests/test_reverts.py`. Build helpers `C(sha_char, parents=(), ts=0.0, subject="")` (a `Commit` with `sha = c*40`) and `R(run, number, opened=0.0, pushed=(), own=(), auto=False)`. Tests:
   - `test_pr_number`: `pr_number("https://github.com/o/r/pull/42") == 42`; `pr_number("https://dev.azure.com/o/p/_git/r/pullrequest/7") == 7`; `None` for `".../pull/abc"`, `".../pull/"`, `".../pull/1234567890"` (10 digits) and `""`.
   - `test_subject_number_forms`: `"Fix it (#42)"`, `"Fix it (!42)"`, `"Merge pull request #42 from o/b"` and `"Merged PR 42: Fix"` each give `42`. `"Fix (#42) later"` and `"Merge pull request #42"` (no ` from `) give `None`.
   - `test_subject_number_reads_the_whole_number`: `subject_number("x (#1234)") == 1234`. `land([R("r", 123, ...)], [C("a", subject="x (#1234)", ts=10)], {})` is `{}`.
@@ -119,12 +119,12 @@ Private helpers this plan adds (not contracts):
   - `test_as_json_shape`: for a known rate the keys are exactly `{"lane","listed","merged","settled","reverted","pending","rate","auto_merged","verdict","unknown","bar","minimum","horizon","window_days"}`, `auto_merged` has the five count keys, `rate` is `None` with 0 settled, and `window_days == 30`.
   - `test_as_json_holds_no_commit_text`: build runs and a log with hostile subjects (`"<script>"`, `"Merge pull request #1 from evil"`). `json.dumps(as_json(rate(...)))` contains no `<`, no 40-hex string and no run id.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
 
 Run: `PYTEST agentflow/tests/test_reverts.py`
 Expected: collection error, `ModuleNotFoundError: agentflow.reverts`.
 
-- [ ] **Step 3: Implement `agentflow/reverts.py`**
+- [x] **Step 3: Implement `agentflow/reverts.py`**
 
 Follow the spec's §Code style (module docstring, `REVERT_LINE`, and `outcome` exactly as given).
 - `subject_number` uses four anchored regexes with `(\d{1,9})`: `r" \(#(\d{1,9})\)$"`, `r" \(!(\d{1,9})\)$"`, `r"^Merge pull request #(\d{1,9}) from "` and `r"^Merged PR (\d{1,9}):"`.
@@ -135,12 +135,12 @@ Follow the spec's §Code style (module docstring, `REVERT_LINE`, and `outcome` e
   4. `merge_ts` is the minimum `ts` of the matched log commits.
 - `rate` calls `horizon` first, then computes `all` over the result and `auto_merged` over its `auto` runs.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_reverts.py`, then `uvx ruff@0.17.4 check agentflow/reverts.py agentflow/tests/test_reverts.py`
 Expected: all pass; `All checks passed!`
 
-- [ ] **Step 5: Commit** (the runner commits): `Add the pure revert-rate rules`
+- [x] **Step 5: Commit** (the runner commits): `Add the pure revert-rate rules`
 
 ---
 
