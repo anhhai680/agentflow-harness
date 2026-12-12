@@ -202,7 +202,7 @@ ci:                             # the `ci` step in `ship`
   rerun_rounds: 1               # a fix session that changes nothing runs the failed jobs again, this often
   sync_rounds: 2                # `finish`: resolver sessions for the target branch's conflicts, and re-syncs if GitHub still reports one
   early_pr_after: verify        # push and open the draft PR once `verify` is approved, so CI runs while review does
-  auto_merge: [bug]             # lanes whose runs merge their own PR once every check passes (and resolve its conflicts first)
+  auto_merge: []             # lanes whose runs merge their own PR once every check passes (and resolve its conflicts first)
   merge_method: squash
 
 phases:                         # the main workflow, in order; --from/--to on the CLI override the ends
