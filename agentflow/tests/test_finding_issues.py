@@ -164,3 +164,98 @@ def test_pending_ignores_other_approvals_and_retries():
     events = [_queued(MEDIUM), {"type": "hitl_approved", "key": "x", "kind": "conformance_failed"},
               {"type": "step_retry", "key": "x"}]
     assert len(finding_issues.pending(events)) == 1
+
+
+HOSTILE = ["<script>alert(1)</script>", "</pre><img src=x onerror=1>", "--><b>x</b><!--", "a & b \"q\" 'q'",
+           "javascript:alert(1)", "@alice", "https://evil.example/x", "a\x00b\x07c", "x" * 10_000]
+RUNNER_TAGS = {"<ul>", "</ul>", "<li>", "</li>", "<pre>", "</pre>"}
+MARKER_COMMENT = re.compile(r"<!-- agentflow-finding: [A-Za-z0-9_.:-]+ [A-Za-z0-9_.:-]+ -->")
+
+
+@pytest.mark.parametrize("hostile", HOSTILE)
+def test_html_body_holds_only_runner_tags(hostile):
+    finding = {"severity": "medium", "file": hostile, "line": 3, "text": hostile, "key": hostile}
+    out = finding_issues.html_body(finding, {"run_id": hostile, "pr_url": hostile, "source": hostile, "attempts": 2})
+    markers = MARKER_COMMENT.findall(out)
+    assert len(markers) == 1
+    tags = re.findall(r"<[^>]*>", out.replace(markers[0], ""))
+    assert tags and set(tags) <= RUNNER_TAGS
+    assert out.count("<pre>") == 1
+    assert "<a" not in out.lower() and "<script" not in out.lower()
+    assert not any("onerror=" in t or "style=" in t or "javascript:" in t for t in tags)
+
+
+def test_html_body_text_is_escaped_inside_the_pre():
+    out = finding_issues.html_body({**MEDIUM, "text": "</pre><b>x</b> a & b @bob"}, CTX)
+    inside = out.split("<pre>", 1)[1].split("</pre>", 1)[0]
+    assert inside == "&lt;/pre&gt;&lt;b&gt;x&lt;/b&gt; a &amp; b @" + ZWSP + "bob"
+
+
+def test_html_body_marker_cannot_be_closed():
+    out = finding_issues.html_body(MEDIUM, {**CTX, "run_id": "r--> <b>"})
+    assert out.count("<!--") == 1 and out.count("-->") == 1
+    assert out.rstrip().endswith("-->")
+    marker = MARKER_COMMENT.search(out)
+    assert marker is not None
+    ids = marker.group(0)[len("<!-- agentflow-finding: "):-len(" -->")]
+    assert "--" not in ids and len(ids.split(" ")) == 2
+
+
+def test_marker_id_keeps_the_safe_set_only():
+    assert finding_issues._marker_id("R1.a:b_c-d") == "R1.a:b_c-d"
+    assert finding_issues._marker_id("a--b") == "a-b"
+    assert finding_issues._marker_id("--x--") == "x"
+    assert finding_issues._marker_id("a b>") == "a_b_"
+    assert finding_issues._marker_id("---") == "_"
+    assert finding_issues._marker_id("") == "_"
+
+
+def test_html_body_cut_note_only_when_cut():
+    fits = finding_issues.html_body({**MEDIUM, "text": "x" * finding_issues.TEXT_CAP}, CTX)
+    assert "(cut at" not in fits
+    cut = finding_issues.html_body({**MEDIUM, "text": "x" * (finding_issues.TEXT_CAP + 1)}, CTX)
+    assert cut.count("(cut at 4000 characters)") == 1
+    assert "x" * (finding_issues.TEXT_CAP + 1) not in cut
+
+
+def test_html_body_lists_the_same_facts_as_body():
+    out = finding_issues.html_body(MEDIUM, {**CTX, "source": "AB#42"})
+    for line in ("<li>Severity: medium</li>", "<li>Source: AB#42</li>", "<li>Fix attempts: 2</li>",
+                 "<li>Place: src/a.py:3</li>", "<li>Step: review/branch_review</li>", "<li>Run: R1</li>"):
+        assert line in out
+    assert out.index("<ul>") < out.index("<li>Severity") < out.index("</ul>") < out.index("<pre>")
+
+
+@pytest.mark.parametrize("url", ["https://dev.azure.com/contoso/Fabrikam%20Fiber/_workitems/edit/7",
+                                 "https://contoso.visualstudio.com/P/_workitems/edit/7"])
+def test_work_item_url_matches_both_forms(url):
+    match = finding_issues.WORK_ITEM_URL.fullmatch(url)
+    assert match is not None and match.group(1) == "7"
+
+
+@pytest.mark.parametrize("url", [
+    "http://dev.azure.com/contoso/P/_workitems/edit/7", "http://127.0.0.1:8080/contoso/P/_workitems/edit/7",
+    "https://evil.com/contoso/P/_workitems/edit/7", "https://dev.azure.com.evil.com/contoso/P/_workitems/edit/7",
+    "https://u:p@dev.azure.com/contoso/P/_workitems/edit/7", "https://dev.azure.com/contoso/a/b/_workitems/edit/7",
+    "https://dev.azure.com/contoso/P/_workitems/edit/7?x=1", "https://dev.azure.com/contoso/P/_workitems/edit/7#x",
+    "https://dev.azure.com/contoso/P/_workitems/edit/7/more", "https://dev.azure.com/contoso/P/_workitems/edit/07",
+    "https://dev.azure.com/contoso/P/_workitems/edit/0"])
+def test_work_item_url_refuses_other_urls(url):
+    assert finding_issues.WORK_ITEM_URL.fullmatch(url) is None
+
+
+@pytest.mark.parametrize("url", ["https://dev.azure.com/contoso/../_workitems/edit/7",
+                                 "https://dev.azure.com/contoso/P%2Fx/_workitems/edit/7"])
+def test_work_item_url_keeps_the_host_for_odd_project_text(url):
+    from urllib.parse import urlsplit
+
+    assert finding_issues.WORK_ITEM_URL.fullmatch(url) is not None
+    assert urlsplit(url).hostname == "dev.azure.com"
+
+
+def test_work_item_url_org_grammars_match():
+    from agentflow import ado_http, integrations
+
+    pattern = finding_issues.WORK_ITEM_URL.pattern
+    assert "dev\\.azure\\.com/" + integrations._ORG.pattern in pattern
+    assert ado_http._ORIGINS[1].pattern.removeprefix("https://") in pattern

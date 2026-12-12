@@ -23,9 +23,11 @@ from urllib.parse import quote, urlsplit
 
 from agentflow import ado_auth, ado_html, ado_http, boards_sync, claims_boards, integrations, integrations_run
 from agentflow.ado_http import AdoError
+from agentflow.tracker import Filed
 
 if TYPE_CHECKING:
     from agentflow.config import AzureBoardsPolicy, Config
+    from agentflow.tracker import Filing, FindingLink
 
 RELATIONS_MAX = 200  # relations of an item kept in Item.links; more is AdoError("refused")
 COMMENT_MAX = 64_000  # characters of a plain comment (`comment`) sent; a longer body is cut with "(cut)"
@@ -44,6 +46,8 @@ _LINK_URL = re.compile(r"https?://[^\s\x00-\x1f\x7f]{1,%d}" % _URL_MAX)
 _CUT = "(cut)"
 _PARTIAL_TAIL = re.compile(r"(?:&[#A-Za-z0-9]*|<b?r?)$")  # an entity or a `<br>` that a cut left half written
 _RELATION_KINDS = ("ArtifactLink", "Hyperlink")
+PARENT = "System.LinkTypes.Hierarchy-Reverse"  # the relation that makes the other end the item's parent
+RELATED = "System.LinkTypes.Related"
 _TAGS = "/fields/System.Tags"
 _STATE = "/fields/System.State"
 SYNC_REPLY_MAX = 8 * 1024 * 1024  # bytes of a workitemsbatch reply (a reply with every field of up to 101 items)
@@ -66,6 +70,7 @@ class Item:
     links: tuple[tuple[str, str], ...]  # (rel, url) of each ArtifactLink and Hyperlink relation
     predecessors: tuple[str, ...] = ()  # Predecessor numbers on the connection's host, reply order, deduplicated
     predecessor_bad: bool = False  # a Predecessor relation whose url is not a work item url on that host
+    area: str = ""  # System.AreaPath, cleaned; "" when the item has none
 
 
 @dataclass(frozen=True)
@@ -189,6 +194,7 @@ def _item(number: str, reply: object, host: str = "") -> Item:
         links,
         predecessors,
         bad,
+        _clean(fields.get("System.AreaPath"), _LINE_MAX),
     )
 
 
@@ -207,10 +213,12 @@ def _cut(text: str) -> str:
 
 class AzureTracker(integrations.UnbuiltTracker):
     """Implements `tracker.Tracker` for Azure Boards. `open_issues` and `issue_status_facts` are the empty replies of
-    `UnbuiltTracker` (no Boards caller reaches them: `read_cards` and `status` are the Boards reads), and `create_issue`
-    raises `HostError(NOT_YET_FINDINGS)` (slice A8). Every `number` is the bare work item number."""
+    `UnbuiltTracker` (no Boards caller reaches them: `read_cards` and `status` are the Boards reads), and a finding is
+    filed as a work item by `file_finding`. Every `number` is the bare work item number."""
 
     name = "azure_boards"
+    finding_format = "html"  # a finding's body file holds HTML (System.Description)
+    ref_prefix = "AB#"
 
     def __init__(self, repo: Path, cfg: Config) -> None:
         self._repo = repo
@@ -643,6 +651,78 @@ class AzureTracker(integrations.UnbuiltTracker):
                 if exc.kind != "conflict" or attempt:
                     raise
         raise AdoError("conflict")  # unreachable: the second attempt always returns or raises
+
+
+    # ------------------------------------------------------------------ findings
+
+    def _relate(self, number: str, rev: int, rel: str, url: str) -> None:
+        """Add one relation of type `rel` to `url` on item `number` at `rev`; a conflict re-reads the item once."""
+        op = {"op": "add", "path": "/relations/-", "value": {"rel": rel, "url": url}}
+        try:
+            self.patch_item(number, rev, [op])
+        except AdoError as exc:
+            if exc.kind != "conflict":
+                raise
+            self.patch_item(number, self.read_item(number).rev, [op])
+
+    def _link_finding(self, item: Item, url: str, epic: bool) -> tuple[FindingLink, str]:
+        """Link the new `item` to its parent's `url`: a Related link for an epic, else its parent (a Related link when
+        the type refuses that). A failure is `("failed", reason)`: the item itself exists."""
+        try:
+            if epic:
+                self._relate(item.number, item.rev, RELATED, url)
+                return "related", ""
+            try:
+                self._relate(item.number, item.rev, PARENT, url)
+                return "parent", ""
+            except AdoError as exc:
+                if exc.kind not in ("refused", "conflict"):
+                    raise
+            self._relate(item.number, item.rev, RELATED, url)
+            return "related", ""
+        except (AdoError, ValueError) as exc:
+            return "failed", str(exc)
+
+    def file_finding(self, repo: Path, filing: Filing) -> Filed:
+        """File one review finding as a work item of `azure_boards.finding_type`, in the parent's area path (else the
+        pack's), carrying the pull request as a `Hyperlink` and linked to the item the run started from. A failed create
+        raises (`AdoError`, or `ValueError` for a reply with no integer `id`); a failed link is `Filed.link == "failed"`."""
+        policy = self._policy()
+        parent: Item | None = None
+        error = ""
+        if filing.parent:
+            try:
+                parent = self.read_item(filing.parent)
+            except (AdoError, ValueError) as exc:
+                error = str(exc)
+        area = ""
+        if parent is not None and parent.area and boards_sync.path_problem(parent.area) is None:
+            area = parent.area
+        area = area or policy.area_path
+        with open(filing.body_file, encoding="utf-8", errors="replace") as handle:
+            text = handle.read(COMMENT_MAX * 4)
+        fields = [("System.Title", _clean(filing.title, _TITLE_MAX - 1)), ("System.Description", _cut(text))]
+        if filing.labels:
+            fields.append(("System.Tags", "; ".join(_tag(label) for label in filing.labels)))
+        if area:
+            fields.append(("System.AreaPath", area))
+        ops = [{"op": "add", "path": f"/fields/{name}", "value": value} for name, value in fields]
+        if isinstance(filing.pr_url, str) and _LINK_URL.fullmatch(filing.pr_url) is not None:
+            ops.append({"op": "add", "path": "/relations/-", "value": {"rel": "Hyperlink", "url": filing.pr_url}})
+        reply = self._call("POST", ["wit", "workitems", "$" + policy.finding_type], body=ops, patch=True)
+        made = reply.get("id") if isinstance(reply, dict) else None
+        if not isinstance(made, int) or isinstance(made, bool):
+            raise ValueError("the created work item has no integer id")
+        number = _number(str(made))
+        item = _item(number, reply, self._host())
+        link: FindingLink = "none"
+        if parent is not None:
+            epic = boards_sync.fold(parent.kind) in {boards_sync.fold(kind) for kind in policy.epic_types}
+            url = f"{ado_http.base_url(self._connection())}_apis/wit/workItems/{parent.number}"
+            link, error = self._link_finding(item, url, epic)
+        elif filing.parent:
+            link = "failed"
+        return Filed(made, self.web_url(number), link, error)
 
 
 def for_config(repo: Path, cfg: Config) -> AzureTracker:

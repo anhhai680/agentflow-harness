@@ -340,8 +340,14 @@ def test_patch_sends_json_patch_content_type(fake):
     assert json.loads(sent["body"]) == body
 
 
-def test_patch_needs_patch_method_and_list_body(fake):
-    for method, body in (("POST", []), ("PATCH", {"a": 1}), ("PATCH", None)):
+def test_patch_content_type_also_on_a_post_that_creates(fake):
+    fake.reply("POST", "/contoso/Fabrikam/_apis/wit/workitems/%24Task", 200, {"id": 1})
+    ado_http.request(conn(), TOKEN, "POST", ["wit", "workitems", "$Task"], body=[{"op": "add", "path": "/x"}], patch=True)
+    assert fake.requests[-1]["headers"]["content-type"] == "application/json-patch+json"
+
+
+def test_patch_needs_patch_or_post_method_and_list_body(fake):
+    for method, body in (("POST", {"a": 1}), ("POST", None), ("GET", []), ("PATCH", {"a": 1}), ("PATCH", None)):
         with pytest.raises(ValueError):
             ado_http.request(conn(), TOKEN, method, ["x"], body=body, patch=True)
     assert fake.requests == []

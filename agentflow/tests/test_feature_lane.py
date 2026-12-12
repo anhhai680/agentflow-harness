@@ -2750,3 +2750,19 @@ def test_a_failed_computation_leaves_no_section_and_no_event(workspace_run_after
     text = impact_executor(lib).write_pr_body().read_text(encoding="utf-8")
     assert "Cross-repository" not in text and impact_events(lib.run) == []
     assert [e["reason"] for e in impact_events(lib.run, "graph_stale")] == [feature_lane.IMPACT_FAILED] * 1
+
+
+def test_issue_link_writes_filed_as_for_a_work_item_url():
+    from agentflow import feature_lane, finding_issues
+
+    finding = {"severity": "medium", "file": "a.py", "line": 1, "text": "t"}
+
+    def link(url):
+        digest = finding_issues.digest("R1", {**finding, "key": "review/x"})
+        return feature_lane._issue_link({"finding_issues": {digest: {"url": url}}}, "R1", "review/x", finding)
+
+    work_item = "https://dev.azure.com/contoso/P/_workitems/edit/9"
+    assert link(work_item) == f" (filed as [AB#9]({work_item}))"
+    assert link("https://github.com/o/r/issues/5") == " ([#5](https://github.com/o/r/issues/5))"
+    assert link("http://127.0.0.1:8080/contoso/P/_workitems/edit/9") == ""
+    assert link("https://evil.com/contoso/P/_workitems/edit/9") == ""

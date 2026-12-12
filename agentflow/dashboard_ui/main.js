@@ -225,8 +225,13 @@ if (!location.hash) {  // a first visit, or the #token= the boot removed: the ta
 }
 route();
 async function loadInfo() {
+  const repo = ui.repo;  // the answer is this repository's: a page that moved on meanwhile drops its hosts
   try {
     const info = await api("/api/info");
+    if (repo === ui.repo) {
+      ui.hosts = info.hosts && typeof info.hosts === "object" ? info.hosts : null;
+      showHostBadges(ui.hosts);
+    }
     if (typeof info.board_refresh_s === "number" && info.board_refresh_s > 0) boardRefreshMs = 1000 * info.board_refresh_s;
     $("version").textContent = "v" + info.version;
     $("version").title = info.name + " " + info.version;

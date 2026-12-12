@@ -13,12 +13,13 @@ from __future__ import annotations
 import copy
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
+from types import MappingProxyType
 from typing import Literal, NamedTuple
 
-from . import hitl, integrations_run, layers, pack, repo_set, state
+from . import hitl, integrations, integrations_run, layers, pack, repo_set, state
 from .config import Config, ConfigError, load_config
 from .events import lock_state
 from .repo_set import RepoRef, RepoSet, Skipped
@@ -302,6 +303,19 @@ def parked_line(cfg: Config | None, repo: Path) -> str | None:
     except Exception:  # a listing must never fail for this
         return None
     return found.line if found is not None else None
+
+
+HOST_LABELS: Mapping[str, str] = MappingProxyType(
+    {"github": "GitHub", "azure_repos": "Azure Repos", "azure_boards": "Azure Boards"})
+
+
+def host_line(hosts: integrations.Hosts, parked: str | None) -> str:
+    """The one line `--all` prints under a repository's header: its forge, then its tracker when that differs, then
+    why it is parked. A host with no label prints its raw value."""
+    forge = HOST_LABELS.get(hosts.forge, hosts.forge)
+    tracker = HOST_LABELS.get(hosts.tracker, hosts.tracker)
+    line = f"host: {forge}" + (f" · {tracker}" if tracker != forge else "")
+    return line + (f" (parked: {parked})" if parked else "")
 
 
 def repos_view(contexts: Iterable[RepoContext], skipped: Iterable[Skipped], default: str | None,

@@ -29,7 +29,7 @@ Change the pack's settings and your own from a form, with the comments in `confi
 Tell agentflow which repositories belong together, and run a view in each of them with `--all`.
 - **Commands:** `agentflow workspace list`
 - **Files:** the user config's `workspace.*` keys (`roots`, `repos`, `exclude`)
-- **See it work:** `bin/agentflow workspace list --json` prints a `repos` list whose rows have an `id`, a `name`, a `path` and a `state` (`live` when the repository has a pack), and the repositories it skipped. `bin/agentflow status --all` then shows each repository's runs under its name.
+- **See it work:** `bin/agentflow workspace list --json` prints a `repos` list whose rows have an `id`, a `name`, a `path` and a `state` (`live` when the repository has a pack), and the repositories it skipped. `bin/agentflow status --all` then shows each repository's runs under its name, after a `host: GitHub` line (its forge and tracker).
 - **Code:** [repo_set.py](../agentflow/repo_set.py), [workspace_view.py](../agentflow/workspace_view.py)
 
 ## Runs
@@ -151,10 +151,18 @@ Once a done run's PR has merged, the runner removes the run's git worktree, keep
 - **Code:** [worktree_cleanup.py](../agentflow/worktree_cleanup.py), [worktree_cleanup_run.py](../agentflow/worktree_cleanup_run.py)
 
 ### `finding-issues`: File the findings a run leaves open
-With `autonomy.residual_findings: issue`, each medium or high review finding the run did not settle becomes one GitHub issue once the PR is open, linked from the PR description.
+With `autonomy.residual_findings: issue`, each medium or high review finding the run did not settle becomes one issue or work item once the PR is open, linked from the PR description.
 - **GitHub:** one issue per finding with the label `agentflow:review-finding`, and a link to it on the PR's Findings left open line
-- **See it work:** `bin/agentflow config show --effective autonomy.residual_findings` prints the setting, and a finding that could not be filed stops the run as `finding_untracked`.
-- **Code:** [finding_issues.py](../agentflow/finding_issues.py), [finding_issue_lane.py](../agentflow/finding_issue_lane.py)
+- **Azure Boards:** one work item per finding, of the type `azure_boards.finding_type` (default `Task`), tagged `agentflow:review-finding` and `severity:<level>`, with the PR as a hyperlink and a link to the run's work item (its parent, or "Related" for an epic); the PR's Findings left open line shows it as `AB#N`
+- **See it work:** `bin/agentflow config show --effective autonomy.residual_findings` prints the setting, and a finding that could not be filed stops the run as `finding_untracked`. With a Boards tracker, `bin/agentflow doctor` has an `ado finding type` row that warns when the project lacks `azure_boards.finding_type`.
+- **Code:** [finding_issues.py](../agentflow/finding_issues.py), [finding_issue_lane.py](../agentflow/finding_issue_lane.py), [tracker_azure.py](../agentflow/tracker_azure.py)
+
+### `host-badges`: See which hosts a repository uses
+Each repository shows its forge and tracker (`GitHub`, `Azure Repos`, `Azure Boards`), so a workspace that mixes hosts is easy to read.
+- **CLI:** `--all` on `status`, `inbox`, `agents`, `next` and `doctor` prints a `host: <forge> · <tracker>` line under each repository's header, with its parked reason when it is parked
+- **Dashboard:** badges in the repository picker, the Board header and the run page's header; a Boards work item card's `AB#N` links to the work item
+- **See it work:** `bin/agentflow status --all` prints the `host:` line under each `== name ==` header; in the dashboard, the picker row of an Azure Repos repository shows `Azure Repos` `Azure Boards`.
+- **Code:** [repos.js](../agentflow/dashboard_ui/repos.js), [board.js](../agentflow/dashboard_ui/board.js), [run.js](../agentflow/dashboard_ui/run.js), [dashboard.py](../agentflow/dashboard.py), [repo_context.py](../agentflow/repo_context.py)
 
 ## Review and autonomy
 

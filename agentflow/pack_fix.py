@@ -258,7 +258,7 @@ RETIRED: tuple[Retired, ...] = (
     Retired(
         id="verify-contract-binding",
         file="verify.md",
-        retired_in="3.70",
+        retired_in="3.71",
         detect='"criteria": [{"criterion": "Success Criterion 3", "evidence"',
         old=(
             "Put that account in the result's `signals` as `{\"verification\": {\"gates\": [{\"gate\": \"name\", \"cmd\": "
@@ -271,7 +271,7 @@ RETIRED: tuple[Retired, ...] = (
     Retired(
         id="spec_review-numbered-criteria",
         file="spec_review.md",
-        retired_in="3.70",
+        retired_in="3.71",
         detect="success criteria that are missing\n",
         old="- success criteria that are missing\n",
         new="- success criteria that are missing or not a numbered list under `## Success criteria`\n",

@@ -462,13 +462,18 @@ def _ado_checks(cfg: Config, repo: Path) -> list[Check]:
             if claims_due:
                 rows.extend(_ado_claims_rows(conn, token, remote.repo, guid, project_id, configs, failure))
     if cfg.hosts.tracker == "azure_boards":
-        rows.append(_ado_boards_row(cfg, conn, token, repo))
+        boards, names = _ado_boards_row(cfg, conn, token, repo)
+        rows.append(boards)
+        finding = _ado_finding_type_row(cfg, names, integrations_run.boards_project(repo, cfg) or conn.project or "")
+        if finding is not None:
+            rows.append(finding)
     return rows
 
 
 _CLASSIC = 1  # a build definition's `process.type` for a classic (designer) pipeline; 2 is a YAML one
 _CI_NAME = "ado ci checks"
 _MERGE_NAME = "ado merge method"
+_FINDING_TYPE_NAME = "ado finding type"
 
 
 def _ado_ci_due(cfg: Config) -> bool:
@@ -608,10 +613,11 @@ def _type_names(reply: object) -> list[str] | None:
     return [name for name in names if name]
 
 
-def _ado_boards_row(cfg: Config, conn: Connection, token: str, repo: Path) -> Check:
+def _ado_boards_row(cfg: Config, conn: Connection, token: str, repo: Path) -> tuple[Check, list[str] | None]:
     """`ado boards`: the project exists, `azure_boards.types` and `state_on_start` match what it has and, with
     `sync_tag`, the Backlog's own query is accepted (`$top` 1). Reads only. A default `types` list fails only when the
-    project has none of its names; a list the pack set fails at its first missing type."""
+    project has none of its names; a list the pack set fails at its first missing type. The second value is the type names
+    read (None when that read failed or was never made)."""
     from agentflow import ado_http, boards_sync, ci_evidence
 
     policy = cfg.azure_boards
@@ -622,7 +628,7 @@ def _ado_boards_row(cfg: Config, conn: Connection, token: str, repo: Path) -> Ch
         try:
             boards_sync.wiql(policy, project, ())  # every value's grammar, before any request
         except ValueError as exc:
-            return Check(_BOARDS_NAME, "fail", str(exc), "correct that azure_boards value")
+            return Check(_BOARDS_NAME, "fail", str(exc), "correct that azure_boards value"), None
     try:
         found = _type_names(ado_http.request(conn, token, "GET", ["wit", "workitemtypes"]))
         if found is None:
@@ -630,15 +636,15 @@ def _ado_boards_row(cfg: Config, conn: Connection, token: str, repo: Path) -> Ch
     except ado_http.AdoError as exc:
         if exc.kind == "not_found":
             return Check(_BOARDS_NAME, "fail", f"project {shown} not found",
-                         "check the connection's project (or azure_boards.project) and the token's Work Items scope")
-        return _ado_refusal(_BOARDS_NAME, exc)
+                         "check the connection's project (or azure_boards.project) and the token's Work Items scope"), None
+        return _ado_refusal(_BOARDS_NAME, exc), None
     have = {boards_sync.fold(name) for name in found}
     wanted = [kind for kind in policy.types if isinstance(kind, str)]
     missing = [kind for kind in wanted if boards_sync.fold(kind) not in have]
     if missing and (tuple(policy.types) != AzureBoardsPolicy().types or len(missing) == len(wanted)):
         return Check(_BOARDS_NAME, "fail",
                      f"azure_boards.types names '{ci_evidence._text(missing[0])}', which project {shown} does not have",
-                     f"set azure_boards.types to work item types project {shown} has")
+                     f"set azure_boards.types to work item types project {shown} has"), found
     closed: list[str] = []
     epics = {boards_sync.fold(kind) for kind in policy.epic_types}
     if policy.state_on_start or policy.sync_tag:
@@ -648,7 +654,7 @@ def _ado_boards_row(cfg: Config, conn: Connection, token: str, repo: Path) -> Ch
             except ado_http.AdoError as exc:
                 if exc.kind in ("not_found", "refused"):
                     continue  # a type whose states are not served is left out, as the Backlog's own read does
-                return _ado_refusal(_BOARDS_NAME, exc)
+                return _ado_refusal(_BOARDS_NAME, exc), found
             rows = reply.get("value") if isinstance(reply, dict) else None
             states = [(ci_evidence._text(row.get("name")) or "", row.get("category")) for row in rows[:200]
                       if isinstance(row, dict)] if isinstance(rows, list) else []
@@ -659,21 +665,38 @@ def _ado_boards_row(cfg: Config, conn: Connection, token: str, repo: Path) -> Ch
                 return Check(_BOARDS_NAME, "fail",
                              f"type '{ci_evidence._text(kind)}' has no state '{ci_evidence._text(policy.state_on_start)}' "
                              "(azure_boards.state_on_start)",
-                             "set azure_boards.state_on_start to a state that type has, or clear it")
+                             "set azure_boards.state_on_start to a state that type has, or clear it"), found
     detail = f"{len(found)} work item types read"
     if policy.sync_tag:
         try:
             query = boards_sync.wiql(policy, project, closed)
             ado_http.request(conn, token, "POST", ["wit", "wiql"], body={"query": query}, query={"$top": "1"})
         except ValueError as exc:
-            return Check(_BOARDS_NAME, "fail", str(exc), "correct that azure_boards value")
+            return Check(_BOARDS_NAME, "fail", str(exc), "correct that azure_boards value"), found
         except ado_http.AdoError as exc:
             if exc.kind in ("refused", "not_found"):
                 return Check(_BOARDS_NAME, "fail", f"the sync query was refused: {exc.kind}",
-                             "check azure_boards.sync_tag, area_path, team and iteration")
-            return _ado_refusal(_BOARDS_NAME, exc)
+                             "check azure_boards.sync_tag, area_path, team and iteration"), found
+            return _ado_refusal(_BOARDS_NAME, exc), found
         detail += "; the sync query runs"
-    return Check(_BOARDS_NAME, "ok", detail)
+    return Check(_BOARDS_NAME, "ok", detail), found
+
+
+def _ado_finding_type_row(cfg: Config, names: list[str] | None, project: str = "") -> Check | None:
+    """`ado finding type`: the project has the work item type `azure_boards.finding_type` names. Absent unless the
+    tracker is Azure Boards with `autonomy.residual_findings: issue` and the types were read. Pure over the names."""
+    from agentflow import boards_sync, ci_evidence
+
+    if (cfg.hosts.tracker != "azure_boards" or names is None
+            or cfg.autonomy.get("residual_findings") != "issue"):
+        return None
+    kind = cfg.azure_boards.finding_type
+    shown_type = ci_evidence._text(kind) or ""
+    if boards_sync.fold(kind) in {boards_sync.fold(name) for name in names}:
+        return Check(_FINDING_TYPE_NAME, "ok", f"type '{shown_type}' exists")
+    shown = ci_evidence._text(project) or "the project"
+    return Check(_FINDING_TYPE_NAME, "warn", f"project {shown} has no work item type '{shown_type}'",
+                 "findings would stop as finding_untracked: add the type or set azure_boards.finding_type")
 
 
 def _ado_merge_row(cfg: Config, guid: str | None, configs: list[object]) -> Check | None:

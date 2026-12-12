@@ -1441,7 +1441,8 @@ def test_queued_findings_and_filed_issues_reduce_into_state(run):
              key="review/branch_review", severity="medium")
     assert run.state["queued_findings"] == [F1, F2]
     assert run.state["finding_issues"] == {F1["digest"]: {
-        "issue": 101, "url": "https://github.com/o/r/issues/101", "key": "review/branch_review", "severity": "medium"}}
+        "issue": 101, "url": "https://github.com/o/r/issues/101", "key": "review/branch_review", "severity": "medium",
+        "link": ""}}
     run.emit("findings_queued", phase="review", findings=[{**F2, "digest": "f" * 12}])
     assert [f["digest"] for f in run.state["queued_findings"]] == [F1["digest"], F2["digest"], "f" * 12]
     assert state_json(run) == replay(run.events.read()) == run.state
@@ -1457,6 +1458,17 @@ def test_a_finding_issue_event_without_its_fields_is_refused(run):
     with pytest.raises(EventError, match="label"):
         run.emit("finding_label_failed", error="boom")
     assert run.state["queued_findings"] == [] and run.state["finding_issues"] == {}
+
+
+def test_finding_issue_opened_link_defaults_for_an_old_event(run):
+    run.emit("finding_issue_opened", digest=F1["digest"], issue=101, url="u")
+    run.emit("finding_issue_opened", digest=F2["digest"], issue=102, url="v", link="parent")
+    assert run.state["finding_issues"][F1["digest"]]["link"] == ""
+    assert run.state["finding_issues"][F2["digest"]]["link"] == "parent"
+    with pytest.raises(EventError, match="digest"):
+        run.emit("finding_link_failed", error="boom")
+    run.emit("finding_link_failed", digest=F2["digest"], error="boom")
+    assert state_json(run) == replay(run.events.read()) == run.state
 
 
 def test_a_run_from_before_queued_findings_still_loads():

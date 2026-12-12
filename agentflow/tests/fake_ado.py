@@ -718,6 +718,9 @@ class BoardsState:
         self.conflict_status = 412  # the reply to a failed `test /rev`
         self.create_branch: bool | int = True  # the Create branch answer: a bool is the evaluation, an int the status
         self.permission_checks: list[dict[str, Any]] = []  # the body of each permission evaluation sent
+        self.created: list[tuple[str, list]] = []  # (work item type, ops) of each work item created, as sent
+        self.create_reply: Callable[[dict], object] | None = None  # replaces the body a create answers (a test's odd reply)
+        self._refused_relations: list[list[Any]] = []  # [rel, status, times left]
         self._fails: list[list[Any]] = []  # [method, lower-cased route prefix, status, times left, calls to let pass]
         self._next_comment = 1
         self._lock = threading.RLock()
@@ -754,6 +757,12 @@ class BoardsState:
         calls have passed."""
         with self._lock:
             self._fails.append([method.upper(), route_prefix.lower(), status, times, after])
+
+    def refuse_relation(self, rel: str, status: int = 400, times: int = 1) -> None:
+        """Answer the next `times` item patches that add a `/relations/-` of type `rel` with `status` (a work item type
+        that does not allow the link): nothing in the patch is applied."""
+        with self._lock:
+            self._refused_relations.append([rel, status, times])
 
     def delete_comment(self, number: int, comment_id: int) -> None:
         """A person deletes a comment: it stays in the list with `isDeleted` true."""
@@ -793,6 +802,8 @@ class BoardsState:
             return _Reply(200, {"count": len(rows), "value": rows})
         if kind == "workitems" and len(route) == 2 and route[1].isdecimal():
             return self._item(method, int(route[1]), text)
+        if kind == "workitems" and len(route) == 2 and route[1].startswith("$") and method == "POST":
+            return self._create(route[1][1:], text)
         if kind == "workitems" and len(route) >= 3 and route[1].isdecimal() and route[2] == "comments":
             return self._comments(method, int(route[1]), route[3:], parse_qs(query), text)
         if kind == "wiql" and len(route) == 1 and method == "POST":
@@ -878,6 +889,35 @@ class BoardsState:
         url = f"http://127.0.0.1/{self.org}/{self.project}/_apis/wit/workItems/{number}"
         return {"id": number, "rev": item["rev"], "fields": fields, "relations": list(item["relations"]), "url": url}
 
+    def _create(self, kind: str, text: str) -> _Reply:
+        """`POST wit/workitems/$<type>`: a new item at revision 1 under the next free number from 1000 up."""
+        try:
+            ops = json.loads(text)
+        except ValueError:
+            ops = None
+        if not kind or not isinstance(ops, list) or not all(isinstance(op, dict) for op in ops):
+            return _Reply(400, {"message": "a create is a type and a JSON Patch"})
+        fields: dict[str, Any] = {}
+        relations: list = []
+        for op in ops:
+            path = op.get("path")
+            if op.get("op") == "add" and isinstance(path, str) and path.startswith("/fields/"):
+                fields[path[len("/fields/") :]] = op.get("value")
+            elif op.get("op") == "add" and path == "/relations/-":
+                relations.append(op.get("value"))
+            else:
+                return _Reply(400, {"message": "unsupported operation"})
+        with self._lock:
+            self.created.append((kind, ops))
+            number = 1000
+            while number in self.items:
+                number += 1
+            fields = {**fields, "System.WorkItemType": kind, "System.State": "New", "System.TeamProject": self.project}
+            self.items[number] = {"rev": 1, "fields": fields, "relations": relations}
+            body = self._reply_for(number)
+            replace = self.create_reply
+        return _Reply(200, body if replace is None else replace(body))
+
     def _item(self, method: str, number: int, text: str) -> _Reply:
         if method == "GET":
             with self._lock:
@@ -892,6 +932,9 @@ class BoardsState:
             return _Reply(400, {"message": "a JSON Patch is a list of operations"})
         with self._lock:
             self.patches.append((number, ops))
+            refused = self._refusal(ops)
+        if refused is not None:
+            return refused
         if self.before_patch is not None:
             self.before_patch(number)  # outside the lock: the hook edits the item through the public methods
         with self._lock:
@@ -922,6 +965,19 @@ class BoardsState:
                     return _Reply(400, {"message": "unsupported path"})
             item["fields"], item["relations"], item["rev"] = fields, relations, item["rev"] + 1
             return _Reply(200, self._reply_for(number))
+
+    def _refusal(self, ops: list) -> _Reply | None:
+        """The scripted answer of the first `refuse_relation` that a `/relations/-` op of these `ops` matches (called
+        under the lock); it uses one of that refusal's `times`."""
+        for op in ops:
+            value = op.get("value")
+            if op.get("path") != "/relations/-" or not isinstance(value, dict):
+                continue
+            for refusal in self._refused_relations:
+                if refusal[2] > 0 and value.get("rel") == refusal[0]:
+                    refusal[2] -= 1
+                    return _Reply(refusal[1], {"message": "TF201035: the link type is not allowed here"})
+        return None
 
     def _comments(self, method: str, number: int, rest: list[str], query: dict[str, list[str]], text: str) -> _Reply:
         with self._lock:
