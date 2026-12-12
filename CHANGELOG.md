@@ -7,11 +7,15 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
-## [3.75] - 2026-12-12
+## [3.76] - 2026-12-12
 
 ### Added
 
 - A project `PreToolUse` hook (`.claude/hooks/check-loc.py`) that blocks a Claude Code `Write` or `Edit` from taking a source file past 1,000 lines, and only warns when a file already over the limit grows.
+
+### Changed
+
+- Refreshed `CLAUDE.md` and `ARCHITECTURES.md`: the module map covers waves, the backlog file and the constraint override, and `CLAUDE.md` states the 1,000-line source limit.
 
 ## [3.74] - 2026-12-12
 
