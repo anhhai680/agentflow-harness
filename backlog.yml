@@ -363,7 +363,7 @@ items:
   - id: merge-doors
     title: "Merge doors: a revert-rate signal and path exclusions for ci.auto_merge"
     lane: feature
-    status: backlog
+    status: ready
     depends_on: [verify-proof]
   - id: cross-model-review
     title: "Cross-model review: review on a different agent than build"
