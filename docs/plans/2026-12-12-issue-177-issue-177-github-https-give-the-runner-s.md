@@ -370,13 +370,13 @@ Spec: section 9, D4, D13, D14; CLAUDE.md "Changelog" and "Invariants".
 
 **Interfaces:** none.
 
-- [ ] **Step 1: Write the docs and the feature-map entry**, then bump the version and the changelog.
-- [ ] **Step 2: Run the doc and packaging checks**
+- [x] **Step 1: Write the docs and the feature-map entry**, then bump the version and the changelog.
+- [x] **Step 2: Run the doc and packaging checks**
 
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_invariants.py agentflow/tests/test_portability.py agentflow/tests/test_feature_map.py --import-mode=prepend -q`
   Expected: PASS. `bin/agentflow validate` → `0 warnings`. `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 3: Hand to the runner**: "Document the GitHub HTTPS token and release 3.71".
+- [x] **Step 3: Hand to the runner**: "Document the GitHub HTTPS token and release 3.71".
 
 **Depends on:** Task 2, Task 5, Task 6
 
