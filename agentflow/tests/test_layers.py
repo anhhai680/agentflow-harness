@@ -945,9 +945,16 @@ def test_user_file_accepts_the_integration_keys(tmp_path):
     assert got.github == {"enabled": False}
     assert got.azure_devops == {"enabled": True, "connections": [{"url": "https://dev.azure.com/contoso"}]}
     with pytest.raises(LayerError, match="not a personal setting"):
-        check_user({"github": {"token": "x"}}, {}, USER_FILE)
+        check_user({"github": {"host": "x"}}, {}, USER_FILE)
     with pytest.raises(LayerError, match="not a personal setting"):
         check_user({"azure_devops": {"token": "x"}}, {}, USER_FILE)
+
+
+def test_user_file_may_hold_github_token(tmp_path):
+    user = tmp_path / "u.yaml"
+    user.write_text("github:\n  token: gh\n")
+    check_user({"github": {"token": "gh"}}, {}, USER_FILE)
+    assert load_user_settings(user).github["token"] == "gh"
 
 
 def test_user_settings_blocks_default_to_the_engine_values(tmp_path):

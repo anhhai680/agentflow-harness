@@ -29,7 +29,7 @@ USER_KEYS = (  # dotted patterns of the settings that are personal; `*` matches 
     "workspace.roots", "workspace.repos", "workspace.exclude", "workspace.depth", "workspace.max_active_runs",
     "workspace.digest", "workspace.graph", "workspace.graph_refresh", "workspace.default", "workspace.calls",
     "dashboard.board_refresh_s", "dashboard.done_shown",
-    "github.enabled", "azure_devops.enabled", "azure_devops.connections",
+    "github.enabled", "github.token", "azure_devops.enabled", "azure_devops.connections",
 )
 MAX_WORKSPACE_ENTRIES = 256  # per list of `workspace`: a hand-written file never nears it, a hostile one is cut off
 WORKSPACE_LISTS = ("roots", "repos", "exclude")  # the lists that say which repositories the workspace holds

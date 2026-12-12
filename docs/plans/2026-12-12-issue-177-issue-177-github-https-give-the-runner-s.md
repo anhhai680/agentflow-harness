@@ -86,7 +86,7 @@ Spec: section 2, C1, D2, D5, D6, D8. Model: `agentflow/ado_auth.py:139` (`_run`)
   - `class GitHubAuthError(forge.HostError)`: `__init__(self, kind: str, fix: str, message: str)`, attrs `kind`, `fix`; `str(err) == f"GitHub token for git over HTTPS ({source_label(source)}): {reason}."`
   - `token_file() -> Path`, `configured() -> str | None`, `token(source: str | None) -> str | None`, `source_label(source: str | None) -> str`, `source_name(source: str | None) -> str`, `forget() -> None`, `seam_scope() -> str | None`, `git_env(token: str, index: int = 0, scope: str = DEFAULT_SCOPE) -> dict[str, str]`
 
-- [ ] **Step 1: Write the failing tests** in `agentflow/tests/test_github_auth.py`. Sentinel `SENTINEL = "ghp_SENTINELsentinel0123456789"`; a helper `leaky(text)` true when `text` holds the sentinel, `x-access-token:<sentinel>` or its base64. Write the user file through `conftest.user_config_file()` (`github:\n  token: <value>\n`). Tests:
+- [x] **Step 1: Write the failing tests** in `agentflow/tests/test_github_auth.py`. Sentinel `SENTINEL = "ghp_SENTINELsentinel0123456789"`; a helper `leaky(text)` true when `text` holds the sentinel, `x-access-token:<sentinel>` or its base64. Write the user file through `conftest.user_config_file()` (`github:\n  token: <value>\n`). Tests:
   - `test_configured_accepts_each_form`: `keychain`, `file`, `gh`, `none`, `env:MY_GH`, `env:_X9` round-trip; unset → `None`.
   - `test_configured_refuses_without_echo` (parametrized: `SENTINEL`, `env:lower`, `env:`, `env:` + 65×`A`, `[1, 2]`, `42`, `"Keychain"`): raises `GitHubAuthError` with `kind == "malformed"`; `"github.token"` in `str(err)`; the value's text is in neither `str(err)` nor `err.fix`.
   - `test_configured_unreadable_user_file_raises_layer_error` (a user file that is not YAML).
@@ -111,23 +111,23 @@ Spec: section 2, C1, D2, D5, D6, D8. Model: `agentflow/ado_auth.py:139` (`_run`)
   - In `test_layers.py`: `test_user_file_may_hold_github_token` — a user file with `github: {token: gh}` loads; `load_user_settings().github["token"] == "gh"`.
   - In `test_host_seams.py`: update `test_allowed_modules_are_exactly_these` to the five names.
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_github_auth.py agentflow/tests/test_layers.py agentflow/tests/test_host_seams.py --import-mode=prepend -q`
   Expected: FAIL (`ModuleNotFoundError: agentflow.github_auth`, `test_user_file_may_hold_github_token`, `test_allowed_modules_are_exactly_these`).
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
   - `layers.USER_KEYS` += `"github.token"`.
   - `github_auth.py` per C1 and section 2. Copy `ado_auth._run`'s rules for the keychain tool (`_platform()`, `_tool_name()`, absolute-path `_find`, minimal env) and `_read_file`'s rules for the file; `token_file()` is `pack.user_state_root() / "secrets" / "github.token"`. `configured()` reads `layers.load_user_settings().github.get("token")`: `None` → `None`; a `str` that `SOURCE.fullmatch`es → it; anything else → `GitHubAuthError("malformed", ...)` whose message names `github.token` and lists the allowed forms (no value). `_checked(text)`: drop one trailing `"\n"`, `""` → `empty`, no `TOKEN.fullmatch` → `malformed`; decode bytes as ASCII (a decode error is `malformed`). The `gh` call: `shutil.which("gh")` absolute, else `no_gh`; env from `GH_ENV_PASS` names present in `os.environ`; `subprocess.run([...], capture_output=True, stdin=subprocess.DEVNULL, timeout=GH_TIMEOUT_S, env=env)`; non-zero exit → `missing`, empty stdout → `missing`, `SubprocessError`/`OSError` → `tool_failed`; for `source is None` every `GitHubAuthError` becomes `None`. Cache: `_CACHE: dict[tuple[str | None, int | None], str]` and `_LOCK = threading.Lock()`; key `(source, mtime_ns of load_user_settings().path or None)`; store only a found token; `forget()` clears under the lock. Reasons table mirrors `ado_auth._REASONS` (plus `no_gh: "gh is not on PATH"`); each `fix` names the source and, for `gh`/unset, `gh auth login`.
   - `tests/bin/gh`: P2. `conftest.py`: P3 (export `GH_BIN` if not already exported).
   - `test_host_seams.py`: `ALLOWED` and its docstring line gain `github_auth.py`.
 
-- [ ] **Step 4: Run them to see them pass**
+- [x] **Step 4: Run them to see them pass**
 
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_github_auth.py agentflow/tests/test_layers.py agentflow/tests/test_host_seams.py --import-mode=prepend -q`
   Expected: PASS. Then `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 5: Hand to the runner** (agents never commit): message "Add the GitHub token lookup for git over HTTPS".
+- [x] **Step 5: Hand to the runner** (agents never commit): message "Add the GitHub token lookup for git over HTTPS".
 
 **Depends on:** none
 
