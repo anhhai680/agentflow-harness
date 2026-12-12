@@ -242,7 +242,7 @@ Message: "Move the config validator from config.py into config_validate.py and i
 - Consumes: the file names from Task 1's File Structure.
 - Produces: none.
 
-- [ ] **Step 1: Update the docs**
+- [x] **Step 1: Update the docs**
 
 - `ARCHITECTURES.md` §5 Config row: add `config_validate.py` (with `config_validate_steps.py`, `_lanes.py`,
   `_hosts.py`, `_rules.py`) as "check a config against the checkout". In the two diagrams, `config.py` builds the
@@ -252,7 +252,7 @@ Message: "Move the config validator from config.py into config_validate.py and i
   "`config.py` resolves `@a.b.c` references; `config_validate.py` implements `validate`".
 - Don't edit finished plans or specs.
 
-- [ ] **Step 2: Changelog and version**
+- [x] **Step 2: Changelog and version**
 
 Under `## [Unreleased]` → `### Changed`: "The config validator moved from `config.py` to `config_validate.py`: import
 `validate`, `validate_usage` and `deprecation_notes` from `agentflow.config_validate`." Then set the version to
@@ -260,13 +260,13 @@ Under `## [Unreleased]` → `### Changed`: "The config validator moved from `con
 `git show origin/main:pyproject.toml`). Rename `## [Unreleased]` to `## [3.77] - <today>` and add an empty
 `## [Unreleased]` above it. Leave `.agentflow/config.yaml`'s `version:` alone.
 
-- [ ] **Step 3: Run the doc and packaging tests**
+- [x] **Step 3: Run the doc and packaging tests**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_feature_map.py agentflow/tests/test_invariants.py --import-mode=prepend -q`
 Expected: PASS. Then `uvx ruff@0.17.4 check .` should print `All checks passed!`, and `bin/agentflow validate` should
 print `0 warnings`.
 
-- [ ] **Step 4: Commit** (the runner commits in an agentflow run)
+- [x] **Step 4: Commit** (the runner commits in an agentflow run)
 
 `git add ARCHITECTURES.md docs/feature-map.md CLAUDE.md CHANGELOG.md pyproject.toml agentflow/pack.py`
 Message: "Document config_validate.py and bump the version to 3.77."

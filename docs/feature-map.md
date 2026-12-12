@@ -16,7 +16,7 @@ Check a pack after every edit, and see which layer each setting comes from.
 - **Commands:** `agentflow validate`, `agentflow config show`
 - **Files:** `.agentflow/config.yaml`, the user config
 - **See it work:** `bin/agentflow validate` prints `ok: config.yaml is valid (0 warnings)`, or one line per problem; `bin/agentflow config show --effective ci` prints each `ci.*` value with the layer it came from, such as `ci.timeout_min: 120  [project]`.
-- **Code:** [config.py](../agentflow/config.py), [layers.py](../agentflow/layers.py), [pack_fix.py](../agentflow/pack_fix.py)
+- **Code:** [config.py](../agentflow/config.py), [config_validate.py](../agentflow/config_validate.py), [layers.py](../agentflow/layers.py), [pack_fix.py](../agentflow/pack_fix.py)
 
 ### `settings`: Edit settings in the browser
 Change the pack's settings and your own from a form, with the comments in `config.yaml` kept.
