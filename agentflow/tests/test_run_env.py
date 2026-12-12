@@ -227,3 +227,35 @@ def test_floor_with_a_broken_user_file(main, make):
     write_user("azure_devops: [unclosed\n")
     environ = {"AZURE_DEVOPS_EXT_PAT": "a", "SYSTEM_ACCESSTOKEN": "b", "AGENTFLOW_ADO_X": "c", "MY_PAT": "d"}
     assert run_env.base(cfg, environ) == {"MY_PAT": "d"}
+
+
+GITHUB_ENVIRON = {"MY_GH": "x", "GH_TOKEN": "y", "GITHUB_TOKEN": "z", "KEEP": "1", "PATH": "/bin"}
+
+
+def test_github_env_token_is_dropped(main, make):
+    write_user("github:\n  token: env:MY_GH\n")
+    cfg = make()
+    assert run_env.floor_names(GITHUB_ENVIRON) == {"MY_GH"}
+    assert run_env.base(cfg, GITHUB_ENVIRON) == {"GH_TOKEN": "y", "GITHUB_TOKEN": "z", "KEEP": "1", "PATH": "/bin"}
+    assert names(run_env.dropped(cfg, GITHUB_ENVIRON)) == {"MY_GH"}
+
+
+def test_github_env_token_named_like_a_protected_variable_keeps_it(main, make):
+    write_user("github:\n  token: env:PATH\n")
+    assert run_env.base(make(), {"PATH": "/bin", "KEEP": "1"}) == {"PATH": "/bin", "KEEP": "1"}
+
+
+def test_github_env_token_is_dropped_with_github_off(main, make):
+    write_user("github:\n  enabled: false\n  token: env:MY_GH\nazure_devops:\n  enabled: true\n")
+    assert run_env.floor_names(GITHUB_ENVIRON) == {"MY_GH"}
+
+
+def test_a_malformed_azure_connections_list_does_not_stop_the_github_name(main, make):
+    write_user("github:\n  token: env:MY_GH\nazure_devops:\n  connections: not-a-list\n")
+    assert run_env.floor_names(GITHUB_ENVIRON) == {"MY_GH"}
+
+
+@pytest.mark.parametrize("value", ["env:lower", "gh", "keychain", "[]"])
+def test_a_github_token_that_names_no_variable_drops_nothing(main, make, value):
+    write_user(f"github:\n  token: {value}\n")
+    assert run_env.floor_names(GITHUB_ENVIRON) == set()

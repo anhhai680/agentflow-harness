@@ -148,7 +148,7 @@ Spec: sections 1 and 6, C3, C6, D3, D7.
 - Consumes: `github_auth.SOURCE` (Task 1), `layers.origin_of`, `layers.load_user_settings`.
 - Produces: `validate` errors at path `"github.token"`; `run_env.floor_names` drops the named variable.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `test_config.py::test_github_token_in_pack_is_an_error`: a pack with `github: {token: "<SENTINEL>"}` → an **error** (not a warning) at `github.token` whose message contains `"is a personal setting a pack may never hold"`; no finding's text contains the sentinel. Same for a value from a starter if the fixture allows; at least the `project` origin.
   - `test_config.py::test_github_token_user_value_must_match` (parametrized `env:lower`, `token123`, `[]`): an error at `github.token` listing `keychain, file, gh, none, env:NAME`, without the value.
   - `test_config.py::test_github_token_keychain_needs_the_tool`: user `github.token: keychain`, `shutil.which` patched to `None` for the platform's tool → error at `github.token` naming the tool; with GitHub off (user `github.enabled: false`, Azure on so the pack stays valid) → no such error.
@@ -156,23 +156,23 @@ Spec: sections 1 and 6, C3, C6, D3, D7.
   - `test_config_edit.py::test_github_token_is_protected`: `"github.token"` in `config_edit._PROTECTED_KEYS`; proposing a pack change to it is refused like another protected key; `save_user` with a user file holding a hand-written `github:\n  token: gh` keeps that line after saving another Your settings field.
   - `test_run_env.py::test_github_env_token_is_dropped`: user `github.token: env:MY_GH`; `run_env.base` (or `floor_names`) drops `MY_GH`; `GH_TOKEN` and `GITHUB_TOKEN` stay; `github.token: env:PATH` keeps `PATH`; the name is dropped with GitHub off too; a malformed Azure `connections` list does not stop `MY_GH` being dropped (P6).
 
-- [ ] **Step 2: Run to see them fail**
+- [x] **Step 2: Run to see them fail**
 
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config.py agentflow/tests/test_config_edit.py agentflow/tests/test_run_env.py --import-mode=prepend -q`
   Expected: FAIL on the new tests.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
   - `config.py`: a `_Validator.github_token()` called from `integrations()`: (a) `layers.origin_of(self.cfg.layer_origins, "github.token")` is `"project"` or starts with `"starter"` → `self.error("github.token", "is a personal setting a pack may never hold; put it in Your settings (your user config)")`; (b) the user file's raw value (`layers.load_user_settings().github.get("token")`, `LayerError` → skip, it is reported elsewhere) that is not `None` and not a `str` matching `github_auth.SOURCE` → `self.error("github.token", "must be one of keychain, file, gh, none or env:NAME (NAME in [A-Z_][A-Z0-9_]{0,63})")`; (c) value `keychain`, `self.cfg.switches.github` on and the platform tool (`security` on darwin, else `secret-tool`, as `keychain_tool`) not on `PATH` → `self.error("github.token", f"github.token: keychain needs `{tool}` on PATH, and it is missing; use env:NAME, file or gh")`. Import `github_auth` inside the method.
   - `config_edit._PROTECTED_KEYS` += `"github.token"` (not `USER_FIELD_KEYS`).
   - `run_env`: `_load_connection_env_names` returns the Azure names (own `try`) united with `_github_env_name()` (own `try`; raw `github.token` that `re.fullmatch(r"env:[A-Z_][A-Z0-9_]{0,63}", value)` → `{value[4:]}`), whatever the switch; no `github_auth` import. `TOKEN_FLOOR` unchanged.
   - Playbook §14 line.
 
-- [ ] **Step 4: Run to see them pass**
+- [x] **Step 4: Run to see them pass**
 
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config.py agentflow/tests/test_config_edit.py agentflow/tests/test_run_env.py agentflow/tests/test_invariants.py --import-mode=prepend -q`
   Expected: PASS. `bin/agentflow validate` → `0 warnings`. `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 5: Hand to the runner**: "Refuse github.token in a pack and drop its env variable from runs".
+- [x] **Step 5: Hand to the runner**: "Refuse github.token in a pack and drop its env variable from runs".
 
 **Depends on:** Task 1
 
