@@ -382,7 +382,7 @@ Run: the Step 2 command, then the whole `test_dashboard_js.py`. Expected: PASS. 
 - Consumes: `integrations.AZ_CLI` (Task 1), `integrations_run.connection_for(repo, cfg)`.
 - Produces: C8. `AZ_RUNNER_ONLY_DENY: tuple[str, ...] = ("Bash(az account get-access-token*)", "Bash(az rest*)", "Bash(az devops*)", "Bash(az repos*)", "Bash(az boards*)", "Bash(az pipelines*)")`; `AgentCall.deny_az: bool = False`; `Executor._deny_az(self) -> bool`: `True` when `integrations_run.connection_for(self.run.repo, self.cfg)` returns a connection whose `token == integrations.AZ_CLI`; `False` when it returns `None` or another source; on `layers.LayerError` (an unreadable user file) it returns `True` (fail closed: the rules only take commands away, and `connection_for` returns `None` before reading the file for a pair that needs no Azure DevOps, so a GitHub repository's argv is never affected).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 `test_agents.py`:
 - `test_deny_az_adds_the_six_rules_after_gh`: a `ClaudeAgent` argv for `AgentCall(..., deny_az=True)` → the `--settings` deny list holds `AZ_RUNNER_ONLY_DENY` in order, immediately after `"Bash(gh *)"`; the same for a `read_only_role` call.
@@ -396,20 +396,20 @@ Run: the Step 2 command, then the whole `test_dashboard_js.py`. Expected: PASS. 
 - `test_deny_az_follows_the_user_file_per_call` (Review Focus 5): two calls of one run, the user file switched from `az_cli` to `keychain` between them → the first carries the rules, the second does not.
 - `test_a_sizer_call_carries_deny_az`: a sizing session of an az_cli run carries the rules (use the existing sizer test helper in `test_sizing*.py` if one sets up the call; otherwise assert on `Executor._sizer_call`'s `AgentCall`).
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_agents.py agentflow/tests/test_headless.py -k "deny" --import-mode=prepend -q`
 Expected: FAIL (`deny_az` unknown).
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `deny = [*(Edit(./...)), *RUNNER_ONLY_DENY, *(AZ_RUNNER_ONLY_DENY if call.deny_az else ())]`. `_agent_call` and the sizer's `AgentCall` pass `deny_az=self._deny_az()`; `_deny_az` imports `integrations_run` at function level (it loads nothing Azure).
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: the Step 2 command, then `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_agents.py agentflow/tests/test_headless.py --import-mode=prepend -q`. Expected: PASS. `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 5: Commit**: `Deny Claude the Azure DevOps az commands in an az_cli repository's runs`
+- [x] **Step 5: Commit**: `Deny Claude the Azure DevOps az commands in an az_cli repository's runs`
 
 ---
 

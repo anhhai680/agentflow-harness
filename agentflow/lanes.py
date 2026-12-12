@@ -1221,6 +1221,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             max_turns=max_turns,
             budget_usd=budget_usd,
             on_reading=self._on_reading,
+            deny_az=self._deny_az(),
             **self._graph_fields(),
         )
 
@@ -1241,6 +1242,20 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             except (OSError, RuntimeError, ValueError):
                 pass
         return fields
+
+    def _deny_az(self) -> bool:
+        """Whether this call also denies Claude the `az` commands that reach Azure DevOps (`AgentCall.deny_az`): the
+        run's repository has an Azure DevOps connection that signs in through `az` (`token: az_cli`). Asked at every
+        call, so a switch in the user file takes effect with the next one. It reads no token and runs no `az`. A user
+        file that cannot be read denies (fail closed: the rules only take commands away; `connection_for` gives None
+        before it reads the file for a pair that needs no Azure DevOps, so a GitHub repository's call is unchanged)."""
+        from agentflow import integrations, integrations_run, layers
+
+        try:
+            conn = integrations_run.connection_for(self.run.repo, self.cfg)
+        except layers.LayerError:
+            return True
+        return conn is not None and conn.token == integrations.AZ_CLI
 
     def _forbid(self, sr: _StepRun) -> list[str]:
         """What this step may not change on top of `guardrails.forbidden_paths`: its own `forbid`, plus the lane's
