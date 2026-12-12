@@ -163,7 +163,7 @@ Spec: Behaviour §3 (field, server check, writing, inherited rows); D4.
 - Consumes: `config.PRICE_KEYS` (`agentflow/config.py:367`), `_number_ok`/the `number` branch of `_check_value`, `_own_entries`, `_set_deep`.
 - Produces: field key `("agents", "claude", "prices")` with `kind: "table"`, `columns` (the five price names in `PRICE_KEYS` order), `value_kind: "number"`, `min: 0`; value is `{model: {column: number}}`.
 
-- [ ] **Step 1: Write the failing tests** (in `test_config_edit.py`; `ROW = dict.fromkeys(PRICE_KEYS, 1.0)`)
+- [x] **Step 1: Write the failing tests** (in `test_config_edit.py`; `ROW = dict.fromkeys(PRICE_KEYS, 1.0)`)
   - `test_the_prices_table_lists_the_effective_rows(shipped)`: the field is in the `Agent: claude` section right after `session_budget_usd`; `kind == "table"`, `columns == list(config.PRICE_KEYS)`, `value == yaml.safe_load(SHIPPED)["agents"]["claude"]["prices"]`; its `help` contains `"null"` and `"YAML"` (`_INHERITED_ENTRY`); `("agents", "codex", "prices")` is not a field.
   - `test_a_new_price_row_is_written_whole(shipped)`: sending the current rows plus `"claude-test-6[1m]": {**ROW, "input": 3}` has no errors; the diff adds one line under `prices:` holding all five columns; after `save`, `load_config(shipped)`'s claude prices hold the new row with `input == 3`; every `#` comment of `SHIPPED` is still in the file (count of `#` lines grows by none lost).
   - `test_editing_one_cell_of_a_row_changes_one_line(shipped)`: changing only `claude-haiku-5-5.output` to `0.6` gives exactly one `-`/`+` pair on the haiku line; the other rows' lines (written `4.00`) are untouched.
@@ -172,22 +172,22 @@ Spec: Behaviour §3 (field, server check, writing, inherited rows); D4.
   - `test_removing_a_pack_price_row_deletes_it(shipped)`: with `SHIPPED` plus a `claude-test-6: {input: 1, output: 1, cache_read: 1, cache_write_5m: 1, cache_write_1h: 1}` line under `prices:`, sending the rows without it removes that line only.
   - `test_bad_price_rows_are_refused` (parametrized on the row for model `m`): missing `cache_write_1h`; an extra `"batch": 1`; `"input": -1`; `"input": float("inf")`; `"input": True`; `"input": "1"`; the row `5` (not a mapping); and the whole value `{" ": ROW}` and `[]`: each raises `EditError` whose message starts with `"Prices (USD per 1M tokens)"` and, for a row problem, contains `"m"`. The negative cell's message is `"Prices (USD per 1M tokens): m input must be a number (>= 0)"`.
 
-- [ ] **Step 2: Run to see them fail**
+- [x] **Step 2: Run to see them fail**
 
   Run: the `test_config_edit.py` command with `-k "price"`.
   Expected: FAIL (`KeyError ('agents', 'claude', 'prices')`).
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
   - The `_catalog` entry (above).
   - `_check_value` `table` branch, in this order (D4): a dict whose names are non-blank one-line strings, else `"{label} must map names to rows"`; each row a dict with `set(row) == set(columns)`, else `"{label}: {name} must hold exactly …"`; each cell `_check_value({"kind": fdef["value_kind"], "label": f"{label}: {name} {column}", "min": fdef["min"]}, cell)`, first problem returned.
   - The two `"map"` → `in ("map", "table")` changes.
 
-- [ ] **Step 4: Run to see them pass**
+- [x] **Step 4: Run to see them pass**
 
   Run: the `test_config_edit.py` command, the portability gate command, `uvx ruff@0.17.4 check .`.
   Expected: PASS; `All checks passed!`.
 
-- [ ] **Step 5: Hand to the runner**: "Add the claude prices table field to the Settings server".
+- [x] **Step 5: Hand to the runner**: "Add the claude prices table field to the Settings server".
 
 **Depends on:** Task 2
 

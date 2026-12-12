@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 
 import pytest
 import yaml
 
-from agentflow import config_edit, pack, pipeline
+from agentflow import config, config_edit, pack, pipeline
 from agentflow.config import ConfigError, Usage, load_config
 from agentflow.config_edit import Conflict, EditError, Refused
 from agentflow.pipeline import RunOptions
@@ -2696,3 +2697,106 @@ def test_other_maps_check_as_before(shipped):
     with pytest.raises(EditError):
         form(shipped, (["autonomy", "resolve_kinds"], {"blocked": 0}))
     assert not form(shipped, (["agents", "claude", "models"], {"plan": "anything"})).errors
+
+
+# --------------------------------------------------------------------------- agents.claude.prices: the `table` kind
+
+PRICES = ("agents", "claude", "prices")
+PRICES_LABEL = "Prices (USD per 1M tokens)"
+ROW = dict.fromkeys(config.PRICE_KEYS, 1.0)
+
+
+def test_the_prices_table_lists_the_effective_rows(shipped):
+    data = config_edit.form_fields(shipped)
+    section = next(s for s in data["sections"] if s["title"] == "Agent: claude")
+    keys = [tuple(f["key"]) for f in section["fields"]]
+    assert keys[keys.index(("agents", "claude", "session_budget_usd")) + 1] == PRICES
+    field = _fields(shipped)[PRICES]
+    assert field["kind"] == "table" and field["columns"] == list(config.PRICE_KEYS)
+    assert field["value"] == yaml.safe_load(SHIPPED)["agents"]["claude"]["prices"]
+    assert field["help"].startswith("USD per 1M tokens")      # every row is the pack's own: no inherited-row note
+    assert config_edit._INHERITED_ENTRY not in field["help"]
+    assert ("agents", "codex", "prices") not in _fields(shipped)
+
+
+def test_a_new_price_row_is_written_whole(shipped):
+    rows = _fields(shipped)[PRICES]["value"]
+    proposal = form(shipped, (list(PRICES), {**rows, "claude-test-6[1m]": {**ROW, "input": 3}}))
+    assert not proposal.errors
+    added = [line for line in changed_lines(proposal.diff) if line.startswith("+")]
+    assert len(added) == 1 and "claude-test-6[1m]" in added[0]
+    assert all(name in added[0] for name in config.PRICE_KEYS)
+    config_edit.save(shipped, proposal)
+    saved = load_config(shipped).agents["claude"].prices["claude-test-6[1m]"]
+    assert saved["input"] == 3 and saved["output"] == 1.0
+    comments = [line for line in SHIPPED.splitlines() if line.lstrip().startswith("#")]
+    assert all(line in shipped.read_text(encoding="utf-8") for line in comments)
+
+
+def test_editing_one_cell_of_a_row_changes_one_line(shipped):
+    rows = _fields(shipped)[PRICES]["value"]
+    edited = {**rows, "claude-haiku-5-5": {**rows["claude-haiku-5-5"], "output": 0.6}}
+    proposal = form(shipped, (list(PRICES), edited))
+    assert not proposal.errors
+    lines = changed_lines(proposal.diff)
+    assert len(lines) == 2 and lines[0].startswith("-") and lines[1].startswith("+")
+    assert "claude-haiku-5-5" in lines[0] and "claude-haiku-5-5" in lines[1] and "0.6" in lines[1]
+
+
+def test_an_inherited_price_row_edited_becomes_the_packs(sparse_repo):
+    path = _sparse(sparse_repo)
+    assert "prices" not in path.read_text(encoding="utf-8")
+    field = _fields(path)[PRICES]
+    assert "null" in field["help"] and "YAML" in field["help"]
+    assert config_edit._INHERITED_ENTRY in field["help"]
+    rows = field["value"]
+    edited = {**rows, "claude-sonnet-5-5": {**rows["claude-sonnet-5-5"], "input": 2.5}}
+    proposal = _sparse_form(path, (list(PRICES), edited))
+    assert not proposal.errors
+    lines = changed_lines(proposal.diff)
+    assert any("claude-sonnet-5-5" in line for line in lines)
+    assert not any(model in line for line in lines for model in rows if model != "claude-sonnet-5-5")
+    assert all(name in " ".join(lines) for name in config.PRICE_KEYS)
+
+
+def test_a_price_row_back_to_its_default_writes_nothing(sparse_repo):
+    path = _sparse(sparse_repo)
+    proposal = _sparse_form(path, (list(PRICES), _fields(path)[PRICES]["value"]))
+    assert changed_lines(proposal.diff) == []
+
+
+def test_removing_a_pack_price_row_deletes_it(shipped):
+    mine = "      claude-test-6: {input: 1, output: 1, cache_read: 1, cache_write_5m: 1, cache_write_1h: 1}\n"
+    anchor = "      claude-haiku-5-5:"
+    shipped.write_text(SHIPPED.replace(anchor, mine + anchor, 1), encoding="utf-8")
+    rows = _fields(shipped)[PRICES]["value"]
+    assert "claude-test-6" in rows
+    proposal = form(shipped, (list(PRICES), {k: v for k, v in rows.items() if k != "claude-test-6"}))
+    assert not proposal.errors
+    lines = changed_lines(proposal.diff)
+    assert len(lines) == 1 and lines[0].startswith("-") and "claude-test-6" in lines[0]
+
+
+def _short(row):
+    return {k: v for k, v in row.items() if k != "cache_write_1h"}
+
+
+@pytest.mark.parametrize("row", [
+    _short(ROW), {**ROW, "batch": 1}, {**ROW, "input": -1}, {**ROW, "input": float("inf")},
+    {**ROW, "input": True}, {**ROW, "input": "1"}, 5,
+])
+def test_bad_price_rows_are_refused(shipped, row):
+    with pytest.raises(EditError, match=f"^{re.escape(PRICES_LABEL)}.*\\bm\\b"):
+        form(shipped, (list(PRICES), {"m": row}))
+
+
+def test_a_negative_price_names_its_cell(shipped):
+    with pytest.raises(EditError) as err:
+        form(shipped, (list(PRICES), {"m": {**ROW, "input": -1}}))
+    assert str(err.value) == f"{PRICES_LABEL}: m input must be a number (>= 0)"
+
+
+@pytest.mark.parametrize("value", [{" ": ROW}, []])
+def test_a_bad_prices_value_is_refused(shipped, value):
+    with pytest.raises(EditError, match=f"^{re.escape(PRICES_LABEL)}"):
+        form(shipped, (list(PRICES), value))

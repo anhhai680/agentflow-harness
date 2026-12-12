@@ -55,8 +55,8 @@ from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 from agentflow import integrations, layers, repo_set, safeio
 from agentflow.auto_merge import MERGE_METHODS
 from agentflow.config import (
-    CACHE_TTLS, CLAIM_REFS, CLAIM_STALE_H_MAX, KNOWN_EFFORT_LEVELS, QUESTION_KINDS, RESIDUAL_MODES, ROUTE_MODES, Config, ConfigError,
-    Issue, load_config, validate,
+    CACHE_TTLS, CLAIM_REFS, CLAIM_STALE_H_MAX, KNOWN_EFFORT_LEVELS, PRICE_KEYS, QUESTION_KINDS, RESIDUAL_MODES, ROUTE_MODES, Config,
+    ConfigError, Issue, load_config, validate,
 )
 from agentflow.layers import PHASE_FREE_KEYS
 from agentflow.vuln import SEVERITIES as VULN_SEVERITIES
@@ -473,6 +473,8 @@ def _catalog(raw: dict) -> list[dict]:
                  "value_kind": "int", "min": 0},
                 {"key": ["agents", name, "session_budget_usd"], "label": "Spend cap per session by role (USD, 0 = no cap)",
                  "kind": "map", "value_kind": "number", "min": 0},
+                {"key": ["agents", name, "prices"], "label": "Prices (USD per 1M tokens)", "kind": "table",
+                 "columns": list(PRICE_KEYS), "value_kind": "number", "min": 0},
                 {"key": ["agents", name, "bash_output_chars"], "label": "Shell output cap (chars, 0 = the CLI's own)",
                  "kind": "int", "min": 0, "max": 1000000},
             ]
@@ -534,7 +536,7 @@ def form_fields(path: Path) -> dict:
                 item["inherited"], item["inherited_source"] = below_value, _below_source(lay, key)
             if "user" in _under(lay.origins, key):  # D14: the pack's own answer, for "over this pack's N"
                 item["pack_value"] = _get(lay.without_user, key)[1] if lay.without_user is not None else None
-            if item["kind"] == "map" and any(_RANK.get(o, 1) < _RANK["project"] for o in _under(lay.origins, key)):
+            if item["kind"] in ("map", "table") and any(_RANK.get(o, 1) < _RANK["project"] for o in _under(lay.origins, key)):
                 item["help"] = f"{item['help'].rstrip('.')}. {_INHERITED_ENTRY}" if item["help"] else _INHERITED_ENTRY
             if not item.get("readonly") and isinstance(value, str) and value.startswith("@"):
                 item["readonly"] = "a reference to another key; change it in the YAML tab"
@@ -627,6 +629,19 @@ def _check_value(fdef: dict, value: Any) -> str | None:
             problem = _check_value(inner, v)
             if problem:
                 return problem
+        return None
+    if kind == "table":
+        if not isinstance(value, dict) or not all(isinstance(k, str) and k.strip() and "\n" not in k for k in value):
+            return f"{label} must map names to rows"
+        columns = fdef["columns"]
+        for name, row in value.items():
+            if not isinstance(row, dict) or set(row) != set(columns):
+                return f"{label}: {name} must hold exactly {', '.join(columns)}"
+            for column in columns:
+                cell = {"kind": fdef["value_kind"], "label": f"{label}: {name} {column}", "min": fdef["min"]}
+                problem = _check_value(cell, row[column])
+                if problem:
+                    return problem
         return None
     return f"{label} cannot be changed here"
 
@@ -834,7 +849,7 @@ def _apply_changes(text: str, changes: Any, lay: _Layers, index: dict[tuple[str,
         if problem:
             raise EditError(problem)
         value = change["value"]
-        if fdef["kind"] == "map" and value is not None:
+        if fdef["kind"] in ("map", "table") and value is not None:
             value = _own_entries(lay, tuple(key), value)
             if value is None:  # every entry is what the layers below already say: nothing to write
                 continue
