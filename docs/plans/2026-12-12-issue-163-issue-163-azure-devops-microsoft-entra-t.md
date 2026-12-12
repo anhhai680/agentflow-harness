@@ -305,7 +305,7 @@ Run: the Step 2 command, then `uv run --no-project --with pyyaml --with pytest p
 - Consumes: Task 2's `store`/`forget`/`token`, Task 4's az wording through `_rows`.
 - Produces: C6. `AZ_NO_PAT = "this connection signs in with the Azure CLI; it takes no PAT"`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 With the user file's connection `token: az_cli`, the fake `az` and `FakeAdo`, calling the route functions (or the routes, as the neighbouring tests do):
 - `test_azure_test_az_cli_runs_az_and_the_checks`: `{"url": ...}` → 200, `ok` true, the checks are `_rows`' rows (no `ado az` row, no expiry warn row), one `ado_connection_tested` line in `integrations.log`, one `get-access-token` logged.
@@ -317,20 +317,20 @@ With the user file's connection `token: az_cli`, the fake `az` and `FakeAdo`, ca
 - `test_user_status_az_cli_token`: `user_status` serves `"token": "az_cli"` for the row.
 - Each ends with `not leaks(...)` over `integrations.log` and the answers.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard.py -k "azure" --import-mode=prepend -q`
 Expected: FAIL (a PAT is accepted for an az_cli connection; `azure_token` probes before refusing).
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `azure_test`: after the `BAD_PAT` check, `if pat is not None and mine is not None and mine.token == integrations.AZ_CLI: return 400, {"error": AZ_NO_PAT}`, then `NO_CONNECTION` as today. `azure_token`: the pre-probe `store` call also runs for `mine.token == integrations.AZ_CLI` (it raises `az_source` → 409). `azure_remove` needs no change (the test pins it).
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: the Step 2 command. Expected: PASS. `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 5: Commit**: `Refuse a PAT for an az_cli connection in the Integrations routes`
+- [x] **Step 5: Commit**: `Refuse a PAT for an az_cli connection in the Integrations routes`
 
 ---
 

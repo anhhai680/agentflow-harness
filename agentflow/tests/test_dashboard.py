@@ -5288,6 +5288,110 @@ def test_remove_forget_failure_still_saves(dash, ado):
     assert integrations_log() == []  # the token is still there, so no `ado_token_removed`
 
 
+# ---------------------------------------------------------------- `token: az_cli` (issue-163, Task 5)
+
+
+def az_user() -> None:
+    write_user(f"github:\n  enabled: true\nazure_devops:\n  enabled: true\n  connections:\n"
+               f"    - url: {AZURE_URL}\n      token: az_cli\n")
+
+
+@pytest.fixture
+def az(ado, tmp_path, monkeypatch):
+    """`ado` with an `az_cli` connection and the fake `az` signed in (its token is `AZ_SENTINEL`); the fake REST side
+    answers 401 to any other `Authorization` header."""
+    import fake_az
+    from fake_ado import AZ_SENTINEL
+
+    az_user()
+    ado.require_auth(f"Bearer {AZ_SENTINEL}")
+    return fake_az.install(monkeypatch, tmp_path / "azcfg")
+
+
+def az_tokens(az) -> int:
+    return sum(1 for call in az.calls() if "get-access-token" in call["argv"])
+
+
+def test_azure_test_az_cli_runs_az_and_the_checks(dash, ado, az):
+    from fake_ado import AZ_SENTINEL, leaks
+
+    ado_replies(ado)
+    status, body = azure_post(dash, "test", {"url": AZURE_URL})
+    assert status == 200 and body["ok"] is True
+    assert [(row["name"], row["status"]) for row in body["checks"]] == [("ado token valid", "ok")] + [("ado scopes", "ok")] * 3
+    assert az_tokens(az) == 1
+    assert {request["headers"]["authorization"] for request in ado.requests} == {f"Bearer {AZ_SENTINEL}"}
+    (line,) = integrations_log()
+    assert {k: v for k, v in line.items() if k != "at"} == {
+        "event": "ado_connection_tested", "org": "contoso", "ok": True, "scopes": ["Code", "Build", "Work Items"]}
+    assert not leaks(json.dumps(body), json.dumps(line))
+
+
+def test_azure_test_az_cli_signed_out(dash, ado, az):
+    from fake_ado import leaks
+
+    ado_replies(ado)
+    az.script([{"exit": 1}])
+    status, body = azure_post(dash, "test", {"url": AZURE_URL})
+    assert status == 200 and body["ok"] is False
+    (row,) = body["checks"]
+    assert (row["name"], row["status"]) == ("ado token", "fail") and "az login" in row["fix"]
+    assert ado.requests == [] and not leaks(json.dumps(body))
+
+
+def test_azure_test_az_cli_refuses_a_pat(dash, ado, az):
+    from fake_ado import SENTINEL, leaks
+
+    ado_replies(ado)
+    status, body = azure_post(dash, "test", {"url": AZURE_URL, "pat": SENTINEL})
+    assert (status, body) == (400, {"error": "this connection signs in with the Azure CLI; it takes no PAT"})
+    assert ado.requests == [] and az.calls() == [] and integrations_log() == []
+    assert not leaks(json.dumps(body))
+
+
+def test_azure_test_refusal_order(dash, ado, az):
+    from agentflow import integrations_view
+
+    assert azure_post(dash, "test", {"url": "https://example.com/contoso", "pat": "x"}) == (
+        400, {"error": integrations_view.URL_REFUSED})
+    assert azure_post(dash, "test", {"url": AZURE_URL, "pat": "short"}) == (400, {"error": integrations_view.BAD_PAT})
+    assert ado.requests == [] and az.calls() == []
+
+
+def test_azure_token_az_cli_is_409(dash, ado, az):
+    from fake_ado import SENTINEL, leaks
+
+    ado_replies(ado)
+    status, body = azure_post(dash, "token", {"url": AZURE_URL, "pat": SENTINEL})
+    assert (status, body) == (409, {"error": "The connection for contoso signs in with the Azure CLI; nothing is stored. "
+                                             "Change its token source to save a PAT."})
+    assert ado.requests == [] and az.calls() == []
+    assert not ado.keychain.exists() and not any(t.name.startswith("ado-") for t in token_dir().glob("*"))
+    assert integrations_log() == [] and not leaks(json.dumps(body))
+
+
+def token_dir():
+    from agentflow import ado_auth
+
+    return ado_auth.token_file("contoso").parent
+
+
+def test_azure_remove_az_cli_keeps_a_stored_pat(dash, ado, az):
+    from fake_ado import SENTINEL
+
+    stored_token(ado)  # a PAT left in the keychain for the same organization
+    status, body = azure_post(dash, "remove", {"base_sha256": user_get(dash)["sha256"], "url": AZURE_URL, "confirm": True})
+    assert status == 200 and body["token_forgotten"] is False and "error" not in body
+    assert (ado.keychain / "agentflow-ado-contoso").read_text(encoding="utf-8") == SENTINEL
+    assert integrations_log() == []  # no `ado_token_removed`
+    assert layers.load_user_settings().azure_devops.get("connections") == []
+
+
+def test_user_status_az_cli_token(dash, ado, az):
+    shown = azure_user_status(dash)
+    assert shown["token"] == "az_cli" and shown["stored"] is False
+
+
 def test_no_route_leaks(dash, ado, capsys):
     from fake_ado import SENTINEL, leaks
 
