@@ -2628,3 +2628,30 @@ def test_a_hand_written_github_token_survives_a_your_settings_save():
     text = path.read_text(encoding="utf-8")
     assert "token: gh" in text
     assert yaml.safe_load(text) == {"github": {"token": "gh"}, "workspace": {"digest": True}}
+
+
+def test_the_form_sets_ci_sync_rounds(shipped):
+    field = _fields(shipped)[("ci", "sync_rounds")]
+    assert (field["kind"], field["min"], field["label"], field["value"]) == ("int", 0, "Sync rounds", 2)
+    keys = [f["key"] for s in config_edit.form_fields(shipped)["sections"] for f in s["fields"]]
+    assert keys[keys.index(["ci", "fix_rounds"]) + 1] == ["ci", "sync_rounds"]
+    proposal = form(shipped, (["ci", "sync_rounds"], 3))
+    assert not proposal.errors
+    lines = changed_lines(proposal.diff)
+    assert len(lines) == 2 and lines[0].startswith("-  sync_rounds: 2") and lines[1].startswith("+  sync_rounds: 3")
+    assert "# `finish`: resolver sessions" in lines[1]
+    config_edit.save(shipped, proposal)
+    assert load_config(shipped).ci["sync_rounds"] == 3
+    for bad in (-1, 1.5):
+        with pytest.raises(EditError, match="Sync rounds must be a whole number"):
+            form(shipped, (["ci", "sync_rounds"], bad))
+
+
+def test_lanes_is_protected(shipped):
+    assert "lanes" in config_edit._PROTECTED_KEYS
+    assert "lanes" in config_edit.form_fields(shipped)["protected"]
+    assert ("lanes",) not in _fields(shipped)
+    _, sha = config_edit.read(shipped)
+    text = SHIPPED.replace("lanes: [feature, bug, eval, design]", "lanes: [feature, bug]", 1)
+    with pytest.raises(Refused, match="protected"):
+        config_edit.propose(shipped, sha, text=text, repo=REPO)

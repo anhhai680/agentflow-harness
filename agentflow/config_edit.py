@@ -79,7 +79,7 @@ _PROTECTED_KEYS = (  # top-level blocks and dotted keys: commands, fences, and p
     "azure_boards.in_progress_tag", "azure_boards.epic_types", "azure_boards.state_on_start",
     "azure_boards.complete_on_merge", "azure_boards.area_path", "azure_boards.team", "azure_boards.iteration",
     "azure_boards.types", "azure_boards.sync_tag", "azure_boards.type_lanes", "azure_boards.tag_lanes",
-    "azure_boards.finding_type", "github.token",
+    "azure_boards.finding_type", "github.token", "lanes",
 )
 PROTECTED = (
     *_PROTECTED_KEYS,
@@ -261,6 +261,7 @@ _SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str, dict]]]] = [
         (("ci", "appear_min"), "Checks must appear within (min)", _NUM),
         (("ci", "timeout_min"), "Pending timeout (min)", _NUM),
         (("ci", "fix_rounds"), "Fix rounds", _INT),
+        (("ci", "sync_rounds"), "Sync rounds", _INT),
         (("ci", "rerun_rounds"), "Rerun rounds", _INT),
         (("ci", "watch_max_h"), "Watch pending checks after the timeout for (h, 0 = stop)",
          {"kind": "number", "min": 0, "max": 720}),

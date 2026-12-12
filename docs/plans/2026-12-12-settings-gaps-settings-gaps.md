@@ -81,23 +81,23 @@ Spec: Behaviour §1, §4, §5 (the `ci` and `lanes` lines).
 - Consumes: `form(path, *changes)`, `SHIPPED`, `_fields(path)` (test helpers already in the file).
 - Produces: field key `("ci", "sync_rounds")`; `"lanes"` in `config_edit._PROTECTED_KEYS` and `PROTECTED`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `test_the_form_sets_ci_sync_rounds(shipped)`: `_fields(shipped)[("ci", "sync_rounds")]` has `kind == "int"`, `min == 0`, `label == "Sync rounds"`, `value == 2`; the CI section's field keys have `["ci", "sync_rounds"]` right after `["ci", "fix_rounds"]`; `form(shipped, (["ci", "sync_rounds"], 3))` has no errors and `changed_lines(diff)` is one `-`/`+` pair on the `sync_rounds:` line keeping its comment; after `config_edit.save`, `load_config(shipped).ci["sync_rounds"] == 3` (`Config.ci` is a dict); `-1` and `1.5` each raise `EditError` matching `"Sync rounds must be a whole number"`.
   - `test_lanes_is_protected(shipped)`: `"lanes" in config_edit._PROTECTED_KEYS` and `in config_edit.form_fields(shipped)["protected"]`; `config_edit.propose(shipped, sha, text=SHIPPED.replace("lanes: [feature, bug, eval, design]", "lanes: [feature, bug]", 1), repo=REPO)` raises `Refused` matching `"protected"`; `("lanes",) not in _fields(shipped)`.
 
-- [ ] **Step 2: Run to see them fail**
+- [x] **Step 2: Run to see them fail**
 
   Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit.py -k "sync_rounds or lanes_is_protected" --import-mode=prepend -q`
   Expected: FAIL (`KeyError ('ci', 'sync_rounds')`, `"lanes" not in`).
 
-- [ ] **Step 3: Implement** the two one-line changes above and the two §14 edits.
+- [x] **Step 3: Implement** the two one-line changes above and the two §14 edits.
 
-- [ ] **Step 4: Run to see them pass**
+- [x] **Step 4: Run to see them pass**
 
   Run: the `test_config_edit.py` command, then the portability gate command (B1 still passes for `ci` and `lanes`), then `uvx ruff@0.17.4 check .`.
   Expected: PASS; `All checks passed!`.
 
-- [ ] **Step 5: Hand to the runner**: "Add the Sync rounds field and protect lanes on the Settings page".
+- [x] **Step 5: Hand to the runner**: "Add the Sync rounds field and protect lanes on the Settings page".
 
 **Depends on:** none
 
@@ -237,7 +237,7 @@ Spec: Testing strategy (the four keys together), Success criteria 1 and 7, Behav
 
 **Files:**
 - Test: `agentflow/tests/test_config_edit.py`
-- Modify: `CHANGELOG.md` (under `## [Unreleased]`: `Added`: "The Settings page edits `ci.sync_rounds` (CI), `checkpoints` (Autonomy, `human` or `runner` per name) and `agents.claude.prices` (a table on the claude agent's section)."; `Changed`: "`lanes` is protected: a person who changed it in the Settings page's YAML tab now edits `.agentflow/config.yaml` in git."), then rename `[Unreleased]` to `## [3.73] - 2026-12-12` and open a fresh empty `## [Unreleased]` above it
+- Modify: `CHANGELOG.md` (the two entries in Step 3, then the release heading)
 - Modify: `pyproject.toml` (`version = "3.73"`), `agentflow/pack.py:27` (`ENGINE_VERSION = "3.73"`) — past `main`'s version if it moved
 
 **Interfaces:**
@@ -248,7 +248,7 @@ Spec: Testing strategy (the four keys together), Success criteria 1 and 7, Behav
 
 - [ ] **Step 2: Run it** — the `test_config_edit.py` command with `-k four_b2_keys`. Expected: PASS (Tasks 1–4 are in).
 
-- [ ] **Step 3: Changelog and bump** as listed above.
+- [ ] **Step 3: Changelog and bump**: in `CHANGELOG.md` under `## [Unreleased]`, add `Added`: "The Settings page edits `ci.sync_rounds` (CI), `checkpoints` (Autonomy, `human` or `runner` per name) and `agents.claude.prices` (a table on the claude agent's section)." and `Changed`: "`lanes` is protected: a person who changed it in the Settings page's YAML tab now edits `.agentflow/config.yaml` in git." (only the changelog text names that file; this task does not edit it). Then rename `[Unreleased]` to `## [3.73] - 2026-12-12`, open a fresh empty `## [Unreleased]` above it, and set the two versions listed above.
 
 - [ ] **Step 4: Verify**
 
