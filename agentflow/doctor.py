@@ -419,6 +419,43 @@ def _git_auth_row(conn: Connection, token: str, repo: Path) -> Check:
     return Check("ado git auth", "fail", f"git could not read origin: {detail}", fix)
 
 
+def _github_git_auth_row(repo: Path) -> Check | None:
+    """`github git auth`: `git ls-remote origin HEAD` with prompts off, given the token header the runner would give
+    it (`gitops._origin_env`). None unless GitHub is on and `origin` is a `github.com` HTTPS remote."""
+    from agentflow import git_auth, github_auth, gitops
+
+    if git_auth.github_source(repo) is None:
+        return None
+    name = "github git auth"
+    try:
+        env = gitops._origin_env(repo, {**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    except gitops.GitError as exc:
+        cause = exc.__cause__
+        if isinstance(cause, github_auth.GitHubAuthError):
+            return Check(name, "fail", str(cause), cause.fix)
+        return Check(name, "fail", str(exc), GITHUB_GIT_FIX)
+    code, output = run_bounded(["git", *gitops.NETWORK, "ls-remote", "origin", "HEAD"], repo, env)
+    if code == 0:
+        try:
+            source = github_auth.source_name(github_auth.configured())
+        except (layers.LayerError, github_auth.GitHubAuthError):
+            source = git_auth.SOURCE_UNKNOWN
+        held = any(key.startswith("GIT_CONFIG_VALUE_") and value.startswith("Authorization: Basic ")
+                   for key, value in env.items())
+        return Check(name, "ok", f"git reads origin (token from {source})" if held else "git reads origin (no token)")
+    redacted = git_auth.redact(output, env)
+    explained = git_auth.explain(redacted, env)
+    if explained != redacted:
+        detail = explained.splitlines()[0]
+    else:
+        detail = _last_line(redacted) or f"exit {code}"
+    return Check(name, "fail", f"git could not read origin: {detail}", GITHUB_GIT_FIX)
+
+
+GITHUB_GIT_FIX = ("set `github.token` in your user config to a token that may read this repository, or run "
+                  "`gh auth login`")
+
+
 def _source_label(conn: Connection) -> str:
     """How a row names the token's source: `keychain`, `file`, `az_cli`, `env:NAME`; anything else (never a value) is
     unnamed."""
@@ -1081,6 +1118,9 @@ def run_checks(cfg: Config, repo: Path) -> list[Check]:
         checks.extend(_ado_checks(cfg, repo))
     checks.extend(_owed_checks(repo))
     checks.append(_remote_check(repo))
+    github_git = _github_git_auth_row(repo)
+    if github_git is not None:
+        checks.append(github_git)
     if claims.enabled(cfg, repo):
         checks.append(_claims_check(cfg, repo))
     if uses_docker:

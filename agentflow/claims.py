@@ -46,6 +46,7 @@ _FULL_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 _RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,119}")
 _TIME_MAX = 40
 _DETAIL_MAX = 300
+_EXPLAINED = ("GitHub refused the token from ", "No GitHub token for git over HTTPS ")  # what `git_auth.explain` adds
 # The variables that would point git at another repository than `repo`.
 _GIT_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
             "GIT_COMMON_DIR", "GIT_NAMESPACE")
@@ -126,11 +127,14 @@ def _run(repo: Path, *args: str, input: str | None = None, env: Mapping[str, str
     try:
         proc = subprocess.run(argv, cwd=Path(repo), capture_output=True, text=True, encoding="utf-8",
                               errors="replace", timeout=GIT_TIMEOUT_S, env=full, check=False, **extra)
-        if env and "GIT_CONFIG_COUNT" in env:  # a header went out: git's words never carry its token on
+        if env is not None:  # a call to origin (`_origin_env`) or one of the claim commit's identity variables
             from agentflow import git_auth
 
-            proc.stdout, proc.stderr = (git_auth.redact(text, full) if isinstance(text, str) else text
-                                        for text in (proc.stdout, proc.stderr))
+            if "GIT_CONFIG_COUNT" in env:  # a header went out: git's words never carry its token on
+                proc.stdout, proc.stderr = (git_auth.redact(text, full) if isinstance(text, str) else text
+                                            for text in (proc.stdout, proc.stderr))
+            if isinstance(proc.stderr, str):  # GitHub's authentication failing gets one line saying what to do
+                proc.stderr = git_auth.explain(proc.stderr, env)
         return proc
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(argv, 124, "", f"git {args[0] if args else ''} timed out")
@@ -142,6 +146,8 @@ def _detail(proc: subprocess.CompletedProcess) -> str:
     """The last line git wrote, printable and cut short: it may come from the remote."""
     lines = [ln.strip() for ln in f"{proc.stderr or ''}\n{proc.stdout or ''}".splitlines() if ln.strip()]
     line = lines[-1] if lines else f"git exited {proc.returncode}"
+    if len(lines) > 1 and lines[0].startswith(_EXPLAINED):  # `git_auth.explain`'s line: say it, then git's last line
+        line = f"{lines[0]} ({line})"
     return "".join(c if c.isprintable() else "?" for c in line)[:_DETAIL_MAX]
 
 

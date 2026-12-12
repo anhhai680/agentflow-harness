@@ -58,11 +58,16 @@ report that sha as `headRefOid` (the place is kept in `$FAKE_GH_LOG.moved`): a p
 `issue create` prints `${FAKE_GH_ISSUE_BASE:-https://github.com/acme/repo/issues/}<n>`, with `n` read from and bumped in
 `$FAKE_GH_LOG.issues` (starting at 101); `$FAKE_GH_ISSUE_REPLY`, when set, is printed instead. `$FAKE_GH_LABEL_EXISTS`
 makes `label create` write `label "<name>" already exists` to stderr and exit 1.
+`gh auth token --hostname github.com` (what `github_auth.py` runs, with a minimal environment that never carries
+`FAKE_GH_*`) is answered from files in `$GH_CONFIG_DIR`, before anything above: `fake_token` is printed verbatim and the
+exit is 0; without it `no oauth token found for github.com` goes to stderr and the exit is 1; `fake_sleep` (seconds)
+sleeps first; every such call appends `{"argv": [...], "env": [names of the environment]}` to `auth.log` there.
 """
 
 import json
 import os
 import sys
+import time
 
 DEFAULT_JSON_FIELDS = "Specify one or more comma-separated fields for `--json`:\n" + "".join(
     f"  {name}\n" for name in (
@@ -71,6 +76,22 @@ DEFAULT_JSON_FIELDS = "Specify one or more comma-separated fields for `--json`:\
         "reactionGroups", "state", "stateReason", "title", "updatedAt", "url"))
 
 args = sys.argv[1:]
+if args[:2] == ["auth", "token"]:
+    config = os.environ.get("GH_CONFIG_DIR", "")
+    if config:
+        with open(os.path.join(config, "auth.log"), "a", encoding="utf-8") as handle:
+            handle.write(json.dumps({"argv": args, "env": sorted(os.environ)}) + "\n")
+        sleep = os.path.join(config, "fake_sleep")
+        if os.path.exists(sleep):
+            with open(sleep, encoding="utf-8") as handle:
+                time.sleep(float(handle.read().strip() or 0))
+        found = os.path.join(config, "fake_token")
+        if os.path.exists(found):
+            with open(found, encoding="utf-8") as handle:
+                sys.stdout.write(handle.read())
+            sys.exit(0)
+    sys.stderr.write("no oauth token found for github.com\n")
+    sys.exit(1)
 log = os.environ.get("FAKE_GH_LOG")
 if log:
     with open(log, "a", encoding="utf-8") as handle:

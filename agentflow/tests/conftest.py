@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -107,6 +107,19 @@ def _claude_config_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     home.mkdir()
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home))
     return home
+
+
+@pytest.fixture(autouse=True)
+def _gh_config_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """A real `gh` on a developer's PATH never finds a login (its config dir is an empty tmp dir), and the token
+    cache of `github_auth` (read only if the module was imported) never carries a token from one test to the next."""
+    home = tmp_path / "gh-config"
+    home.mkdir()
+    monkeypatch.setenv("GH_CONFIG_DIR", str(home))
+    yield home
+    module = sys.modules.get("agentflow.github_auth")
+    if module is not None:
+        module.forget()
 
 
 def prime(u: float, resets_in: int = 3600, refused: bool = False) -> None:

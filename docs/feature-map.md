@@ -221,6 +221,13 @@ With Azure DevOps switched on and a connection for the repository, runs open the
 - **See it work:** `bin/agentflow doctor` has an integrations row that names the repository's forge and tracker, and an `ado merge method` row when Azure is on, and, for a connection with `token: az_cli`, an `ado az` row (the Azure CLI is installed and signed in); a PR description over the limit ends with `Full description in the first comment.` (`pr_fit.py`), the comment that holds it whole.
 - **Code:** [forge_azure.py](../agentflow/forge_azure.py), [pr_fit.py](../agentflow/pr_fit.py), [git_auth.py](../agentflow/git_auth.py), [ado_auth.py](../agentflow/ado_auth.py)
 
+### `github-https`: Reach a private GitHub repository over HTTPS
+With a `github.com` HTTPS `origin`, the runner's own git calls to `origin` (`push`, `fetch`, `ls-remote`, the branch claims) carry a token from the user config's `github.token` (`keychain`, `file`, `gh`, `none` or `env:NAME`; unset tries `gh auth token` quietly) as a scoped `GIT_CONFIG_*` header for that one subprocess, instead of stopping with `could not read Username`.
+- **Files:** the user config's `github.token` (a pack that sets it is a `validate` error)
+- **GitHub:** the token reaches only `https://github.com/`; it is never in argv, `.git/config` or the environment of an agent or a gate, and git's output is redacted before it reaches an event or a log; a rejected token is named in the error line
+- **See it work:** `bin/agentflow doctor` has a `github git auth` row (only for a GitHub HTTPS `origin`) that runs the runner's own `git ls-remote origin HEAD` and prints `git reads origin (token from <source>)`; a run's `run_started` event carries `github_git_auth`, the source's name.
+- **Code:** [github_auth.py](../agentflow/github_auth.py), [git_auth.py](../agentflow/git_auth.py)
+
 ### `vuln-lane`: Fix a vulnerable dependency
 The `vuln` lane takes a Dependabot alert or an advisory, proves the dependency is affected with a probe, fixes it, and puts a Security advisory section in the PR.
 - **GitHub:** the Dependabot alert or advisory the run started from, and the PR's Security advisory section

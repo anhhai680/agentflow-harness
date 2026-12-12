@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import copy
 import json
 import os
@@ -1491,3 +1492,24 @@ def test_a5_required_rows(run, etype, fields):
     assert REQUIRED[etype] == fields
     with pytest.raises(EventError, match=fields[-1]):
         run.emit(etype, **{name: "x" for name in fields[:-1]})
+
+
+def test_run_started_github_git_auth_is_optional(repo, cfg):
+    plain = Run.create(cfg, repo, "feature", {"module": "crm"})
+    named = Run.create(cfg, repo, "feature", {"module": "crm"}, github_git_auth="gh")
+    [plain_event] = [e for e in plain.events.read() if e["type"] == "run_started"]
+    [named_event] = [e for e in named.events.read() if e["type"] == "run_started"]
+    assert "github_git_auth" not in plain_event
+    assert named_event["github_git_auth"] == "gh"
+    # the reducer ignores the field: the same event with and without it reduces to the same state
+    bare = {k: v for k, v in named_event.items() if k != "github_git_auth"}
+    assert reduce(initial_state(), named_event) == reduce(initial_state(), bare)
+    source = Path(__file__).resolve().parents[1].joinpath("state.py").read_text(encoding="utf-8")
+    imported = [
+        alias.name
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, (ast.Import, ast.ImportFrom))
+        for alias in node.names
+        if "git_auth" in alias.name or "git_auth" in (getattr(node, "module", None) or "")
+    ]
+    assert imported == []

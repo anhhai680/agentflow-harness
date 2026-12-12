@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import shutil
 from pathlib import Path
 
 import pytest
@@ -4824,3 +4825,48 @@ def test_texts_are_the_spec_texts():
     assert integrations.AZURE_VULN_LANE == _AZ_LANES
     assert integrations.AZURE_VULN_SYNC == _AZ_SYNC
     assert integrations.AZURE_VULN_REVIEW == _AZ_REVIEW
+
+
+# ---- issue-177: `github.token`, a user-only token source
+
+_SENTINEL = "ghp_SENTINEL0123456789abcdefghijklmnopqrstuv"
+
+
+def _github_token_user(value) -> Path:
+    return _write_user_file({"github": {"token": value}})
+
+
+def test_github_token_in_pack_is_an_error(tmp_cfg):
+    found = _validated(tmp_cfg, {"github": {"token": _SENTINEL}})
+    mine = _integration_issues(found, "github.token")
+    assert [i.level for i in mine] == ["error"]
+    assert "is a personal setting a pack may never hold" in mine[0].message
+    assert not [i for i in found if _SENTINEL in i.message or _SENTINEL in i.path]
+
+
+@pytest.mark.parametrize("value", ["env:lower", "token123", []])
+def test_github_token_user_value_must_match(tmp_cfg, value):
+    _github_token_user(value)
+    mine = _integration_issues(_validated(tmp_cfg), "github.token", "error")
+    assert len(mine) == 1
+    assert "keychain, file, gh, none or env:NAME" in mine[0].message
+    assert "lower" not in mine[0].message and "token123" not in mine[0].message
+
+
+def test_github_token_keychain_needs_the_tool(tmp_cfg, monkeypatch):
+    import sys
+
+    tool = "security" if sys.platform == "darwin" else "secret-tool"
+    real = shutil.which
+    monkeypatch.setattr(shutil, "which", lambda name, *a, **k: None if name == tool else real(name, *a, **k))
+    _write_user_file({"github": {"token": "keychain"}})
+    mine = _integration_issues(_validated(tmp_cfg), "github.token", "error")
+    assert len(mine) == 1 and f"`{tool}`" in mine[0].message
+    _write_user_file({"github": {"token": "keychain", "enabled": False}, "azure_devops": {"enabled": True}})
+    assert _integration_issues(_validated(tmp_cfg), "github.token") == []
+
+
+@pytest.mark.parametrize("value", ["gh", "env:MY_GH", "file", "none"])
+def test_github_token_valid_user_value_is_quiet(tmp_cfg, value):
+    _github_token_user(value)
+    assert _integration_issues(_validated(tmp_cfg), "github.token") == []
