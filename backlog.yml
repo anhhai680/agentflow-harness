@@ -361,6 +361,7 @@ items:
     status: done
     depends_on: [invariant-checks]
   - id: merge-doors
+    spec: docs/specs/agentflow-merge-doors.md
     title: "Merge doors: a revert-rate signal and path exclusions for ci.auto_merge"
     lane: feature
     status: ready
