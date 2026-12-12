@@ -4155,3 +4155,57 @@ def test_no_top_level_function_is_declared_in_two_page_scripts():
         for name in re.findall(r"^(?:async )?function\s+(\w+)\s*\(", path.read_text(), re.M):
             assert name not in seen, f"{name} is declared in {seen[name]} and {path.name}"
             seen[name] = path.name
+
+
+REVERT_STUBS = (FAKE_EL + 'table = (head, rows) => ({tag: "table", head, c: rows}); workLabel = (x) => x;')
+REVERT_LANE = {"lane": "bug", "listed": True, "merged": 25, "settled": 21, "reverted": 1, "pending": 4, "rate": 0.047619,
+               "auto_merged": {"merged": 5, "settled": 5, "reverted": 0, "pending": 0, "rate": 0.0},
+               "verdict": "eligible", "unknown": None, "bar": 0.05, "minimum": 20, "horizon": 100, "window_days": 30}
+REVERT_FILES = [DOM_STUB, "metrics.js"]
+
+
+def _revert(revert):
+    return js(REVERT_FILES, REVERT_STUBS + "renderRevertRate(args)", revert)
+
+
+def test_revert_rate_table_renders_as_text():
+    nodes = _revert({"bug": REVERT_LANE})
+    assert nodes[0]["tag"] == "h3" and nodes[0]["p"]["text"] == "Revert rate"
+    note = nodes[1]["p"]["text"]
+    assert nodes[1]["p"]["class"] == "muted"
+    assert all(x in note for x in ("100", "30 days", "20", "5.0%"))
+    table = nodes[2]
+    assert table["head"] == ["Lane", "Listed", "Merged", "Settled", "Reverted", "Pending", "Rate", "Auto-merged", "Verdict"]
+    cells = table["c"][0]["c"]
+    assert [c["p"]["text"] for c in cells] == ["bug", "yes", "25", "21", "1", "4", "4.8%", "0 of 5 settled (0.0%)", "eligible"]
+    assert cells[-1]["p"]["class"] == "st-ok"
+
+
+def test_revert_rate_verdict_classes():
+    def verdict(**kw):
+        cell = _revert({"bug": {**REVERT_LANE, **kw}})[2]["c"][0]["c"][-1]["p"]
+        return cell["class"], cell["text"]
+    assert verdict(verdict="over_bar") == ("st-bad", "over_bar")
+    assert verdict(verdict="too_few") == ("muted", "too_few")
+    assert verdict(verdict="unknown", unknown="cut") == ("muted", "unknown (cut)")
+
+
+def test_revert_rate_empty():
+    nodes = _revert({})
+    assert any(n["tag"] == "p" and n["p"].get("text") == "No merged PRs yet." for n in nodes)
+    assert not any(n["tag"] == "table" for n in nodes)
+
+
+def test_revert_rate_lane_name_is_text():
+    nodes = js(REVERT_FILES, REVERT_STUBS + "renderRevertRate(args)", {"<img src=x>": {**REVERT_LANE, "lane": "<img src=x>"}})
+    assert nodes[2]["c"][0]["c"][0]["p"] == {"text": "<img src=x>"}
+
+
+def test_render_scorecard_appends_revert_rate(tmp_path):
+    stub = tmp_path / "capture_dom.js"
+    stub.write_text("var got = null; var $ = () => ({addEventListener() {}, replaceChildren: (...n) => { got = n; }});")
+    expr = REVERT_STUBS + "renderScorecard(args); got.map((n) => n.p.text || n.tag)"
+    files = [str(stub), "metrics.js"]
+    shown = js(files, expr, {"baseline": False, "lanes": {}, "revert_rate": {}})
+    assert shown[0].startswith("No baseline") and shown[1] == "Revert rate"
+    assert "Revert rate" not in js(files, expr, {"baseline": False, "lanes": {}})

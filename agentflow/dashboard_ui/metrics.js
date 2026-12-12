@@ -225,6 +225,32 @@ function renderMetrics() {
 const scNum = (v) => (v === null || v === undefined ? "-" : String(Math.round(v * 1000) / 1000));
 const scCell = (v, n) => scNum(v) + (v === null || v === undefined ? "" : " (" + n + ")");
 
+// The revert rate of each lane's merged PRs (the `revert_rate` object of /api/scorecard). Every cell goes in as text.
+const revPct = (x) => (x === null || x === undefined ? "-" : (x * 100).toFixed(1) + "%");
+
+function renderRevertRate(revert) {
+  const rows = Object.values(revert || {});
+  const first = rows[0] || { horizon: 100, window_days: 30, minimum: 20, bar: 0.05 };
+  const nodes = [el("h3", { class: "wf-title", text: "Revert rate" }),
+    el("p", { class: "muted", text: "The last " + first.horizon + " merged PRs of a lane, a revert counted within " + first.window_days +
+      " days of the merge; a lane needs " + first.minimum + " settled PRs and an auto-merged rate under " + revPct(first.bar) + "." })];
+  if (!rows.length) {
+    nodes.push(el("p", { class: "muted", text: "No merged PRs yet." }));
+    return nodes;
+  }
+  const verdictCell = (r) => el("td", { class: r.verdict === "eligible" ? "st-ok" : r.verdict === "over_bar" ? "st-bad" : "muted",
+    text: r.verdict === "unknown" && r.unknown ? "unknown (" + r.unknown + ")" : String(r.verdict) });
+  nodes.push(table(["Lane", "Listed", "Merged", "Settled", "Reverted", "Pending", "Rate", "Auto-merged", "Verdict"], rows.map((r) => {
+    const a = r.auto_merged || {};
+    return el("tr", {}, el("td", { text: String(r.lane) }), el("td", { text: r.listed ? "yes" : "no" }),
+      el("td", { class: "num", text: String(r.merged) }), el("td", { class: "num", text: String(r.settled) }),
+      el("td", { class: "num", text: String(r.reverted) }), el("td", { class: "num", text: String(r.pending) }),
+      el("td", { class: "num", text: revPct(r.rate) }),
+      el("td", { class: "num", text: a.reverted + " of " + a.settled + " settled (" + revPct(a.rate) + ")" }), verdictCell(r));
+  }), [2, 3, 4, 5, 6]));
+  return nodes;
+}
+
 function renderScorecard(view) {
   const body = [];
   if (!view.baseline) {
@@ -238,6 +264,7 @@ function renderScorecard(view) {
       el("td", { class: "num", text: scCell(r.current, r.current_n) }), el("td", { class: "num", text: scNum(r.delta) }),
       el("td", { class: r.verdict === "worse" ? "st-bad" : r.verdict === "better" ? "st-ok" : "muted", text: r.verdict + (r.slo ? " - SLO BREACH" : "") }))), [1, 2, 3]));
   }
+  if (view.revert_rate) body.push(...renderRevertRate(view.revert_rate));
   $("sc-body").replaceChildren(...body);
 }
 

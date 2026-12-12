@@ -444,7 +444,7 @@ Expected: pass. The CLI prints a "Revert rate" section. `All checks passed!`
 - Consumes: the `revert_rate` object of Task 6 (C1's `as_json` shape per lane).
 - Produces: `renderRevertRate(revert) -> Node[]` (an array of nodes that `renderScorecard` spreads into `body`).
 
-- [ ] **Step 1: Write the failing tests** (`FAKE_EL`, plus a stub `table = (head, rows, numeric) => ({tag: "table", head, c: rows})`, `workLabel = (x) => x`, and `$`, loading `metrics.js` as the other metrics tests do):
+- [x] **Step 1: Write the failing tests** (`FAKE_EL`, plus a stub `table = (head, rows, numeric) => ({tag: "table", head, c: rows})`, `workLabel = (x) => x`, and `$`, loading `metrics.js` as the other metrics tests do):
   - `test_revert_rate_table_renders_as_text`: `renderRevertRate({bug: {...as_json...}})` gives:
     - an `h3` with text `Revert rate`
     - a muted `p` containing `100`, `30 days`, `20` and `5.0%`
@@ -455,23 +455,23 @@ Expected: pass. The CLI prints a "Revert rate" section. `All checks passed!`
   - `test_revert_rate_lane_name_is_text`: a lane named `<img src=x>` comes back as plain text in a cell. The `DOM_STUB` `innerHTML` throws, so load it too.
   - `test_render_scorecard_appends_revert_rate`: `renderScorecard({baseline:false, lanes:{}, revert_rate:{}})` puts the no-baseline note first and then the Revert rate nodes. With no `revert_rate` key there is no Revert rate node.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
 
 Run: `PYTEST agentflow/tests/test_dashboard_js.py -k revert_rate`
 Expected: FAIL (`renderRevertRate is not defined`).
 
-- [ ] **Step 3: Implement** `renderRevertRate(revert)` in `metrics.js`:
+- [x] **Step 3: Implement** `renderRevertRate(revert)` in `metrics.js`:
   - Every cell goes through `el(..., {text})`.
   - A percentage is `(x * 100).toFixed(1) + "%"`, or `-` for null.
   - The header numbers come from the first row, or `100`/`30`/`20`/`5.0%` when the object is empty.
   - In `renderScorecard`, `if (view.revert_rate) body.push(...renderRevertRate(view.revert_rate));` before `replaceChildren`.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_dashboard_js.py agentflow/tests/test_dashboard.py -k "metrics or revert or scorecard"`, then `uvx ruff@0.17.4 check .`
 Expected: pass; `All checks passed!`
 
-- [ ] **Step 5: Commit**: `Show the revert rate on the Metrics tab`
+- [x] **Step 5: Commit**: `Show the revert rate on the Metrics tab`
 
 ---
 
