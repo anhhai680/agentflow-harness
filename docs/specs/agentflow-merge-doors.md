@@ -121,7 +121,8 @@ counts (V1 reads no "Reapply"). A revert later than the window does not count.
 
 ### C. The rate
 
-`reverts.rate(outcomes, bar, minimum) -> Rate` (pure) gives, per lane:
+`reverts.rate(lane, counted, bar, *, listed, unknown, minimum) -> Rate` (pure; exact in Contracts C1) gives, per
+lane:
 
 - `merged`: counted runs (`reverted` + `clean` + `pending`); `settled`: `reverted` + `clean`; `reverted`; `pending`;
 - `rate`: `reverted / settled`, or none when `settled` is 0;
@@ -134,9 +135,9 @@ The rate counts every settled run of the lane since the first one (no trailing h
 
 ### D. The two doors in `eligibility`
 
-`auto_merge.eligibility` stays pure and gains two inputs computed by `ci_lane._auto_merge` before it is called:
-`excluded: list[str]` (the changed paths the doors' globs match) and `rate: Rate | None` (the lane's rate, read only
-when the lane is listed). The chain becomes, first failing reason wins:
+`auto_merge.eligibility` stays pure and gains two keyword-only inputs with no default (Contracts C3), computed by
+`ci_lane._auto_merge` before it is called (C4): `excluded` (the changed paths the doors' globs match) and
+`rate: Rate | None` (the lane's rate, read only when the lane is listed). The chain becomes, first failing reason wins:
 
 `findings_filed`, `conformance`, `security_path`, `excluded_path`, `vuln_code_change`, `human_override`,
 `revert_rate`.
@@ -164,8 +165,8 @@ other reason. It is never a stop. `SKIP_REASONS` and the playbook §8 table gain
 - **The Metrics tab** (`dashboard_ui/metrics.js`) renders the same `revert_rate` object from `GET /api/scorecard`
   as a table under the scorecard, every value set as text through `el()`.
 - **`validate`** adds warnings (never errors) when `ci.auto_merge` lists:
-  - `feature`: "feature is a one-way door (the slop-prevention proposal §4.4): its runs merge only through the other
-    doors";
+  - `feature`: a one-way door warning (exact text in Contracts C9; an engine message names no document of this
+    repository);
   - a lane whose verdict is `too_few`, `over_bar` or `unknown`, naming the counts and saying its runs will only mark
     PRs ready. Like the `autonomy.precedent` evidence warning, it reads the finished runs' logs, and an unreadable log
     counts for nothing; it also reads git, read-only, with no fetch.
@@ -181,6 +182,214 @@ Both go in `agentflow/defaults/config.yaml` under `ci:` with a comment, in `conf
 `CI_LISTS` for the list), in `config_edit._PROTECTED_KEYS`, in a `test_config_edit.py` case each, and in a playbook §14
 line each. `MIN_SETTLED`, `WINDOW_DAYS`, `LOG_MAX` and `PATCH_COMMITS_MAX` are engine constants in `reverts.py`, not
 keys.
+
+Both keys are in `CI_OPTIONAL`, so a pack that writes its own `ci:` block may leave them out. A missing or `null`
+`ci.max_revert_rate` reads as `reverts.DEFAULT_MAX_REVERT_RATE` (`0.05`), never as "no bar"; a missing or `null`
+`ci.auto_merge_exclude` reads as `[]` (the floor still applies). The generic `CI_KEYS` number loop skips
+`max_revert_rate` (its own check gives the one error for it), so each key has at most one error, at the path
+`ci.<key>`:
+
+- `ci.max_revert_rate`: `max_revert_rate must be a number from 0 to 1` for a bool, a non-number, a non-finite number
+  or a value outside `0..1`.
+- `ci.auto_merge_exclude`: `auto_merge_exclude must be a list of path globs (non-empty strings)` for anything but a
+  list of non-empty strings.
+
+## Contracts
+
+This module adds no HTTP route. `GET /api/scorecard` (and its scoped form `/api/repos/<id>/scorecard`) gains one
+additive key; no event type is added and no event gains a field. Every name below is exact; the plan may add private
+helpers but not change these.
+
+### Contracts this module provides
+
+**C1 — `agentflow/reverts.py` (pure: no file, no clock, no process).** Constants: `WINDOW_DAYS = 30`,
+`MIN_SETTLED = 20`, `LOG_MAX = 5000`, `PATCH_COMMITS_MAX = 50`, `DEFAULT_MAX_REVERT_RATE = 0.05`; outcomes
+`REVERTED`, `CLEAN`, `PENDING` (`"reverted"`, `"clean"`, `"pending"`); verdicts `ELIGIBLE`, `TOO_FEW`, `OVER_BAR`,
+`UNKNOWN` (`"eligible"`, `"too_few"`, `"over_bar"`, `"unknown"`); unknown causes `UNREADABLE`, `CUT`
+(`"unreadable"`, `"cut"`); `REVERT_LINE` (the §Code style pattern). Records, all `@dataclass(frozen=True)`:
+
+```python
+class Commit:          # one commit of the base log, as git printed it (untrusted text)
+    sha: str           # 40 lowercase hex
+    parents: tuple[str, ...]
+    ts: float          # committer time, epoch seconds
+    subject: str       # first line only; rule 2 reads it, nothing else does
+
+class RunPr:           # what a finished run's log says about its PR (§A)
+    run: str           # the run id
+    number: int        # from the last `pr_opened` url
+    opened_ts: float   # the first `pr_opened` event's `ts`
+    pushed: frozenset[str]   # every sha of the §A event types
+    own: tuple[str, ...]     # the run's own commits for rule 3, at most PATCH_COMMITS_MAX
+    auto: bool         # the log has `pr_merged`
+
+class Landed:          # as §Code style
+    run: str
+    merge_ts: float
+    shas: frozenset[str]
+    auto: bool
+
+class Counted:
+    run: str
+    outcome: str       # REVERTED, CLEAN or PENDING
+    auto: bool
+
+class Counts:
+    merged: int; settled: int; reverted: int; pending: int
+    rate: float | None     # reverted / settled, None when settled == 0; never rounded
+
+class Rate:
+    lane: str
+    listed: bool           # `ci.auto_merge` lists the lane
+    all: Counts
+    auto_merged: Counts    # the same counts over the runs whose `auto` is True
+    verdict: str           # ELIGIBLE, TOO_FEW, OVER_BAR or UNKNOWN
+    unknown: str           # "" unless verdict is UNKNOWN, then UNREADABLE or CUT
+    bar: float             # the `ci.max_revert_rate` it was judged against
+    minimum: int           # MIN_SETTLED
+```
+
+Functions:
+
+- `pr_number(url: str) -> int | None`: the url's last path segment when it is 1 to 9 digits, else None (a GitHub
+  `/pull/N` and an Azure `/pullrequest/N` alike).
+- `subject_number(subject: str) -> int | None`: the `N` of rule 2's four forms (` (#N)` or ` (!N)` at the end,
+  `Merge pull request #N from ` or `Merged PR N:` at the start), else None.
+- `revert_shas(message: str) -> frozenset[str]`: every 40-hex sha `REVERT_LINE` finds (lowercase only; a short or
+  uppercase sha is not read).
+- `land(runs: Sequence[RunPr], log: Sequence[Commit], patch_ids: Mapping[str, str]) -> dict[str, Landed]`: rules 1 to
+  3 of §A over the first-parent `log` (newest first, as git prints it); `patch_ids` maps a sha (a log commit or a
+  run's `own` commit) to its `git patch-id --stable`, and a sha it lacks never matches rule 3. A run no rule matched
+  has no key (`unmerged`).
+- `outcome(landed: Landed, reverts: Mapping[str, float], now: float) -> str`: as §Code style; `reverts` maps a
+  reverted sha to the earliest committer time of a revert naming it.
+- `rate(lane: str, counted: Sequence[Counted], bar: float, *, listed: bool, unknown: str = "",
+  minimum: int = MIN_SETTLED) -> Rate`: the §C verdict, first that holds: `UNKNOWN` when `unknown` is set, `TOO_FEW`
+  when `settled < minimum`, `OVER_BAR` when `rate > bar`, else `ELIGIBLE`. The counts are those of `counted` even
+  when the verdict is `UNKNOWN` (they may be partial).
+- `detail(rate: Rate) -> str`: the fixed text of `revert_rate` skips and the `validate` warning, built from the lane
+  name, integers and the bar only:
+  - `TOO_FEW`/`OVER_BAR`: `<lane>: <reverted> of <settled> settled merged PRs reverted (<pct>); needs <minimum>
+    settled at most <bar pct>`, where a percentage is `f"{x:.1%}"` and `<pct>` is `no rate` when `settled` is 0;
+  - `UNKNOWN`: `<lane>: revert rate unknown (git log unreadable)` or `<lane>: revert rate unknown (git log cut at
+    <LOG_MAX> commits)`;
+  - `ELIGIBLE`: `""`.
+- `as_json(rate: Rate) -> dict`: the one wire shape of a lane's rate (the CLI's `--json`, `GET /api/scorecard`):
+
+  ```json
+  {"lane": "bug", "listed": true, "merged": 25, "settled": 21, "reverted": 1, "pending": 4, "rate": 0.047619,
+   "auto_merged": {"merged": 6, "settled": 5, "reverted": 0, "pending": 1, "rate": 0.0},
+   "verdict": "eligible", "unknown": "", "bar": 0.05, "minimum": 20, "window_days": 30}
+  ```
+
+  `rate` is `null` when `settled` is 0. It holds no sha, run id, URL, PR number or commit text: only the lane name,
+  integers, the bar and the fixed vocabularies above.
+
+**C2 — `agentflow/reverts_run.py` (the actor).** One function:
+
+`rates(repo: Path, cfg: Config, now: datetime, lanes: Collection[str] | None = None) -> dict[str, Rate]`
+
+- `repo` is the main checkout; `lanes=None` means every lane with a counted run plus every lane `ci.auto_merge` lists
+  that the pack has; otherwise exactly the named lanes (a lane with no counted run gets zero counts). Keys are sorted.
+- It reads `retro.finished_runs(repo, None)` (a run whose log cannot be read counts for nothing), keeps a run whose
+  `pipeline` is a wanted lane and that §A turns into a `RunPr`, and reads git **once** for all wanted lanes through the
+  hardened git helper (`guards.HARDENED` options), never fetching, never writing: the first-parent log of
+  `refs/remotes/origin/<project.fork_from>` (§A, at most `LOG_MAX`), the revert scan (§B, every commit reachable from
+  that ref committed after the oldest merge, also at most `LOG_MAX`), a run's `own` commits as
+  `git rev-list --first-parent --no-merges --max-count=PATCH_COMMITS_MAX <base_sha>..<last pushed sha>` (the sync
+  merges are first-parent merges, so the base's commits are left out), and `git patch-id --stable` only for rule 3's
+  candidates.
+- It never raises. A missing ref or a failed log or scan read gives every wanted lane `unknown=UNREADABLE`; a log or
+  scan that stopped at `LOG_MAX` before reaching what it needed gives `unknown=CUT`; a failed `rev-list` or `patch-id`
+  for one run only leaves that run without rule 3.
+- `bar` is `ci.max_revert_rate` (C1's default when missing or `null`); `listed` is `auto_merge.listed(cfg, lane)`.
+
+**C3 — `agentflow/auto_merge.py`.**
+
+- `SKIP_REASONS` gains `"excluded_path"` and `"revert_rate"` (appended after `"closed"`; the tuple's existing order
+  does not change). `WAIT_REASONS` does not change.
+- `exclusions(cfg: Config) -> list[str]`: `ci_evidence.effective_ci_paths(cfg.verify.ci_paths, cfg.hosts.forge)`
+  followed by `ci.auto_merge_exclude`, each pattern once, in order (the project structure's `exclusions(cfg, host)`
+  reads the host from `cfg.hosts.forge`).
+- `eligibility(cfg, events, lane, security, vuln_paths, *, excluded: Sequence[str], rate: Rate | None) -> str | None`:
+  the two new parameters are keyword-only and have no default, so no caller can skip a door by omission. The return
+  is unchanged (None: not listed; `""`: eligible; else the first failing reason of §D's chain). `excluded` is non-empty
+  means `excluded_path`; `rate is None` or `rate.verdict != ELIGIBLE` means `revert_rate` (a listed lane with no rate
+  fails closed).
+- `skip_detail(reason: str, excluded: Sequence[str], rate: Rate | None) -> str`: `", ".join(excluded)` for
+  `excluded_path`, `reverts.detail(rate)` for `revert_rate` (`<lane>: revert rate unknown (git log unreadable)` when
+  `rate` is None), `""` for every other reason. `_merge_skip` cuts it to `EVENT_EXTRA_MAX` as today.
+
+**C4 — `agentflow/ci_lane.py`** (`CILane`, private to the mixin). `_auto_merge` computes, after `_evidenced()` and
+before `eligibility`:
+
+- `excluded = self._excluded_changed(sha)`: `[]` when the lane is not listed; else the paths
+  `guards.changed_paths(self.worktree, "<merge-base>^{tree}", "<sha>^{tree}")` lists, where `<merge-base>` is
+  `git merge-base refs/remotes/origin/<fork_from> <sha>`, that `ci_evidence.ci_paths_changed(paths,
+  auto_merge.exclusions(self.cfg))` keeps. A `GitError` or `subprocess.CalledProcessError` from either read gives
+  `["(unreadable)"]`, returned as is (it matches no glob, so it is never passed through the matcher).
+- `rate = self._lane_rate(lane)`: None when the lane is not listed; else
+  `reverts_run.rates(Path(self.run.repo), self.cfg, datetime.now(UTC), [lane])[lane]`.
+- A reason from `eligibility` goes to `self._merge_skip(key, reason, auto_merge.skip_detail(reason, excluded, rate))`.
+  The event stays `auto_merge_skipped` with `key`, `reason`, `detail`.
+
+**C5 — `agentflow/scorecard.py`.**
+
+- `scorecard_view(repo, lane, date_from, date_to, now, *, full_suite=(), cfg=None, revert_rate: Mapping[str, Rate] |
+  None = None) -> dict`: with `revert_rate` given, the view gains `"revert_rate": {lane: reverts.as_json(rate)}`
+  (lanes sorted; only `lane` when `lane` is set), in both the baseline and the no-baseline answer; with None the view
+  is exactly today's (`approval_ramp`'s call passes none). The caller computes the rates; `scorecard_view` runs no git.
+- `scorecard_table(view) -> str`: a view with no `revert_rate` key prints byte for byte what it prints today. With one,
+  the section follows the lanes' rows and the ramp (after `NO_BASELINE` when there is no baseline):
+
+  ```
+  Revert rate (reverts within 30 days; a listed lane needs 20 settled at most 5.0%)
+    lane  listed  merged  settled  reverted  pending  rate  auto-merged            verdict
+    bug   yes     25      21       1         4        4.8%  0 of 5 settled (0.0%)  eligible
+  ```
+
+  Columns are left-aligned to the widest cell; `rate` is `f"{x:.1%}"` or `-`; `auto-merged` is
+  `<reverted> of <settled> settled (<pct or ->)`; `verdict` is the verdict, or `unknown (unreadable)`/`unknown (cut)`.
+  The header's numbers come from the first row's `window_days`, `minimum` and `bar`. An empty mapping prints the
+  header and `  (no merged PRs)`.
+
+**C6 — `agentflow scorecard`** (`flow.py`). Without `--freeze`, it passes
+`revert_rate=reverts_run.rates(repo, cfg, now, [args.lane] if args.lane else None)`. `--from`/`--to` do not narrow
+it; `--lane` does. `--json` prints the view with the `revert_rate` object of C1's shape. `--freeze` is unchanged and
+reads no git.
+
+**C7 — `GET /api/scorecard`** (`dashboard._scorecard`). The same query (`lane`, `from`, `to`) and the same errors
+(`404` unknown lane, `400` bad date range, through `_error`). It passes `revert_rate=reverts_run.rates(self._ctx.repo,
+self._ctx.cfg, now, [lane] if lane else None)`, so the answer always has the `revert_rate` object, and a git failure is
+a lane with `verdict: "unknown"`, never a `500`. It does not pass `cfg` (no `ramp` key, as today). The route is only
+reachable with the dashboard's token, and the object carries only C1's fields.
+
+**C8 — The Metrics tab** (`dashboard_ui/metrics.js`). `renderScorecard(view)` appends, after the lanes' tables (and
+after the no-baseline note), `renderRevertRate(view.revert_rate)` when the key is present: an `h3` "Revert rate", a
+muted line with the window, the minimum and the bar, and a `table(...)` with the CLI's columns (`Lane`, `Listed`,
+`Merged`, `Settled`, `Reverted`, `Pending`, `Rate`, `Auto-merged`, `Verdict`), every cell through `el()`'s `text`;
+the verdict cell is `st-ok` for `eligible`, `st-bad` for `over_bar`, `muted` otherwise. An empty object shows
+`No merged PRs yet.`
+
+**C9 — `validate`** (`config.py`, the `auto_merge` check). The key errors are those of §F. For a `ci.auto_merge`
+that is a valid list, after the existing unknown-lane warning, each a `warning` at path `ci.auto_merge`:
+
+- `feature` listed: `feature changes behaviour no person has seen yet: list it only once its revert rate is
+  eligible; its runs merge only when every door passes`.
+- each listed lane of the pack, from one `reverts_run.rates(self.repo, self.cfg, now, listed_lanes)` call, whose
+  verdict is not `eligible`: `<reverts.detail(rate)>: its runs only mark their PRs ready`.
+
+No warning reads a model, the host or the network; `rates` never raises, so `validate` never fails on git.
+
+### Contracts this module needs
+
+| From | Contract | Used by |
+|---|---|---|
+| `verify-proof` | the `proven` obligation counted in `conformance_checked` (`passed`), with no change to its event | the `conformance` reason, before both new doors |
+| `retro` | `finished_runs(repo, since) -> list[Run]` | C2 |
+| `ci_evidence` | `effective_ci_paths(pack_paths, host)`, `ci_paths_changed(paths, patterns)` | C3, C4 |
+| `guards` | `changed_paths(worktree, tree_a, tree_b)`, `path_matches(path, pattern)`, `HARDENED` | C2, C4 |
+| `events` | `pr_opened` (`url`, `ts`), `pr_merged`, and the pushed-sha events of `ci_lane._pushed_sha`, read as they are | C2 |
 
 ## Commands
 
@@ -201,7 +410,7 @@ The full suite runs in the `engine_tests` gate and in CI.
 ```
 agentflow/reverts.py              new, pure: PR number and revert-line parsing, the landing rules, outcomes, rate()
 agentflow/reverts_run.py          new, the actor: finished runs of a lane, the git reads (log, patch-id), lane_rate()
-agentflow/auto_merge.py           SKIP_REASONS, eligibility's two new inputs and reasons, exclusions(cfg, host)
+agentflow/auto_merge.py           SKIP_REASONS, eligibility's two new inputs and reasons, exclusions(cfg), skip_detail()
 agentflow/ci_lane.py              _auto_merge computes the changed paths and the lane's rate before eligibility
 agentflow/config.py               the two keys, their validate errors, the feature and revert-rate warnings
 agentflow/config_edit.py          _PROTECTED_KEYS gains both keys
@@ -328,3 +537,27 @@ Each is written into the spec above on its recommended answer; a human may chang
 4. **Where do the two new doors sit in the chain?** (§D) A: `excluded_path` after `security_path`, and `revert_rate`
    last (recommended: a run-level reason names what a person must read first; the lane-level one names a lane that
    is not ready yet). Only the recorded reason changes; no order merges a PR another order would not.
+
+**Resolved (2026-12-12, API review)**
+
+- Checked every interface §A to §F names against the code it extends (`auto_merge.eligibility`/`SKIP_REASONS`/
+  `listed`, `ci_lane._auto_merge`/`_merge_skip`/`_vuln_changed`/`_pushed_sha`, `ci_evidence.effective_ci_paths`/
+  `ci_paths_changed`, `guards.changed_paths`/`path_matches`, `retro.finished_runs`, `scorecard.scorecard_view`/
+  `scorecard_table`, `flow.py`'s `scorecard`, `dashboard._scorecard`, `metrics.js`' `renderScorecard`, `config.py`'s
+  `CI_*` tuples and its `auto_merge` and `precedent_mode` checks). This module adds no route; `GET /api/scorecard`
+  gains one additive key. No other spec names a contract it needs from `merge-doors`, `verify-proof` provides only the
+  `proven` obligation through `conformance_checked`, and no decision record exists for this area. The new
+  "Contracts" section (C1 to C9) states each one; what was made exact, with no new decision for a human:
+  - `reverts.rate`'s signature, the `Commit`, `RunPr`, `Landed`, `Counted`, `Counts` and `Rate` records, the verdict
+    and cause constants, `detail`'s exact texts and `as_json`'s one wire shape (aggregates only: no sha, run id, URL,
+    PR number or commit text), and `reverts_run.rates` as the one actor (git read once, never raises, never fetches).
+  - `eligibility`'s two inputs are keyword-only with no default, and a listed lane with no rate fails closed;
+    `eligibility` keeps its return type and `auto_merge.skip_detail` gives the detail; `exclusions(cfg)` reads the host
+    from `cfg.hosts.forge`; `(unreadable)` is returned as is, never matched.
+  - `scorecard_view` takes the rates from its caller (it runs no git, and `approval_ramp`'s call is unchanged), keeps
+    today's output byte for byte without them, and adds the section in the no-baseline answer too; `--lane` and
+    `?lane=` narrow it, `--from`/`--to` do not; `/api/scorecard` keeps its errors and never answers `500` on git.
+  - The two keys are in `CI_OPTIONAL` with a fail-safe reading of `null`, one error each with fixed text; the revert
+    scan is bounded by `LOG_MAX` like the first-parent log (a cut is `unknown`, which fails closed).
+  - The `feature` warning's text no longer cites this repository's proposal, since an engine message names no
+    project document (C9).
