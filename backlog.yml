@@ -404,6 +404,7 @@ items:
     status: done
     issue: 162
   - id: issue-163
+    spec: docs/specs/agentflow-issue-163.md
     title: "GitHub issue #163"
     status: ready
     issue: 163
