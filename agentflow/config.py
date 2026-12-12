@@ -175,6 +175,7 @@ PROMPT_PLACEHOLDERS = frozenset(
         "task_start_sha",
         "earlier_findings",
         "gate_evidence",
+        "features",  # the touched features of `verify.feature_map` (`proof_lane.set_features`); "" when it is off
         "read_only_note",  # a read-only session's note and gate table (`lanes.READ_ONLY_NOTE`); "" for any other
         "verification",
         "brief",
@@ -486,6 +487,7 @@ class VerifyConfig:
     evidence: str = "local"  # `local`: the verify step runs the full suite; `ci`: the pull request's CI stands in for it
     ci_checks: tuple[str, ...] = ()  # the CI check names that must pass for `evidence: ci`
     ci_paths: tuple[str, ...] = CI_PATHS_FLOOR  # a change to one of these runs the full local suite, whatever `evidence` says
+    feature_map: str = ""  # a repository-relative feature map (`docs/feature-map.md`); "" is off
 
 
 @dataclass
@@ -540,26 +542,30 @@ class VulnPolicy:
 FLOOR_ID = "engine_floor"  # the obligation code adds after the layers merge: no layer can remove or replace it
 ADVISORY_FLOOR_ID = "advisory_cleared"  # the vuln lane's floor, added the same way, just before FLOOR_ID
 FLOOR_IDS = (ADVISORY_FLOOR_ID, FLOOR_ID)
-EVIDENCE_KINDS = ("gates", "step", "approval", "expect")
+EVIDENCE_KINDS = ("gates", "step", "approval", "expect", "proof")
 ENFORCE_MODES = ("report", "block")
 EXPECT_EVIDENCE = ("red_then_green", ADVISORY_CLEARED)
+PROOF_EVIDENCE = ("verify",)
 
 
 @dataclass(frozen=True)
 class Evidence:
     kind: str  # one of EVIDENCE_KINDS
-    arg: str  # a gate set, a step id, a phase name, or an `EXPECT_EVIDENCE` value
+    arg: str  # a gate set, a step id, a phase name, an `EXPECT_EVIDENCE` value or a `PROOF_EVIDENCE` value
 
     def __str__(self) -> str:
         return f"{self.kind}:{self.arg}"
 
 
 def parse_evidence(text: str) -> Evidence | None:
-    """`kind:arg` as an `Evidence`; None for an unknown kind, an empty arg, or an `expect:` that is not in `EXPECT_EVIDENCE`."""
+    """`kind:arg` as an `Evidence`; None for an unknown kind, an empty arg, an `expect:` that is not in
+    `EXPECT_EVIDENCE` or a `proof:` that is not in `PROOF_EVIDENCE`."""
     kind, sep, arg = text.partition(":")
     if not sep or kind not in EVIDENCE_KINDS or not arg.strip() or arg != arg.strip():
         return None
     if kind == "expect" and arg not in EXPECT_EVIDENCE:
+        return None
+    if kind == "proof" and arg not in PROOF_EVIDENCE:
         return None
     return Evidence(kind, arg)
 
@@ -1994,6 +2000,7 @@ def _build(merged: dict, layer_origins: dict, path: Path, disabled: tuple[str, .
             ci_checks=tuple(_string_list(verify.get("ci_checks") or [], "verify.ci_checks")),
             ci_paths=(tuple(_string_list(verify["ci_paths"] or [], "verify.ci_paths"))
                       if "ci_paths" in verify else CI_PATHS_FLOOR),
+            feature_map=_optional(verify, "feature_map", "verify", str, ""),
         ),
         issues=IssuePolicy(
             in_progress_label=_optional(issues, "in_progress_label", "issues", str, "agentflow:in-progress"),
@@ -3231,6 +3238,31 @@ class _Validator:
         if not pol.ci_paths:
             self.add("warning", "verify.ci_paths",
                      "ci_paths is empty: only the engine's workflow paths force the full local suite")
+        self.feature_map(pol.feature_map)
+
+    def feature_map(self, value: str) -> None:
+        """`verify.feature_map`: a path inside the repository, read from the base branch's commit. An unsafe path is
+        an error; a map that is not committed there, or holds no usable feature, is a warning."""
+        if not value:
+            return
+        if (value[0] in "/\\" or re.match(r"[A-Za-z]:", value) or ".." in value.replace("\\", "/").split("/")):
+            self.error("verify.feature_map", "must be a path inside the repository: relative, with no drive and no "
+                       "`..` segment")
+            return
+        from agentflow import feature_map, gitops
+
+        root = pack.checkout_root(self.repo)
+        base = self.cfg.project.fork_from
+        commit = gitops.commit_at(root, base) or gitops.commit_at(root, "HEAD")
+        if commit is None:
+            return
+        raw = gitops.read_blob(root, commit, value, feature_map.MAP_MAX)
+        if raw is None:
+            self.add("warning", "verify.feature_map", f"{value} is not a file on {base}: verify's prompt lists no "
+                     "feature and `proven` has none to account for")
+            return
+        if not feature_map.parse(raw.decode("utf-8", errors="replace"), value):
+            self.add("warning", "verify.feature_map", f"{value} has no feature in it: verify's prompt lists none")
 
     def step_head_context(self) -> None:
         """With the graph on and the context pack on, a pack's own `_step_head.md` needs a `{context}` line, or no step

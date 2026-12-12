@@ -261,6 +261,12 @@ def test_github_off_azure_on(flow_repo, gh, tmp_path, monkeypatch):
         scripted_ado(azure)
         seam(azure, monkeypatch)
         cfg = azure_origin(flow_repo, monkeypatch)
+        # the dashboard's refresh runs `git pull|fetch origin` against the fake Azure URL: refuse it at once
+        # instead of waiting on a real network that may drop packets (the fake server on 127.0.0.1 stays direct)
+        for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+            monkeypatch.setenv(name, "http://127.0.0.1:9")
+        monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+        monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
         found = subprocess_json(PROBE, flow_repo.root, cfg.path, bare, cwd=flow_repo.root)
         assert azure.requests  # doctor reached the fake server, with a token
         assert all(request["auth"] for request in azure.requests)
