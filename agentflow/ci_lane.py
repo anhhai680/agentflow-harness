@@ -56,7 +56,7 @@ from typing import TYPE_CHECKING, Literal
 
 from agentflow import auto_merge, azure_checks, claim_sync, forge, overlays
 from agentflow.autonomy import AUTO_BY
-from agentflow.ci_evidence import EVIDENCE_GATE_SET, Judgement, effective_ci_paths, judge, left_to_ci
+from agentflow.ci_evidence import EVIDENCE_GATE_SET, Judgement, ci_paths_changed, effective_ci_paths, judge, left_to_ci
 from agentflow.config import PR_SYNC_PIPELINE, Config, Phase, Step
 from agentflow.conformance import probe_before_push, recheck, satisfied_by_ci
 from agentflow.flow_control import halted
@@ -65,7 +65,7 @@ from agentflow.forge import Check, HostError, MergeState
 from agentflow.gate_report import failed_paths
 from agentflow.gates import failure_report, gates_ok, record_results, run_gates
 from agentflow.gates import resolve as resolve_gates
-from agentflow.gitops import GitError, base_contained, changed_since, delete_remote_branch, head, push
+from agentflow.gitops import GitError, base_contained, changed_since, delete_remote_branch, head, merge_base, push
 from agentflow.guards import changed_paths, snapshot
 from agentflow.hitl import EVENT_EXTRA_MAX, notify_run, raise_hitl
 from agentflow.issue_status import link
@@ -73,6 +73,7 @@ from agentflow.sync_lane import DEFAULT_ROUNDS, MERGEABLE_TRIES
 from agentflow.vuln import REVIEW_STOPS, code_change_paths, review_dependencies
 
 if TYPE_CHECKING:
+    from agentflow.reverts import Rate
     from agentflow.state import Run
 
 Outcome = Literal["done", "skipped", "stopped"]
@@ -631,9 +632,13 @@ class CILane:
             return self._no_evidence(key)
         lane = str(self.run.state.get("pipeline") or "")
         security = overlays.security_path(self.cfg, self.ctx)
-        reason = auto_merge.eligibility(self.cfg, self.run.events.read(), lane, security, self._vuln_changed(sha))
+        excluded = self._excluded_changed(sha)
+        rate = self._lane_rate(lane)
+        reason = auto_merge.eligibility(
+            self.cfg, self.run.events.read(), lane, security, self._vuln_changed(sha), excluded=excluded, rate=rate
+        )
         if reason:
-            return self._merge_skip(key, reason)
+            return self._merge_skip(key, reason, auto_merge.skip_detail(reason, excluded, rate))
         try:
             state = self._settled_state(key, url)
         except HostError as exc:
@@ -870,6 +875,30 @@ class CILane:
             return self._vuln_code_paths(sha)
         except (GitError, subprocess.CalledProcessError):
             return ["(unreadable)"]
+
+    def _excluded_changed(self, sha: str) -> list[str]:
+        """What `sha` changes since it left the base branch among `auto_merge.exclusions` (the CI paths and the pack's
+        `ci.auto_merge_exclude`); none for a lane that does not merge. Paths git cannot list count as excluded: no
+        merge rests on a diff nobody read."""
+        lane = str(self.run.state.get("pipeline") or "")
+        if not auto_merge.listed(self.cfg, lane):
+            return []
+        try:
+            base = merge_base(self.worktree, f"origin/{self.cfg.project.fork_from}", sha)
+            if not base:
+                return ["(unreadable)"]
+            changed = changed_paths(self.worktree, f"{base}^{{tree}}", f"{sha}^{{tree}}")
+        except (GitError, subprocess.CalledProcessError):
+            return ["(unreadable)"]
+        return ci_paths_changed(changed, auto_merge.exclusions(self.cfg))
+
+    def _lane_rate(self, lane: str) -> Rate | None:
+        """The lane's revert rate for `auto_merge.eligibility`; none for a lane that does not merge."""
+        if not auto_merge.listed(self.cfg, lane):
+            return None
+        from agentflow import reverts_run  # in the function: `reverts_run` reaches `retro`, which reaches this module
+
+        return reverts_run.rates(Path(self.run.repo), self.cfg, datetime.now(UTC), [lane])[lane]
 
     def _ci_stop(self, key: str, summary: str, extra: str = "") -> Outcome:
         self._ci_raise(STOP, key, summary, extra)

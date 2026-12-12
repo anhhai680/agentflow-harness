@@ -34,6 +34,7 @@ from agentflow.state import Run, list_runs, runs_root
 # The fake `gh` fixture of whole runs, bound by assignment so pytest finds it here.
 ci_gh = test_conformance.ci_gh
 clock = test_ci.clock  # the CI watch's clock, which never sleeps
+pytestmark = pytest.mark.usefixtures("eligible_rates")  # a lane that lists `ci.auto_merge` needs its revert rate
 
 class ClaimFlow(BacklogFlow):
     """`BacklogFlow` with claims on, and its `next` (the fork, with `backlog.yml`) pushed to `origin`, so a second

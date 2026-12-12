@@ -430,6 +430,10 @@ By default the runner never merges: the run ends with the PR ready for review an
 | `unknown` | GitHub's answer stayed `UNKNOWN`, or `gh` failed reading it |
 | `head_moved` | Someone else pushed to the branch, so GitHub refused the pinned merge (an `auto_merge_refused` event came first); the new commit never passed the runner's audit |
 | `closed` | A person merged or closed the PR while CI ran; no merge call is made |
+| `excluded_path` | The PR changes a CI configuration path (`.github/workflows/**`, the Azure Pipelines paths on Azure Repos, `verify.ci_paths`) or a `ci.auto_merge_exclude` glob; the detail names the paths (or `(unreadable)` when git could not list them) |
+| `revert_rate` | The lane has fewer than 20 settled merged PRs, a revert rate over `ci.max_revert_rate` over its newest 100, or its git log could not be read; the detail gives the counts, and `agentflow scorecard` shows the rate |
+
+**How a revert is found.** The revert rate reads only git and the finished runs' logs (no `gh`, no network). A merged PR counts as reverted when a commit on the base branch carries a `This reverts commit <sha>` line naming one of its commits within 30 days of the merge; a PR is settled once 30 days have passed or a revert was found, and a younger clean one is pending and counts for nothing yet. A PR the runner merged is matched by its pushed commits; one a person merged is matched by the `(#N)` / `(!N)` subject, `Merge pull request #N` or `Merged PR N:` form, or, for a rebase merge, by `git patch-id`. A PR none of these finds counts as unmerged. When the git log cannot be read the verdict is unknown, which is a `revert_rate` skip, never a merge.
 
 **`merge_failed`.** GitHub (or Azure Repos) refused the merge for another reason (the repository disallows the method, the token lacks permission, an outage). The run stops with this kind; no resolver session retries a merge. `agentflow approve <run> <key>` waits for CI once more and tries the merge once, and `agentflow reject <run> <key>` ends the run with the PR ready for review. `agentflow doctor` warns beforehand when the repository's settings disallow `ci.merge_method`.
 

@@ -276,7 +276,7 @@ Expected: pass. The `config show` output lists `max_revert_rate: 0.05` and `auto
   - `SKIP_REASONS` ends with `"closed", "excluded_path", "revert_rate"`
 - Produces (test fixture): `eligible_rates` patches `agentflow.reverts_run.rates` with a function returning, for each requested lane, `reverts.rate(lane, [Counted(f"r{i}", CLEAN, False, float(i)) for i in range(20)], 0.05, listed=True)`.
 
-- [ ] **Step 1: Write the failing tests** in `test_auto_merge.py`. Pure tests use `_cfg(**ci)`, extended with `verify=SimpleNamespace(ci_paths=None)` and `hosts=SimpleNamespace(forge="github")`, plus `OK = reverts.rate("feature", <20 clean>, 0.05, listed=True)`.
+- [x] **Step 1: Write the failing tests** in `test_auto_merge.py`. Pure tests use `_cfg(**ci)`, extended with `verify=SimpleNamespace(ci_paths=None)` and `hosts=SimpleNamespace(forge="github")`, plus `OK = reverts.rate("feature", <20 clean>, 0.05, listed=True)`.
   - **Pure:** pass `excluded=[], rate=OK` in every existing `eligibility` call.
   - `test_eligibility_doors_order`:
     - `eligibility(cfg, [CONFORMED], "feature", True, [], excluded=["x"], rate=OK) == "security_path"`
@@ -301,12 +301,12 @@ Expected: pass. The `config show` output lists `max_revert_rate: 0.05` and `auto
     - `test_revert_rate_20_settled_1_reverted_merges` and `test_revert_rate_20_settled_2_reverted_skips` (criterion 4).
   - **`test_azure_merge_run.py::test_azure_floor_path_skips_excluded_path`**: patch `ci_lane.changed_paths` to return `["azure-pipelines.yml"]`. The run skips with `excluded_path`, and the detail names it.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
 
 Run: `PYTEST agentflow/tests/test_auto_merge.py`
 Expected: FAIL (`TypeError` on the unknown keywords, missing `exclusions` and `skip_detail`).
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
   - **`auto_merge.py`:**
     - Import `reverts` at runtime only for `ELIGIBLE` and `detail`. `reverts` is pure and imports nothing from the engine, so there is no cycle. `Rate` goes under `TYPE_CHECKING`.
     - Insert the `excluded` check after `security_path`, and the `rate` check after the `human_override` loop, before `return ""`.
@@ -322,12 +322,12 @@ Expected: FAIL (`TypeError` on the unknown keywords, missing `exclusions` and `s
     - `revert_rate`: "The lane has fewer than 20 settled merged PRs, a revert rate over `ci.max_revert_rate` over its newest 100, or its git log could not be read; see `agentflow scorecard`".
   - Add one paragraph on how a revert is found (git only, `This reverts commit <sha>` within 30 days).
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `PYTEST agentflow/tests/test_auto_merge.py agentflow/tests/test_azure_merge_run.py agentflow/tests/test_finding_boards_run.py agentflow/tests/test_claim_runs.py agentflow/tests/test_ci_evidence_lane.py agentflow/tests/test_reverts.py`, then `uvx ruff@0.17.4 check .`
 Expected: all pass; `All checks passed!`
 
-- [ ] **Step 5: Commit**: `Hold the auto-merge behind the revert-rate and excluded-path doors`
+- [x] **Step 5: Commit**: `Hold the auto-merge behind the revert-rate and excluded-path doors`
 
 ---
 

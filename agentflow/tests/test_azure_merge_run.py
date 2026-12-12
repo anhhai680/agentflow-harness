@@ -23,6 +23,8 @@ from agentflow import auto_merge, ci_lane, forge_azure
 from agentflow.forge_azure import AzureForge
 from agentflow.hitl import approve
 
+pytestmark = pytest.mark.usefixtures("eligible_rates")  # a lane that lists `ci.auto_merge` needs its revert rate
+
 POLICIES = "Azure's policies say a check of"
 
 
@@ -127,6 +129,19 @@ def test_rejected_reevaluation_fix_round_then_merge(flow_repo, ado, monkeypatch)
     assert seq(run, "pr_marked_ready") < waiting["seq"] < fix["seq"] < merged["seq"]
     assert state.completions[-1]["lastMergeSourceCommit"]["commitId"] == fix["sha"]
     assert only_pr(state)["status"] == "completed"
+    assert_no_leaks(flow_repo, ado)
+
+
+def test_azure_floor_path_skips_excluded_path(flow_repo, ado, monkeypatch):
+    state = prepare(flow_repo, ado, monkeypatch)
+    monkeypatch.setattr(ci_lane, "changed_paths", lambda *args: ["azure-pipelines.yml"])
+    run, status = to_ship(flow_repo)
+    assert status == "done", stop(run)
+    [skipped] = kinds(run, "auto_merge_skipped")
+    assert skipped["reason"] == "excluded_path" and "azure-pipelines.yml" in skipped["detail"]
+    assert state.completions == []
+    assert not kinds(run, "pr_merged", "merge_requested")
+    assert only_pr(state)["status"] == "active" and only_pr(state)["isDraft"] is False
     assert_no_leaks(flow_repo, ado)
 
 

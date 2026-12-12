@@ -748,6 +748,19 @@ def gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return log
 
 
+@pytest.fixture
+def eligible_rates(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every lane `ci.auto_merge` lists has 20 settled clean merged PRs, so the `revert_rate` door lets a merge through
+    (no run in a test has any history of its own)."""
+    from agentflow import reverts, reverts_run
+
+    def rates(repo, cfg, now, lanes=None):
+        counted = [reverts.Counted(f"r{i}", reverts.CLEAN, False, float(i)) for i in range(20)]
+        return {lane: reverts.rate(lane, counted, 0.05, listed=True) for lane in lanes or []}
+
+    monkeypatch.setattr(reverts_run, "rates", rates)
+
+
 class GhAlerts:
     """The Dependabot alerts the fake `gh` serves (`$FAKE_GH_ALERTS`) and the argv of every `gh` call (`log`)."""
 

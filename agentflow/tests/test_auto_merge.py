@@ -13,58 +13,129 @@ import test_vuln_lane
 from conftest import run_git
 from test_ci import PASS, PIPE, go, position, to_ship
 
-from agentflow import auto_merge, ci_lane, forge_github, overlays, run_control, worktree_cleanup_run
+from agentflow import (
+    auto_merge,
+    ci_evidence,
+    ci_lane,
+    forge_github,
+    overlays,
+    reverts,
+    reverts_run,
+    run_control,
+    worktree_cleanup_run,
+)
 from agentflow.forge import MergeState
 from agentflow.gitops import GitError, PushRejected
 from agentflow.hitl import approve
 from agentflow.pipeline import RunOptions, advance
+
+pytestmark = pytest.mark.usefixtures("eligible_rates")  # a lane that lists `ci.auto_merge` needs its revert rate
 
 URL = "https://github.com/o/r/pull/42"
 SHA = "a" * 40
 CONFORMED = {"type": "conformance_checked", "passed": True}
 
 
-def _cfg(**ci):
-    return types.SimpleNamespace(ci=ci)
+def _clean(n: int) -> list[reverts.Counted]:
+    return [reverts.Counted(f"r{i}", reverts.CLEAN, False, float(i)) for i in range(n)]
+
+
+OK = reverts.rate("feature", _clean(20), 0.05, listed=True)
+FEW = reverts.rate("feature", _clean(19), 0.05, listed=True)
+DOORS = {"excluded": [], "rate": OK}
+
+
+def _cfg(host="github", **ci):
+    return types.SimpleNamespace(
+        ci=ci, verify=types.SimpleNamespace(ci_paths=None), hosts=types.SimpleNamespace(forge=host)
+    )
 
 
 def test_unlisted_lane_is_none():
-    assert auto_merge.eligibility(_cfg(auto_merge=["bug"]), [], "feature", False, []) is None
-    assert auto_merge.eligibility(_cfg(), [], "bug", False, []) is None
+    assert auto_merge.eligibility(_cfg(auto_merge=["bug"]), [], "feature", False, [], **DOORS) is None
+    assert auto_merge.eligibility(_cfg(), [], "bug", False, [], **DOORS) is None
 
 
 def test_eligibility_order():
     cfg = _cfg(auto_merge=["feature", "vuln"])
-    assert auto_merge.eligibility(cfg, [], "feature", True, []) == "conformance"
-    assert auto_merge.eligibility(cfg, [CONFORMED], "feature", True, []) == "security_path"
-    assert auto_merge.eligibility(cfg, [CONFORMED], "vuln", False, ["src/a.py"]) == "vuln_code_change"
-    assert auto_merge.eligibility(cfg, [CONFORMED], "vuln", False, []) == ""
+    assert auto_merge.eligibility(cfg, [], "feature", True, [], **DOORS) == "conformance"
+    assert auto_merge.eligibility(cfg, [CONFORMED], "feature", True, [], **DOORS) == "security_path"
+    assert auto_merge.eligibility(cfg, [CONFORMED], "vuln", False, ["src/a.py"], **DOORS) == "vuln_code_change"
+    assert auto_merge.eligibility(cfg, [CONFORMED], "vuln", False, [], **DOORS) == ""
     with_hitl = [CONFORMED, {"type": "hitl_approved", "kind": "new_advisory"}]
-    assert auto_merge.eligibility(cfg, with_hitl, "feature", False, []) == "human_override"
+    assert auto_merge.eligibility(cfg, with_hitl, "feature", False, [], **DOORS) == "human_override"
     with_constraint = [CONFORMED, {"type": "constraint_approved"}]
-    assert auto_merge.eligibility(cfg, with_constraint, "feature", False, []) == "human_override"
-    assert auto_merge.eligibility(cfg, [CONFORMED], "feature", False, []) == ""
+    assert auto_merge.eligibility(cfg, with_constraint, "feature", False, [], **DOORS) == "human_override"
+    assert auto_merge.eligibility(cfg, [CONFORMED], "feature", False, [], **DOORS) == ""
+
+
+def test_eligibility_doors_order():
+    cfg = _cfg(auto_merge=["feature", "vuln"])
+    ci_yml = [".github/workflows/ci.yml"]
+    assert auto_merge.eligibility(cfg, [CONFORMED], "feature", True, [], excluded=["x"], rate=OK) == "security_path"
+    assert (
+        auto_merge.eligibility(cfg, [CONFORMED], "vuln", False, ["src/a.py"], excluded=ci_yml, rate=OK)
+        == "excluded_path"
+    )
+    assert auto_merge.eligibility(cfg, [CONFORMED], "feature", False, [], excluded=ci_yml, rate=OK) == "excluded_path"
+    override = [CONFORMED, {"type": "constraint_approved"}]
+    assert auto_merge.eligibility(cfg, override, "feature", False, [], excluded=[], rate=OK) == "human_override"
+    assert auto_merge.eligibility(cfg, override, "feature", False, [], excluded=[], rate=FEW) == "human_override"
+    assert auto_merge.eligibility(cfg, [CONFORMED], "feature", False, [], excluded=[], rate=FEW) == "revert_rate"
+    assert auto_merge.eligibility(cfg, [CONFORMED], "feature", False, [], excluded=[], rate=None) == "revert_rate"
+    assert auto_merge.eligibility(_cfg(auto_merge=["bug"]), [CONFORMED], "feature", False, [], excluded=[], rate=None) is None
+
+
+def test_eligibility_doors_are_keyword_only_with_no_default():
+    cfg = _cfg(auto_merge=["feature"])
+    with pytest.raises(TypeError):
+        auto_merge.eligibility(cfg, [], "feature", False, [])
+    with pytest.raises(TypeError):
+        auto_merge.eligibility(cfg, [], "feature", False, [], [], OK)
 
 
 def test_a_run_with_queued_findings_never_auto_merges():
     cfg = _cfg(auto_merge=["feature"])
     queued = {"type": "findings_queued", "phase": "review", "findings": [{"digest": "a" * 12}]}
-    assert auto_merge.eligibility(cfg, [queued, CONFORMED], "feature", False, []) == "findings_filed"
-    assert auto_merge.eligibility(cfg, [queued], "feature", True, []) == "findings_filed"  # before conformance
-    assert auto_merge.eligibility(_cfg(auto_merge=["bug"]), [queued, CONFORMED], "feature", False, []) is None
+    assert auto_merge.eligibility(cfg, [queued, CONFORMED], "feature", False, [], **DOORS) == "findings_filed"
+    assert auto_merge.eligibility(cfg, [queued], "feature", True, [], **DOORS) == "findings_filed"  # before conformance
+    assert auto_merge.eligibility(_cfg(auto_merge=["bug"]), [queued, CONFORMED], "feature", False, [], **DOORS) is None
     assert "findings_filed" in auto_merge.SKIP_REASONS
 
 
 def test_latest_conformance_wins():
     cfg = _cfg(auto_merge=["feature"])
     events = [CONFORMED, {"type": "conformance_checked", "passed": False}]
-    assert auto_merge.eligibility(cfg, events, "feature", False, []) == "conformance"
+    assert auto_merge.eligibility(cfg, events, "feature", False, [], **DOORS) == "conformance"
 
 
 def test_other_approvals_are_not_overrides():
     cfg = _cfg(auto_merge=["feature"])
     events = [CONFORMED, {"type": "hitl_approved", "kind": "blocked"}]
-    assert auto_merge.eligibility(cfg, events, "feature", False, []) == ""
+    assert auto_merge.eligibility(cfg, events, "feature", False, [], **DOORS) == ""
+
+
+def test_exclusions():
+    floor = ci_evidence.effective_ci_paths(None, "github")
+    cfg = _cfg(auto_merge_exclude=["deploy/**", floor[0]])
+    assert auto_merge.exclusions(cfg) == [*floor, "deploy/**"]
+    assert auto_merge.exclusions(_cfg(auto_merge_exclude=None)) == floor
+    azure = auto_merge.exclusions(_cfg(host="azure_repos", auto_merge_exclude=None))
+    assert set(ci_evidence.AZURE_CI_PATHS_FLOOR) <= set(azure)
+    assert azure == ci_evidence.effective_ci_paths(None, "azure_repos")
+    pack = types.SimpleNamespace(
+        ci={"auto_merge_exclude": ["deploy/**"]},
+        verify=types.SimpleNamespace(ci_paths=["build/**"]),
+        hosts=types.SimpleNamespace(forge="github"),
+    )
+    assert auto_merge.exclusions(pack) == [*ci_evidence.effective_ci_paths(["build/**"], "github"), "deploy/**"]
+
+
+def test_skip_detail():
+    assert auto_merge.skip_detail("excluded_path", ["a", "b"], None) == "a, b"
+    assert auto_merge.skip_detail("revert_rate", [], FEW) == reverts.detail(FEW)
+    assert auto_merge.skip_detail("revert_rate", [], None) == "revert rate unknown (git log unreadable)"
+    assert auto_merge.skip_detail("conformance", [], FEW) == ""
 
 
 def _state(mergeable="MERGEABLE", merge_state="CLEAN", state="OPEN"):
@@ -106,8 +177,9 @@ def test_pre_merge_wait_rows_order():
     assert auto_merge.pre_merge(_state(merge_state="FAILING", state="MERGED"), True).reason == "closed"
 
 
-def test_skip_reasons_unchanged():
+def test_skip_reasons():
     assert "failing" not in auto_merge.SKIP_REASONS and "pending" not in auto_merge.SKIP_REASONS
+    assert auto_merge.SKIP_REASONS[-3:] == ("closed", "excluded_path", "revert_rate")
 
 
 def test_merge_args_squash():
@@ -386,6 +458,120 @@ def test_vuln_changed_starts_at_the_last_merge_the_runner_pushed(flow_repo, gh_a
     lane, sha = _vuln_executor(flow_repo, monkeypatch, tmp_path, {"app.py": "import requests\n"})
     lane.run.emit("auto_merge_synced", key="ship/ci", sha=sha, target=sha)  # nothing is left to diff from there
     assert lane._vuln_changed(sha) == []
+
+
+def _commit_files(worktree, files: dict[str, str]) -> str:
+    for name, text in files.items():
+        path = Path(worktree) / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    run_git(worktree, "add", "-A")
+    run_git(worktree, "commit", "-q", "-m", "more")
+    return run_git(worktree, "rev-parse", "HEAD").strip()
+
+
+def test_excluded_changed_reads_the_pr_diff(flow_repo, gh_alerts, monkeypatch, tmp_path):
+    lane, sha = _vuln_executor(flow_repo, monkeypatch, tmp_path)
+    monkeypatch.setitem(lane.cfg.ci, "auto_merge", ["vuln"])
+    monkeypatch.setitem(lane.cfg.ci, "auto_merge_exclude", ["deploy/**"])
+    assert lane._excluded_changed(sha) == []  # the patch changed requirements.txt only
+    sha = _commit_files(lane.worktree, {"src/app.py": "x = 1\n"})
+    assert lane._excluded_changed(sha) == []
+    sha = _commit_files(lane.worktree, {".github/workflows/ci.yml": "on: push\n", "deploy/prod.yaml": "a: 1\n"})
+    assert lane._excluded_changed(sha) == [".github/workflows/ci.yml", "deploy/prod.yaml"]
+    monkeypatch.setitem(lane.cfg.ci, "auto_merge", ["bug"])
+    assert lane._excluded_changed(sha) == []  # a lane that does not merge is not looked at
+
+
+def test_excluded_changed_names_a_verify_ci_path(flow_repo, gh_alerts, monkeypatch, tmp_path):
+    lane, _ = _vuln_executor(flow_repo, monkeypatch, tmp_path)
+    monkeypatch.setitem(lane.cfg.ci, "auto_merge", ["vuln"])
+    lane.cfg = replace(lane.cfg, verify=replace(lane.cfg.verify, ci_paths=("build/**",)))
+    sha = _commit_files(lane.worktree, {"build/steps.txt": "go\n", "src/app.py": "x = 1\n"})
+    assert lane._excluded_changed(sha) == ["build/steps.txt"]
+
+
+def test_excluded_changed_is_unreadable_when_git_fails(flow_repo, gh_alerts, monkeypatch, tmp_path):
+    lane, sha = _vuln_executor(flow_repo, monkeypatch, tmp_path)
+    monkeypatch.setitem(lane.cfg.ci, "auto_merge", ["vuln"])
+
+    def broken(*args):
+        raise GitError("x")
+
+    monkeypatch.setattr(ci_lane, "changed_paths", broken)
+    assert lane._excluded_changed(sha) == ["(unreadable)"]
+
+
+def test_skip_excluded_path_ci_floor(flow_repo, gh, notified, monkeypatch):
+    monkeypatch.setattr(ci_lane.CILane, "_excluded_changed", lambda self, sha: [".github/workflows/ci.yml"])
+    gh.play(PASS)
+    run = to_ship(flow_repo, merging("bug"))
+    assert go(flow_repo, run) == "done"
+    assert not merges(gh)
+    [skip] = skips(flow_repo, run)
+    assert skip["reason"] == "excluded_path"
+    assert ".github/workflows/ci.yml" in skip["detail"]
+    assert flow_repo.events(run, "pr_marked_ready")  # the PR stays ready for review
+    assert not flow_repo.events(run, "pr_merged")
+
+
+def test_skip_excluded_path_when_git_cannot_list_the_diff(flow_repo, gh, notified, monkeypatch):
+    def broken(*args):
+        raise GitError("x")
+
+    monkeypatch.setattr(ci_lane, "changed_paths", broken)
+    gh.play(PASS)
+    run = to_ship(flow_repo, merging("bug"))
+    assert go(flow_repo, run) == "done"
+    [skip] = skips(flow_repo, run)
+    assert (skip["reason"], skip["detail"]) == ("excluded_path", "(unreadable)")
+    assert not merges(gh)
+
+
+def _rates_of(runs: int, reverted: int):
+    """A `reverts_run.rates` stand-in: `runs` settled merged PRs of which `reverted` were reverted."""
+
+    def rates(repo, cfg, now, lanes=None):
+        counted = [
+            reverts.Counted(f"r{i}", reverts.REVERTED if i < reverted else reverts.CLEAN, False, float(i))
+            for i in range(runs)
+        ]
+        return {lane: reverts.rate(lane, counted, 0.05, listed=True) for lane in lanes or []}
+
+    return rates
+
+
+def test_skip_revert_rate_under_the_sample(flow_repo, gh, notified, monkeypatch):
+    monkeypatch.setattr(reverts_run, "rates", _rates_of(19, 0))
+    gh.play(PASS)
+    run = to_ship(flow_repo, merging("bug"))
+    assert go(flow_repo, run) == "done"
+    [skip] = skips(flow_repo, run)
+    assert skip["reason"] == "revert_rate"
+    assert skip["detail"] == "bug: 0 of 19 settled merged PRs reverted (0.0%); needs 20 settled at most 5.0%"
+    assert not merges(gh)
+    assert flow_repo.events(run, "pr_marked_ready")
+
+
+def test_revert_rate_20_settled_1_reverted_merges(flow_repo, gh, notified, monkeypatch):
+    monkeypatch.setattr(reverts_run, "rates", _rates_of(20, 1))
+    gh.play(PASS)
+    run = to_ship(flow_repo, merging("bug"))
+    assert go(flow_repo, run) == "done"
+    assert len(merges(gh)) == 1
+    assert not skips(flow_repo, run)
+
+
+def test_revert_rate_20_settled_2_reverted_skips(flow_repo, gh, notified, monkeypatch):
+    monkeypatch.setattr(reverts_run, "rates", _rates_of(20, 2))
+    gh.play(PASS)
+    run = to_ship(flow_repo, merging("bug"))
+    assert go(flow_repo, run) == "done"
+    [skip] = skips(flow_repo, run)
+    assert skip["reason"] == "revert_rate"
+    assert "2 of 20 settled merged PRs reverted (10.0%)" in skip["detail"]
+    assert not merges(gh)
+    assert flow_repo.events(run, "pr_marked_ready")
 
 
 def test_paused_before_merge_never_merges(flow_repo, gh, monkeypatch):
