@@ -64,11 +64,11 @@ def ran(act: dict, cmd: str = CMD) -> dict:
     return {**act, "tool_calls": [{"name": "Bash", "input": {"command": cmd}}]}
 
 
-def drive(flow, verify_acts, patch=None, build=None) -> object:
+def drive(flow, verify_acts, patch=None, build=None, params=None) -> object:
     """A bug run through define, build and verify to its end; the verify step plays `verify_acts`."""
     flow.configure({**PIPE, **(patch or {})}, autopilot=True)
     flow.script({RED: [GOOD_TEST], "build/fix": [build or FIXED], VERIFY: verify_acts})
-    run = start(flow.cfg, flow.root, "bug", {"task": "đăng nhập lỗi"}, RunOptions())
+    run = start(flow.cfg, flow.root, "bug", {"task": "đăng nhập lỗi", **(params or {})}, RunOptions())
     assert advance(run, flow.cfg, RunOptions()) == "awaiting_approval"
     approve(run, "define", by="me")
     assert advance(run, flow.cfg, RunOptions()) == "done"
@@ -178,6 +178,35 @@ def test_map_without_a_feature_is_unread(flow_repo):
     run = drive(flow_repo, [ran(story(claim()))], patch={"verify": {"feature_map": MAP}}, build=alpha_edit())
     (unread,) = flow_repo.events(run, "feature_map_unread")
     assert unread["reason"] == "no feature in it"
+
+
+SPEC = """# Alpha
+
+## Success criteria
+
+1. the first thing works
+2. the second thing works
+3. the third thing works
+4. the fourth thing works
+5. the fifth thing works
+
+## Other
+"""
+
+
+def test_spec_numbers_read_from_the_committed_spec(flow_repo):
+    (flow_repo.root / "docs" / "specs").mkdir(parents=True, exist_ok=True)
+    (flow_repo.root / "docs" / "specs" / "SPEC-alpha.md").write_text(SPEC, encoding="utf-8")
+    run_git(flow_repo.root, "add", "docs/specs/SPEC-alpha.md")
+    run_git(flow_repo.root, "commit", "-q", "-m", "spec")
+    run_git(flow_repo.root, "push", "-q", "origin", flow_repo.cfg.project.fork_from)
+    numbered = [claim(number=n) for n in (1, 2, 3, 4)]
+    run = drive(flow_repo, [ran(story(*numbered)), ran(story(*numbered))], params={"module": "alpha"})
+    (reminder,) = proof_reminders(flow_repo, run)
+    assert reminder["kind"] == "proof"
+    assert "not accounted for: 5." in verify_prompts(flow_repo)[1]
+    (event,) = flow_repo.events(run, "verify_proof")
+    assert event["criteria"] == {"numbered": 5, "missing": [5]}
 
 
 def test_not_run_in_dry_run(flow_repo):
