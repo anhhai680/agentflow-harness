@@ -769,6 +769,40 @@ def test_a_stale_head_with_green_checks_is_never_a_pass(flow_repo, gh, monkeypat
     assert not gh.did("pr", "ready") and not flow_repo.events(run, "pr_marked_ready")
 
 
+def test_a_head_that_only_merged_the_target_in_is_read_and_marked_ready(flow_repo, gh, tmp_path, monkeypatch, git):
+    """#205: GitHub's "Update branch" puts a merge of the target on top of the runner's push. That head descends
+    from the pushed sha and adds no foreign commit of its own, so its green checks count; it is not stale forever."""
+    from conftest import land_on_origin
+
+    moved: list[str] = []
+    real_wait = ci_lane.CILane._wait
+
+    def update_branch_then_wait(self, key, url):
+        if not moved:  # once, before the first poll: someone presses "Update branch" on the PR
+            branch = self.run.state["branch"]
+            land_on_origin(flow_repo, tmp_path, {"docs/later.md": "later\n"}, fetch=False)
+            clone = tmp_path / "updater"
+            git(tmp_path, "clone", "-q", str(flow_repo.origin), str(clone))
+            for name, value in (("user.name", "GitHub"), ("user.email", "noreply@example.com"),
+                                ("commit.gpgsign", "false")):
+                git(clone, "config", name, value)
+            git(clone, "checkout", "-q", branch)
+            git(clone, "merge", "-q", "--no-ff", "-m", "Merge branch 'main' into " + branch,
+                "origin/" + flow_repo.cfg.project.fork_from)
+            git(clone, "push", "-q", "origin", branch)
+            moved.append(git(clone, "rev-parse", "HEAD").strip())
+        return real_wait(self, key, url)
+
+    monkeypatch.setattr(ci_lane.CILane, "_wait", update_branch_then_wait)
+    gh.play(PASS)
+    run = to_ship(flow_repo, EARLY)
+    assert go(flow_repo, run) == "done", run.state.get("waiting")
+    (head,) = moved
+    assert head != flow_repo.events(run, "pr_updated")[-1]["sha"]  # GitHub's head really is past the pushed sha
+    assert head_reads(gh) and gh.did("pr", "checks") and gh.did("pr", "ready", URL)
+    assert flow_repo.events(run, "pr_marked_ready")[0]["url"] == URL
+
+
 def test_a_matching_head_with_green_checks_is_marked_ready(flow_repo, gh):
     gh.play(PASS)
     run = to_ship(flow_repo, EARLY)
