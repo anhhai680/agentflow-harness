@@ -82,7 +82,18 @@ byte-identical.
 `sync_tag` is set. With the new default, that would fire for every Boards pack without a `module_lane` and break the
 "0 warnings" bar. The warning is skipped when `layers.origin_of(cfg.layer_origins, "azure_boards.sync_tag") == "engine"`.
 A pack that sets `sync_tag` itself, `"*"` included, keeps the warning as today. The GitHub `issues.sync_label` warning
-(`config_validate_lanes.py:630`) is unchanged. The other checks in `boards_sync_lanes` are Open Question OQ1.
+(`config_validate_lanes.py:630`) is unchanged.
+
+The other two checks in `boards_sync_lanes` follow D9:
+
+- The `issues.sync_lane` error (`:605`) stays as it is. The engine default `feature` is not a lane of a Boards pack
+  whose `lanes` lack it, and synced cards would start in a lane that does not exist, so the new default may add this
+  error to such a pack. That is meant, and the `CHANGELOG.md` `Changed` line names it.
+- The per-entry warning for a `type_lanes` / `tag_lanes` lane that is not a lane of the pack (`:613`) is skipped for an
+  entry when `layers.origin_of(cfg.layer_origins, "azure_boards.sync_tag") == "engine"` and
+  `layers.origin_of(cfg.layer_origins, f"azure_boards.{key}.{name}") == "engine"`. The engine defaults map `Bug` and
+  `agentflow:review-finding` to `bug`. A pack that sets `sync_tag`, or sets that map entry itself, keeps the warning.
+  The skipped entry still doesn't add its lane to `targets`, as today.
 
 ### 3. The dashboard loads a changed config again
 
@@ -239,7 +250,7 @@ Section note: "Which Azure Boards work items the Backlog shows, and what a run d
 - `ARCHITECTURES.md`: the dashboard and workspace text (§5 module rows for `dashboard.py` and `repo_context.py`)
   says a context's config is loaded again when its stamp changes.
 - `CHANGELOG.md` under `## [Unreleased]`: `Changed`: the Boards sync defaults (a behaviour change for existing Boards
-  packs that never set them), and a dashboard that loads a changed config again. `Added`: the Azure Boards Settings
+  packs that never set them; the line names the new `validate` error a pack whose `lanes` lack `feature` can get, D9), and a dashboard that loads a changed config again. `Added`: the Azure Boards Settings
   section and the two Board notes.
 - Version: the next minor in `pyproject.toml` and `pack.ENGINE_VERSION`, with the changelog section renamed, per
   CLAUDE.md. A default change doesn't break pack loading, so it isn't a major bump.
@@ -282,8 +293,9 @@ Section note: "Which Azure Boards work items the Backlog shows, and what a run d
   (`config_edit.py:542`, `:842`) skip a value `config._LITERAL_AT` lists for its key, so `azure_boards.iteration`
   `@CurrentIteration` is shown and changed as plain text.
 - **C8 — `validate`** no longer emits the `azure_boards.sync_tag` "`module_lane` is not set" warning when
-  `layers.origin_of(cfg.layer_origins, "azure_boards.sync_tag") == "engine"`. Every other issue is unchanged, except
-  what OQ1 settles.
+  `layers.origin_of(cfg.layer_origins, "azure_boards.sync_tag") == "engine"`, and no longer emits a `type_lanes` /
+  `tag_lanes` "is not a lane of this pack" warning for an entry whose layer is `engine` while `sync_tag`'s is too (D9).
+  The `issues.sync_lane` error stays. Every other issue is unchanged.
 - **C9 — `doctor`'s `ado boards` row**: when `policy.sync_tag == ""`, its status is what it would be otherwise and its
   detail ends with `; the Backlog sync is off (azure_boards.sync_tag is "")`. The row is written in the same cases
   as today.
@@ -318,7 +330,7 @@ this spec knows exist or expects.
 ```
 agentflow/defaults/config.yaml      → the two new defaults and their comments
 agentflow/config.py                 → AzureBoardsPolicy defaults
-agentflow/config_validate_hosts.py  → the module_lane warning's engine-layer skip (and OQ1)
+agentflow/config_validate_hosts.py  → the module_lane warning's and the lane-map warnings' engine-layer skips (D2, D9)
 agentflow/repo_context.py           → config_stamp, RepoContext.stamp / failed_stamp, stamps set on load
 agentflow/dashboard.py              → DashboardServer.fresh and its callers; stamps on the two save paths
 agentflow/backlog.py                → BOARDS_SYNC_OFF, the issues_note rule, the empty-sync note in _sync_boards
@@ -341,7 +353,10 @@ Unit tests use the fixture packs and the fake `gh`/Azure servers the suite alrea
   `config show --effective` rows give both keys the layer `engine`. A pack that sets `sync_tag: ""` and
   `iteration: ""` keeps them, and `sync_on` is false.
 - **validate.** A Boards pack with no `module_lane`: no warning when `sync_tag` is the engine's, and the warning
-  when the pack sets `sync_tag: "*"`. The fixture packs still validate with 0 warnings.
+  when the pack sets `sync_tag: "*"`. A Boards pack whose `lanes` lack `bug` and set neither lane map: no
+  `type_lanes` / `tag_lanes` warning; the same pack with `sync_tag: "*"` or its own `type_lanes` entry to a missing
+  lane: the warning. A pack whose `lanes` lack `feature`: the `issues.sync_lane` error. The fixture packs still
+  validate with 0 warnings.
 - **Reload (`test_dashboard.py` / `test_repo_context.py`).** Single-repository and workspace servers:
   1. An unchanged file keeps the same `cfg` object across requests and rounds.
   2. A hand edit to `config.yaml`, then an API request, gives the new `cfg`, and so does a background round.
@@ -371,7 +386,7 @@ Unit tests use the fixture packs and the fake `gh`/Azure servers the suite alrea
 - **Ask first:** changing how `read_cards` queries Azure or adding any Azure call (for example to resolve the default
   team's name, D4); un-protecting `azure_boards.project` or `in_progress_tag`; showing the Boards section when the
   tracker isn't Azure Boards; reloading engine defaults or starters; adding a file watcher or a new thread; changing
-  a `validate` rule beyond C8 and what OQ1 settles.
+  a `validate` rule beyond C8 (D2, D9).
 - **Never:** change `agentflow/tests/fixtures/explain/*.txt` or `.claude/**`; edit `.agentflow/**` in a run; add a
   third-party import; add a `noqa`, `type: ignore` or `pragma: no cover`; read a host token or make a call for a host
   that is off (D24); edit completed plans or specs.
@@ -426,21 +441,15 @@ other field. None of the touched files is on the security overlay's `when_paths`
 | D6 | `doctor`'s sync-off line is detail on the existing `ado boards` row, with its status unchanged. (issue Proposal 3: "a detail line, not a failure") |
 | D7 | The "sync is off" note shows only with Azure DevOps on, because a host that is off has no UI (proposal D24). |
 | D8 | `type_lanes` and `tag_lanes` are `map` fields with text values, like `issues.lane_labels`. `validate` names a lane that does not exist. |
+| D9 | With `sync_tag` defaulting to `"*"`, `validate` skips the per-entry `type_lanes` / `tag_lanes` "not a lane" warning when both `sync_tag` and that entry come from the engine layer; the `issues.sync_lane` error stays, and the CHANGELOG names it. (OQ1, answer A) |
 
 ## Open Questions
 
-- **OQ1 — The other lane checks once the sync is on by default.** `boards_sync_lanes` runs whenever `sync_tag` is set.
-  D2 settles only the `module_lane` warning. It also:
-  (a) errors when `issues.sync_lane` (default `feature`) is not a lane of the pack (`config_validate_hosts.py:605`);
-  (b) warns for each `type_lanes` / `tag_lanes` entry whose lane is not a lane (`:613`), and the engine defaults map
-  to `bug`.
-  A Boards pack whose `lanes` lack `feature` gets a new error, and one that lacks `bug` gets up to two new warnings,
-  without changing a line. Every shipped fixture pack has both lanes. Options:
-  - **A (recommended):** apply D2's rule to (b): skip a lane-map warning when both `sync_tag` and that map entry come
-    from the engine layer. Keep (a) as an error, because the synced cards really would start in a lane that does not
-    exist. Name the possible new error in the `CHANGELOG.md` `Changed` line.
-  - B: skip all of `boards_sync_lanes` while `sync_tag` comes from the engine layer.
-  - C: leave (a) and (b) as they are and accept the new warnings for such packs.
+None.
+
+**Resolved (2026-12-13, grilling, as recommended)**
+
+- **OQ1 — The other lane checks once the sync is on by default.** Option A (D9, Design §2, C8): the `type_lanes` / `tag_lanes` warning is skipped for an entry when both `sync_tag` and that entry come from the engine layer; the `issues.sync_lane` error stays, and the `CHANGELOG.md` `Changed` line names the new error a pack whose `lanes` lack `feature` can get.
 
 **Resolved (2026-12-13, API review)**
 
@@ -455,10 +464,10 @@ other field. None of the touched files is on the security overlay's `when_paths`
   is spelled out (C6); the Settings section's visibility is a keyword-only `boards=False` flag on `form_fields` and
   `propose`, set from the loaded `Config` (C7); and the form treats `@CurrentIteration` as a value, as the loader
   does. Without that last change the new default would make the Iteration field read-only (C7). `doctor`'s row is a
-  contract (C9). No new question. OQ1 stays open for a human, and it changes no decision record.
+  contract (C9). No new question. (OQ1 was open then; see the grilling resolution above.)
 
 ## Next step
 
-A human approves this spec (`Status: proposed` → `approved`) and answers OQ1, then `writing-plans`. None of the
+A human approves this spec (`Status: proposed` → `approved`), then `writing-plans`. None of the
 touched files is on the security overlay's paths, so the plan needs no `security-and-hardening` step. It should still
 review the Settings save path for the two run-affecting fields (`state_on_start`, `complete_on_merge`).
