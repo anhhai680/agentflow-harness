@@ -244,7 +244,7 @@ Expected: PASS.
   - `config_trust.GHE_HOST_MOVED = "{run} started on GitHub Enterprise host {host}, and origin is not on that host now; a run never changes host. Put origin back, or cancel the run and start a new one."`
   - `config_trust.ghe_host_moved(run: Run) -> str | None`: None when `run.state` has no `ghe_host`. Otherwise it parses `origin` with `enterprise_hosts()` and returns the formatted line unless the result is a GHE remote whose `hostname` equals `ghe_host`. A `LayerError` returns its text (fails closed). `pin_hosts(run, cfg)` raises `ConfigUntrusted("", line)` when this returns a line.
 
-- [ ] **Step 1: Write the failing tests.** Use `flow_repo` with `_origin_url` patched to the GHE origin, a GHE user file with `env:MY_GHE`, and `ghe_auth.token` patched with a recorder.
+- [x] **Step 1: Write the failing tests.** Use `flow_repo` with `_origin_url` patched to the GHE origin, a GHE user file with `env:MY_GHE`, and `ghe_auth.token` patched with a recorder.
   - `test_run_started_records_ghe_host_and_source` (parametrized `env:MY_GHE` → `env`, `keychain` → `keychain`, `credential_manager` → `credential_manager`): `ghe_host == "github.contoso.com"` and `ghe_git_auth` is as given. No token was read, and the sentinel is not in the event.
   - `test_run_started_has_no_ghe_keys_on_github_com`: a github.com origin gives neither key, and `state` has no `ghe_host`.
   - `test_ssh_ghe_origin_records_host_only`: `git@github.contoso.com:fabrikam/app.git` gives `ghe_host` and no `ghe_git_auth`.
@@ -252,19 +252,19 @@ Expected: PASS.
   - `test_resume_on_the_same_host_is_allowed`: `pin_hosts` returns a config whose hosts are the GHE pair.
   - `test_config_trust_run_hosts_accepts_ghe`: `run_hosts` gives `Hosts("github_enterprise", "github_enterprise")`.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ghe_run_record.py --import-mode=prepend -q`
 Expected: FAIL (`run_started` has no `ghe_host`).
 
-- [ ] **Step 3: Implement** as given under Interfaces. Import `integrations_run` inside `ghe_host_moved` (config imports it).
+- [x] **Step 3: Implement** as given under Interfaces. Import `integrations_run` inside `ghe_host_moved` (config imports it).
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ghe_run_record.py agentflow/tests/test_github_https_run.py agentflow/tests/test_config_trust.py --import-mode=prepend -q`
 Expected: PASS. If `test_config_trust.py` does not exist, run the files `grep -l config_trust agentflow/tests/*.py` lists.
 
-- [ ] **Step 5: Lint and hand off.**
+- [x] **Step 5: Lint and hand off.**
 
 ---
 

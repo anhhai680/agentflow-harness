@@ -220,6 +220,8 @@ def _on_run_started(state: dict, ev: dict) -> None:
     for field in ("forge", "tracker"):  # the host pair the run began with; a log from before it counts as GitHub
         if isinstance(ev.get(field), str) and ev[field]:
             state[field] = ev[field]
+    if isinstance(ev.get("ghe_host"), str) and ev["ghe_host"]:  # the GitHub Enterprise host the run began on
+        state["ghe_host"] = ev["ghe_host"]
     state["status"] = "running"
 
 
@@ -1360,12 +1362,15 @@ class Run:
 
     @classmethod
     def create(cls, cfg: Config, repo: Path, pipeline: str, params: dict, *, engine_pipeline: bool = False,
-               run_id: str | None = None, github_git_auth: str | None = None) -> Run:
+               run_id: str | None = None, github_git_auth: str | None = None, ghe_host: str | None = None,
+               ghe_git_auth: str | None = None) -> Run:
         """A new run of `pipeline`: a lane of the pack's, or with `engine_pipeline` one of `ENGINE_PIPELINES` (the
         retro), which no `lanes:` lists, so `agentflow run <it>` still says it is no lane. With `run_id` (from
         `next_id`) the run is exactly that directory, and `FileExistsError` is raised when it exists. With
         `github_git_auth` (the name of the source of the GitHub token for git, never a token: `git_auth.github_source`),
-        `run_started` records it; with None the event has no such key."""
+        `run_started` records it; with None the event has no such key. `ghe_host` (the GitHub Enterprise host the run
+        began on, `config_trust.ghe_host_moved` refuses a resume once `origin` leaves it) and `ghe_git_auth` (the source
+        of its git token, `git_auth.ghe_source`) are recorded the same way."""
         if engine_pipeline:
             if pipeline not in ENGINE_PIPELINES:
                 raise ValueError(f"{pipeline!r} is not an engine pipeline; known: {', '.join(ENGINE_PIPELINES)}")
@@ -1390,7 +1395,8 @@ class Run:
         run = cls(repo, run_id)
         run.agent_dir.mkdir(parents=True, exist_ok=True)
         hosts = getattr(cfg, "hosts", None)  # a stand-in config has none: A1's GitHub pair
-        extra = {} if github_git_auth is None else {"github_git_auth": github_git_auth}
+        extra = {key: value for key, value in (("github_git_auth", github_git_auth), ("ghe_host", ghe_host),
+                                               ("ghe_git_auth", ghe_git_auth)) if value is not None}
         run.emit("run_started", run_id=run_id, pipeline=pipeline, params=params,
                  budget_usd=cfg.defaults.run_budget_hard_usd, soft_budget_usd=cfg.defaults.run_budget_usd,
                  forge=getattr(hosts, "forge", "github"), tracker=getattr(hosts, "tracker", "github"), **extra)
