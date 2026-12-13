@@ -23,7 +23,7 @@ from agentflow.guards import check_message
 from agentflow.state import Run
 
 RUNNER_COMMITS = ("step_committed", "task_committed", "decision_recorded", "module_added", "base_synced",
-                  "constraint_approved", "backlog_updated")
+                  "constraint_approved", "backlog_updated", "head_adopted")
 HEAD_FIELDS = {"run_updated": "base_sha", "step_started": "start_head", "step_rebased": "start_head",
                **{etype: "sha" for etype in RUNNER_COMMITS}}
 

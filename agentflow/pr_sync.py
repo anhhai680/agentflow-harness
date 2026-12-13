@@ -22,7 +22,8 @@ if TYPE_CHECKING:
 SKIP_REASONS = ("closed", "draft", "branch", "head_moved", "declined", "unknown", "mergeable", "waiting")
 
 _ENGINE = (RETRO_PIPELINE, ASK_PIPELINE)  # the engine's own pipelines are never a lane a pass keeps mergeable
-_RUN_PUSHES = ("pr_updated", "pr_opened", "ci_round", "base_synced", "auto_merge_synced")  # a run's events that carry a pushed sha
+_RUN_PUSHES = ("pr_updated", "pr_opened", "ci_round", "base_synced", "auto_merge_synced",
+              "head_adopted")  # a run's events that carry a pushed sha
 _RECORD_PUSHES = ("pr_synced", "ci_round")  # a record's
 
 

@@ -30,7 +30,9 @@ A draft opened early (`ci.early_pr_after`, `pr_opened` with `early`) is watched 
 updated it (`pr_updated`); before that the step stops as if no pull request were open. Its checks are read only while
 GitHub's head for it (`headRefOid`) is the sha the runner pushed last (`pr_updated`, the merge `finish` pushes again
 for a conflicting PR, or a fix round's `ci_round`): until then they count as none yet, under the same `appear_min` and
-watch limits, so the early push's checks never pass it.
+watch limits, so the early push's checks never pass it. A head GitHub moved ahead of that sha by merging the target in
+(its "Update branch") and that adds no other commit is adopted (`head_adopted`, `_adopt_head`) and read; any other
+head stays stale.
 3. A failure: run the step's `gates` (the environment), then its `fix` session with the failed jobs' logs. The
    session's own gates hold before the runner commits. A commit is pushed (in a vuln run only once the probe on it
    passed, `conformance.probe_before_push`, so a fix that pins the package back stops there); no commit means the
@@ -66,7 +68,8 @@ from agentflow.forge import Check, HostError, MergeState
 from agentflow.gate_report import failed_paths
 from agentflow.gates import failure_report, gates_ok, record_results, run_gates
 from agentflow.gates import resolve as resolve_gates
-from agentflow.gitops import GitError, base_contained, changed_since, delete_remote_branch, head, merge_base, push
+from agentflow.gitops import (GitError, base_contained, changed_since, delete_remote_branch, fetch_remote_branch, head,
+                              merge_base, only_target_merged_since, push, remote_branch_sha)
 from agentflow.guards import changed_paths, snapshot
 from agentflow.hitl import EVENT_EXTRA_MAX, notify_run, raise_hitl
 from agentflow.issue_status import link
@@ -230,7 +233,7 @@ class CILane:
         shadows it. A merge committed but never pushed names a sha GitHub does not show: that is stale, never a pass."""
         shas = [str(e["sha"]) for e in self.run.events.read()
                 if e["type"] in ("pr_updated", "pr_opened", "ci_round", "base_synced", "auto_merge_synced",
-                                 "pr_synced")
+                                 "pr_synced", "head_adopted")
                 and e.get("sha")]
         return shas[-1] if shas else ""
 
@@ -250,7 +253,23 @@ class CILane:
             return f"GitHub's head for {url} could not be read: {exc}"
         if got == want:
             return ""
+        if self._adopt_head(want, got):
+            return ""
         return f"GitHub still shows {url} at {got[:12] or 'no commit'}, not the pushed {want[:12]}"
+
+    def _adopt_head(self, want: str, got: str) -> bool:
+        """GitHub's head moved past the pushed sha by itself (its "Update branch" button merges the target in): when
+        it descends from `want` and adds no commit but a merge of the target, it is the pushed head from now on
+        (`head_adopted`, with the target, which every reader of a pushed sha knows) and its checks count. Any other
+        head, one with a commit of someone else's, stays stale."""
+        target = self.cfg.project.fork_from
+        branch = str(self.run.state.get("branch") or "")
+        if not branch or not fetch_remote_branch(self.worktree, branch) or remote_branch_sha(self.worktree, branch) != got:
+            return False  # `got` must be the branch's head as origin has it, and be here to be read
+        if not only_target_merged_since(self.worktree, target, want, got):
+            return False
+        self.run.emit("head_adopted", sha=got, target=target, previous=want)
+        return True
 
     def _next_session(self, key: str, step: Step) -> int:
         """The next fix session's number. Sessions are counted, not rounds: a round can reuse no finished session,

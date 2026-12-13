@@ -1492,6 +1492,24 @@ def base_contained(worktree: Path, target: str, sha: str) -> bool:
     return proc.returncode == 0
 
 
+def only_target_merged_since(worktree: Path, target: str, pushed: str, head_sha: str) -> bool:
+    """True when `head_sha` descends from `pushed` and adds nothing of its own: every commit in `pushed..head_sha`
+    that `origin/<target>` (fetched now) lacks is a merge. That is what GitHub's "Update branch" pushes. Both shas
+    must be full shas; any failure counts as False, which keeps the head stale and never adopts it."""
+    worktree = Path(worktree)
+    if not target or target.startswith("-") or not all(_HEAD_SHA.fullmatch(s) for s in (pushed, head_sha)):
+        return False
+    if is_ancestor(worktree, pushed.lower(), head_sha.lower()) is not True or not fetch_remote_branch(worktree, target):
+        return False
+    try:
+        proc = subprocess.run(["git", *HARDENED, "rev-list", "--no-merges", "--max-count=1", head_sha.lower(),
+                               f"^{pushed.lower()}", f"^origin/{target}"],
+                              cwd=worktree, capture_output=True, timeout=60, stdin=subprocess.DEVNULL, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return proc.returncode == 0 and not proc.stdout.strip()
+
+
 def restore_paths(worktree: Path, paths: list[str], sha: str) -> None:
     """Put exactly `paths` back as they are at `sha`, in the index and the tree; a path `sha` lacks is removed. Each
     name is a literal pathspec (`--literal-pathspecs`): a file an agent named `*.py` never matches another file."""

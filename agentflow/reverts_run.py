@@ -23,7 +23,8 @@ if TYPE_CHECKING:
 _HEX40 = re.compile(r"[0-9a-f]{40}")
 _PATCH_ID = re.compile(r"[0-9a-f]{40,64}")
 _EPOCH = re.compile(r"[0-9]{1,12}")
-_PUSHES = ("pr_updated", "pr_opened", "ci_round", "base_synced", "auto_merge_synced", "pr_synced")
+_PUSHES = ("pr_updated", "pr_opened", "ci_round", "base_synced", "auto_merge_synced", "pr_synced",
+           "head_adopted")
 _GIT_ERRORS = (OSError, subprocess.CalledProcessError, ValueError)
 _LOG_FORMAT = "--format=%H%x1f%P%x1f%ct%x1f%s"
 _SCAN_FORMAT = "--format=%H%x1f%ct%x1f%B"
