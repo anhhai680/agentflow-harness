@@ -75,7 +75,7 @@
   - `gh_json(args, cwd=None, *, host: GhHost = GITHUB_COM)` and `_gh(args, cwd, timeout=120, *, host: GhHost = GITHUB_COM)`. Every function that runs `gh` (`pr_checks`, `_commit_rows`, `check_runs_at`, `statuses_at`, `job_log`, `rerun_failed`, `update_pr_body`, `pr_head`, `pr_merge_state`, `pr_mergeable`, `pr_merge`, `pr_comment`, `mark_pr_ready`, `create_draft_pr`, `merged_heads`, `branch_merged`) gains `*, host: GhHost = GITHUB_COM` and passes it on.
   - `class GitHubForge: def __init__(self, host: GhHost = GITHUB_COM)`, with attribute `host`. `name` is `"github"` for `GITHUB_COM` and `forge.GITHUB_ENTERPRISE` for any other host. `FORGE = GitHubForge(GITHUB_COM)`.
 
-- [ ] **Step 1: Write the failing tests** in `test_forge_github_ghe.py`. Fixtures: the conftest `gh` fixture (fake `gh` first on PATH), `FAKE_GH_ENV_LOG` set to a tmp file, a recorder that wraps `forge_github.subprocess.run` and keeps each call's `env` kwarg, `integrations_run._origin_url` patched to `lambda repo: ORIGIN`, `ORIGIN = "https://github.contoso.com/fabrikam/app.git"`, `CONN = GheConnection(0, "github.contoso.com", "fabrikam", "env:MY_GHE", "token")`, `MY_GHE=SENTINEL` (`"ghe_sentinel_0123456789"`), and in the parent env `GH_TOKEN=parent_gh`, `GITHUB_TOKEN=parent_github`, `GH_ENTERPRISE_TOKEN=parent_ent`, `GH_HOST=github.com`.
+- [x] **Step 1: Write the failing tests** in `test_forge_github_ghe.py`. Fixtures: the conftest `gh` fixture (fake `gh` first on PATH), `FAKE_GH_ENV_LOG` set to a tmp file, a recorder that wraps `forge_github.subprocess.run` and keeps each call's `env` kwarg, `integrations_run._origin_url` patched to `lambda repo: ORIGIN`, `ORIGIN = "https://github.contoso.com/fabrikam/app.git"`, `CONN = GheConnection(0, "github.contoso.com", "fabrikam", "env:MY_GHE", "token")`, `MY_GHE=SENTINEL` (`"ghe_sentinel_0123456789"`), and in the parent env `GH_TOKEN=parent_gh`, `GITHUB_TOKEN=parent_github`, `GH_ENTERPRISE_TOKEN=parent_ent`, `GH_HOST=github.com`.
   - `test_github_com_forge_is_unchanged`: `forge_github.FORGE.host == GhHost(None, None)`, `FORGE.name == "github"`. `FORGE.mark_ready(tmp, URL)` runs `["gh", "pr", "ready", URL]` with `env=None`.
   - `test_github_com_methods_call_module_functions_with_todays_arguments`: patch `forge_github.pr_checks` with `lambda wt, url: []` and `forge_github.mark_pr_ready` with `lambda wt, url: None`. `FORGE.checks(...)` and `FORGE.mark_ready(...)` do not raise.
   - `test_ghe_call_env` (parametrized `("github.contoso.com", "GH_ENTERPRISE_TOKEN")`, `("contoso.ghe.com", "GH_TOKEN")`, with `ORIGIN` on that host): `forge_for_enterprise(conn).mark_ready(tmp, pr_url)`. The recorded env has `GH_HOST == hostname`, `env[var] == SENTINEL`, none of the other three token variables, and `GH_REPO == f"{hostname}/fabrikam/app"`. The fake's env log shows `GH_HOST == hostname` and `tokens == [var]`. `os.environ` is unchanged (no `GH_REPO`, `GH_TOKEN` still `parent_gh`).
@@ -87,23 +87,23 @@
   - `test_ghe_job_of_and_rerun_read_only_the_hosts_links`: `job_of(Check("b", "fail", "https://github.contoso.com/f/a/actions/runs/11/job/22")) == "22"`. The same link on `github.com` or `evil.test` gives None. `rerun` over both links runs `run rerun 11 --failed` once and nothing for the other host.
   - `test_ghe_draft_pr_and_merge_use_the_host_env`: `create_draft_pr` and `merge(...)` (fake `gh`) each log `GH_HOST == "github.contoso.com"`.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_forge_github_ghe.py --import-mode=prepend -q`
 Expected: FAIL (`ImportError: cannot import name 'GhHost'`).
 
-- [ ] **Step 3: Implement in `agentflow/forge_github.py`**
+- [x] **Step 3: Implement in `agentflow/forge_github.py`**
   - `_call_env(host: GhHost, cwd: Path | None) -> dict[str, str] | None`: None for `host.hostname is None`. For GHE, in this order: `cwd` None → `GhError`. `Remote.parse(integrations_run._origin_url(cwd), frozenset({host.hostname}))` must be a `GITHUB_ENTERPRISE` remote with `hostname == host.hostname`, else `GhError(GHE_ORIGIN_LINE…)`. Then `env = host.token_env()` (a `GhEnterpriseAuthError` becomes `GhError(f"{exc} {exc.fix}")`). Then `env["GH_REPO"] = f"{host.hostname}/{remote.owner}/{remote.name}"`.
   - `_gh` and `gh_json` pass `env=_call_env(host, cwd)` to `subprocess.run`. `create_draft_pr` goes through `_gh` (same argv and timeout).
   - In `GitHubForge`, each method calls the module function with `**self._kw`, where `_kw = {} if host.hostname is None else {"host": host}`. For GHE, `pr_url_pattern()` returns `re.compile(rf"^https://{re.escape(h)}/[\w.-]+/[\w.-]+/pull/\d{{1,9}}$")`, and the job link is `re.compile(rf"^https://{re.escape(h)}/[\w.-]+/[\w.-]+/actions/runs/(\d+)/job/(\d+)")`. `pr_ref` keeps the URL only when the host's PR pattern fullmatches it. github.com keeps `PR_URL`, `JOB_LINK` and `PR_URL_ANY_HOST` as they are.
   - Import `integrations_run` at module level only if that makes no cycle (it imports `forge`, `integrations`, `layers`, `events`). Otherwise import it inside `_call_env`.
 
-- [ ] **Step 4: Run the new tests and the github.com forge and CI tests, and see them pass**
+- [x] **Step 4: Run the new tests and the github.com forge and CI tests, and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_forge_github_ghe.py agentflow/tests/test_forge.py agentflow/tests/test_host_seams.py agentflow/tests/test_ci.py --import-mode=prepend -q`
 Expected: PASS.
 
-- [ ] **Step 5: Lint and hand off.** `uvx ruff@0.17.4 check .` prints `All checks passed!`. The runner commits.
+- [x] **Step 5: Lint and hand off.** `uvx ruff@0.17.4 check .` prints `All checks passed!`. The runner commits.
 
 ---
 
