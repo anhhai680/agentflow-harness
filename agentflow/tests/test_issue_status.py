@@ -539,7 +539,7 @@ def test_a_bad_issue_node_id_never_reaches_an_argv(flow_repo, gh, monkeypatch):
 
 def test_a_reply_that_is_not_json_is_a_failure(flow_repo, gh, monkeypatch):
     run = begin_ship(flow_repo, monkeypatch)
-    monkeypatch.setattr(tracker_github, "_gh_out", lambda repo, args: "not json")
+    monkeypatch.setattr(tracker_github, "_gh_out", lambda repo, args, **kw: "not json")
     run.emit("pr_opened", url=PR_URL, key="ship/finish")
     issue_status.link(run)
     assert [e["action"] for e in flow_repo.events(run, "issue_status_failed")] == ["link"]
@@ -548,7 +548,7 @@ def test_a_reply_that_is_not_json_is_a_failure(flow_repo, gh, monkeypatch):
 
 def test_deeply_nested_json_is_a_failure(flow_repo, gh, monkeypatch):
     run = begin_ship(flow_repo, monkeypatch)
-    monkeypatch.setattr(tracker_github, "_gh_out", lambda repo, args: "[" * 100000 + "]" * 100000)
+    monkeypatch.setattr(tracker_github, "_gh_out", lambda repo, args, **kw: "[" * 100000 + "]" * 100000)
     run.emit("pr_opened", url=PR_URL, key="ship/finish")
     issue_status.link(run)
     assert [e["action"] for e in flow_repo.events(run, "issue_status_failed")] == ["link"]
