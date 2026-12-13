@@ -242,7 +242,7 @@ Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/tes
 - Consumes: `parse_ghe_connections`, `match_ghe`, `Remote.parse(url, enterprise_hosts)`, `layers.load_user_settings().github_enterprise`.
 - Produces (C3): `enterprise_hosts() -> frozenset[str]`; `resolve(repo, forge_key, tracker_key) -> Hosts`; `ghe_connection_for(repo: Path, cfg: Config) -> GheConnection | None`; `parked(cfg, repo) -> Parked | None`. Each reads no token and runs no `gh`.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
 - Fixture: a pack repo whose `origin` is set by `git remote set-url origin https://github.contoso.com/fabrikam/app.git`. Clear `integrations_run._ORIGINS` between tests. The user file is written under `layers.user_config_path()` (conftest's `XDG_*`).
 - `test_enterprise_hosts_whatever_the_switch`: GHE off, with one valid and one invalid entry, gives `frozenset({"github.contoso.com"})`.
 - `test_resolve_ghe_origin`: with a connection, `Hosts("github_enterprise", "github_enterprise")`; with none, `Hosts("github", "github")`.
@@ -262,14 +262,14 @@ Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/tes
 - `test_a_bad_ghe_switch_does_not_break_config_load`: a user file `github_enterprise: {enabled: "yes"}` makes `load_config(...)` return. `validate` then has an error at `github_enterprise.enabled`.
 - `test_init.py::test_init_parks_a_ghe_origin_while_off`: mirror the existing Azure parked case. `init` prints `PARKED_LINE["github_enterprise"]` and writes no `.agentflow/`.
 
-- [ ] **Step 2: Run and see them fail**
+- [x] **Step 2: Run and see them fail**
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_integrations_run_ghe.py agentflow/tests/test_init.py --import-mode=prepend -q`. Expected: FAIL.
 
-- [ ] **Step 3: Implement** to C3.
+- [x] **Step 3: Implement** to C3.
 - `ghe_connection_for` returns None unless `"github_enterprise" in needs(cfg.hosts)` and `cfg.hosts.forge == "github_enterprise"`. It then parses `_origin_url(repo)` with `enterprise_hosts()` and calls `match_ghe(conns, remote.hostname, remote.owner)`.
 - `parked` passes `ghe_connection_for(repo, cfg)` as the fourth `verdict` argument.
 
-- [ ] **Step 4: Run** the same command plus `agentflow/tests/test_integrations_run.py agentflow/tests/test_pipeline.py agentflow/tests/test_switches.py agentflow/tests/test_repo_context.py`. Expected: PASS.
+- [x] **Step 4: Run** the same command plus `agentflow/tests/test_integrations_run.py agentflow/tests/test_pipeline.py agentflow/tests/test_switches.py agentflow/tests/test_repo_context.py`. Expected: PASS.
 
 ---
 

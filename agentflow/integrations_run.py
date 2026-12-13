@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 from agentflow import forge, integrations, layers
 from agentflow.events import parse_iso
-from agentflow.integrations import Connection, Hosts, Parked, Switches
+from agentflow.integrations import Connection, GheConnection, Hosts, Parked, Switches
 
 if TYPE_CHECKING:
     from agentflow.config import Config
@@ -56,10 +56,18 @@ def _origin_url(repo: Path) -> str | None:
     return _ORIGINS[key]
 
 
+def enterprise_hosts() -> frozenset[str]:
+    """The hostnames of the user file's valid `github_enterprise.connections`, whatever the switch says (a switch that is
+    off still names a GitHub Enterprise repository, so it is parked and not taken for github.com). It reads no token.
+    Raises the `layers.LayerError` of a user file that cannot be read."""
+    conns, _ = integrations.parse_ghe_connections(layers.load_user_settings().github_enterprise.get("connections"))
+    return frozenset(conn.hostname for conn in conns)
+
+
 def resolve(repo: Path, forge_key: str, tracker_key: str) -> Hosts:
-    """The forge and tracker `repo` uses, from its `origin` and the two config keys. Raises only
-    `integrations.resolve_hosts`' `ValueError`."""
-    return integrations.resolve_hosts(forge_key, tracker_key, forge.host_of(_origin_url(repo)))
+    """The forge and tracker `repo` uses, from its `origin`, the hostnames of the user's GitHub Enterprise connections
+    and the two config keys. Raises `integrations.resolve_hosts`' `ValueError` and `enterprise_hosts`' `LayerError`."""
+    return integrations.resolve_hosts(forge_key, tracker_key, forge.host_of(_origin_url(repo), enterprise_hosts()))
 
 
 def connection_for(repo: Path, cfg: Config) -> Connection | None:
@@ -86,6 +94,21 @@ def connection_for(repo: Path, cfg: Config) -> Connection | None:
         return None
 
 
+def ghe_connection_for(repo: Path, cfg: Config) -> GheConnection | None:
+    """The user's GitHub Enterprise connection that serves `repo`, or None: the pair does not use GitHub Enterprise as
+    its forge, `origin` is not on a connection's host, or no connection has `origin`'s organization. Only the user
+    file's connections count. It reads no token and runs no `gh`."""
+    hosts = cfg.hosts
+    if integrations.GHE not in integrations.needs(hosts) or hosts.forge != integrations.GHE:
+        return None
+    known = enterprise_hosts()
+    remote = forge.Remote.parse(_origin_url(repo), known)
+    if remote is None or remote.host != forge.GITHUB_ENTERPRISE:
+        return None
+    conns, _ = integrations.parse_ghe_connections(layers.load_user_settings().github_enterprise.get("connections"))
+    return integrations.match_ghe(conns, remote.hostname, remote.owner)
+
+
 def boards_project(repo: Path, cfg: Config) -> str:
     """The Azure DevOps project a run's work items live in: `origin`'s project on an `azure_repos` forge, else
     `azure_boards.project` for an `azure_boards` tracker, else `""` (also when the value is not a non-empty string).
@@ -104,7 +127,7 @@ def boards_project(repo: Path, cfg: Config) -> str:
 def parked(cfg: Config, repo: Path) -> Parked | None:
     """Why `repo` is parked (`integrations.verdict` of its pair, the user file's switches now and its connection), or
     None when it is usable. It fails closed: a `LayerError` from `switches()` propagates."""
-    found = integrations.verdict(cfg.hosts, switches(), connection_for(repo, cfg))
+    found = integrations.verdict(cfg.hosts, switches(), connection_for(repo, cfg), ghe_connection_for(repo, cfg))
     return found if isinstance(found, Parked) else None
 
 

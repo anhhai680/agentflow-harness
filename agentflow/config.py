@@ -1714,7 +1714,8 @@ def _loaded_switches(merged: dict, origins: dict) -> Switches:
 
 def _loaded_hosts(path: Path, merged: dict) -> Hosts:
     """The forge and tracker of the repository the pack at `path` belongs to (`integrations_run.resolve`); a
-    `forge.host` or `tracker.kind` it refuses is A1's GitHub-only pair (`validate` reports the value)."""
+    `forge.host` or `tracker.kind` it refuses, or a user file `validate` rejects (its connections name the GitHub
+    Enterprise hosts), is A1's GitHub-only pair (`validate` reports the value)."""
     from agentflow import integrations_run
 
     def key(block: str, name: str) -> str:
@@ -1725,7 +1726,7 @@ def _loaded_hosts(path: Path, merged: dict) -> Hosts:
     repo = path.parent.parent if path.parent.name == ".agentflow" else path.parent
     try:
         return integrations_run.resolve(repo, key("forge", "host"), key("tracker", "kind"))
-    except ValueError:
+    except (ValueError, layers.LayerError):
         return GITHUB_ONLY
 
 
