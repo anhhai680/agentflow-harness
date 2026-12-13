@@ -57,6 +57,7 @@ from typing import TYPE_CHECKING, Literal
 from agentflow import auto_merge, azure_checks, claim_sync, forge, overlays
 from agentflow.autonomy import AUTO_BY
 from agentflow.ci_evidence import EVIDENCE_GATE_SET, Judgement, ci_paths_changed, effective_ci_paths, judge, left_to_ci
+from agentflow.ci_target import target_red_note
 from agentflow.config import PR_SYNC_PIPELINE, Config, Phase, Step
 from agentflow.conformance import probe_before_push, recheck, satisfied_by_ci
 from agentflow.flow_control import halted
@@ -190,8 +191,14 @@ class CILane:
                         return "stopped"
             if verdict == "pass":
                 return "pass"
+            moved = self._moved_target_sync(phase, key, url)  # the red may be the target's own, or fixed there since
+            if moved == "stopped":
+                return "stopped"
+            if moved == "wait":
+                continue
             if fixes >= int(self.cfg.ci["fix_rounds"]):
-                self._ci_stop(key, f"CI is still failing after {fixes} fix round(s): {detail}.", self._report(key, checks))
+                self._ci_stop(key, f"CI is still failing after {fixes} fix round(s): {detail}." + self._target_note(checks, url),
+                              self._report(key, checks))
                 return "stopped"
             before = head(self.worktree)
             if self._fix(phase, step, key, self._next_session(key, step), checks) != "done":
@@ -203,8 +210,8 @@ class CILane:
                 if not self._rerun(key, checks, reruns + 1, url):
                     return "stopped"
             else:
-                self._ci_stop(key, f"CI failed ({detail}), and the fix session found nothing in the code to change.",
-                              self._report(key, checks))
+                self._ci_stop(key, f"CI failed ({detail}), and the fix session found nothing in the code to change."
+                              + self._target_note(checks, url), self._report(key, checks))
                 return "stopped"
 
     def _finish_took(self, events: list[dict]) -> bool:
@@ -800,6 +807,24 @@ class CILane:
         status = self._sync_for("ci_synced", phase, key, "conflicts", used, url=url)
         return "wait" if status == "wait" else "stopped"
 
+    def _moved_target_sync(self, phase: Phase, key: str, url: str) -> Literal["wait", "stopped", "none"]:
+        """Issue #197: checks came back red while `origin/<target>` is not in the pushed head, so the failure may be the
+        target's own or already fixed there. Merge the target in and push it (`ci_synced`, `base_moved`) before a fix
+        session or a rerun is spent on the branch: "wait" (watch the new head), "stopped", or "none" when the target is
+        in the head, no sync applies (a `pr_sync` record, no pushed sha, no `sync:` on `finish`) or `ci.sync_rounds`
+        syncs are used up, so the ordinary fix path goes on."""
+        sha = self._pushed_sha()
+        step = _ci_finish_step(self.cfg, phase)
+        if not sha or step is None or not self._syncs_conflicts():
+            return "none"
+        used = self._syncs_since_approval(key, "ci_synced")
+        if used >= int(self.cfg.ci.get("sync_rounds", DEFAULT_ROUNDS)):
+            return "none"
+        if base_contained(self.worktree, self.cfg.project.fork_from, sha):
+            return "none"
+        status = self._sync_for("ci_synced", phase, key, "base_moved", used, url=url)
+        return "wait" if status == "wait" else "stopped"
+
     def _merge_sync(self, phase: Phase, key: str, url: str, reason: str) -> MergeOutcome:
         """Bring the target in and push it, because the pull request conflicts with it (`conflicts`) or the target
         moved on since the last push (`base_moved`): "wait" (CI must pass on the new head), or "stopped", or "done"
@@ -899,6 +924,10 @@ class CILane:
         from agentflow import reverts_run  # in the function: `reverts_run` reaches `retro`, which reaches this module
 
         return reverts_run.rates(Path(self.run.repo), self.cfg, datetime.now(UTC), [lane])[lane]
+
+    def _target_note(self, checks: list[Check], url: str) -> str:
+        """" origin/<target> fails the same checks itself ..." when it does, else "" (`ci_target.target_red_note`)."""
+        return target_red_note(self._forge(), self.worktree, self.cfg.project.fork_from, checks, url)
 
     def _ci_stop(self, key: str, summary: str, extra: str = "") -> Outcome:
         self._ci_raise(STOP, key, summary, extra)
