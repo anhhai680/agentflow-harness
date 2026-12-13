@@ -211,7 +211,7 @@ With GitHub Enterprise switched on and a connection for the repository's host an
 
 `host-badges`: its first line's list becomes "(`GitHub`, `GitHub Enterprise`, `Azure Repos`, `Azure Boards`)".
 
-- [ ] **Step 1: Write the failing test** in `agentflow/tests/test_ghe_docs.py`
+- [x] **Step 1: Write the failing test** in `agentflow/tests/test_ghe_docs.py`
 
 ```python
 def test_feature_map_has_the_github_enterprise_entry():
@@ -230,21 +230,21 @@ def test_feature_map_has_the_github_enterprise_entry():
 
 (`_between(hosts, heading, "### ")` must start its search for `end` after the `start` line, so the entry's own heading does not end it; Task 1's helper is written that way.)
 
-- [ ] **Step 2: Run it to verify it fails**
+- [x] **Step 2: Run it to verify it fails**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ghe_docs.py::test_feature_map_has_the_github_enterprise_entry --import-mode=prepend -q`
 Expected: FAIL (`### \`github-enterprise\`` absent).
 
-- [ ] **Step 3: Add the entry and the `host-badges` label** as above.
+- [x] **Step 3: Add the entry and the `host-badges` label** as above.
 
-- [ ] **Step 4: Run the docs and feature-map tests**
+- [x] **Step 4: Run the docs and feature-map tests**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ghe_docs.py agentflow/tests/test_feature_map.py --import-mode=prepend -q`
 Expected: all pass (`test_every_feature_is_whole`, `test_every_tab_has_exactly_one_owner` included).
 
-- [ ] **Step 5: Lint** — `uvx ruff@0.17.4 check .` prints `All checks passed!`
+- [x] **Step 5: Lint** — `uvx ruff@0.17.4 check .` prints `All checks passed!`
 
-- [ ] **Step 6: Commit**: `Add the github-enterprise entry to the feature map`
+- [x] **Step 6: Commit**: `Add the github-enterprise entry to the feature map`
 
 ---
 

@@ -111,3 +111,25 @@ def test_pack_reference_ghe_lines_describe_the_panel():
         line = next(x for x in section.splitlines() if x.startswith(f"- `{key}`:"))
         assert "until the GitHub Enterprise panel ships" not in line
         assert "Your settings → Integrations" in line
+
+
+def test_feature_map_has_the_github_enterprise_entry():
+    text = (REPO / "docs" / "feature-map.md").read_text(encoding="utf-8")
+    hosts = _between(text, "## Hosts and lanes", "## Learning")
+    entry = _between(hosts, "### `github-enterprise`: Run on GitHub Enterprise", "### ")
+    for link in (
+        "ghe_auth.py",
+        "forge_github.py",
+        "tracker_github.py",
+        "git_auth.py",
+        "doctor_ghe.py",
+        "ghe_status.py",
+        "dashboard_ui/ghe_settings.js",
+    ):
+        assert f"(../agentflow/{link})" in entry, link
+        assert (REPO / "agentflow" / link).is_file(), link
+    for row in ("ghe connection", "ghe git auth"):
+        assert f"`{row}`" in entry
+    assert "tab:" not in entry
+    badges = _between(text, "### `host-badges`", "## ")
+    assert "`GitHub Enterprise`" in badges
