@@ -29,9 +29,30 @@ def _failed(run: Run, action: str, exc: BaseException) -> None:
     run.emit("issue_status_failed", action=action, error=(str(exc) or type(exc).__name__)[:300])  # a retry per CI round
 
 
+GHE_NO_CONFIG_LINE = ("This run's config could not be loaded, so its GitHub Enterprise connection is unknown; "
+                      "nothing was sent.")
+
+
+def _ghe_owed(run: Run, cfg: Config | None) -> bool:
+    """The run's tracker is GitHub Enterprise and its writes are owed: the switch is off or no connection serves the
+    repository (`integrations_run.ghe_off`, which counts a missing `cfg` as off)."""
+    from agentflow import config_trust  # here: it imports config, which imports `integrations_run`
+
+    return (config_trust.run_hosts(run).tracker == integrations.GHE
+            and integrations_run.ghe_off(cfg, run.repo, run))
+
+
 def _host(run: Run, cfg: Config | None) -> tracker.Tracker:
-    """The run's tracker. A tracker whose switch is off raises `integrations.HostOff`, as `tracker.for_repo` does."""
-    if cfg is None:  # no config could be loaded: the live switches decide, and an unreadable user file fails closed
+    """The run's tracker. A tracker whose switch is off raises `integrations.HostOff`, as `tracker.for_repo` does. A
+    GitHub Enterprise run with no `cfg` sends nothing: without a config its connection is unknown, so it raises
+    `HostError(GHE_NO_CONFIG_LINE)` and never falls back to GitHub."""
+    if cfg is None:
+        from agentflow import config_trust  # here: it imports config, which imports `integrations_run`
+
+        hosts = config_trust.run_hosts(run)
+        if integrations.GHE in (hosts.forge, hosts.tracker):
+            raise HostError(GHE_NO_CONFIG_LINE)
+        # no config could be loaded: the live switches decide, and an unreadable user file fails closed
         try:
             if not integrations_run.switches().github:
                 raise integrations.HostOff("github")
@@ -142,7 +163,9 @@ def mark(cfg: Config, run: Run) -> None:
 
 
 def release(run: Run, cfg: Config | None = None) -> None:
-    """Remove the label `mark` added, once the run has ended. A GitHub failure is logged, never raised."""
+    """Remove the label `mark` added, once the run has ended. A GitHub failure is logged, never raised. A removal on a
+    host that is off is owed, GitHub Enterprise's like GitHub's (the sweep does it later); a GitHub Enterprise run with no
+    config sends nothing and owes it."""
     run.refresh()
     if run.state["status"] not in TERMINAL:
         return
@@ -153,12 +176,15 @@ def release(run: Run, cfg: Config | None = None) -> None:
     if _boards_claim(run) is not None:  # the claim's release took the tag off
         return
     number, label = str(marked["issue"]), str(marked["label"])
+    if _ghe_owed(run, cfg):  # GitHub Enterprise is off or has no connection: the label stays, the sweep removes it
+        integrations_run.owe(run, integrations.GHE, "issue_label_remove", number, label=label)
+        return
     try:
         host = _host(run, cfg)
         host.remove_label(run.repo, number, label)
     except integrations.HostOff as exc:
-        if exc.host == "github":  # GitHub is off: the label stays, and the sweep takes it off once GitHub is on
-            integrations_run.owe(run, "github", "issue_label_remove", number, label=label)
+        if exc.host in ("github", integrations.GHE):  # the host is off: the label stays until the sweep is let in
+            integrations_run.owe(run, exc.host, "issue_label_remove", number, label=label)
         else:
             _failed(run, "release", exc)
         return

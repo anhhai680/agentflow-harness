@@ -271,8 +271,11 @@ def _do(cfg: Config, run: Run, event: dict) -> None:
         from agentflow import tracker
 
         label = str(event.get("label") or cfg.issues.in_progress_label)
+        from agentflow import config_trust  # here: it imports config, which imports this module
+
         github = copy.copy(cfg)
-        github.hosts = integrations.GITHUB_ONLY  # the write is GitHub's whatever the pack names now
+        # the write is the host it was owed to whatever the pack names now: GitHub Enterprise on the run's own pair
+        github.hosts = config_trust.run_hosts(run) if event.get("host") == integrations.GHE else integrations.GITHUB_ONLY
         tracker.for_repo(run.repo, github).remove_label(run.repo, target, label)
         if not any(e.get("type") == "issue_released" for e in run.events.read()):
             run.emit("issue_released", issue=target, label=label)
