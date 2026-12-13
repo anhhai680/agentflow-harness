@@ -130,6 +130,8 @@ class _LaneChecks:
             return
         if self.cfg.hosts.forge == "azure_repos":
             self.error("lanes", integrations.AZURE_VULN_LANE)
+        elif self.cfg.hosts.forge == integrations.GHE:
+            self.error("lanes", integrations.GHE_VULN_LANE)
         found: set[str | None] = set()
 
         def walk(steps: list[Step]) -> None:
@@ -575,6 +577,11 @@ class _LaneChecks:
                 self.error("vuln.sync", integrations.AZURE_VULN_SYNC)
             if pol.dependency_review:
                 self.error("vuln.dependency_review", integrations.AZURE_VULN_REVIEW)
+        elif self.cfg.hosts.forge == integrations.GHE:
+            if pol.sync:
+                self.error("vuln.sync", integrations.GHE_VULN_SYNC)
+            if pol.dependency_review:
+                self.error("vuln.dependency_review", integrations.GHE_VULN_REVIEW)
         if pol.sync:
             missing =[what for what, absent in (("vuln.source `dependabot`", pol.source != "dependabot"),
                                                  ("`vuln` in lanes", "vuln" not in self.cfg.lanes),

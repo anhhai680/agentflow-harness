@@ -333,7 +333,7 @@ Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/tes
   5. For the D14 pair: when both raw keys are known values and `integrations_run.resolve(self.repo, forge_key, tracker_key)` raises `ValueError`, report `str(exc)` at `tracker.kind`. A `LayerError` there is already reported elsewhere.
 - No step reads a token or imports `ghe_auth`.
 
-- [ ] **Step 1: Write the failing tests** (`flow_repo`; the user file is written directly). Each asserts `(level, path, message)`:
+- [x] **Step 1: Write the failing tests** (`flow_repo`; the user file is written directly). Each asserts `(level, path, message)`:
 - `test_on_with_no_connection`: the error at `github_enterprise.connections` with C8's text.
 - `test_missing_keys_and_bad_values`: a missing hostname, organization or token, a `github.com` hostname, and a duplicate pair are each errors with Task 1's paths and texts.
 - `test_token_shaped_value_is_an_error_without_the_value`: `token: "ghp_" + "a"*36` gives the "looks like a token" error. The value is in no issue message.
@@ -347,12 +347,12 @@ Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/tes
   - `forge.host: github_enterprise` with `tracker.kind: azure_boards` has no pair error.
 - `test_vuln_on_a_ghe_forge`: a pack with `forge.host: github_enterprise` and `vuln` in `lanes` gets `GHE_VULN_LANE` at `lanes`. With `vuln.sync: true` it gets `GHE_VULN_SYNC`, and with `vuln.dependency_review: true` it gets `GHE_VULN_REVIEW`.
 
-- [ ] **Step 2: Run and see them fail**
+- [x] **Step 2: Run and see them fail**
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_validate_ghe.py --import-mode=prepend -q`. Expected: FAIL.
 
-- [ ] **Step 3: Implement** as listed under Interfaces. `config_validate_hosts.py` grows by less than 15 lines.
+- [x] **Step 3: Implement** as listed under Interfaces. `config_validate_hosts.py` grows by less than 15 lines.
 
-- [ ] **Step 4: Run** the same command plus `agentflow/tests/test_switches.py agentflow/tests/test_config.py agentflow/tests/test_invariants.py`, then `bin/agentflow validate` (it must print `0 warnings`). Expected: PASS.
+- [x] **Step 4: Run** the same command plus `agentflow/tests/test_switches.py agentflow/tests/test_config.py agentflow/tests/test_invariants.py`, then `bin/agentflow validate` (it must print `0 warnings`). Expected: PASS.
 
 ---
 

@@ -5,12 +5,13 @@ from pathlib import Path
 from typing import Literal
 
 from agentflow.config import Config, Issue
+from agentflow.config_validate_ghe import _GheChecks
 from agentflow.config_validate_hosts import _HostChecks
 from agentflow.config_validate_lanes import _LaneChecks
 from agentflow.config_validate_steps import _StepChecks
 
 
-class _Validator(_StepChecks, _LaneChecks, _HostChecks):
+class _Validator(_StepChecks, _LaneChecks, _HostChecks, _GheChecks):
     def __init__(self, cfg: Config, repo: Path) -> None:
         self.cfg = cfg
         self.repo = repo
