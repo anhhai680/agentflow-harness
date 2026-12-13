@@ -2325,6 +2325,7 @@ def test_a_missing_or_doubled_parameter_is_a_400(dash, spec_run):
 
 
 def test_a_big_artifact_is_cut_to_the_configured_cap(dash, spec_run):
+    assert dash.get("/api/info")[0] == 200  # the first request loads the config once; the test's edit comes after it
     dash.server.cfg.dashboard["artifact_max_kb"] = 16
     big = spec_run.commit("define/spec_reconcile", write={"docs/specs/x.md": ("x" * 39 + "\n") * 3000})
     got = payload(dash.get(f"/api/runs/{spec_run.run.id}/artifact?path=docs%2Fspecs%2Fx.md&sha={big}")[2])

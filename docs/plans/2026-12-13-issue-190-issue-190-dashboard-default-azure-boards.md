@@ -336,7 +336,7 @@ Call sites:
 - Dispatch: right before `self._ctx = ctx`. When `ctx is not None`, call `self.server.fresh(ctx)`. When `ctx` is `None` (a workspace route), call it for each context in `self.server.live_contexts(snap)`. A refused request returns before this point, and `USER_ROUTES` return earlier, so neither loads. `/api/info` with a default context is included.
 - `refresh_once`: `server.fresh(ctx)` inside the `usable(ctx)` branch, before `_refresh(snap, ctx)`. Do the same in `refresh_round`. `_refresh` keeps its signature.
 
-- [ ] **Step 1: Write the failing tests** in `test_dashboard_reload.py`. Import the `dash` fixture, `workspace_server`, `ws_repo`, `ws_root` and the request helpers from `test_dashboard`, as `test_config_edit.py` does.
+- [x] **Step 1: Write the failing tests** in `test_dashboard_reload.py`. Import the `dash` fixture, `workspace_server`, `ws_repo`, `ws_root` and the request helpers from `test_dashboard`, as `test_config_edit.py` does.
 
 ```python
 def test_single_repo_request_keeps_cfg_while_unchanged(dash):     # GET /api/info twice -> same cfg object
@@ -361,10 +361,10 @@ def test_workspace_user_file_breakage_logs_once_per_repository(ws_root, capsys):
 
 Write the bodies with the existing helpers (`dash.get`, `dash.post`, `payload`, the token header). Each edit changes a key whose effect shows in a response or on `ctx.cfg`, such as `defaults.step_timeout_min`.
 
-- [ ] **Step 2: Run and see them fail**, `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_reload.py --import-mode=prepend -q`. Expected: FAIL (the edit is not seen, and `fresh` is missing).
-- [ ] **Step 3: Implement** the method and the call sites above. In `user_saved` and the Settings save, swap `load_config(path)` for `cfg, stamp = repo_context.load_stamped(path)` and store `stamp`, with `failed_stamp = None`, wherever `cfg` is stored. Keep the existing exception handling.
-- [ ] **Step 4: Run the new file and the dashboard regressions.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_reload.py agentflow/tests/test_dashboard.py agentflow/tests/test_config_edit.py agentflow/tests/test_workspace_view.py agentflow/tests/test_mixed_workspace.py --import-mode=prepend -q`. Expected: PASS.
-- [ ] **Step 5: Lint**, then commit ("Load a repository's config again in the dashboard when its file or the user file changed").
+- [x] **Step 2: Run and see them fail**, `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_reload.py --import-mode=prepend -q`. Expected: FAIL (the edit is not seen, and `fresh` is missing).
+- [x] **Step 3: Implement** the method and the call sites above. In `user_saved` and the Settings save, swap `load_config(path)` for `cfg, stamp = repo_context.load_stamped(path)` and store `stamp`, with `failed_stamp = None`, wherever `cfg` is stored. Keep the existing exception handling.
+- [x] **Step 4: Run the new file and the dashboard regressions.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_reload.py agentflow/tests/test_dashboard.py agentflow/tests/test_config_edit.py agentflow/tests/test_workspace_view.py agentflow/tests/test_mixed_workspace.py --import-mode=prepend -q`. Expected: PASS.
+- [x] **Step 5: Lint**, then commit ("Load a repository's config again in the dashboard when its file or the user file changed").
 
 **Depends on:** Task 4
 
