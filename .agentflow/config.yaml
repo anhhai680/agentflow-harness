@@ -371,3 +371,4 @@ dashboard:
 vuln: {min_severity: medium}
 graph: {enabled: true}
 usage: {governor: observe}
+parallel: {max_subagents: 3}
