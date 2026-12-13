@@ -115,7 +115,7 @@ Expected: PASS.
   - `release(run, cfg)`: after `number, label` are known and before `_host`, if `_ghe_owed(run, cfg)` it calls `integrations_run.owe(run, integrations.GHE, "issue_label_remove", number, label=label)` and returns. Its `except integrations.HostOff` owes for `exc.host in ("github", integrations.GHE)` (using `exc.host`) and records a failure otherwise.
   - `integrations_run._do`, `issue_label_remove`: the copy's `hosts` is `config_trust.run_hosts(run)` when `event["host"] == integrations.GHE`, and `GITHUB_ONLY` otherwise.
 
-- [ ] **Step 1: Write the failing tests** in `test_ghe_issue_status.py`. Setup: `on_ghe(monkeypatch)` and `FAKE_GH_ENV_LOG`. A run comes from `start(cflow.cfg, root, "feature", {"module": "b", "issue": "7"}, RunOptions())`; its mark goes through the github.com cfg, so empty the gh log after `start`.
+- [x] **Step 1: Write the failing tests** in `test_ghe_issue_status.py`. Setup: `on_ghe(monkeypatch)` and `FAKE_GH_ENV_LOG`. A run comes from `start(cflow.cfg, root, "feature", {"module": "b", "issue": "7"}, RunOptions())`; its mark goes through the github.com cfg, so empty the gh log after `start`.
   - `test_cancel_with_ghe_off_owes_the_label_removal`: `run_control.cancel(run, "me", cfg=ghe_cfg(cfg, enabled=False), grace_s=0)`. Then `("github_enterprise", "issue_label_remove", "7")` is among the pending `(host, what, target)`, its `label == "agentflow:in-progress"`, there is no `issue_status_failed` and no `issue_released`, and the gh log has no call.
   - `test_cancel_with_no_connection_owes_the_label_removal` (D11): `write_ghe_user()`, with `_origin_url` patched to `OTHER_OWNER` and `enabled=True`. The result is the same as the previous test.
   - `test_sweep_removes_the_label_through_the_ghe_host`: after the off-cancel, `write_ghe_user()` and patch `_origin_url` to `GHE_ORIGIN`. Then `settle_pending(cfg, root) == 2` (claim and label). `["issue", "edit", "7", "--remove-label", "agentflow:in-progress"]` was called, and every env-log row has `GH_HOST == "github.contoso.com"`. `host_write_done` has `host == "github_enterprise"` for `issue_label_remove`, and `issue_released` is recorded once.
@@ -123,19 +123,19 @@ Expected: PASS.
   - `test_no_config_on_a_ghe_run_runs_no_gh`: `issue_status.link(run, None)` after `run.emit("pr_opened", url="https://github.contoso.com/fabrikam/app/pull/1", key="ship/finish")` records `issue_status_failed` with `error == GHE_NO_CONFIG_LINE`. After `run.emit("run_cancelled")`, `issue_status.release(run, None)` owes `issue_label_remove` to `github_enterprise`. The gh log is empty.
   - `test_github_com_label_owed_is_unchanged`: without `on_ghe`, `test_issue_status.test_release_label_owed`'s scenario still owes host `github`. Its sweep removes the label with an env-log row whose `GH_HOST == ""`.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ghe_issue_status.py --import-mode=prepend -q`
 Expected: FAIL (no `issue_label_remove` is pending for `github_enterprise`; `GHE_NO_CONFIG_LINE` is undefined).
 
-- [ ] **Step 3: Implement** the interfaces above. Update `release`'s and `_host`'s docstrings to say a GHE label removal is owed like GitHub's, and that a GHE run with no config sends nothing.
+- [x] **Step 3: Implement** the interfaces above. Update `release`'s and `_host`'s docstrings to say a GHE label removal is owed like GitHub's, and that a GHE run with no config sends nothing.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ghe_issue_status.py agentflow/tests/test_issue_status.py agentflow/tests/test_ghe_owed.py agentflow/tests/test_integrations_run.py agentflow/tests/test_switches.py --import-mode=prepend -q`
 Expected: PASS.
 
-- [ ] **Step 5: Lint and hand off.** `uvx ruff@0.17.4 check .` prints `All checks passed!`.
+- [x] **Step 5: Lint and hand off.** `uvx ruff@0.17.4 check .` prints `All checks passed!`.
 
 ---
 
