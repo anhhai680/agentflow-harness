@@ -3708,9 +3708,9 @@ def test_waves_warn_when_the_packs_plan_prompt_never_asks_for_a_group(tmp_cfg):
     assert not [i for i in validate(load_config(path), repo) if warn in i.message]
 
 
-def test_this_repositorys_pack_has_no_warnings_with_waves_off(repo_root):
+def test_this_repositorys_pack_has_no_wave_warnings_with_waves_on(repo_root):
     cfg = load_config(repo_root / ".agentflow" / "config.yaml")
-    assert cfg.parallel.max_subagents == 1
+    assert cfg.parallel.max_subagents > 1  # waves are on, so the pack's plan prompt must ask for a Parallel group
     assert [i for i in validate(cfg, repo_root) if "parallel" in i.path or "plan.md" in i.path] == []
 
 

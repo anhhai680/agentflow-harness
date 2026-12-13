@@ -1,6 +1,6 @@
 # Spec: feature map — what an operator can do, in one checked file — V1
 
-Status: proposed
+Status: done
 
 Module 2 of the slop-prevention map (`docs/proposals/agentflow-slop-prevention-proposal.md` §4.2 item 1; the map is in
 `docs/specs/agentflow-invariant-checks.md`, "Capability map"). It has no dependencies. `verify-proof` depends on it.
