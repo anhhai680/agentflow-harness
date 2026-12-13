@@ -286,7 +286,7 @@ Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/tes
 - Consumes: `integrations_run.ghe_connection_for(Path(run.repo), self.cfg)`, `NO_GHE_CONNECTION_LINE`.
 - Produces: `run_held {key, reason: "host_disabled", host: "github_enterprise", cause: "no_connection", until}`; `state["hold"]["cause"]`.
 
-- [ ] **Step 1: Write the failing tests** (use `FakeRun` and `sequence`; `ON3 = Switches(True, True, True)`; monkeypatch `integrations_run.ghe_connection_for` to answer from a list):
+- [x] **Step 1: Write the failing tests** (use `FakeRun` and `sequence`; `ON3 = Switches(True, True, True)`; monkeypatch `integrations_run.ghe_connection_for` to answer from a list):
 - `test_a_ghe_run_is_held_without_a_connection`: the run is `FakeRun({"forge": "github_enterprise", "tracker": "github_enterprise"})`, the switches are `ON3`, and connections answer `None, None, CONN`.
   - The result is True, and `run.kinds() == ["run_held", "run_hold_ended"]`.
   - The held fields minus `until` are `{"key": "build/host", "reason": "host_disabled", "host": "github_enterprise", "cause": "no_connection"}`.
@@ -296,15 +296,15 @@ Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/tes
 - `test_a_connection_lookup_error_fails_open`: `ghe_connection_for` raises `LayerError`. The result is True and no events are emitted.
 - `test_the_reducer_keeps_the_cause`: extend `test_the_reducer_keeps_the_host_of_a_hold` (`:253`). With `cause` present, `state["hold"]["cause"] == "no_connection"`; with it absent, there is no `cause` key.
 
-- [ ] **Step 2: Run and see them fail**
+- [x] **Step 2: Run and see them fail**
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_host_lane.py --import-mode=prepend -q`. Expected: FAIL.
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
 - After `off is None`, if `"github_enterprise" in wanted` and `ghe_connection_for(...)` is None, the run is held with cause `no_connection`.
 - The first emitted `run_held` stands for the whole wait, and the loop ends only when no needed switch is off and, for GHE, a connection matches.
 - A switch-off `run_held` stays byte-identical (no `cause` key).
 
-- [ ] **Step 4: Run** the same command. Expected: PASS.
+- [x] **Step 4: Run** the same command. Expected: PASS.
 
 ---
 

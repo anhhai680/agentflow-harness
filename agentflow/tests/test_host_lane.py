@@ -10,7 +10,7 @@ import pytest
 from agentflow import host_lane, integrations_run, lanes, layers, run_cap
 from agentflow.governor_lane import GovernorLane
 from agentflow.host_lane import HostLane
-from agentflow.integrations import Switches
+from agentflow.integrations import NO_GHE_CONNECTION_LINE, GheConnection, Switches
 from test_agent_step import DONE, KEY, run_step
 
 ON = Switches(github=True, azure_devops=True)
@@ -258,3 +258,82 @@ def test_the_reducer_keeps_the_host_of_a_hold(flow_repo, monkeypatch):
                                            "until": "2026-01-01T00:00:00+00:00", "host": "github"}
     flow_repo.run.emit("run_hold_ended", key="build/host")
     assert flow_repo.run.state["hold"] is None
+
+
+def test_the_reducer_keeps_the_cause(flow_repo, monkeypatch):
+    flow_repo.new_run()
+    flow_repo.run.emit("run_held", key="build/host", reason="host_disabled", until="2026-01-01T00:00:00+00:00",
+                       host="github_enterprise", cause="no_connection")
+    assert flow_repo.run.state["hold"] == {"key": "build/host", "reason": "host_disabled",
+                                           "until": "2026-01-01T00:00:00+00:00", "host": "github_enterprise",
+                                           "cause": "no_connection"}
+    flow_repo.run.emit("run_hold_ended", key="build/host")
+    flow_repo.run.emit("run_held", key="build/host", reason="host_disabled", until="2026-01-01T00:00:00+00:00",
+                       host="github")
+    assert "cause" not in flow_repo.run.state["hold"]
+
+
+# --- GitHub Enterprise: a connection must match (C4)
+
+ON3 = Switches(True, True, True)
+GHE_PAIR = {"forge": "github_enterprise", "tracker": "github_enterprise"}
+CONN = GheConnection(index=0, hostname="ghe.example.com", organization="acme", token="keychain", git_auth="token")
+
+
+def connections(monkeypatch: pytest.MonkeyPatch, *answers) -> list[int]:
+    """`integrations_run.ghe_connection_for` answers each call from `answers` (the last one forever)."""
+    calls: list[int] = []
+
+    def lookup(repo, cfg):
+        calls.append(1)
+        answer = answers[min(len(calls), len(answers)) - 1]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(integrations_run, "ghe_connection_for", lookup)
+    return calls
+
+
+def test_a_ghe_run_is_held_without_a_connection(monkeypatch, quick, notes):
+    sequence(monkeypatch, ON3)
+    connections(monkeypatch, None, None, CONN)
+    run = FakeRun(GHE_PAIR)
+    assert Lane(run).hold_for_hosts("build") is True
+    assert run.kinds() == ["run_held", "run_hold_ended"]
+    held = {k: v for k, v in run.events[0][1].items() if k != "until"}
+    assert held == {"key": "build/host", "reason": "host_disabled", "host": "github_enterprise",
+                    "cause": "no_connection"}
+    assert notes == [f"build/host is held: {NO_GHE_CONNECTION_LINE}; it carries on by itself."]
+
+
+def test_a_ghe_switch_off_hold_has_no_cause(monkeypatch, quick, notes):
+    sequence(monkeypatch, Switches(True, True, False), ON3)
+    connections(monkeypatch, CONN)
+    run = FakeRun(GHE_PAIR)
+    assert Lane(run).hold_for_hosts("build") is True
+    assert set(run.events[0][1]) == {"key", "reason", "host", "until"}
+    assert run.events[0][1]["host"] == "github_enterprise"
+
+
+def test_cause_changes_keep_one_hold(monkeypatch, quick, notes):
+    sequence(monkeypatch, ON3, Switches(True, True, False), ON3)
+    connections(monkeypatch, None, CONN)
+    run = FakeRun(GHE_PAIR)
+    assert Lane(run).hold_for_hosts("build") is True
+    assert run.kinds() == ["run_held", "run_hold_ended"]  # no_connection, then switch off, then on with a connection
+
+
+def test_a_connection_lookup_error_fails_open(monkeypatch, quick, notes):
+    sequence(monkeypatch, ON3)
+    connections(monkeypatch, layers.LayerError("github_enterprise", "user file is not valid"))
+    run = FakeRun(GHE_PAIR)
+    assert Lane(run).hold_for_hosts("build") is True
+    assert run.events == []
+
+
+def test_a_pair_without_ghe_never_asks_for_a_connection(monkeypatch, quick, notes):
+    sequence(monkeypatch, ON3)
+    connections(monkeypatch, AssertionError("no GHE connection is needed"))
+    run = FakeRun()
+    assert Lane(run).hold_for_hosts("build") is True and run.events == []
