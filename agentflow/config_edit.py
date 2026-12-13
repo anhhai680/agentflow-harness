@@ -56,13 +56,13 @@ from agentflow import integrations, layers, repo_set, safeio
 from agentflow.auto_merge import MERGE_METHODS
 from agentflow.config import (
     CACHE_TTLS, CLAIM_REFS, CLAIM_STALE_H_MAX, KNOWN_EFFORT_LEVELS, PRICE_KEYS, QUESTION_KINDS, RESIDUAL_MODES, ROUTE_MODES, Config,
-    ConfigError, Issue, load_config,
+    ConfigError, Issue, load_config, _LITERAL_AT,
 )
 from agentflow.config_validate import validate
 from agentflow.layers import PHASE_FREE_KEYS
 from agentflow.vuln import SEVERITIES as VULN_SEVERITIES
 
-__all__ = ["USER_FIELD_KEYS", "Conflict", "EditError", "Proposal", "Refused", "form_fields", "propose",
+__all__ = ["USER_FIELD_KEYS", "Conflict", "EditError", "Proposal", "Refused", "boards_section_on", "form_fields", "propose",
            "propose_user", "read", "read_user", "save", "save_user", "user_form_fields", "user_sha256"]
 
 MAX_TEXT = layers.MAX_CONFIG_BYTES
@@ -77,10 +77,7 @@ _PROTECTED_KEYS = (  # top-level blocks and dotted keys: commands, fences, and p
     "route.lanes", "route.profiles", "autonomy.approvals", "autonomy.ramp_samples", "autonomy.precedent",
     "vuln.source", "vuln.probe", "vuln.forbid", "vuln.dependency_review", "workspace", "graph.share",
     "ci.auto_merge", "ci.keep_mergeable", "ci.max_revert_rate", "ci.auto_merge_exclude", "verify", "forge.host", "tracker.kind", "azure_boards.project",
-    "azure_boards.in_progress_tag", "azure_boards.epic_types", "azure_boards.state_on_start",
-    "azure_boards.complete_on_merge", "azure_boards.area_path", "azure_boards.team", "azure_boards.iteration",
-    "azure_boards.types", "azure_boards.sync_tag", "azure_boards.type_lanes", "azure_boards.tag_lanes",
-    "azure_boards.finding_type", "github.token", "lanes",
+    "azure_boards.in_progress_tag", "github.token", "lanes",
 )
 PROTECTED = (
     *_PROTECTED_KEYS,
@@ -236,6 +233,7 @@ _SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str, dict]]]] = [
         (("issues", "sync_lane"), "Lane for a synced issue no lane label matches", {"kind": "enum", "options": "@lanes"}),
         (("issues", "lane_labels"), "Lane by issue label (first match wins)", {"kind": "map", "value_kind": "text"}),
     ]),
+    # `Azure Boards` (`_BOARDS_SECTION`) follows "Issues" on a Boards repository only
     ("Vulnerabilities", "How the vuln lane takes alerts and which files count as dependency files.", [
         (("vuln", "min_severity"), "Lowest severity taken (lower alerts are refused)",
          {"kind": "enum", "options": list(VULN_SEVERITIES)}),
@@ -300,6 +298,36 @@ _SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str, dict]]]] = [
     ]),
 ]
 
+_BOARDS_TEXT = {"kind": "text", "allow_empty": True}
+_BOARDS_SECTION: tuple[str, str, list[tuple[tuple[str, ...], str, dict]]] = (
+    "Azure Boards", "Which Azure Boards work items the Backlog shows, and what a run does to its work item.", [
+        (("azure_boards", "sync_tag"),
+         "Sync work items with this tag to Backlog (* = every item of the types below, empty = off)", _BOARDS_TEXT),
+        (("azure_boards", "iteration"),
+         "Iteration (@CurrentIteration = the team's current sprint, empty = every iteration)", _BOARDS_TEXT),
+        (("azure_boards", "team"), "Team (empty = the project's default team)", _BOARDS_TEXT),
+        (("azure_boards", "area_path"), "Area path (empty = the whole project)", _BOARDS_TEXT),
+        (("azure_boards", "types"), "Work item types the Backlog shows", {"kind": "list"}),
+        (("azure_boards", "type_lanes"), "Lane by work item type", {"kind": "map", "value_kind": "text"}),
+        (("azure_boards", "tag_lanes"), "Lane by work item tag (beats the type's)", {"kind": "map", "value_kind": "text"}),
+        (("azure_boards", "epic_types"), "Epic types (these get a mention, never a close)", {"kind": "list"}),
+        (("azure_boards", "state_on_start"), "State a work item moves to when a run starts (empty = leave it)",
+         _BOARDS_TEXT),
+        (("azure_boards", "complete_on_merge"), "A merged PR completes the work item", {"kind": "bool"}),
+        (("azure_boards", "finding_type"), "Work item type a residual review finding is filed as", {"kind": "text"}),
+    ])
+
+
+def boards_section_on(cfg: Config) -> bool:
+    """Whether the form shows the Azure Boards section: Azure DevOps is on and this repository's tracker is Azure Boards."""
+    return bool(cfg.switches.azure_devops and cfg.hosts.tracker == "azure_boards")
+
+
+def _is_reference(key: tuple[str, ...], value: Any) -> bool:
+    """A string starting with `@` points at another key, unless the loader keeps it as written for this key."""
+    return isinstance(value, str) and value.startswith("@") and value not in _LITERAL_AT.get(".".join(key), ())
+
+
 # (group id, title, the section titles it holds, in display order). Every `Agent: <name>` section joins "agents" ahead of
 # its listed ones and `Phases` joins "approvals" first (`_group_of`), because neither title is fixed.
 _GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
@@ -309,7 +337,7 @@ _GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("hitl", "Human in the loop", ("Human in the loop",)),
     ("throughput", "Throughput", ("Parallel build", "Several runs at once", "Usage window", "Route")),
     ("memory", "Memory and graph", ("Memory", "Knowledge graph")),
-    ("github", "GitHub", ("Issues", "CI", "Vulnerabilities")),
+    ("github", "GitHub", ("Issues", "Azure Boards", "CI", "Vulnerabilities")),
     ("dashboard", "Dashboard and backlog", ("Dashboard", "Backlog")),
 )
 _USER_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
@@ -449,12 +477,17 @@ def _below_source(lay: _Layers, key: tuple[str, ...]) -> str:
     return max(_under(lay.below_origins, key), key=lambda origin: _RANK.get(origin, 1), default="engine")
 
 
-def _catalog(raw: dict) -> list[dict]:
-    """The form's sections, each with its fields' definitions (no values yet)."""
+def _catalog(raw: dict, *, boards: bool = False) -> list[dict]:
+    """The form's sections, each with its fields' definitions (no values yet). `boards` adds the Azure Boards section
+    after "Issues"."""
     sections = []
     for title, note, rows in _SECTIONS:
         fields = [{"key": list(key), "label": label, **extra} for key, label, extra in rows]
         sections.append({"title": title, "note": note, "fields": fields})
+        if boards and title == "Issues":
+            title, note, rows = _BOARDS_SECTION
+            sections.append({"title": title, "note": note,
+                             "fields": [{"key": list(key), "label": label, **extra} for key, label, extra in rows]})
     for name, spec in (raw.get("agents") or {}).items():
         if not isinstance(spec, dict):
             continue
@@ -514,15 +547,16 @@ def _options(field_def: dict, raw: dict) -> list[str] | None:
 _INHERITED_ENTRY = "An entry from a lower layer can't be removed here: write `<name>: null` for it in the YAML tab."
 
 
-def form_fields(path: Path) -> dict:
+def form_fields(path: Path, *, boards: bool = False) -> dict:
     """What the Settings page shows: the file's text and hash, the form (each field with its effective value, the
     layer it comes from, whether the file states it, and the line comment on it in any layer's file), and the
-    protected settings with the layer each comes from when that is not the pack."""
+    protected settings with the layer each comes from when that is not the pack. `boards` (`boards_section_on` of the
+    loaded config) adds the Azure Boards section."""
     text, digest = read(path)
     lay = _layers(path, text)
-    index = _field_index(lay)
+    index = _field_index(lay, boards=boards)
     sections = []
-    for section in _catalog(lay.merged):
+    for section in _catalog(lay.merged, boards=boards):
         fields = []
         for fdef in section["fields"]:
             key = tuple(fdef["key"])
@@ -539,7 +573,7 @@ def form_fields(path: Path) -> dict:
                 item["pack_value"] = _get(lay.without_user, key)[1] if lay.without_user is not None else None
             if item["kind"] in ("map", "table") and any(_RANK.get(o, 1) < _RANK["project"] for o in _under(lay.origins, key)):
                 item["help"] = f"{item['help'].rstrip('.')}. {_INHERITED_ENTRY}" if item["help"] else _INHERITED_ENTRY
-            if not item.get("readonly") and isinstance(value, str) and value.startswith("@"):
+            if not item.get("readonly") and _is_reference(key, value):
                 item["readonly"] = "a reference to another key; change it in the YAML tab"
             item["target"] = "project"
             fields.append(item)
@@ -552,11 +586,11 @@ def form_fields(path: Path) -> dict:
             "protected_sources": {dotted: src for dotted, src in sources.items() if src != "project"}}
 
 
-def _field_index(lay: _Layers) -> dict[tuple[str, ...], dict]:
+def _field_index(lay: _Layers, *, boards: bool = False) -> dict[tuple[str, ...], dict]:
     """Every field the form may hold, with its options and, for a value the user's own file sets (or a mapping
     with an entry from it), why it is read-only: the page never writes a personal value into the pack."""
     index = {}
-    for section in _catalog(lay.merged):
+    for section in _catalog(lay.merged, boards=boards):
         for fdef in section["fields"]:
             fdef = {**fdef}
             options = _options(fdef, lay.merged)
@@ -651,8 +685,9 @@ def _check_value(fdef: dict, value: Any) -> str | None:
 
 
 def propose(path: Path, base_sha256: str, *, changes: list | None = None, text: str | None = None,
-            repo: Path | None = None) -> Proposal:
-    """The text a save would write and what `validate` says about it; raises `Conflict`, `Refused`, `EditError`."""
+            repo: Path | None = None, boards: bool = False) -> Proposal:
+    """The text a save would write and what `validate` says about it; raises `Conflict`, `Refused`, `EditError`.
+    `boards` is the form's flag (`form_fields`): the Azure Boards keys are form fields only when it is true."""
     current, digest = read(path)
     if base_sha256 != digest:
         raise Conflict("config.yaml changed since the page loaded it; reload the Settings page and redo the change")
@@ -663,7 +698,7 @@ def propose(path: Path, base_sha256: str, *, changes: list | None = None, text: 
             raise EditError(f"text must be at most {MAX_TEXT} bytes")
         new_text = text.replace("\r\n", "\n")
     else:
-        new_text = _apply_form(current, changes, path)
+        new_text = _apply_form(current, changes, path, boards=boards)
     issues = _check(path, new_text, repo or path.parent)
     diff = "".join(difflib.unified_diff(current.splitlines(keepends=True), new_text.splitlines(keepends=True),
                                         "config.yaml", "config.yaml (new)"))
@@ -813,11 +848,11 @@ def _changes_list(changes: Any) -> list:
     return changes
 
 
-def _apply_form(text: str, changes: Any, path: Path) -> str:
+def _apply_form(text: str, changes: Any, path: Path, *, boards: bool = False) -> str:
     """`text` (the pack at `path`) with the form's `changes` written into it (`_apply_changes`)."""
     _changes_list(changes)
     lay = _layers(path, text)
-    return _apply_changes(text, changes, lay, _field_index(lay))
+    return _apply_changes(text, changes, lay, _field_index(lay, boards=boards))
 
 
 def _apply_changes(text: str, changes: Any, lay: _Layers, index: dict[tuple[str, ...], dict]) -> str:
@@ -839,7 +874,7 @@ def _apply_changes(text: str, changes: Any, lay: _Layers, index: dict[tuple[str,
         if fdef.get("readonly"):
             raise Refused(f"{'.'.join(key)} cannot be changed here: {fdef['readonly']}")
         present, old_value = _get(lay.merged, tuple(key))  # an inherited reference is one too
-        if present and isinstance(old_value, str) and old_value.startswith("@"):
+        if present and _is_reference(tuple(key), old_value):
             raise Refused(f"{'.'.join(key)} is a reference to another key; change it in the YAML tab")
         if change["value"] is None and not fdef.get("optional"):  # a null removes the pack's own line
             _null_removal(lay, tuple(key))

@@ -3,7 +3,7 @@
 It looks at the agent CLIs and their logins, `gh`, Dependabot alert access (when the pack can run the `vuln` lane: `vuln` in
 `lanes`, `vuln.source` `dependabot` and a `vuln.probe`; one read-only `gh api` call), the dependency review API (with
 `vuln.dependency_review`; one more read-only `gh api` call), the merge method (with `ci.auto_merge`; one more read-only
-`gh api repos/{owner}/{repo}` call), on Azure DevOps the claim branch rows (`ado claims branch`: one permission evaluation sent as a POST, and `ado claims policy`) and `ado boards` (the work item types, and with `azure_boards.sync_tag` the Backlog's query with `$top` 1; reads only), the `origin` remote, the claims on it (with `backlog.claims` in a `backlog` pack; one read-only `git ls-remote`), Docker (when a gate runs it), the state dir and the programs each gate
+`gh api repos/{owner}/{repo}` call), on Azure DevOps the claim branch rows (`ado claims branch`: one permission evaluation sent as a POST, and `ado claims policy`) and `ado boards` (the work item types, and, unless `azure_boards.sync_tag` is `""`, the Backlog's query with `$top` 1; reads only), the `origin` remote, the claims on it (with `backlog.claims` in a `backlog` pack; one read-only `git ls-remote`), Docker (when a gate runs it), the state dir and the programs each gate
 and the vuln probe run. Every external command is bounded by `TIMEOUT_S`. It changes nothing except
 creating the state dir and a probe file there that it removes at once.
 """
@@ -837,7 +837,8 @@ def _type_names(reply: object) -> list[str] | None:
 
 def _ado_boards_row(cfg: Config, conn: Connection, token: str, repo: Path) -> tuple[Check, list[str] | None]:
     """`ado boards`: the project exists, `azure_boards.types` and `state_on_start` match what it has and, with
-    `sync_tag`, the Backlog's own query is accepted (`$top` 1). Reads only. A default `types` list fails only when the
+    a `sync_tag` (the default `"*"` is one), the Backlog's own query is accepted (`$top` 1); with `sync_tag: ""` the row
+    says the sync is off and asks nothing more. Reads only. A default `types` list fails only when the
     project has none of its names; a list the pack set fails at its first missing type. The second value is the type names
     read (None when that read failed or was never made)."""
     from agentflow import ado_http, boards_sync, ci_evidence
@@ -901,6 +902,8 @@ def _ado_boards_row(cfg: Config, conn: Connection, token: str, repo: Path) -> tu
                              "check azure_boards.sync_tag, area_path, team and iteration"), found
             return _ado_refusal(_BOARDS_NAME, exc), found
         detail += "; the sync query runs"
+    else:
+        detail += '; the Backlog sync is off (azure_boards.sync_tag is "")'
     return Check(_BOARDS_NAME, "ok", detail), found
 
 

@@ -368,8 +368,7 @@ def test_dependency_review_is_protected(shipped):
         config_edit.propose(shipped, sha, text=SHIPPED + "vuln: {dependency_review: true}\n", repo=REPO)
 
 
-AZURE_BOARDS_KEYS = ("in_progress_tag", "epic_types", "state_on_start", "complete_on_merge", "area_path", "team",
-                     "iteration", "types", "sync_tag", "type_lanes", "tag_lanes", "finding_type")
+AZURE_BOARDS_KEYS = ("project", "in_progress_tag")  # the keys that stay protected; the other 11 are form fields
 
 
 @pytest.mark.parametrize("key", AZURE_BOARDS_KEYS)
@@ -384,21 +383,13 @@ def test_azure_boards_keys_are_protected(shipped, key):
         config_edit.propose(shipped, sha, text=SHIPPED + f"azure_boards: {{{key}: x}}\n", repo=REPO)
 
 
-def test_finding_type_is_protected(shipped):
-    assert "azure_boards.finding_type" in config_edit.PROTECTED
-    with pytest.raises(Refused):
-        form(shipped, (["azure_boards", "finding_type"], "Bug"))
-    _, sha = config_edit.read(shipped)
-    with pytest.raises(Refused, match="protected"):
-        config_edit.propose(shipped, sha, text=SHIPPED + "azure_boards: {finding_type: Bug}\n", repo=REPO)
-
-
 def test_playbook_lists_the_azure_boards_keys():
     text = (REPO / "docs" / "agentflow-playbook.md").read_text(encoding="utf-8")
     start = text.index("## 14.")
     end = text.index("\n## 15.", start)
     section = text[start:end]
-    for key in AZURE_BOARDS_KEYS:
+    for key in ("project", "in_progress_tag", "epic_types", "state_on_start", "complete_on_merge", "area_path", "team",
+                "iteration", "types", "sync_tag", "type_lanes", "tag_lanes", "finding_type"):
         assert f"`azure_boards.{key}`" in section
 
 
@@ -724,7 +715,7 @@ def _sparse_form(path: Path, *changes) -> config_edit.Proposal:
 
 
 def test_every_catalog_section_maps_to_exactly_one_group():
-    for groups, sections in ((config_edit._GROUPS, config_edit._SECTIONS),
+    for groups, sections in ((config_edit._GROUPS, [*config_edit._SECTIONS, config_edit._BOARDS_SECTION]),
                              (config_edit._USER_GROUPS, config_edit._USER_SECTIONS)):
         listed = [t for _, _, titles in groups for t in titles]
         assert len(listed) == len(set(listed))                            # no title in two groups

@@ -216,6 +216,46 @@ def test_azure_off_no_request_no_module(flow_repo, ado, monkeypatch):  # accepta
     assert "issues" not in backlog._load_state(flow_repo.root)
 
 
+SYNC_OFF = {"azure_boards": {**PACK["azure_boards"], "sync_tag": ""}}
+EMPTY_NOTE = "no work items in the current iteration of the project's default team"  # the defaults' iteration and team
+
+
+def test_sync_off_note_on_boards_with_azure_on(flow_repo, ado, monkeypatch):
+    rig(flow_repo, ado, monkeypatch, extra=SYNC_OFF)
+    assert flow_repo.cfg.azure_boards.sync_tag == ""
+    assert backlog.BOARDS_SYNC_OFF == 'Azure Boards sync is off: set azure_boards.sync_tag in Settings ("*" for every work item).'
+    assert backlog.snapshot(flow_repo.cfg, flow_repo.root)["issues_note"] == backlog.BOARDS_SYNC_OFF
+
+
+def test_no_sync_off_note_with_azure_off_or_on_github(flow_repo, ado, monkeypatch):
+    cfg = flow_repo.cfg
+    assert cfg.hosts.tracker != backlog.BOARDS and not cfg.issues.sync_label
+    assert backlog.snapshot(cfg, flow_repo.root)["issues_note"] == ""  # GitHub, sync_label ""
+    rig(flow_repo, ado, monkeypatch, extra=SYNC_OFF)
+    off = dataclasses.replace(flow_repo.cfg, switches=Switches(github=True, azure_devops=False))
+    assert backlog.snapshot(off, flow_repo.root)["issues_note"] == ""  # Boards, Azure DevOps off
+
+
+def test_an_empty_sync_stores_the_empty_note(flow_repo, ado, monkeypatch):
+    rig(flow_repo, ado, monkeypatch)
+    assert backlog.sync_issues(flow_repo.cfg, flow_repo.root) == EMPTY_NOTE
+    assert backlog.snapshot(flow_repo.cfg, flow_repo.root)["issues_note"] == EMPTY_NOTE
+    stored = backlog._load_state(flow_repo.root)
+    assert stored["issues_note"] == EMPTY_NOTE and backlog.BOARDS_SYNC_OFF not in str(stored)
+
+
+def test_a_failed_sync_gets_no_empty_note(flow_repo, ado, monkeypatch):
+    state = rig(flow_repo, ado, monkeypatch)
+    state.fail("POST", "wit/wiql", 503)
+    note = backlog.sync_issues(flow_repo.cfg, flow_repo.root)
+    assert note.startswith("Azure Boards not updated: ") and "no work items" not in note
+
+
+def test_refresh_reply_is_unchanged_while_the_sync_is_off(flow_repo, ado, monkeypatch):
+    rig(flow_repo, ado, monkeypatch, extra=SYNC_OFF)
+    assert backlog.sync_issues(flow_repo.cfg, flow_repo.root) == ""
+
+
 def test_the_backlog_loads_no_azure_client():
     probe = (
         "import sys, agentflow.backlog; "

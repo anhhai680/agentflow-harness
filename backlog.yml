@@ -438,7 +438,7 @@ items:
     plan: docs/plans/2026-12-13-github-enterprise-e1-github-enterprise-e1.md
     title: "GitHub Enterprise E1: the switch, required connections, tokens and doctor"
     lane: feature
-    status: ready
+    status: done
     spec: docs/specs/agentflow-github-enterprise-proposal.md
     depends_on: [issue-156, issue-177]
     notes: "Spec Rollout E1, §1, §2, §4, §6 (validate rules), §7. github_enterprise.enabled/connections with the four obligations each, validate rules (D7), ghe_auth.py, the run_env TOKEN_FLOOR (D8), Remote.parse(enterprise_hosts), parking and NO_GHE_CONNECTION_LINE, host_disabled on a removed connection (D11), doctor ghe connection/token/token valid/organization/scopes/version rows. Done when every switch combination behaves as §1 says, defaults change nothing and doctor is green against the fake gh. Security overlay (ghe_auth.py, run_env.py, layers.py)."
@@ -470,6 +470,12 @@ items:
     spec: docs/specs/agentflow-github-enterprise-proposal.md
     depends_on: [github-enterprise-e2, github-enterprise-e3, github-enterprise-e4]
     notes: "Spec Rollout E5. Playbook §20 GitHub Enterprise (a mixed workspace end to end), the github-enterprise feature-map entry completed, ARCHITECTURES.md §5 module map, CLAUDE.md seam line (ghe_auth.py may run gh). Done when test_feature_map.py passes and the playbook covers a mixed workspace."
+  - id: issue-190
+    plan: docs/plans/2026-12-13-issue-190-issue-190-dashboard-default-azure-boards.md
+    spec: docs/specs/agentflow-issue-190.md
+    title: "GitHub issue #190"
+    status: done
+    issue: 190
   - id: issue-191
     plan: docs/plans/2026-12-13-issue-191-issue-191-vuln-lane-run-the-full-plan-to.md
     spec: docs/specs/agentflow-issue-191.md

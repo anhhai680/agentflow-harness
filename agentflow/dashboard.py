@@ -190,7 +190,7 @@ from agentflow.artifacts import (
     run_changes,
     run_findings,
 )
-from agentflow.config import Config, ConfigError, _finite, for_lane, load_config
+from agentflow.config import Config, ConfigError, _finite, for_lane
 from agentflow.events import EventError, lock_state
 from agentflow.inbox_view import inbox_view
 from agentflow.plan_view import run_plan
@@ -586,6 +586,19 @@ class DashboardServer(ThreadingHTTPServer):
         """The contexts a request or a background pass may use (`repo_context.usable`), in map order."""
         return [ctx for ctx in (snap or self.snap).repos.values() if usable(ctx)]
 
+    def fresh(self, ctx: RepoContext) -> None:
+        """Load `ctx`'s config again when its pack file or the user file changed since it was loaded
+        (`repo_context.reload_changed`), under `_scan_lock`; the new config lands on the snapshot's own context for
+        the repository too. A load that fails keeps the old config and logs one line per changed file. Never
+        raises."""
+        try:
+            reason = repo_context.reload_changed(ctx, self._scan_lock, lambda: self.snap.repos.get(ctx.id))
+            if reason is not None:
+                sys.stderr.write(f"dashboard: {doctor.printable(ctx.name)}: could not reload its config: "
+                                 f"{doctor.printable(reason)}\n")
+        except Exception:  # a request or the background round must never fail on this
+            pass
+
     # -- the default context's checkout, config and `--config` file, for callers outside the handler
     @property
     def repo(self) -> Path | None:
@@ -649,7 +662,8 @@ class DashboardServer(ThreadingHTTPServer):
                 mend = snap.user_error is not None or any(ctx.state == "error" for ctx in snap.repos.values())
                 for ctx in self.live_contexts(snap):
                     try:
-                        ctx.cfg = load_config(Path(ctx.cfg.path))
+                        ctx.cfg, ctx.stamp = repo_context.load_stamped(Path(ctx.cfg.path))
+                        ctx.failed_stamp = None
                     except Exception as exc:  # validated a moment ago; a concurrent editor gets here
                         sys.stderr.write(f"dashboard: {doctor.printable(ctx.name)}: could not reload its config "
                                          f"after a user config save: {doctor.printable(exc)}\n")
@@ -841,6 +855,7 @@ def refresh_once(server: DashboardServer, ctx: RepoContext | None = None) -> Non
     snap = server.snap
     ctx = ctx if ctx is not None else server.default_context(snap)
     if ctx is not None and usable(ctx):
+        server.fresh(ctx)
         _refresh(snap, ctx)
 
 
@@ -852,6 +867,7 @@ def refresh_round(server: DashboardServer) -> None:
         if server.stopping.is_set():
             return
         if usable(ctx):
+            server.fresh(ctx)
             _refresh(snap, ctx)
 
 
@@ -1090,6 +1106,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self.close_connection = True  # a POST's body is left unread
                 self._error(*refused)
                 return
+            for held in [ctx] if ctx is not None else self.server.live_contexts(snap):
+                self.server.fresh(held)  # a hand edit of the pack or the user file is used from this request on
             self._ctx = ctx
             route(path, parse_qs(parts.query))
         except (BrokenPipeError, ConnectionResetError):
@@ -1167,7 +1185,7 @@ class _Handler(BaseHTTPRequestHandler):
         elif path == "/api/events":  # `all=1` merges every repository, on the legacy path only
             self._events(quiet=query.get("quiet") == ["1"], merged=not self._scoped and query.get("all") == ["1"])
         elif path == "/api/config":
-            self._json(200, config_edit.form_fields(self._ctx.cfg.path))
+            self._json(200, config_edit.form_fields(self._ctx.cfg.path, boards=config_edit.boards_section_on(self._ctx.cfg)))
         elif path == "/api/metrics":
             self._metrics(query)
         elif path == "/api/scorecard":
@@ -1422,7 +1440,8 @@ class _Handler(BaseHTTPRequestHandler):
             return
         config_path = Path(ctx.cfg.path)
         try:
-            proposal = config_edit.propose(config_path, base, changes=changes, text=text, repo=ctx.repo)
+            proposal = config_edit.propose(config_path, base, changes=changes, text=text, repo=ctx.repo,
+                                           boards=config_edit.boards_section_on(ctx.cfg))
             if path == "/api/config/preview":
                 self._json(200, proposal.as_dict())
                 return
@@ -1440,16 +1459,16 @@ class _Handler(BaseHTTPRequestHandler):
         # lands on the context it published) or after it (and was built from contexts that already hold it).
         with self.server._scan_lock:
             try:
-                reloaded = load_config(config_path)
+                reloaded, stamp = repo_context.load_stamped(config_path)
             except ConfigError as exc:  # validated a moment ago; only a concurrent editor gets here
                 reloaded, failure = None, exc
             else:
                 # on the context the server holds for this repository now, when it is still live: a rescan may have
                 # replaced the request's one
-                ctx.cfg = reloaded
+                ctx.cfg, ctx.stamp, ctx.failed_stamp = reloaded, stamp, None
                 current = self.server.snap.repos.get(ctx.id)
                 if current is not None and current is not ctx and current.state == "live":
-                    current.cfg = reloaded
+                    current.cfg, current.stamp, current.failed_stamp = reloaded, stamp, None
         if reloaded is None:
             self._error(500, f"saved, but the dashboard could not reload it: {failure}")
             return

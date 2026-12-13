@@ -506,9 +506,9 @@ class AzureBoardsPolicy:
     # issue-161 (A7): which work items the Backlog shows, and the lane each one starts in
     area_path: str = ""  # "" is every area of the project; a path matches the area and everything under it
     team: str = ""  # "" is no team filter; a team name filters by the team's backlog level and area paths
-    iteration: str = ""  # "" is every iteration; "@CurrentIteration" is the team's current one
+    iteration: str = boards_sync.CURRENT_ITERATION  # the team's current sprint; "" is every iteration
     types: tuple[str, ...] = ("User Story", "Product Backlog Item", "Requirement", "Issue", "Bug")  # work item types shown
-    sync_tag: str = ""  # work items with this tag become Backlog cards; "*" syncs every matching item, "" is off
+    sync_tag: str = boards_sync.ALL_ITEMS  # "*" (default) syncs every matching item; a tag syncs the items with it; "" is off
     type_lanes: dict[str, str] = field(default_factory=lambda: {"Bug": "bug"}, hash=False)  # type name: lane
     tag_lanes: dict[str, str] = field(default_factory=lambda: {"agentflow:review-finding": "bug"}, hash=False)  # tag: lane, which beats the type's
     # issue-162 (A8): the work item type a residual review finding is filed as

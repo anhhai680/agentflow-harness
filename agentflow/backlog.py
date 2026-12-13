@@ -107,6 +107,7 @@ TAKEN_BOARDS = ("carries the in-progress tag, but no run on this machine is work
 ISSUE_RESPONSIBILITY_BOARDS = "Azure Boards work item AB#{number}"  # ISSUE_RESPONSIBILITY's Boards wording
 BOARDS = "azure_boards"  # `cfg.hosts.tracker` of a repository whose work items come from Azure Boards
 ISSUE_MODULE_BOARDS = "ab-{number}"  # ISSUE_MODULE's Boards form: the number alone, never the work item's text
+BOARDS_SYNC_OFF = 'Azure Boards sync is off: set azure_boards.sync_tag in Settings ("*" for every work item).'
 
 _SPAWN_LOCK = threading.Lock()  # one start at a time: also closes the check-then-create race on a branch name
 _STATE_LOCK = threading.Lock()  # backlog_state.json is read, changed and written by the refresh thread and by starts
@@ -619,6 +620,14 @@ def sync_on(cfg: Config) -> bool:
     return bool(cfg.azure_boards.sync_tag if _boards(cfg) else cfg.issues.sync_label)
 
 
+def _issues_note(cfg: Config, state: dict) -> str:
+    """The Backlog payload's `issues_note`: on a Boards repository with Azure DevOps on and no `azure_boards.sync_tag`,
+    `BOARDS_SYNC_OFF` (computed from `cfg`, never stored); otherwise the last sync's stored note while the sync is on."""
+    if _boards(cfg) and not integrations_run.azure_off(cfg) and cfg.azure_boards.sync_tag == "":
+        return BOARDS_SYNC_OFF
+    return state.get("issues_note") or "" if sync_on(cfg) else ""
+
+
 def _ref(number: str, pic: dict) -> str:
     """How a text names synced issue `number`: `AB#N` on Azure Boards (`pic["boards"]`), else `issue #N`."""
     return f"AB#{number}" if pic.get("boards") else f"issue #{number}"
@@ -680,6 +689,8 @@ def _sync_boards(cfg: Config, repo: Path) -> str:
         failed = f"Azure Boards not updated: {_boards_reason(exc)}"
         _save_state(repo, issues_note=failed)
         return failed
+    if not entries:
+        note = "; ".join(part for part in (boards_sync.empty_note(cfg.azure_boards), note) if part)
     _save_state(repo, issues=entries, issues_label=key, issues_note=note,
                 issues_at=datetime.now(UTC).isoformat(timespec="seconds"))
     return note
@@ -1399,7 +1410,7 @@ def snapshot(cfg: Config, repo: Path, now: datetime | None = None) -> dict:
         "backlog_note": pic["file_note"],
         "backlog_sha256": pic["backlog_sha256"],
         "sync_note": pic["state"].get("sync_note") or "",
-        "issues_note": pic["state"].get("issues_note") or "" if sync_on(cfg) else "",
+        "issues_note": _issues_note(cfg, pic["state"]),
         "alerts_note": pic["state"].get("alerts_note") or "" if _alerts_on(cfg) else "",
         "remote_claims": [_remote_card(cfg, i, c, pic, lane, now) for i, c in remote.items()],
         "claims_note": _claims_note(cfg, pic["state"]),

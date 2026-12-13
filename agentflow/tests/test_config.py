@@ -1048,7 +1048,10 @@ def test_every_skills_map_reference_in_the_defaults_resolves(tmp_path):
     for name in skills.values():
         found = pack.skill_file(tmp_path, ".claude/skills", name)
         assert found is not None and pack.is_bundled(found), name
-    refs = [v for v in _flat(DEFAULTS).values() if isinstance(v, str) and v.startswith("@")]
+    from agentflow.config import _LITERAL_AT
+
+    refs = [v for path, v in _flat(DEFAULTS).items()
+            if isinstance(v, str) and v.startswith("@") and v not in _LITERAL_AT.get(path, ())]
     refs += [v for step in (s for _w, s in _default_steps()) for v in step.values()
              if isinstance(v, str) and v.startswith("@")]
     assert refs and all(r.startswith("@skills.map.") and r.split(".")[-1] in skills for r in refs)
@@ -4560,7 +4563,7 @@ def _boards_on(tmp_cfg, patch: dict | None = None, **azure_block) -> list[Issue]
 
 def test_boards_new_defaults_load(tmp_cfg):
     p = load_config(tmp_cfg()).azure_boards
-    assert (p.area_path, p.team, p.iteration, p.sync_tag) == ("", "", "", "")
+    assert (p.area_path, p.team, p.iteration, p.sync_tag) == ("", "", "@CurrentIteration", "*")
     assert p.types == ("User Story", "Product Backlog Item", "Requirement", "Issue", "Bug")
     assert p.type_lanes == {"Bug": "bug"} and p.tag_lanes == {"agentflow:review-finding": "bug"}
 
@@ -4634,7 +4637,7 @@ def test_current_iteration_macro_is_a_reference_elsewhere(tmp_cfg):
 def test_boards_wrong_types_load_as_defaults(tmp_cfg):
     p = load_config(tmp_cfg({"azure_boards": {"area_path": 3, "team": ["x"], "iteration": 1.5, "types": "Bug",
                                                 "sync_tag": 4, "type_lanes": [1], "tag_lanes": {"a": 1}}})).azure_boards
-    assert (p.area_path, p.team, p.iteration, p.sync_tag) == ("", "", "", "")
+    assert (p.area_path, p.team, p.iteration, p.sync_tag) == ("", "", "@CurrentIteration", "*")
     assert p.types == ("User Story", "Product Backlog Item", "Requirement", "Issue", "Bug")
     assert p.type_lanes == {"Bug": "bug"} and p.tag_lanes == {"agentflow:review-finding": "bug"}
 
@@ -4667,7 +4670,7 @@ def test_sync_tag_set_checks_lanes_and_module_lane(tmp_cfg):
         "'elsewhere' is not a lane of this pack, so work items tagged 'urgent' use issues.sync_lane")
     assert not [k for k in by_path if k[0] == "error"]
     # without sync_tag the lane maps are not looked at
-    quiet = _boards_on(tmp_cfg, type_lanes={"Bug": "nowhere"})
+    quiet = _boards_on(tmp_cfg, sync_tag="", type_lanes={"Bug": "nowhere"})
     assert [i for i in quiet if i.path == "azure_boards.type_lanes.Bug"] == []
     # a sync lane that is no lane
     bad = _boards_on(tmp_cfg, {"issues": {"sync_lane": "nowhere"}}, sync_tag="*")
@@ -4683,6 +4686,61 @@ def test_sync_tag_set_checks_lanes_and_module_lane(tmp_cfg):
     assert [i.message for i in _integration_issues(row, "azure_boards.sync_tag", "error")] == [
         "a synced work item in the module_lane 'feature' adds a row to the capability map, which needs "
         "dashboard.backlog.module_row"]
+
+
+def test_boards_sync_defaults_are_every_item_in_the_current_iteration(tmp_cfg):
+    from agentflow.config import AzureBoardsPolicy
+
+    assert (AzureBoardsPolicy().sync_tag, AzureBoardsPolicy().iteration) == ("*", "@CurrentIteration")
+    cfg = load_config(tmp_cfg(_BOARDS))
+    assert (cfg.azure_boards.sync_tag, cfg.azure_boards.iteration) == ("*", "@CurrentIteration")
+    assert layers.origin_of(cfg.layer_origins, "azure_boards.sync_tag") == "engine"
+    assert layers.origin_of(cfg.layer_origins, "azure_boards.iteration") == "engine"
+
+
+def test_a_pack_that_turns_the_sync_off_keeps_it_off(tmp_cfg):
+    from agentflow import backlog
+
+    cfg = load_config(tmp_cfg({**_BOARDS, "azure_boards": {"project": "Fabrikam", "sync_tag": "", "iteration": ""}}))
+    assert (cfg.azure_boards.sync_tag, cfg.azure_boards.iteration) == ("", "")
+    assert backlog.sync_on(cfg) is False
+
+
+def test_engine_sync_tag_skips_the_module_lane_warning(tmp_cfg):
+    patch = {"dashboard": {"backlog": {"module_lane": None}}}
+    assert _integration_issues(_boards_on(tmp_cfg, patch), "azure_boards.sync_tag", "warning") == []
+    assert len(_integration_issues(_boards_on(tmp_cfg, patch, sync_tag="*"), "azure_boards.sync_tag", "warning")) == 1
+
+
+def _lanes_without(tmp_cfg, lane: str) -> dict:
+    lanes = [name for name in load_config(tmp_cfg()).lanes if name != lane]
+    return {"lanes": lanes}
+
+
+def _lane_map_warnings(found: list[Issue], key: str) -> list[str]:
+    return [i.path for i in found if i.level == "warning" and i.path.startswith(f"azure_boards.{key}")]
+
+
+def test_engine_lane_map_entries_are_not_checked_with_the_engine_sync_tag(tmp_cfg):
+    no_bug = _lanes_without(tmp_cfg, "bug")
+    quiet = _boards_on(tmp_cfg, no_bug)
+    assert [i for i in quiet if i.path.startswith(("azure_boards.type_lanes", "azure_boards.tag_lanes"))] == []
+    loud = _boards_on(tmp_cfg, no_bug, sync_tag="*")
+    assert {i.path for i in loud if i.level == "warning"} >= {"azure_boards.type_lanes.Bug",
+                                                              "azure_boards.tag_lanes.agentflow:review-finding"}
+    own = _boards_on(tmp_cfg, no_bug, type_lanes={"Bug": "bug"})
+    assert _lane_map_warnings(own, "type_lanes") == ["azure_boards.type_lanes.Bug"]
+    assert _lane_map_warnings(own, "tag_lanes") == []
+
+
+def test_a_pack_without_the_feature_lane_gets_the_sync_lane_error(tmp_cfg):
+    found = _boards_on(tmp_cfg, _lanes_without(tmp_cfg, "feature"))
+    assert len(_integration_issues(found, "issues.sync_lane", "error")) == 1
+
+
+def test_a_dotted_lane_map_entry_keeps_its_warning(tmp_cfg):
+    found = _boards_on(tmp_cfg, tag_lanes={"a.b": "nowhere"})
+    assert _lane_map_warnings(found, "tag_lanes") == ["azure_boards.tag_lanes.a.b"]
 
 
 def test_boards_keys_unchecked_with_azure_off(tmp_cfg):
