@@ -198,7 +198,7 @@ Route behaviour, in refusal order. `_ghe_requested(body)` is `parse_ghe_connecti
   6. `forget(mine, remaining)`. An error gives `token_forgotten: False` plus `error: fix`.
   7. When the token was forgotten: `append_log("ghe_token_removed", org, host=hostname)`.
 
-- [ ] **Step 1: Write the failing tests** in `test_dashboard_ghe.py`. Add a fixture `ghe_gh` that puts `tests/bin/gh` first on `PATH` (as `test_doctor_ghe.repo` does) and sets `FAKE_GH_SCOPES="repo"`, `FAKE_GH_LOG` and `FAKE_GH_ENV_LOG`. The user file has `{"hostname": "github.contoso.com", "organization": "fabrikam", "token": "file"}`, so stores write under the temp state root.
+- [x] **Step 1: Write the failing tests** in `test_dashboard_ghe.py`. Add a fixture `ghe_gh` that puts `tests/bin/gh` first on `PATH` (as `test_doctor_ghe.repo` does) and sets `FAKE_GH_SCOPES="repo"`, `FAKE_GH_LOG` and `FAKE_GH_ENV_LOG`. The user file has `{"hostname": "github.contoso.com", "organization": "fabrikam", "token": "file"}`, so stores write under the temp state root.
   - `test_ghe_routes_need_the_token_and_same_site` (parametrized over the three routes): a missing or wrong token, a foreign `Origin` and `Origin: null` → 403.
   - `test_ghe_routes_answer_with_ghe_off`: `ghe/test` with a pat → 200 while off. A GET of any route → 404. The Azure routes still → 404 with Azure off.
   - `test_ghe_body_limits`: an unknown key, `pat: 5`, a missing hostname or a body over 4096 bytes → 400 with `parse_body`'s texts.
@@ -208,10 +208,10 @@ Route behaviour, in refusal order. `_ghe_requested(body)` is `parse_ghe_connecti
   - `test_ghe_token_stores_only_after_pass`: `FAKE_GH_GHE_FAIL="orgs/fabrikam"` and `users/fabrikam` → 400 `NOT_PASSED` with rows, no file and no log line. With both passing → 200, the file holds the pat, and one `ghe_token_replaced` line. An `env:` connection → 409 with `ghe_auth`'s `env_source` fix and no `gh` call.
   - `test_ghe_remove`: a stale `base_sha256` → 409 and the token file is kept. A missing `confirm` → 400 `NEEDS_CONFIRM`. While on, with one connection → 409 `GHE_LAST` and the file unchanged. While on, with two connections (`fabrikam` and `other` on the same host, both `file`) → 200 and `token_forgotten is True`; `other`'s token file is kept and `fabrikam`'s is gone; one `ghe_token_removed` line. While off, with one connection → 200.
   - `test_pasted_pat_never_leaks`: run the test, token (fail and pass) and remove routes with `SENTINEL`. The sentinel is in no answer body, no `integrations.log` line, no `FAKE_GH_LOG` argv line and no file under the state root except the token file.
-- [ ] **Step 2: Run** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_ghe.py --import-mode=prepend -q`. Expected: the new tests fail (404).
-- [ ] **Step 3: Implement** the three functions and texts in `integrations_view.py`. Import `ghe_auth`, `doctor` and `layers` inside the functions. Then wire `dashboard.py`: `_user_config_post` sends `GHE_ROUTES` to `_ghe_post`, which mirrors `_azure_post` without the off-404, and `remove`'s `save` is the same `_user_save_answer` lambda.
-- [ ] **Step 4: Run the same command, plus** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard.py -k azure --import-mode=prepend -q`. Expected: PASS.
-- [ ] **Step 5: Commit**: "Add the dashboard's GitHub Enterprise test, token and remove routes".
+- [x] **Step 2: Run** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_ghe.py --import-mode=prepend -q`. Expected: the new tests fail (404).
+- [x] **Step 3: Implement** the three functions and texts in `integrations_view.py`. Import `ghe_auth`, `doctor` and `layers` inside the functions. Then wire `dashboard.py`: `_user_config_post` sends `GHE_ROUTES` to `_ghe_post`, which mirrors `_azure_post` without the off-404, and `remove`'s `save` is the same `_user_save_answer` lambda.
+- [x] **Step 4: Run the same command, plus** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard.py -k azure --import-mode=prepend -q`. Expected: PASS.
+- [x] **Step 5: Commit**: "Add the dashboard's GitHub Enterprise test, token and remove routes".
 
 ### Task 5: The Settings save turns GHE on only after a passing test (C11, D17's replacement)
 
