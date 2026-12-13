@@ -204,6 +204,20 @@ def cache_key(policy: AzureBoardsPolicy) -> str:
         return ""
 
 
+def empty_note(policy: AzureBoardsPolicy) -> str:
+    """What the Backlog says when a sync with the pack's filter found no work item, worded from the settings alone (no
+    call to Azure). The caller decides that the sync is on and found nothing."""
+    what = "work items" if policy.sync_tag == ALL_ITEMS else f"work items tagged {policy.sync_tag!r}"
+    if policy.iteration == CURRENT_ITERATION:
+        where = (f"the current iteration of team {policy.team!r}" if policy.team
+                 else "the current iteration of the project's default team")
+    elif policy.iteration == "":
+        where = "any iteration"
+    else:
+        where = f"iteration {policy.iteration!r}"
+    return f"no {what} in {where}"
+
+
 def lane_of(policy: AzureBoardsPolicy, issues_policy: IssuePolicy, lanes: Sequence[str], kind: str,
             tags: Sequence[str]) -> str | None:
     """The lane a work item of type `kind` carrying `tags` starts in: the first `tag_lanes` entry (in the pack's order)

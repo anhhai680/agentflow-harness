@@ -605,8 +605,15 @@ class _HostChecks:
         if sync_lane not in lanes:
             self.error("issues.sync_lane", f"{sync_lane!r} is not a lane; known: {', '.join(lanes)}")
         targets = {sync_lane}
+        # The sync is on by its engine default (D2): the engine's own lane map entries and the missing module_lane are
+        # not the pack's doing, so they are not warned about; the `issues.sync_lane` error above still is (D9).
+        origins = cfg.layer_origins
+        engine_tag = layers.origin_of(origins, "azure_boards.sync_tag") == "engine"
         for key, what in (("type_lanes", "of type"), ("tag_lanes", "tagged")):
             for name, lane in lanes_of.get(key, {}).items():
+                # the exact leaf, not `origin_of`: a lane map name may hold a '.', which a dotted path cannot spell
+                if engine_tag and origins.get(("azure_boards", key, name)) == "engine":
+                    continue
                 if lane in lanes:
                     targets.add(lane)
                 else:
@@ -616,8 +623,9 @@ class _HostChecks:
         block = block if isinstance(block, dict) else {}
         module_lane = block.get("module_lane")
         if not module_lane:
-            self.add("warning", "azure_boards.sync_tag", "dashboard.backlog.module_lane is not set, so a synced work "
-                     "item starts a plain --issue run; a lane that needs a module will not work")
+            if not engine_tag:
+                self.add("warning", "azure_boards.sync_tag", "dashboard.backlog.module_lane is not set, so a synced "
+                         "work item starts a plain --issue run; a lane that needs a module will not work")
             return
         mapped = cfg.work_source is not None and cfg.work_source.kind == "capability_map"
         if module_lane in targets and mapped and not isinstance(block.get("module_row"), dict):

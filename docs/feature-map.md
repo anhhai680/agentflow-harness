@@ -22,7 +22,7 @@ Check a pack after every edit, and see which layer each setting comes from.
 Change the pack's settings and your own from a form, with the comments in `config.yaml` kept.
 - **Dashboard:** the Settings icon (`tab:settings`) opens the Settings page, with a repository section and a Your settings section
 - **Files:** `.agentflow/config.yaml`, the user config
-- **See it work:** in the dashboard, open Settings, change a field and save: the page writes the same key into `.agentflow/config.yaml` and leaves its comments alone, while a Your settings field goes to the user file. A key the page may not change shows as protected instead of as a field.
+- **See it work:** in the dashboard, open Settings, change a field and save: the page writes the same key into `.agentflow/config.yaml` and leaves its comments alone, while a Your settings field goes to the user file. A key the page may not change shows as protected instead of as a field. On an Azure Boards repository the page also has an Azure Boards section (the sync tag, iteration, team and the other `azure_boards` fields). A hand edit to the pack file or the user file takes effect on the dashboard's next refresh, with no restart.
 - **Code:** [config_edit.py](../agentflow/config_edit.py), [settings_page.js](../agentflow/dashboard_ui/settings_page.js)
 
 ### `workspace`: Work on several repositories
@@ -114,6 +114,7 @@ Merge the target branch into a finished run's ready PR when GitHub reports a con
 ### `issue-cards`: Start from an issue and keep it in step
 A run started from an issue marks that issue in progress, links its PR into the issue, and releases the issue when the run ends; labelled open issues can become Backlog cards.
 - **GitHub:** the in-progress label (`issues.in_progress_label`, `agentflow:in-progress` by default) and a comment on the issue, the PR in the issue's Development section, and the label removed when the run ends
+- **Azure Boards:** a Boards repository syncs the current iteration's work items by default (`azure_boards.sync_tag: "*"`, `iteration: "@CurrentIteration"`). The Board says "sync is off" when `sync_tag` is `""`, and says so when the iteration holds no work items.
 - **See it work:** `bin/agentflow config show --effective issues` prints the labels and the lane mapping the pack uses, and the run's events hold `issue_status_failed` for a tracker call that failed, which never stops a run (`issue_status.py` records it and goes on).
 - **Code:** [issue_status.py](../agentflow/issue_status.py), [intake.py](../agentflow/intake.py), [backlog.py](../agentflow/backlog.py)
 

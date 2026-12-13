@@ -599,7 +599,7 @@ def test_every_config_key_has_a_pack_reference_line():
 
 
 def test_every_config_key_is_editable_or_protected(tmp_cfg):
-    form_keys = {tuple(f["key"]) for s in config_edit.form_fields(tmp_cfg())["sections"] for f in s["fields"]}
+    form_keys = {tuple(f["key"]) for s in config_edit.form_fields(tmp_cfg(), boards=True)["sections"] for f in s["fields"]}
     assert ("ci", "fix_rounds") in form_keys and ("agents", "claude", "models") in form_keys
     user_keys = set(config_edit.USER_FIELD_KEYS)
     defaults = _defaults()

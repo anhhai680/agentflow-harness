@@ -4,6 +4,8 @@ A `RepoContext` holds a repository's checkout, its loaded pack and its state tog
 repository's `repo`, `cfg` and `config` and never a mix. A scanned repository's files are untrusted input: loading
 its pack, counting its runs and looking for a live runner catch every `Exception` and turn it into an `error`
 context, zero counts or a kept `missing` context, so one broken repository never costs the others their place.
+A context keeps a stamp (digests of its pack file and the user file) of the config it loaded, so `reload_changed`
+can load an edited file again without a restart.
 
 Nothing here starts a server or a thread; the dashboard calls `reconcile` and swaps in what it returns, and
 `agentflow dashboard` calls `plan_start` to decide what it serves."""
@@ -11,6 +13,7 @@ Nothing here starts a server or a thread; the dashboard calls `reconcile` and sw
 from __future__ import annotations
 
 import copy
+import hashlib
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
@@ -25,6 +28,7 @@ from .events import lock_state
 from .repo_set import RepoRef, RepoSet, Skipped
 
 State = Literal["live", "not_set_up", "missing", "error"]
+Stamp = tuple[str, str]  # the digests of a pack's config file and of the user config file; "" for one that can't be read
 
 ERROR_MAX = 300  # an error text is cut to one line of at most this many characters
 ACTIVE = ("running", "refining", "held")  # the `display_status` values of a run that is working
@@ -43,6 +47,10 @@ class RepoContext:
     # the runs directory resolved when a workspace context was built; None for a single-repository context, which
     # follows its pack's `paths.state_dir` as it changes
     runs: Path | None = None
+    # `config_stamp` of the files `cfg` was loaded from (None until a load records one), and the stamp of the last
+    # load that failed, so a broken edit is reported once and a fixed one is tried again
+    stamp: Stamp | None = None
+    failed_stamp: Stamp | None = None
 
 
 def _one_line(text: object) -> str:
@@ -69,16 +77,85 @@ def load_context(ref: RepoRef) -> RepoContext:
     if ref.state != "live":
         return replace(ctx, state="not_set_up")
     try:
-        folder = ref.path / pack.PACK_DIR
-        if folder.is_symlink():
-            return _failed(ctx, f"{folder} is a symlink; a workspace repository's pack must be its own")
-        cfg = load_config(pack.pack_config(ref.path))
+        why = _symlink_reason(ref.path)
+        if why:
+            return _failed(ctx, why)
+        cfg, stamp = load_stamped(pack.pack_config(ref.path))
         runs = runs_dir(ctx)
         if runs is None:
             return _failed(ctx, "its state directory (paths.state_dir) cannot be resolved")
-        return replace(ctx, cfg=cfg, runs=runs)
+        return replace(ctx, cfg=cfg, runs=runs, stamp=stamp)
     except Exception as exc:  # whatever the pack's files make `load_config` or a path raise
         return _failed(ctx, exc)
+
+
+def _symlink_reason(repo: Path) -> str | None:
+    """Why `repo`'s `.agentflow` may not be read (it is a symlink, so it could lead to another repository's pack),
+    or None."""
+    folder = repo / pack.PACK_DIR
+    if folder.is_symlink():
+        return f"{folder} is a symlink; a workspace repository's pack must be its own"
+    return None
+
+
+def _digest(path: Path) -> str:
+    """The sha256 of the first `MAX_CONFIG_BYTES + 1` bytes of `path` (what `layers.read_config_text` reads), or ""
+    when it cannot be opened or read."""
+    try:
+        with path.open("rb") as handle:
+            return hashlib.sha256(handle.read(layers.MAX_CONFIG_BYTES + 1)).hexdigest()
+    except (OSError, ValueError):
+        return ""
+
+
+def config_stamp(config: Path) -> Stamp:
+    """What a load of `config` would read: the digests of the pack file and the user file. A file that is missing or
+    unreadable is "". Never raises."""
+    try:
+        user = layers.user_config_path()
+    except Exception:  # a hostile home directory
+        return (_digest(config), "")
+    return (_digest(config), _digest(user))
+
+
+def load_stamped(config: Path) -> tuple[Config, Stamp]:
+    """`load_config(config)` and the stamp taken just before it, so a file that changes during the load is seen as
+    changed on the next check. Raises what `load_config` raises."""
+    stamp = config_stamp(config)
+    return load_config(config), stamp
+
+
+def reload_changed(ctx: RepoContext, lock: threading.Lock, current: Callable[[], RepoContext | None]) -> str | None:
+    """Load `ctx`'s config again when its pack or the user file changed since `ctx.stamp`.
+
+    A live context whose files hash as they did (or as the last failed load did) costs two reads and nothing else.
+    A changed stamp is loaded under `lock`, once, and the new `cfg` and `stamp` are set on `ctx` and on `current()`,
+    the snapshot's own context for `ctx.id` now. A load that fails keeps the old `cfg`, records `failed_stamp` and
+    returns the failure on one line, once per stamp. Never raises and never changes `state`, `error` or `runs`."""
+    try:
+        if ctx.state != "live" or ctx.cfg is None:
+            return None
+        path = Path(ctx.cfg.path)
+        seen = config_stamp(path)
+        if seen in (ctx.stamp, ctx.failed_stamp):
+            return None
+        with lock:
+            if seen in (ctx.stamp, ctx.failed_stamp):  # another thread got here first
+                return None
+            try:
+                if ctx.runs is not None:
+                    why = _symlink_reason(ctx.repo)
+                    if why:
+                        raise ConfigError("", why)
+                cfg, stamp = load_stamped(path)
+            except Exception as exc:
+                ctx.failed_stamp = seen
+                return _one_line(exc)
+            for target in {id(c): c for c in (ctx, current()) if c is not None and c.state == "live"}.values():
+                target.cfg, target.stamp, target.failed_stamp = cfg, stamp, None
+        return None
+    except Exception:  # nothing a repository's files make this do may reach a request or the background thread
+        return None
 
 
 def single_context(repo: Path, cfg: Config, config: Path | None = None) -> RepoContext:

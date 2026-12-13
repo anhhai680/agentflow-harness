@@ -7,16 +7,28 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.79] - 2026-12-13
+
+### Added
+
+- The Settings page has an Azure Boards section (11 fields), and the Board says "sync is off" or that the iteration holds no work items.
+
+### Changed
+
+- The Azure Boards sync defaults to `sync_tag: "*"` and `iteration: "@CurrentIteration"`, which changes behaviour for Boards packs that never set them; a Boards pack whose `lanes` lack `feature` now gets the `issues.sync_lane` error from `validate`.
+- A dashboard loads a hand-edited pack or user file again on the next refresh.
+
 ## [3.78] - 2026-12-13
+
+### Added
+
+- A vuln run whose upgrade is a major bump takes the plan, per-task build and branch review path, and is never auto-merged (#191).
 
 ### Changed
 
 - This repository's pack sets `verify.feature_map: docs/feature-map.md`, so its runs' verify prompt lists the touched features and the `proven` obligation needs each one accounted for.
 - This repository's `plan.md` prompt override asks for a `**Parallel group:**` line, so its plans can form waves and `validate` prints 0 warnings.
 - The verify-proof, merge-doors, feature-map, retro-checks and settings-gaps specs are marked `Status: done`.
-### Added
-
-- A vuln run whose upgrade is a major bump takes the plan, per-task build and branch review path, and is never auto-merged (#191).
 
 ## [3.77] - 2026-12-12
 

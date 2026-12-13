@@ -939,7 +939,7 @@ def ado(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def _rows(tmp_cfg, repo: Path) -> list[Check]:
-    return run_checks(load_config(tmp_cfg(_patch())), repo)
+    return run_checks(load_config(tmp_cfg(_patch(azure_boards={"sync_tag": ""}))), repo)
 
 
 def _ado(checks: list[Check]) -> list[Check]:
@@ -1295,7 +1295,8 @@ def _ci_row(tmp_cfg, repo, *, checks=("ci",), evidence="ci", paths=None):
     verify = {"evidence": evidence, "ci_checks": list(checks)}
     if paths is not None:
         verify["ci_paths"] = paths
-    rows = [c for c in run_checks(load_config(tmp_cfg(_patch(verify=verify))), repo) if c.name == "ado ci checks"]
+    rows = [c for c in run_checks(load_config(tmp_cfg(_patch(verify=verify, azure_boards={"sync_tag": ""}))), repo)
+            if c.name == "ado ci checks"]
     assert len(rows) <= 1
     return rows[0] if rows else None
 
@@ -1616,10 +1617,17 @@ def test_boards_row_ok_and_query_probe_top_1(tmp_cfg, repo, ado):
 
 
 def test_boards_row_without_a_sync_tag_runs_no_query(tmp_cfg, repo, ado):
-    row = _boards_row(tmp_cfg, repo, ado)
-    assert row == Check("ado boards", "ok", "4 work item types read")
+    row = _boards_row(tmp_cfg, repo, ado, sync_tag="")
+    assert row == Check("ado boards", "ok",
+                        '4 work item types read; the Backlog sync is off (azure_boards.sync_tag is "")')
     assert [r["path"] for r in ado.requests if r["method"] == "POST"] == [WIQL_PATH]  # the Work Items scope row's alone
     assert not [r for r in ado.requests if r["path"].endswith("/states")]  # no state_on_start and no sync: one read
+
+
+def test_boards_row_with_the_default_sync_runs_the_query(tmp_cfg, repo, ado):
+    row = _boards_row(tmp_cfg, repo, ado)
+    assert row == Check("ado boards", "ok", "4 work item types read; the sync query runs")
+    assert ado.board.queries[-1] == boards_sync.wiql(AzureBoardsPolicy(), "Fabrikam", ["Closed"])
 
 
 def test_boards_row_missing_type_set_by_pack_fails(tmp_cfg, repo, ado):
