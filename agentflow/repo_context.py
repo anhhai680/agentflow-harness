@@ -383,7 +383,8 @@ def parked_line(cfg: Config | None, repo: Path) -> str | None:
 
 
 HOST_LABELS: Mapping[str, str] = MappingProxyType(
-    {"github": "GitHub", "azure_repos": "Azure Repos", "azure_boards": "Azure Boards"})
+    {"github": "GitHub", "github_enterprise": "GitHub Enterprise", "azure_repos": "Azure Repos",
+     "azure_boards": "Azure Boards"})
 
 
 def host_line(hosts: integrations.Hosts, parked: str | None) -> str:

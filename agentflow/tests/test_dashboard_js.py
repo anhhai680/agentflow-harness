@@ -1527,7 +1527,7 @@ def test_a_rescan_that_adds_a_second_repository_refetches_the_inbox_tagged():
 # ---- the Settings page's addresses and remembered places (SU2)
 SETTINGS_STUB = str(Path(__file__).parent / "fixtures" / "js" / "_settings_stub.js")
 SP = [SETTINGS_STUB, "settings_page.js"]
-PAGE = [VIEWS_STUB, SETTINGS_STUB, "repos.js", "run.js", "folder_picker.js", "settings.js", "user_settings.js", "settings_page.js"]
+PAGE = [VIEWS_STUB, SETTINGS_STUB, "repos.js", "run.js", "folder_picker.js", "settings.js", "user_settings.js", "ghe_settings.js", "settings_page.js"]
 
 
 def test_a_settings_route_parses_and_formats_both_ways():
@@ -1936,10 +1936,10 @@ def test_the_footer_names_the_file_and_the_other_scope():
 
 
 # ---- two-level Settings: Your settings, the save badges and the empty start (W4)
-USER_UI = [DOM_STUB, "repos.js", "folder_picker.js", "settings.js", "user_settings.js"]
-ROW_UI = [VIEWS_STUB, DOM_STUB, "run.js", "repos.js", "folder_picker.js", "settings.js", "user_settings.js"]
+USER_UI = [DOM_STUB, "repos.js", "folder_picker.js", "settings.js", "user_settings.js", "ghe_settings.js"]
+ROW_UI = [VIEWS_STUB, DOM_STUB, "run.js", "repos.js", "folder_picker.js", "settings.js", "user_settings.js", "ghe_settings.js"]
 FORM_STUB = str(Path(__file__).parent / "fixtures" / "js" / "_form_stub.js")
-USER_FORM = [FORM_STUB, "repos.js", "folder_picker.js", "settings.js", "user_settings.js"]
+USER_FORM = [FORM_STUB, "repos.js", "folder_picker.js", "settings.js", "user_settings.js", "ghe_settings.js"]
 FP = [SETTINGS_STUB, "folder_picker.js"]
 # An element that keeps its listeners, so a test can type into a field and read the edit it makes.
 REC_EL = ("el = (tag, p, ...c) => { const n = {tag, p: p || {}, c: c.flat().filter((x) => x), on: {}, classList: {toggle() {}},"

@@ -164,7 +164,8 @@ def test_api_info_carries_hosts(tmp_path):
             status, body = get(server, path)
             assert status == 200 and body["hosts"] == {"forge": "github", "tracker": "github"}
             assert body["graph"]["enabled"] is False and body["name"] == "agentflow-harness"
-            assert body["integrations"] == {"github": True, "azure_devops": False}
+            assert body["integrations"] == {"github": True, "azure_devops": False,
+                                              "github_enterprise": False}
         status, body = get(empty, "/api/info")
         assert status == 200 and body["hosts"] is None and body["graph"] == {"enabled": False, "repos": False}
     finally:

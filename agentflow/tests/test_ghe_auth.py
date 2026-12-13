@@ -312,3 +312,168 @@ def test_never_imported_with_ghe_off(tmp_path, tmp_cfg):
     done = subprocess.run([sys.executable, str(script), str(config), str(repo)], cwd=repo, env=env,
                           capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, done.stderr
+
+
+def test_store_keychain_macos(tmp_path, monkeypatch):
+    monkeypatch.setattr(ghe_auth, "_platform", lambda: "darwin")
+    tools = tmp_path / "tools"
+    tool = fake_tool(tools, "security")
+    only_path(monkeypatch, tools)
+    monkeypatch.setenv("HOME", "/home/x")
+    monkeypatch.setenv("GH_TOKEN", "leak")
+    calls = recorder(monkeypatch, stdout=b"")
+    ghe_auth.store(KEYCHAIN_CONN, SENTINEL)
+    argv, kwargs = calls[0]
+    assert argv == [str(tool), "-i"]
+    assert kwargs["input"] == (
+        b"add-generic-password -U -s agentflow-ghe -a github.contoso.com/fabrikam -w " + SENTINEL.encode() + b"\n")
+    assert kwargs["env"] == {"PATH": str(tools), "HOME": "/home/x"}
+    assert kwargs["timeout"] == ghe_auth.TOOL_TIMEOUT_S
+    assert all(SENTINEL not in part for part in argv)
+
+
+def test_store_keychain_linux(tmp_path, monkeypatch):
+    monkeypatch.setattr(ghe_auth, "_platform", lambda: "linux")
+    tools = tmp_path / "tools"
+    tool = fake_tool(tools, "secret-tool")
+    only_path(monkeypatch, tools)
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/x")
+    calls = recorder(monkeypatch, stdout=b"")
+    ghe_auth.store(KEYCHAIN_CONN, SENTINEL)
+    argv, kwargs = calls[0]
+    assert argv == [
+        str(tool), "store", "--label", "agentflow GitHub Enterprise github.contoso.com/fabrikam",
+        "service", "agentflow-ghe", "host", "github.contoso.com", "org", "fabrikam"]
+    assert kwargs["input"] == SENTINEL.encode()
+    assert kwargs["env"]["DBUS_SESSION_BUS_ADDRESS"] == "unix:path=/x"
+    assert all(SENTINEL not in part for part in argv)
+
+
+def test_store_file():
+    ghe_auth.store(FILE_CONN, SENTINEL)
+    path = ghe_auth.token_file(FILE_CONN)
+    assert path.read_text() == SENTINEL + "\n"
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert path.parent.stat().st_mode & 0o777 == 0o700
+    ghe_auth.store(FILE_CONN, "second")
+    assert path.read_text() == "second\n"
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert ghe_auth.token(FILE_CONN) == "second"
+
+
+def test_store_refusals(monkeypatch):
+    calls = recorder(monkeypatch)
+    with pytest.raises(GhEnterpriseAuthError) as err:
+        ghe_auth.store(SERVER, SENTINEL)
+    assert err.value.kind == "env_source"
+    assert err.value.fix == (
+        "the environment variable MY_PAT for github.contoso.com/fabrikam is read from the environment; "
+        "set it there (agentflow stores nothing for it).")
+    assert not ghe_auth.token_file(SERVER).exists()
+    for bad in ("-U", "", "a b", "x" * 256, "tok\n", "-" + SENTINEL):
+        for conn in (FILE_CONN, KEYCHAIN_CONN):
+            with pytest.raises(GhEnterpriseAuthError) as err:
+                ghe_auth.store(conn, bad)
+            assert err.value.kind == "malformed"
+    assert not ghe_auth.token_file(FILE_CONN).exists()
+    assert calls == []
+    with pytest.raises(GhEnterpriseAuthError) as err:
+        ghe_auth.store(SERVER, SENTINEL)
+    assert SENTINEL not in str(err.value) and SENTINEL not in err.value.fix
+
+
+def test_store_refuses_a_file_it_cannot_write():
+    path = ghe_auth.token_file(FILE_CONN)
+    path.parent.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.write_text("not a folder")  # a file where the secrets folder belongs
+    with pytest.raises(GhEnterpriseAuthError) as err:
+        ghe_auth.store(FILE_CONN, SENTINEL)
+    assert err.value.kind == "refused_file"
+    assert SENTINEL not in str(err.value) and SENTINEL not in err.value.fix
+
+
+def test_store_without_a_tool(tmp_path, monkeypatch):
+    monkeypatch.setattr(ghe_auth, "_platform", lambda: "darwin")
+    only_path(monkeypatch, tmp_path / "none")
+    with pytest.raises(GhEnterpriseAuthError) as err:
+        ghe_auth.store(KEYCHAIN_CONN, SENTINEL)
+    assert err.value.kind == "no_tool"
+
+
+def test_store_drops_the_cache():
+    write_token_file(FILE_CONN, "old\n")
+    assert ghe_auth.token(FILE_CONN) == "old"
+    ghe_auth.store(FILE_CONN, SENTINEL)
+    assert ghe_auth.token(FILE_CONN) == SENTINEL
+
+
+def test_store_tool_failed(tmp_path, monkeypatch):
+    monkeypatch.setattr(ghe_auth, "_platform", lambda: "darwin")
+    tools = tmp_path / "tools"
+    fake_tool(tools, "security", code=1)
+    only_path(monkeypatch, tools)
+    with pytest.raises(GhEnterpriseAuthError) as err:
+        ghe_auth.store(KEYCHAIN_CONN, SENTINEL)
+    assert err.value.kind == "tool_failed"
+    assert SENTINEL not in str(err.value) and SENTINEL not in err.value.fix
+
+
+def test_forget_file():
+    assert ghe_auth.forget(FILE_CONN, []) is False  # no file
+    path = write_token_file(FILE_CONN, SENTINEL + "\n")
+    same = GheConnection(7, "github.contoso.com", "fabrikam", "file", "token")
+    assert ghe_auth.forget(FILE_CONN, [same]) is False  # another connection shares it
+    assert path.exists()
+    other = GheConnection(8, "github.contoso.com", "other", "file", "token")
+    assert ghe_auth.forget(FILE_CONN, [other]) is True
+    assert not path.exists()
+
+
+def test_forget_drops_the_cache():
+    write_token_file(FILE_CONN, SENTINEL + "\n")
+    assert ghe_auth.token(FILE_CONN) == SENTINEL
+    assert ghe_auth.forget(FILE_CONN, []) is True
+    with pytest.raises(GhEnterpriseAuthError) as err:
+        ghe_auth.token(FILE_CONN)
+    assert err.value.kind == "missing"
+
+
+def test_forget_never_reads(tmp_path, monkeypatch):
+    monkeypatch.setattr(ghe_auth, "_platform", lambda: "darwin")
+    tools = tmp_path / "tools"
+    tool = fake_tool(tools, "security")
+    only_path(monkeypatch, tools)
+    calls = recorder(monkeypatch, stdout=b"", code=44)
+    assert ghe_auth.forget(KEYCHAIN_CONN, []) is False
+    assert calls[0][0] == [
+        str(tool), "delete-generic-password", "-s", "agentflow-ghe", "-a", "github.contoso.com/fabrikam"]
+    calls = recorder(monkeypatch, stdout=b"", code=0)
+    assert ghe_auth.forget(KEYCHAIN_CONN, []) is True
+    monkeypatch.setattr(ghe_auth, "_platform", lambda: "linux")
+    tool = fake_tool(tools, "secret-tool")
+    calls = recorder(monkeypatch, stdout=b"", code=0)
+    assert ghe_auth.forget(KEYCHAIN_CONN, []) is True
+    assert [call[0] for call in calls] == [
+        [str(tool), "clear", "service", "agentflow-ghe", "host", "github.contoso.com", "org", "fabrikam"]]
+    assert not any("find-generic-password" in part or "lookup" in part for argv, _ in calls for part in argv)
+    calls = recorder(monkeypatch)
+    assert ghe_auth.forget(SERVER, []) is False  # env: is never touched
+    assert calls == []
+
+
+def test_forget_keeps_a_shared_keychain_item(tmp_path, monkeypatch):
+    monkeypatch.setattr(ghe_auth, "_platform", lambda: "darwin")
+    calls = recorder(monkeypatch, stdout=b"")
+    twin = GheConnection(9, "github.contoso.com", "fabrikam", "keychain", "token")
+    assert ghe_auth.forget(KEYCHAIN_CONN, [twin]) is False
+    assert calls == []
+
+
+def test_forget_tool_failed(tmp_path, monkeypatch):
+    monkeypatch.setattr(ghe_auth, "_platform", lambda: "darwin")
+    tools = tmp_path / "tools"
+    fake_tool(tools, "security", code=1)
+    only_path(monkeypatch, tools)
+    with pytest.raises(GhEnterpriseAuthError) as err:
+        ghe_auth.forget(KEYCHAIN_CONN, [])
+    assert err.value.kind == "tool_failed"

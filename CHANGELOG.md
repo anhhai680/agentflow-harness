@@ -11,10 +11,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ### Added
 
-- GitHub Enterprise tracker: issue cards, `--issue N` intake, issue label/link/release and residual findings filed as issues work on a GHE repository through its connection.
+- Your settings → Integrations: a GitHub Enterprise toggle and connections panel (hostname, organization, token source, git sign-in, write-only token, Test connection, Save token, Remove); `POST /api/user-config/ghe/test|token|remove`; the switch saves on only after a connection's token has passed; GitHub Enterprise host and parked badges; `/api/info` reports the GitHub Enterprise switch.
 
 ### Fixed
 
+- `ghe_scope_rows` without a repository judges a classic token's `repo` scope instead of always warning.
+- GitHub Enterprise tracker: issue cards, `--issue N` intake, issue label/link/release and residual findings filed as issues work on a GHE repository through its connection.
 - A GitHub Enterprise run's issue label removal is owed while GHE is off or has no connection, and the sweep makes it on the GHE host; a GHE run whose config can't load sends no `gh` call.
 
 ## [3.81] - 2026-12-13

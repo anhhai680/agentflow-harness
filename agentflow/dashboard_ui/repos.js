@@ -35,7 +35,7 @@ function routeRepo(view, hashRepo, current, stored) {
 
 // The hosts the user file switches on, as `/api/info` last said (`integrations`). Until it answers both are on, so a page
 // that cannot read it hides nothing. A host that is off hides its parts: a GitHub link becomes text, and so on.
-const hostSwitches = { github: true, azure_devops: true };
+const hostSwitches = { github: true, azure_devops: true, github_enterprise: true };
 
 function setHostSwitches(info) {
   const on = info && info.integrations;
@@ -48,6 +48,8 @@ function setHostSwitches(info) {
 function parkedBadge(line) {
   if (typeof line !== "string" || !line) return null;
   if (line.includes("Azure DevOps (off)")) return "needs Azure DevOps (off)";
+  if (line.includes("GitHub Enterprise (off)")) return "needs GitHub Enterprise (off)";
+  if (line.startsWith("GitHub Enterprise is on")) return "needs a GitHub Enterprise connection";
   if (line.includes("GitHub (off)")) return "needs GitHub (off)";
   if (line.startsWith("Azure DevOps is on")) return "needs an Azure DevOps connection";
   return "parked";
@@ -55,15 +57,17 @@ function parkedBadge(line) {
 
 // The names the badges show for the hosts a repository uses (`{forge, tracker}`, as `/api/repos` rows and `/api/info`
 // give them). It equals `repo_context.HOST_LABELS`; a host with no label here draws no badge.
-const HOST_LABELS = { github: "GitHub", azure_repos: "Azure Repos", azure_boards: "Azure Boards" };
+const HOST_LABELS = { github: "GitHub", github_enterprise: "GitHub Enterprise", azure_repos: "Azure Repos", azure_boards: "Azure Boards" };
 
 // The badge texts of one repository's hosts: its forge, then its tracker when that is another host. `[]` for anything
-// that is not an object with a known host, so a page that cannot read the hosts draws nothing.
+// that is not an object with a known host, so a page that cannot read the hosts draws nothing. While GitHub Enterprise
+// is switched off its label is left out.
 function hostBadges(hosts) {
   if (!hosts || typeof hosts !== "object" || Array.isArray(hosts)) return [];
   const forge = Object.prototype.hasOwnProperty.call(HOST_LABELS, hosts.forge) ? HOST_LABELS[hosts.forge] : null;
   const tracker = Object.prototype.hasOwnProperty.call(HOST_LABELS, hosts.tracker) ? HOST_LABELS[hosts.tracker] : null;
-  return [forge, tracker && tracker !== forge ? tracker : null].filter(Boolean);
+  return [forge, tracker && tracker !== forge ? tracker : null]
+    .filter((text) => text && !(text === HOST_LABELS.github_enterprise && hostSwitches.github_enterprise === false));
 }
 
 const hostBadgeNodes = (hosts) => hostBadges(hosts).map((text) => el("span", { class: "badge host", text }));

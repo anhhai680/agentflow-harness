@@ -17,7 +17,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import integrations, pack, safeio
+from agentflow import ghe_status, integrations, pack, safeio
 from agentflow.events import now_iso, parse_iso
 from agentflow.integrations import Switches
 
@@ -85,12 +85,14 @@ def _status(index: int, url: str, conn: integrations.Connection, lines: Sequence
             "scopes": _scopes(checked.get("scopes")) if checked is not None else None}
 
 
-def user_status(switches: Switches, connections: object, log_lines: Sequence[dict], gh: str | None) -> dict:
+def user_status(switches: Switches, connections: object, log_lines: Sequence[dict], gh: str | None,
+                ghe_connections: object = None) -> dict:
     """C7's `integrations` object. `connections` is the user file's `azure_devops.connections` as written (its `url`,
     `token` and `git_auth` are the user's own values, served only on the token-guarded user route); only a valid
     connection is listed, under its position in that list. `gh` is `doctor.gh_sign_in`'s answer, and the caller asks
     it only when GitHub is on: with GitHub off it is `None` whatever was passed. With Azure DevOps off there are no
-    connections."""
+    connections. `ghe_connections` is the user file's `github_enterprise.connections`, listed by `ghe_status.status`
+    in the same way."""
     found: list[dict] = []
     if switches.azure_devops:
         valid, _ = integrations.parse_connections(connections)
@@ -100,7 +102,8 @@ def user_status(switches: Switches, connections: object, log_lines: Sequence[dic
             found.append(_status(conn.index, url if isinstance(url, str) else "", conn, log_lines))
     # keyword arguments, not a "gh" key: test_host_seams allows no `gh` string constant outside the host modules
     return {"github": dict(enabled=switches.github, gh=gh if switches.github and gh in GH_STATES else None),
-            "azure_devops": {"enabled": switches.azure_devops, "connections": found}}
+            "azure_devops": {"enabled": switches.azure_devops, "connections": found},
+            "github_enterprise": ghe_status.status(switches.github_enterprise, ghe_connections, log_lines)}
 
 
 # --------------------------------------------------------------------------- part 2: the Azure routes (C7)
@@ -320,4 +323,162 @@ def azure_remove(body: dict, save: Callable[[str, list], tuple[int, dict]]) -> t
         answer["error"] = fix
     elif forgotten:
         append_log("ado_token_removed", mine.org)
+    return 200, answer
+
+
+# --------------------------------------------------------------------------- part 3: the GitHub Enterprise routes (C11)
+
+GHE_REFUSED = "that is not a GitHub Enterprise hostname and organization"
+GHE_NO_CONNECTION = "no GitHub Enterprise connection in your user config has that hostname and organization"
+GHE_BAD_PAT = "pat must be 1 to 255 letters, digits, _ and -"
+GHE_OFF_NEEDS_PAT = "GitHub Enterprise is off; paste a token to test the connection"
+GHE_LAST = "Turn GitHub Enterprise off first, or add another connection."
+_GHE_CONNECTIONS = ["github_enterprise", "connections"]
+
+
+def _ghe_requested(body: dict) -> integrations.GheConnection | None:
+    """The hostname and organization a request names, as `parse_ghe_connections` reads one; None for any other."""
+    found, _ = integrations.parse_ghe_connections(
+        [{"hostname": body["hostname"], "organization": body["organization"], "token": "keychain"}])
+    return found[0] if found else None
+
+
+def _ghe_listed() -> tuple[list[integrations.GheConnection], object]:
+    """The user file's valid GitHub Enterprise connections and its raw `connections` value; `_Refused` when the file
+    cannot be read."""
+    from agentflow import layers
+
+    try:
+        listed = layers.load_user_settings().github_enterprise.get("connections")
+    except layers.LayerError:
+        raise _Refused(400, USER_FILE_UNREADABLE) from None
+    return integrations.parse_ghe_connections(listed)[0], listed
+
+
+def _ghe_mine(wanted: integrations.GheConnection) -> integrations.GheConnection | None:
+    """The user file's valid connection with the hostname and organization of `wanted` (never matched by string)."""
+    return integrations.match_ghe(_ghe_listed()[0], wanted.hostname, wanted.organization)
+
+
+def _ghe_rows(conn: integrations.GheConnection, token: str) -> list[Check]:
+    """The check rows of a token: `ghe token valid`; when that passes, also the organization, the scopes (a classic
+    token's `repo` scope: the repository-specific checks are doctor's) and the server version."""
+    from agentflow import doctor
+
+    valid = doctor.ghe_valid_row(conn, token)
+    if valid.status != "ok":
+        return [valid]
+    rows = [valid, doctor.ghe_org_row(conn, token), *doctor.ghe_scope_rows(conn, token, None)]
+    version = doctor.ghe_version_row(conn, token)
+    return rows if version is None else [*rows, version]
+
+
+def _ghe_scopes_seen(rows: Sequence[Check]) -> list[str] | None:
+    """The scopes the `ghe scopes` rows say passed: `["repo"]` when it is `ok`, `[]` when one fails, else None."""
+    scoped = [row.status for row in rows if row.name == "ghe scopes"]
+    if "fail" in scoped:
+        return []
+    return ["repo"] if scoped and all(status == "ok" for status in scoped) else None
+
+
+def ghe_test(body: dict, enabled: bool) -> tuple[int, dict]:
+    """`POST /api/user-config/ghe/test` (`{"hostname", "organization", "pat"?}`): the check rows with the pasted token
+    (held here only, never stored or logged) or the stored one. With GitHub Enterprise off, no stored token is read: a
+    test needs a pasted one. Only a test of the stored token is logged."""
+    from agentflow import doctor, ghe_auth
+
+    wanted = _ghe_requested(body)
+    if wanted is None:
+        return 400, {"error": GHE_REFUSED}
+    pat = body.get("pat")
+    if pat is not None and ghe_auth.TOKEN.fullmatch(pat) is None:
+        return 400, {"error": GHE_BAD_PAT}
+    if pat is None and not enabled:
+        return 400, {"error": GHE_OFF_NEEDS_PAT}
+    conn = wanted
+    if pat is None:
+        try:
+            mine = _ghe_mine(wanted)
+        except _Refused as refused:
+            return refused.status, refused.answer
+        if mine is None:
+            return 400, {"error": GHE_NO_CONNECTION}
+        conn = mine
+    try:
+        token = pat if pat is not None else ghe_auth.token(conn)
+    except ghe_auth.GhEnterpriseAuthError as exc:
+        return 200, {"ok": False, "checks": _answered([doctor.Check("ghe token", "fail", str(exc), exc.fix)])}
+    rows = _ghe_rows(conn, token)
+    ok = rows[0].status == "ok" and all(row.status != "fail" for row in rows)
+    if pat is None:
+        append_log("ghe_connection_tested", conn.organization, host=conn.hostname, ok=ok, scopes=_ghe_scopes_seen(rows))
+    return 200, {"ok": ok, "checks": _answered(rows)}
+
+
+def ghe_token(body: dict) -> tuple[int, dict]:
+    """`POST /api/user-config/ghe/token` (`{"hostname", "organization", "pat"}`): the pasted token is stored only when
+    the host accepts it and it can see the organization; the scope and version rows are shown only. An `env:NAME`
+    connection stores nothing and answers 409 before any request."""
+    from agentflow import ghe_auth
+
+    wanted = _ghe_requested(body)
+    if wanted is None:
+        return 400, {"error": GHE_REFUSED}
+    try:
+        mine = _ghe_mine(wanted)
+    except _Refused as refused:
+        return refused.status, refused.answer
+    if mine is None:
+        return 400, {"error": GHE_NO_CONNECTION}
+    pat = body["pat"]
+    if ghe_auth.TOKEN.fullmatch(pat) is None:
+        return 400, {"error": GHE_BAD_PAT}
+    try:
+        if mine.token.startswith("env:"):
+            ghe_auth.store(mine, pat)  # refused (env_source) before any request: such a connection stores no token
+        rows = _ghe_rows(mine, pat)
+        if len(rows) < 2 or rows[0].status != "ok" or rows[1].status != "ok":
+            return 400, {"error": NOT_PASSED, "checks": _answered(rows)}
+        ghe_auth.store(mine, pat)
+    except ghe_auth.GhEnterpriseAuthError as exc:
+        return 409, {"error": exc.fix}
+    append_log("ghe_token_replaced", mine.organization, host=mine.hostname, scopes=_ghe_scopes_seen(rows))
+    return 200, {"ok": True, "stored": True, "checks": _answered(rows)}
+
+
+def ghe_remove(body: dict, save: Callable[[str, list], tuple[int, dict]], enabled: bool) -> tuple[int, dict]:
+    """`POST /api/user-config/ghe/remove` (`{"base_sha256", "hostname", "organization", "confirm": true}`): the
+    connection leaves the user file through `save(base_sha256, changes)` (the dashboard's own user save: the hash
+    check and validation apply, and nothing is forgotten when it does not answer 200), then its stored token is
+    forgotten, unless another connection shares it. With GitHub Enterprise on, the last valid connection stays."""
+    from agentflow import ghe_auth
+
+    if body.get("confirm") is not True:
+        return 400, {"error": NEEDS_CONFIRM}
+    wanted = _ghe_requested(body)
+    if wanted is None:
+        return 400, {"error": GHE_REFUSED}
+    try:
+        valid, listed = _ghe_listed()
+    except _Refused as refused:
+        return refused.status, refused.answer
+    mine = integrations.match_ghe(valid, wanted.hostname, wanted.organization)
+    if mine is None:
+        return 400, {"error": GHE_NO_CONNECTION}
+    kept = [entry for index, entry in enumerate(listed) if index != mine.index] if isinstance(listed, list) else []
+    remaining, _ = integrations.parse_ghe_connections(kept)
+    if enabled and not remaining:
+        return 409, {"error": GHE_LAST}
+    status, answer = save(body["base_sha256"], [{"key": _GHE_CONNECTIONS, "value": kept or None}])
+    if status != 200:
+        return status, answer
+    try:
+        forgotten, fix = ghe_auth.forget(mine, remaining), ""
+    except ghe_auth.GhEnterpriseAuthError as exc:
+        forgotten, fix = False, exc.fix
+    answer = {**answer, "token_forgotten": forgotten}
+    if fix:
+        answer["error"] = fix
+    elif forgotten:
+        append_log("ghe_token_removed", mine.organization, host=mine.hostname)
     return 200, answer
