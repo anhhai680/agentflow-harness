@@ -153,7 +153,7 @@ Expected: PASS. If `test_tracker.py` does not exist, run the tests that import `
 - Consumes: `integrations_run.ghe_connection_for(repo, cfg) -> GheConnection | None`, `integrations.NO_GHE_CONNECTION_LINE`, `layers.LayerError`, `forge_for_enterprise`, `tracker_for_enterprise`.
 - Produces: `forge_github.enterprise_connection(repo: Path, cfg: Config) -> GheConnection`. It raises `HostError(str(exc))` for a `LayerError` and `HostError(integrations.NO_GHE_CONNECTION_LINE)` for None. It reads `origin` and the user file, and no token. `forge.for_repo` GHE branch: switch off → `HostOff("github_enterprise")` before any import; switch on → `forge_github.forge_for_enterprise(forge_github.enterprise_connection(Path(repo), cfg))`. `tracker.for_repo` does the same with `tracker_github.tracker_for_enterprise`. Neither needs `switches.github`.
 
-- [ ] **Step 1: Change the E1 tests to what E2 promises**
+- [x] **Step 1: Change the E1 tests to what E2 promises**
   - In `test_forge_ghe.py`, replace `test_ghe_on_is_not_shipped` with `test_ghe_on_returns_the_enterprise_forge_and_tracker`. In the fresh interpreter (`_run`), give `repo` a git `origin` of `https://github.contoso.com/fabrikam/app.git` (`git init` and `git remote add` in a temp dir), write a user file with one connection (`XDG_CONFIG_HOME` pointed at a temp dir), and set `cfg(True)`. Then `forge.for_repo(...).name == "github_enterprise"` and `tracker.for_repo(...).name == "github_enterprise"`, and the loaded set is `['agentflow.forge_github', 'agentflow.tracker_github']`, so `ghe_auth` is not imported before a call.
   - Add `test_ghe_on_with_no_matching_connection_raises_the_line`: the origin owner is `other`. Both `for_repo`s raise `HostError` whose text equals `NO_GHE_CONNECTION_LINE`, and nothing is a `GitHubForge` for github.com.
   - Add `test_ghe_on_with_an_unreadable_user_file_raises_host_error`: the user file is `github_enterprise: [x`. Both raise `HostError`, not `LayerError`.
@@ -162,19 +162,19 @@ Expected: PASS. If `test_tracker.py` does not exist, run the tests that import `
   - Add `test_default_switches_on_github_load_no_ghe_auth`: in a fresh interpreter with GHE off and a github.com origin, `forge.for_repo` and `git_auth.env_for` leave `agentflow.ghe_auth` out of `sys.modules`.
   - In `test_integrations_run_ghe.py`: `test_start_refusal_ghe` asserts `start_refusal(...) is None` with the switch on, and keeps `PARKED_LINE["github_enterprise"]` with it off. `test_run_dry_run_is_refused_on_ghe` becomes `test_run_dry_run_on_ghe`: exit 0, `"dry run:"` in stdout, no run directory created.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_forge_ghe.py agentflow/tests/test_integrations_run_ghe.py --import-mode=prepend -q`
 Expected: FAIL (the HostError is still `GHE_NOT_SHIPPED_LINE`, and the dry run is refused).
 
-- [ ] **Step 3: Implement** the two branches, `enterprise_connection`, the deletion of `GHE_NOT_SHIPPED_LINE` (and its import in `tracker.py`), and `start_refusal` without the D15 clause. Update `for_repo`'s docstring: "the GHE branch reads `origin` and the user file, never a token". Run `grep -rn GHE_NOT_SHIPPED agentflow` and expect no hit.
+- [x] **Step 3: Implement** the two branches, `enterprise_connection`, the deletion of `GHE_NOT_SHIPPED_LINE` (and its import in `tracker.py`), and `start_refusal` without the D15 clause. Update `for_repo`'s docstring: "the GHE branch reads `origin` and the user file, never a token". Run `grep -rn GHE_NOT_SHIPPED agentflow` and expect no hit.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_forge_ghe.py agentflow/tests/test_integrations_run_ghe.py agentflow/tests/test_forge.py agentflow/tests/test_host_seams.py agentflow/tests/test_switches.py --import-mode=prepend -q`
 Expected: PASS.
 
-- [ ] **Step 5: Lint and hand off.**
+- [x] **Step 5: Lint and hand off.**
 
 ---
 

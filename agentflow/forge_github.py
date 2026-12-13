@@ -22,6 +22,7 @@ from agentflow.auto_merge import MERGE_METHODS
 from agentflow.forge import GITHUB_ENTERPRISE, Check, CommitChecks, HostError, MergeState, Policy, PrRef, Remote, Requeue
 
 if TYPE_CHECKING:
+    from agentflow.config import Config
     from agentflow.integrations import GheConnection
 
 JOB_LINK = re.compile(r"/actions/runs/(\d+)/job/(\d+)")
@@ -50,9 +51,10 @@ GITHUB_COM = GhHost(None, None)
 
 def enterprise_host(connection: GheConnection) -> GhHost:
     """The host of one GitHub Enterprise connection. No token is read until a call runs `token_env`."""
-    from agentflow import ghe_auth
 
     def token_env() -> dict[str, str]:
+        from agentflow import ghe_auth
+
         return ghe_auth.gh_env(connection, ghe_auth.token(connection), os.environ)
 
     return GhHost(connection.hostname, token_env)
@@ -420,6 +422,21 @@ class GitHubForge:
 
 
 FORGE = GitHubForge(GITHUB_COM)
+
+
+def enterprise_connection(repo: Path, cfg: Config) -> GheConnection:
+    """The GitHub Enterprise connection that serves `repo`, for `forge.for_repo` and `tracker.for_repo`. It reads
+    `origin` and the user file and no token. An unreadable user file or no matching connection raises `HostError`."""
+    from agentflow import integrations
+    from agentflow.layers import LayerError
+
+    try:
+        found = integrations_run.ghe_connection_for(repo, cfg)
+    except LayerError as exc:
+        raise HostError(str(exc)) from exc
+    if found is None:
+        raise HostError(integrations.NO_GHE_CONNECTION_LINE)
+    return found
 
 
 def forge_for_enterprise(connection: GheConnection) -> GitHubForge:
