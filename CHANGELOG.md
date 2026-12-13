@@ -7,6 +7,16 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.81] - 2026-12-13
+
+### Added
+
+- GitHub Enterprise forge: runs on a GHE `origin` open, fix, mark ready and merge pull requests through `gh` with a per-call host environment; the runner's git over HTTPS sends the connection's token as a header scoped to its host; doctor's `ghe git auth` row; `run_started` records `ghe_host` and `ghe_git_auth`.
+
+### Removed
+
+- The GitHub Enterprise "not available in this version" refusal.
+
 ## [3.79] - 2026-12-13
 
 ### Added
