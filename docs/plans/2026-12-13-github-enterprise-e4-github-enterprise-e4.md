@@ -111,11 +111,11 @@ Expected: FAIL (`store` is not defined).
 **Interfaces:**
 - Produces: `ghe_scope_rows(conn, token, None)` returns `[Check("ghe scopes", "ok", "classic token with the <scopes> scopes")]` when `X-OAuth-Scopes` includes `repo`. It returns `[Check("ghe scopes", "fail", "missing the repo scope", <the existing fix>)]` when the header lacks `repo`. It returns the existing `warn` row `"checked per repository by doctor"` for a fine-grained token (no header), and the existing "could not read the token's scopes" `warn` row for a failed call. With `repo=None`, `workflow` is never required.
 
-- [ ] **Step 1: Write the failing tests.** Rename `test_scope_rows_without_a_repository_warn` to `test_scope_rows_without_a_repository_fine_grained_warn`; it keeps `FAKE_GH_SCOPES` unset and its assertion. Add `test_scope_rows_without_a_repository_classic`, with `FAKE_GH_SCOPES="repo"`, which expects `[("ghe scopes", "ok")]`, and with `"read:org"`, which expects `[("ghe scopes", "fail", "missing the repo scope")]`. The recorded call's cwd is irrelevant, and its argv ends `["--include", "/user"]`.
-- [ ] **Step 2: Run** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_doctor_ghe.py --import-mode=prepend -q`. Expected: the classic case fails.
-- [ ] **Step 3: Implement.** In `ghe_scope_rows`, run the `--include /user` call with `cwd = repo or Path.cwd()`. Return the fine-grained `warn` row only when `repo is None` and `oauth_scopes` is None. Call `missing_scopes(scopes, repo is not None and _needs_workflow_scope(repo))`. Keep the net addition under 10 lines.
-- [ ] **Step 4: Run the same command.** Expected: PASS, with the existing doctor cases unchanged.
-- [ ] **Step 5: Commit**: "Judge a classic GitHub Enterprise token's scopes without a repository".
+- [x] **Step 1: Write the failing tests.** Rename `test_scope_rows_without_a_repository_warn` to `test_scope_rows_without_a_repository_fine_grained_warn`; it keeps `FAKE_GH_SCOPES` unset and its assertion. Add `test_scope_rows_without_a_repository_classic`, with `FAKE_GH_SCOPES="repo"`, which expects `[("ghe scopes", "ok")]`, and with `"read:org"`, which expects `[("ghe scopes", "fail", "missing the repo scope")]`. The recorded call's cwd is irrelevant, and its argv ends `["--include", "/user"]`.
+- [x] **Step 2: Run** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_doctor_ghe.py --import-mode=prepend -q`. Expected: the classic case fails.
+- [x] **Step 3: Implement.** In `ghe_scope_rows`, run the `--include /user` call with `cwd = repo or Path.cwd()`. Return the fine-grained `warn` row only when `repo is None` and `oauth_scopes` is None. Call `missing_scopes(scopes, repo is not None and _needs_workflow_scope(repo))`. Keep the net addition under 10 lines.
+- [x] **Step 4: Run the same command.** Expected: PASS, with the existing doctor cases unchanged.
+- [x] **Step 5: Commit**: "Judge a classic GitHub Enterprise token's scopes without a repository".
 
 ### Task 3: The GHE status object and the turn-on rule (`ghe_status.py`), in `GET /api/user-config` and `/api/info`
 

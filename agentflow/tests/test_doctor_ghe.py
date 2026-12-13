@@ -293,13 +293,26 @@ def test_fine_grained_token_probes_the_repository(tmp_cfg, repo, monkeypatch):
     assert "repos/fabrikam/app" in probed and "repos/fabrikam/app/issues?per_page=1" in probed
 
 
-def test_scope_rows_without_a_repository_warn(repo, monkeypatch):
+def test_scope_rows_without_a_repository_fine_grained_warn(repo, monkeypatch):
     from agentflow.integrations import GheConnection
 
     conn = GheConnection(0, "github.contoso.com", "fabrikam", "env:GHE_PAT", "token")
     monkeypatch.delenv("FAKE_GH_SCOPES")
     rows = doctor.ghe_scope_rows(conn, SENTINEL, None)
     assert [(c.name, c.status, c.detail) for c in rows] == [("ghe scopes", "warn", "checked per repository by doctor")]
+
+
+def test_scope_rows_without_a_repository_classic(repo, monkeypatch):
+    from agentflow.integrations import GheConnection
+
+    conn = GheConnection(0, "github.contoso.com", "fabrikam", "env:GHE_PAT", "token")
+    monkeypatch.setenv("FAKE_GH_SCOPES", "repo")
+    rows = doctor.ghe_scope_rows(conn, SENTINEL, None)
+    assert [(c.name, c.status) for c in rows] == [("ghe scopes", "ok")]
+    assert env_log(repo)[-1]["argv"][-2:] == ["--include", "/user"]
+    monkeypatch.setenv("FAKE_GH_SCOPES", "read:org")
+    rows = doctor.ghe_scope_rows(conn, SENTINEL, None)
+    assert [(c.name, c.status, c.detail) for c in rows] == [("ghe scopes", "fail", "missing the repo scope")]
 
 
 def test_sentinel_never_shown(tmp_cfg, repo, monkeypatch):

@@ -514,17 +514,18 @@ def _needs_workflow_scope(repo: Path) -> bool:
 def ghe_scope_rows(conn: integrations.GheConnection, token: str, repo: Path | None) -> list[Check]:
     """`ghe scopes`: a classic token's `repo` scope (and `workflow` for a repository with workflows), read from the
     `X-OAuth-Scopes` header; a fine-grained token has no header, so its repository, pull requests and issues are
-    probed instead. One failing row per missing scope or unreadable area."""
+    probed instead. Without a repository only the classic `repo` scope is judged; a fine-grained token there is a
+    warning. One failing row per missing scope or unreadable area."""
     name = "ghe scopes"
-    if repo is None:
-        return [Check(name, "warn", "checked per repository by doctor")]
-    code, output = _ghe_gh(conn, token, ["--include", "/user"], repo)
+    code, output = _ghe_gh(conn, token, ["--include", "/user"], repo or Path.cwd())
     if code != 0:
         return [Check(name, "warn", f"could not read the token's scopes: {_last_line(output) or f'exit {code}'}",
                       "check the network and the hostname, then run doctor again")]
     scopes = ghe_checks.oauth_scopes(output)
+    if scopes is None and repo is None:
+        return [Check(name, "warn", "checked per repository by doctor")]
     if scopes is not None:
-        missing = ghe_checks.missing_scopes(scopes, _needs_workflow_scope(repo))
+        missing = ghe_checks.missing_scopes(scopes, repo is not None and _needs_workflow_scope(repo))
         if not missing:
             return [Check(name, "ok", f"classic token with the {', '.join(scopes) or 'no'} scopes")]
         return [Check(name, "fail", f"missing the {scope} scope", "make a classic token with the repo scope (and "
