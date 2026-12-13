@@ -74,9 +74,18 @@ def fetch(server, path: str) -> tuple[int, dict]:
         conn.close()
 
 
+def pin_config(server):
+    """Record the stamp of each context's config file, so the dashboard keeps the injected `cfg` (graph on in memory,
+    off in the shared fixture file) instead of loading the file on the first request. Returns `server`."""
+    for ctx in server.snap.repos.values():
+        if ctx.cfg is not None:
+            ctx.stamp = repo_context.config_stamp(Path(ctx.cfg.path))
+    return server
+
+
 @pytest.fixture
 def served(graph_repo_with_runs):
-    server = make_server(graph_repo_with_runs.path, graph_repo_with_runs.cfg, "127.0.0.1", 0, TOKEN)
+    server = pin_config(make_server(graph_repo_with_runs.path, graph_repo_with_runs.cfg, "127.0.0.1", 0, TOKEN))
     thread = serve(server)
     yield server
     server.close()
@@ -672,7 +681,7 @@ def test_graph_routes_by_repository(graph_repo_with_runs, sparse_repo):
     b = repo_context.single_context(sparse_repo.resolve(), b_cfg)
     a = dataclasses.replace(a, runs=repo_context.runs_dir(a))
     b = dataclasses.replace(b, runs=repo_context.runs_dir(b))
-    server = make_workspace_server([a, b], repo_context.engine_user_settings(), "127.0.0.1", 0, TOKEN, prefer=a.id)
+    server = pin_config(make_workspace_server([a, b], repo_context.engine_user_settings(), "127.0.0.1", 0, TOKEN, prefer=a.id))
     thread = serve(server)
     try:
         query = "?view=module&target=pkg/a.py"
@@ -1131,7 +1140,7 @@ def test_node_and_card_routes_by_repository(graph_repo_with_runs, sparse_repo):
     b = repo_context.single_context(sparse_repo.resolve(), load_config(pack.pack_config(sparse_repo)))
     a = dataclasses.replace(a, runs=repo_context.runs_dir(a))
     b = dataclasses.replace(b, runs=repo_context.runs_dir(b))
-    server = make_workspace_server([a, b], repo_context.engine_user_settings(), "127.0.0.1", 0, TOKEN, prefer=a.id)
+    server = pin_config(make_workspace_server([a, b], repo_context.engine_user_settings(), "127.0.0.1", 0, TOKEN, prefer=a.id))
     thread = serve(server)
     try:
         assert fetch(server, f"/api/repos/{a.id}/graph/card")[0] == 200
@@ -1274,7 +1283,7 @@ def test_choices_over_http_scoped(served, graph_repo_with_runs, sparse_repo):
     b = repo_context.single_context(sparse_repo.resolve(), load_config(pack.pack_config(sparse_repo)))
     a = dataclasses.replace(a, runs=repo_context.runs_dir(a))
     b = dataclasses.replace(b, runs=repo_context.runs_dir(b))
-    server = make_workspace_server([a, b], repo_context.engine_user_settings(), "127.0.0.1", 0, TOKEN, prefer=a.id)
+    server = pin_config(make_workspace_server([a, b], repo_context.engine_user_settings(), "127.0.0.1", 0, TOKEN, prefer=a.id))
     thread = serve(server)
     try:
         status, body = fetch(server, f"/api/repos/{a.id}/graph/choices?list=dirs&repo={a.id}")
