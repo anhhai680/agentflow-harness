@@ -117,7 +117,10 @@ github_enterprise:
   - no `gh` call carries `GH_HOST` for an enterprise host;
   - no GHE token source is read (no keychain lookup, file or `env:` variable);
   - no `git` traffic reaches a connection's `hostname`;
-  - the dashboard hides the GHE panel and badges, and its `/api/user-config/ghe/*` routes answer `404`;
+  - the dashboard hides the GHE badges, and the panel shows only the toggle and, at the first switch-on, the
+    connection form (D16). Unlike Azure's (D24), `/api/user-config/ghe/*` answer whether the switch is on or off,
+    because Save needs a passing Test connection first. With GHE off, Test connection accepts only a pasted `pat`
+    and never reads a stored token source, so the guarantee above still holds. The Azure decision is unchanged;
   - `validate` checks `github_enterprise.connections` only for well-formedness.
 
   `github.enabled: false` keeps its meaning for `github.com` only. With GitHub off and GHE on, `gh` runs, but only
@@ -156,8 +159,20 @@ Remote.parse(url, enterprise_hosts: frozenset[str] = frozenset())  # lower-cased
     was made for.
   - The owner may be an organization or a personal account (D10). The field means "the owner in the repository's
     URL".
-- Mixed pairs (GHE code with Azure Boards, or `github.com` code with GHE issues) are allowed by config, as Azure D4
-  allows them, but aren't tested in V1.
+- **Which pairs naming `github_enterprise` are accepted (D14).** A connection is matched from `origin`'s hostname
+  and owner, and there is no `ghe_issues.*` block, so a pair is valid only if every GHE half has a hostname to match:
+  - a `github_enterprise` tracker only with a `github_enterprise` forge;
+  - a `github_enterprise` forge with a `github_enterprise` or `azure_boards` tracker;
+  - any other pair that names `github_enterprise` (a GHE tracker under `github` or `azure_repos`, a `github` tracker
+    under a GHE forge) is a `validate` error. No `github.com` call is ever made for a GHE repository, and no new
+    config key is needed.
+
+  Mixed pairs are therefore only GHE code with Azure Boards, as Azure D4 allows them, and aren't tested in V1.
+- **Until E2 ships (D15).** E1 resolves a configured GHE `origin` to `github_enterprise`, but the GHE forge is E2's.
+  So `forge.for_repo` and `tracker.for_repo` gain the `github_enterprise` branch in E1: switch off raises `HostOff`;
+  switch on raises a `HostError` with one fixed line (`GHE_NOT_SHIPPED_LINE`, Contracts C2), before any import of
+  `forge_github`, so no `gh` call with an ambient token is possible. `run` and `queue` refuse to start a run whose
+  pair names `github_enterprise`, with that line. E2 removes both refusals.
 - `run_started` records `forge: github_enterprise`, `tracker: github_enterprise` and `ghe_host: <hostname>`.
   `config_trust.py` treats a change of host as a config change a resumed run can't pick up, as today.
 
@@ -256,7 +271,8 @@ subprocess only. `redact` and `explain` learn the GHE key, and a rejected token 
   - a **write-only** token field that is never pre-filled and never sent back;
   - **Test connection** and **Remove** buttons.
 
-  Routes: `POST /api/user-config/ghe/test|token|remove`, CSRF-checked like `/api/user-config/azure/*`. Test
+  Routes: `POST /api/user-config/ghe/test|token|remove`, CSRF-checked like `/api/user-config/azure/*`, and answering
+  whether the switch is on or off (D16; with it off, Test connection takes only a pasted `pat`). Test
   connection runs server-side `gh api --hostname <h> /user` and `gh api --hostname <h> orgs/<org>` with the token
   env, and reads `X-OAuth-Scopes` for a classic token.
 - **Turning it on from the dashboard is all-or-nothing.** The section's Save with the switch on is refused ("Add a
@@ -291,8 +307,8 @@ The `gh` rows for `github.com` run only for repositories whose forge or tracker 
 
 API review, 2026-12-13. Each block names the slice that ships it. The shapes reuse the Azure DevOps ones
 (`integrations.Connection`, `parse_connections`, `ado_auth`, `integrations_view`'s three routes) and issue-177's C1–C6;
-a name that already exists keeps its meaning. Open Questions 5–7 hold what this review could not settle; the blocks
-they touch say so.
+a name that already exists keeps its meaning. The three questions this review could not settle are resolved as D14–D16
+(see Resolved); the blocks they touch cite them.
 
 ### Contracts this module provides
 
@@ -329,7 +345,8 @@ GHE_VULN_REVIEW = "vuln.dependency_review needs GitHub's dependency review; set 
 def resolve_hosts(forge_key: str, tracker_key: str, origin_host: str | None) -> Hosts: ...
     # forge "auto": "azure_repos" -> azure_repos, "github_enterprise" -> github_enterprise, anything else -> github.
     # tracker "auto": azure_repos -> azure_boards, github_enterprise -> github_enterprise, else github.
-    # Which explicit pairs naming github_enterprise are accepted: Open Question 5.
+    # Which explicit pairs naming github_enterprise are accepted (D14): a GHE tracker only with a GHE forge; a GHE
+    # forge only with a GHE or azure_boards tracker. Any other pair naming it raises ValueError (validate's error).
 def needs(hosts: Hosts) -> frozenset[str]: ...
     # + "github_enterprise" when forge or tracker is "github_enterprise". "github" is needed only for the literal
     # "github" forge or tracker, so a GHE pair never needs the GitHub switch.
@@ -368,8 +385,11 @@ class Remote:
 def host_of(url: object, enterprise_hosts: frozenset[str] = frozenset()) -> str | None: ...
 def for_repo(repo: Path | str, cfg: Config | None = None) -> Forge: ...
     # + a "github_enterprise" forge: switch off -> integrations.HostOff("github_enterprise"), before any import
-    # of forge_github. Switch on: E2 returns forge_github.forge_for_enterprise(connection). What E1 does here
-    # before E2 ships: Open Question 6. tracker.for_repo mirrors both.
+    # of forge_github. Switch on: E2 returns forge_github.forge_for_enterprise(connection). In E1 (D15) it raises
+    # HostError(GHE_NOT_SHIPPED_LINE) instead, before any import of forge_github, and `run` and `queue` refuse a
+    # pair naming github_enterprise with the same line; E2 removes both. tracker.for_repo mirrors both.
+GHE_NOT_SHIPPED_LINE = ("GitHub Enterprise runs are not available in this version yet; "
+                        "turn GitHub Enterprise off or wait for the forge slice.")   # in forge.py; E1 only, E2 deletes it
 
 # C3 (E1) — integrations_run.py (the actor)
 def switches() -> Switches: ...           # the three switches; a LayerError propagates (fails closed, as today)
@@ -381,7 +401,8 @@ def resolve(repo: Path, forge_key: str, tracker_key: str) -> Hosts: ...
 def ghe_connection_for(repo: Path, cfg: Config) -> GheConnection | None: ...
     # None unless "github_enterprise" is in needs(cfg.hosts). A github_enterprise forge: origin parsed with
     # enterprise_hosts(); None unless it is a GITHUB_ENTERPRISE remote; else match_ghe(conns, remote.hostname,
-    # remote.owner). A GHE tracker under another forge: Open Question 5. Reads no token, runs no gh.
+    # remote.owner). A GHE tracker under another forge is a validate error (D14), so it never reaches here.
+    # Reads no token, runs no gh.
 def parked(cfg: Config, repo: Path) -> Parked | None: ...
     # verdict(cfg.hosts, switches(), connection_for(repo, cfg), ghe_connection_for(repo, cfg)).
 
@@ -461,7 +482,10 @@ TOKEN_FLOOR = frozenset({"AZURE_DEVOPS_EXT_PAT", "SYSTEM_ACCESSTOKEN", "GH_ENTER
 #   <dotted key>                         "looks like a token; store it in the keychain, a file or a variable" (any
 #                                         value under github_enterprise with a token's shape; never the value)
 #   lanes / vuln.sync / vuln.dependency_review   GHE_VULN_LANE / GHE_VULN_SYNC / GHE_VULN_REVIEW (GHE forge)
-#   forge.host and tracker.kind accept "github_enterprise" (pairs: Open Question 5).
+#   forge.host and tracker.kind accept "github_enterprise" (D14). A pair naming it that isn't one of: GHE forge
+#                                         with GHE tracker, GHE forge with azure_boards: error at "tracker.kind":
+#                                         "GitHub Enterprise issues need a GitHub Enterprise forge" | "a GitHub
+#                                         Enterprise forge takes a GitHub Enterprise or Azure Boards tracker".
 
 # C9 (E1) — doctor.py. Rows are doctor.Check(name, status, detail, fix), status "ok" | "warn" | "fail", added by
 #      run_checks for a repository whose pair needs github_enterprise, in section 7's order:
@@ -486,8 +510,10 @@ def ghe_version_row(conn: GheConnection, token: str) -> Check | None: ...   # No
 
 # C11 (E4) — integrations_view.py and the dashboard. Bodies are parsed by parse_body (BODY_MAX, exact types, no
 #      other key); every refusal is {"error": "<fixed text>"} (never a request value); POST, CSRF and the
-#      dashboard token as for /api/user-config/azure/*. Whether the routes answer while GHE is off: Open
-#      Question 7 (today's text: 404 "not found", read per request before the body).
+#      dashboard token as for /api/user-config/azure/*. The three routes answer whether GHE is on or off (D16;
+#      Azure's answer 404 while off, D24, and that is unchanged). With GHE off, ghe/test accepts only a pasted pat:
+#      a body with no pat is 400 and reads no stored token source; ghe/token stores a pasted pat and reads none;
+#      ghe/remove reads none (D13's last-connection refusal applies only while on).
 #   POST /api/user-config/ghe/test    {"hostname": str, "organization": str, "pat"?: str}
 #     200 {"ok": bool, "checks": [Check]}   ghe_valid_row, ghe_org_row, ghe_scope_rows(…, None), ghe_version_row
 #     400 {"error"}  a hostname/organization that parse_ghe_connections refuses; a pat that isn't ghe_auth.TOKEN;
@@ -628,8 +654,8 @@ dashboard and `init` (C8).
 
 | Slice | What | Done when |
 |---|---|---|
-| **E1** switch and settings | the third switch, `connections`, `validate` rules, `ghe_auth.py`, the `run_env` floor, `Remote.parse(enterprise_hosts)`, parking, doctor `ghe connection/token/token valid/organization/scopes/version` rows, the four obligations per key | every switch combination behaves as section 1 says; defaults change nothing; doctor green against the fake `gh` |
-| **E2** forge | `GhHost`, the per-call env, host-aware URLs, `ghe git auth` and the git header, `for_repo` | a feature run on a GHE origin ends with a ready PR through the fake `gh`, with CI fix loop and `ci.auto_merge` |
+| **E1** switch and settings | the third switch, `connections`, `validate` rules (with D14's pair rules), `ghe_auth.py`, the `run_env` floor, `Remote.parse(enterprise_hosts)`, parking, the `github_enterprise` branch of `forge.for_repo` and `tracker.for_repo` with `GHE_NOT_SHIPPED_LINE` and the `run`/`queue` refusal (D15), doctor `ghe connection/token/token valid/organization/scopes/version` rows, the four obligations per key | every switch combination behaves as section 1 says; defaults change nothing; doctor green against the fake `gh`; no `gh` call is made for a GHE repository |
+| **E2** forge | `GhHost`, the per-call env, host-aware URLs, `ghe git auth` and the git header, `for_repo` (replaces E1's refusal, and removes the `run`/`queue` one) | a feature run on a GHE origin ends with a ready PR through the fake `gh`, with CI fix loop and `ci.auto_merge` |
 | **E3** tracker | issue intake, status, cards, findings through `tracker.for_repo` | an issue card on a GHE repository starts a run and gets its label, link and release |
 | **E4** dashboard | the Integrations toggle and panel, `/api/user-config/ghe/*`, test-before-save, badges, `/api/info` | the dashboard turns GHE on only after Test connection passes |
 | **E5** docs | playbook §20, the feature-map entry, `ARCHITECTURES.md`, `CLAUDE.md` seam line (`ghe_auth.py` may run `gh`) | `test_feature_map.py` passes; playbook covers a mixed workspace |
@@ -676,7 +702,9 @@ E4 can run in parallel with E2 and E3 once E1 is merged.
   covers it. A doctor hint for an unauthorized-SSO token is a later item.
 - **GitHub Apps or OAuth device flow** instead of a PAT: PAT-only in V1, as Azure D1.
 - **A CLI command to store a token:** the dashboard and the playbook's keychain commands cover V1.
-- **Mixed pairs** (GHE code with Azure Boards, `github.com` code with GHE issues): allowed by config, untested in V1.
+- **Mixed pairs:** only GHE code with Azure Boards is accepted (D14), and it is untested in V1. A GHE tracker under
+  another forge, and a `github` tracker under a GHE forge, are `validate` errors; a `ghe_issues.*` block to allow them
+  is a later item.
 - **Several hostnames sharing one token:** one token per (hostname, organization).
 
 ## Decisions (grilling, 2026-12-13)
@@ -698,42 +726,26 @@ Each was put to the developer with a recommendation, and each recommendation was
 | D11 | Removing or changing a connection while a run is in flight holds the run as `host_disabled` (`reason: no_connection`) with owed writes as `host_write_pending`; it resumes when a matching connection exists again. |
 | D12 | Hostname and organization are read-only once saved; changing either is a remove (deleting the stored token after a confirm) plus an add (a new token and Test connection). |
 | D13 | The last connection can't be removed while the switch is on: "Turn GitHub Enterprise off first, or add another connection." |
+| D14 | A `github_enterprise` tracker is accepted only with a `github_enterprise` forge, and a `github_enterprise` forge only with a `github_enterprise` or `azure_boards` tracker; any other pair naming it is a `validate` error. No `ghe_issues.*` key is added. |
+| D15 | Until E2 ships, `forge.for_repo` and `tracker.for_repo` take the `github_enterprise` branch in E1: off raises `HostOff`, on raises a `HostError` with `GHE_NOT_SHIPPED_LINE` before any import of `forge_github`; `run` and `queue` refuse such a pair with that line. E2 removes both refusals. |
+| D16 | `/api/user-config/ghe/*` answer whether the switch is on or off. With GHE off, Test connection accepts only a pasted `pat` and reads no stored token source. This extends Azure D24 for GHE only; the Azure decision is unchanged. |
 
 ## Open Questions
 
-The four questions of the first draft are D1, D2, D3 and D4. The API review (2026-12-13) left three:
+None. The four questions of the first draft are D1, D2, D3 and D4; the three the API review left are D14–D16.
 
-5. **Which forge/tracker pairs that name `github_enterprise` does `validate` accept?** A connection is matched from
-   `origin`'s hostname and owner, and no `ghe_issues.*` block exists (section 3), so a `github_enterprise` tracker
-   under a `github` or `azure_repos` forge has no hostname to match. And a `github` tracker under a
-   `github_enterprise` forge would send `github.com` issue calls for a GHE repository. Section 2 says mixed pairs
-   are "allowed by config". (C1 `resolve_hosts`, C3 `ghe_connection_for`, C8.)
-   - A (recommended): a `github_enterprise` tracker only with a `github_enterprise` forge; a `github_enterprise`
-     forge with a `github_enterprise` or `azure_boards` tracker. Any other pair that names `github_enterprise` is
-     a `validate` error. Section 2's mixed-pair sentence then covers only GHE code with Azure Boards.
-   - B: accept every pair; a pair with no GHE `origin` always parks with `NO_GHE_CONNECTION_LINE`.
-   - C: add `ghe_issues.hostname` and `ghe_issues.organization`, so a GHE tracker can name its host (a new config
-     key with its four obligations).
-6. **What does a GHE repository do between E1 and E2?** E1 makes a configured GHE `origin` resolve to
-   `github_enterprise` (until now it resolved to `github`, and `gh`'s own sign-in served it: Azure proposal
-   section 2). E2 ships the GHE forge. With only E1 merged and the switch on, a usable GHE repository has no forge,
-   and falling through to `forge_github.FORGE` would call `gh` with an ambient token (against D2). (C2 `for_repo`.)
-   - A (recommended): E1 adds the `github_enterprise` branch to `forge.for_repo` and `tracker.for_repo`. Off:
-     `HostOff`. On: a `HostError` with one fixed line, before any import of `forge_github`. `run` and `queue`
-     refuse to start a run whose pair names `github_enterprise` with that line. E2 removes both refusals.
-   - B: let runs start; they fail at their first forge or tracker call.
-   - C: merge E1 and E2 as one PR.
-7. **Do `/api/user-config/ghe/*` answer while GHE is off?** Section 1 says they answer `404` with GHE off, as the
-   Azure routes do. Section 6 refuses the Save that turns GHE on until a connection has passed Test connection,
-   and Test connection is one of those routes. As written, GHE can't be turned on from the dashboard. (C11.)
-   - A (recommended): the three routes answer whether the switch is on or off; with GHE off, Test connection takes
-     only a pasted `pat` and never reads a stored token source, so section 1's "no GHE token source is read" still
-     holds. The panel shows its connection form from the first switch-on, before Save. This changes section 1's
-     "off" list, which extends Azure D24; the Azure decision itself is unchanged.
-   - B: keep `404` while off, and add one route, `POST /api/user-config/ghe/enable`, that tests a pasted `pat`,
-     stores it and saves `enabled: true` with the connection in one request.
-   - C: drop the test-before-on rule. Save turns GHE on with a well-formed connection, and doctor or parking
-     reports a bad token, as on Azure.
+### Resolved
+
+**Resolved (2026-12-13, API review, each as recommended)**
+
+- **Q5 — Forge/tracker pairs.** A `github_enterprise` tracker only with a `github_enterprise` forge; a
+  `github_enterprise` forge with a `github_enterprise` or `azure_boards` tracker; any other pair naming it is a
+  `validate` error, and no new config key (D14; section 2, C1 `resolve_hosts`, C3, C8, Out of scope).
+- **Q6 — A GHE repository between E1 and E2.** E1 adds the `github_enterprise` branch to both `for_repo`s: off
+  `HostOff`, on `HostError(GHE_NOT_SHIPPED_LINE)` before any `forge_github` import; `run` and `queue` refuse such a
+  pair; E2 removes both refusals (D15; section 2, C2, Rollout E1 and E2).
+- **Q7 — The `ghe/*` routes while GHE is off.** They answer on or off; with GHE off, Test connection takes only a
+  pasted `pat` and reads no stored token source; Azure D24 is unchanged (D16; sections 1 and 6, C11).
 
 ## Next step
 
