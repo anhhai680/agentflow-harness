@@ -33,7 +33,7 @@ MAX_DOTENV_BYTES = 256 * 1024
 MAX_LINE_CHARS = 8192  # a longer line is no variable a shell would have loaded
 NEVER_DROPPED = frozenset({"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "TERM"})
 _NEVER_PREFIXES = ("LC_",)
-TOKEN_FLOOR = frozenset({"AZURE_DEVOPS_EXT_PAT", "SYSTEM_ACCESSTOKEN"})  # a host's own token names, always dropped
+TOKEN_FLOOR = frozenset({"AZURE_DEVOPS_EXT_PAT", "SYSTEM_ACCESSTOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"})  # a host's own token names, always dropped
 TOKEN_PREFIX = "AGENTFLOW_ADO_"
 FLOOR_REASON = "a host token (never inherited)"
 _KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
@@ -80,12 +80,26 @@ def _github_env_name(settings: layers.UserSettings) -> frozenset[str]:
     return frozenset()
 
 
+def _ghe_env_names(settings: layers.UserSettings) -> frozenset[str]:
+    """The `NAME` of each GitHub Enterprise connection's `token: env:NAME`, read from the raw list: whatever the
+    switch says and whether or not the entry is otherwise valid (reads no secret, and not `ghe_auth`)."""
+    entries = settings.github_enterprise.get("connections")
+    if not isinstance(entries, list):
+        return frozenset()
+    found = set()
+    for entry in entries:
+        token = entry.get("token") if isinstance(entry, dict) else None
+        if isinstance(token, str) and _GITHUB_ENV_SOURCE.fullmatch(token):
+            found.add(token[4:])
+    return frozenset(found)
+
+
 def _load_connection_env_names() -> frozenset[str]:
     try:
         settings = layers.load_user_settings()
     except (layers.LayerError, OSError, ValueError, RecursionError):
         return frozenset()
-    return _azure_env_names(settings) | _github_env_name(settings)
+    return _azure_env_names(settings) | _github_env_name(settings) | _ghe_env_names(settings)
 
 
 def _connection_env_names() -> set[str]:

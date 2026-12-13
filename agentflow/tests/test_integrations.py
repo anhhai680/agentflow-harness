@@ -94,6 +94,7 @@ def test_lines_are_the_spec_texts():
     assert PARKED_LINE == {
         "github": "This repository uses GitHub (off). Turn it on in Your settings → Integrations.",
         "azure_devops": "This repository uses Azure DevOps (off). Turn it on in Your settings → Integrations.",
+        "github_enterprise": "This repository uses GitHub Enterprise (off). Turn it on in Your settings → Integrations.",
     }
     assert NO_CONNECTION_LINE == (
         "Azure DevOps is on, but no connection matches this repository. Add one in Your settings → Integrations."
@@ -107,9 +108,9 @@ def test_lines_are_the_spec_texts():
 
 
 def test_defaults_and_names():
-    assert integrations.HOSTS == ("github", "azure_devops")
-    assert integrations.FORGES == ("github", "azure_repos")
-    assert integrations.TRACKERS == ("github", "azure_boards")
+    assert integrations.HOSTS == ("github", "azure_devops", "github_enterprise")
+    assert integrations.FORGES == ("github", "azure_repos", "github_enterprise")
+    assert integrations.TRACKERS == ("github", "azure_boards", "github_enterprise")
     assert integrations.DEFAULT_SWITCHES == Switches(github=True, azure_devops=False)
     assert GITHUB_ONLY == Hosts("github", "github")
 

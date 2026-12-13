@@ -157,10 +157,13 @@ github:                        # the GitHub switch (personal: the user file's va
 azure_devops:                  # the Azure DevOps switch and its connections (personal: set in the user file, never in a pack)
   enabled: false               # true: repositories that use Azure Repos or Azure Boards are served, through a matching connection
   connections: []              # `{url, token, git_auth}` per organization (and optionally project); never holds a PAT
+github_enterprise:             # the GitHub Enterprise switch and its connections (personal: set in the user file, never in a pack)
+  enabled: false               # true: repositories on a GitHub Enterprise Server host are served, through a matching connection
+  connections: []              # `{hostname, token, git_auth, ...}` per GHE host; never holds a PAT
 forge:
-  host: auto                   # auto (from `origin`) | github | azure_repos: the code host of this repository
+  host: auto                   # auto (from `origin`) | github | azure_repos | github_enterprise: the code host of this repository
 tracker:
-  kind: auto                   # auto (github for a GitHub forge, azure_boards for Azure Repos) | github | azure_boards
+  kind: auto                   # auto (github for a GitHub forge, azure_boards for Azure Repos) | github | azure_boards | github_enterprise
 azure_boards:
   project: ""                  # for a GitHub repository with an azure_boards tracker: the project whose connection serves it
   in_progress_tag: agentflow:in-progress  # the tag a run puts on its work item; on Azure Boards the tag is the claim ("" only with backlog.claims off)

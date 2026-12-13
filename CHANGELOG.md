@@ -17,6 +17,7 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ### Added
 
+- GitHub Enterprise switch (`github_enterprise.enabled`, user file, default off), `github_enterprise.connections`, `validate` rules, the `run_env` token floor, parking, and doctor `ghe` rows. GHE runs are refused until the forge slice ships.
 - The Settings page has an Azure Boards section (11 fields), and the Board says "sync is off" or that the iteration holds no work items.
 
 ### Changed

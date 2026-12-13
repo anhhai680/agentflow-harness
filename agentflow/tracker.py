@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
-from agentflow.forge import HostError
+from agentflow.forge import GHE_NOT_SHIPPED_LINE, HostError
 
 if TYPE_CHECKING:
     from agentflow.config import Config
@@ -134,6 +134,10 @@ def for_repo(repo: Path | str, cfg: Config | None = None) -> Tracker:
         from agentflow import tracker_azure
 
         return tracker_azure.for_config(Path(repo), cfg)
+    if hosts.tracker == "github_enterprise":
+        if not switches.github_enterprise:
+            raise integrations.HostOff("github_enterprise")
+        raise HostError(GHE_NOT_SHIPPED_LINE)
     if not switches.github:
         raise integrations.HostOff("github")
     from agentflow import tracker_github

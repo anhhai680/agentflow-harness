@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 import urllib.parse
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, Protocol
 
@@ -25,6 +25,12 @@ if TYPE_CHECKING:
 
 GITHUB = "github"
 AZURE_REPOS = "azure_repos"
+GITHUB_ENTERPRISE = "github_enterprise"
+# E1 only (D15): the line a GitHub Enterprise pair gets while its switch is on, until the forge slice (E2) removes it.
+GHE_NOT_SHIPPED_LINE = (
+    "GitHub Enterprise runs are not available in this version yet; "
+    "turn GitHub Enterprise off or wait for the forge slice."
+)
 
 _GITHUB_HOST = "github.com"
 _AZURE_HTTPS_HOST = "dev.azure.com"
@@ -230,6 +236,10 @@ def for_repo(repo: Path | str, cfg: Config | None = None) -> Forge:
         from agentflow import forge_azure
 
         return forge_azure.forge_for(Path(repo), cfg)
+    if hosts.forge == GITHUB_ENTERPRISE:
+        if not switches.github_enterprise:
+            raise integrations.HostOff(GITHUB_ENTERPRISE)
+        raise HostError(GHE_NOT_SHIPPED_LINE)
     if not switches.github:
         raise integrations.HostOff("github")
     from agentflow import forge_github
@@ -310,20 +320,25 @@ class Remote:
     repo: str = ""
     owner: str = ""
     name: str = ""
+    hostname: str = ""  # lower-cased; set only for a GitHub Enterprise host
 
     @staticmethod
-    def parse(url: object) -> "Remote | None":
-        """The remote `url` names, or None for anything that is not exactly a recognised form."""
+    def parse(url: object, enterprise_hosts: frozenset[str] = frozenset()) -> "Remote | None":
+        """The remote `url` names, or None for anything that is not exactly a recognised form. A host named in
+        `enterprise_hosts` (compared lower-case, exactly) is read as a GitHub Enterprise remote; the built-in hosts
+        are never taken for one."""
         if not isinstance(url, str) or not url or _has_control(url) or url != url.strip():
             return None
         if "\\" in url or "?" in url or "#" in url:
             return None
+        enterprise = frozenset(h.lower() for h in enterprise_hosts)
         if "://" not in url:
             match = _SCP.match(url)
             if match is None or not match["host"].isascii() or match["host"].lower() not in (
                 _GITHUB_HOST,
                 _AZURE_SSH_HOST,
                 _VS_SSH_HOST,
+                *enterprise,
             ):
                 return None
             url = f"ssh://{match['user']}@{match['host']}/{match['path']}"
@@ -355,6 +370,8 @@ class Remote:
             org = host.removesuffix(_VS_SUFFIX)
             if host.endswith(_VS_SUFFIX) and org != "vs-ssh" and _ORG_LABEL.match(org):
                 return _azure_visualstudio(org, segments)
+            if host in enterprise:
+                return _enterprise(segments, host)
             return None
         if host == _GITHUB_HOST and userinfo == "git" and at:
             return _github(segments)
@@ -362,10 +379,18 @@ class Remote:
             return _azure_ssh(segments)
         if host == _VS_SSH_HOST and userinfo and at:
             return _azure_ssh(segments)
+        if host in enterprise and userinfo == "git" and at:
+            return _enterprise(segments, host)
         return None
 
 
-def host_of(url: object) -> str | None:
-    """The host kind (`"github"` or `"azure_repos"`) of a remote URL, or None; `Remote.parse(url).host`."""
-    remote = Remote.parse(url)
+def _enterprise(segments: list[str], hostname: str) -> "Remote | None":
+    remote = _github(segments)
+    return replace(remote, host=GITHUB_ENTERPRISE, hostname=hostname) if remote else None
+
+
+def host_of(url: object, enterprise_hosts: frozenset[str] = frozenset()) -> str | None:
+    """The host kind (`"github"`, `"azure_repos"` or `"github_enterprise"`) of a remote URL, or None;
+    `Remote.parse(url, enterprise_hosts).host`."""
+    remote = Remote.parse(url, enterprise_hosts)
     return remote.host if remote else None

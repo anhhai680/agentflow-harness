@@ -925,6 +925,22 @@ def test_init_stops_when_the_host_is_off(toy_repo):
     assert not list(pack.state_dir(toy_repo).glob("init"))  # not even the provisional pack
 
 
+def test_init_parks_a_ghe_origin_while_off(toy_repo):
+    from agentflow import integrations_run
+    from agentflow.integrations import PARKED_LINE
+
+    integrations_run._ORIGINS.clear()
+    run_git(toy_repo, "remote", "set-url", "origin", "https://github.contoso.com/fabrikam/toy.git")
+    user = layers.user_config_path()
+    user.parent.mkdir(parents=True, exist_ok=True)
+    user.write_text("github_enterprise:\n  enabled: false\n  connections:\n"
+                    "    - {hostname: github.contoso.com, organization: fabrikam, token: keychain}\n", encoding="utf-8")
+    code, out = run_init(toy_repo)
+    assert code == 1
+    assert PARKED_LINE["github_enterprise"] in out
+    assert not (toy_repo / ".agentflow").exists()
+
+
 def test_init_writes_the_pack_when_the_host_is_on(toy_repo):
     from agentflow import integrations_run
 

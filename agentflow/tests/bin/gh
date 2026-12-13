@@ -62,6 +62,13 @@ makes `label create` write `label "<name>" already exists` to stderr and exit 1.
 `FAKE_GH_*`) is answered from files in `$GH_CONFIG_DIR`, before anything above: `fake_token` is printed verbatim and the
 exit is 0; without it `no oauth token found for github.com` goes to stderr and the exit is 1; `fake_sleep` (seconds)
 sleeps first; every such call appends `{"argv": [...], "env": [names of the environment]}` to `auth.log` there.
+GitHub Enterprise: every call appends `{"argv": args, "GH_HOST": ..., "tokens": [names of the four token variables
+that are set]}` (never a value) to `$FAKE_GH_ENV_LOG`. A call that starts with `api --hostname <host>` is answered by
+its last argument, the path: `/user` prints `{"login": "dev"}` (with `--include`, a header block first: `HTTP/2.0 200 OK`,
+`X-Oauth-Scopes: $FAKE_GH_SCOPES` when that is set, then a blank line); `orgs/<o>` and `users/<o>` print
+`{"login": "<o>"}`; `meta` prints `{"installed_version": "${FAKE_GH_GHE_VERSION:-3.15.0}"}`; `repos/...` prints `{}`.
+`$FAKE_GH_GHE_FAIL` (a space-separated list of paths) makes a listed path write `gh: Bad credentials (HTTP 401)` to
+stderr and exit 1.
 """
 
 import json
@@ -96,6 +103,32 @@ log = os.environ.get("FAKE_GH_LOG")
 if log:
     with open(log, "a", encoding="utf-8") as handle:
         handle.write(json.dumps(args, ensure_ascii=False) + "\n")
+env_log = os.environ.get("FAKE_GH_ENV_LOG")
+if env_log:
+    token_names = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
+    with open(env_log, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps({"argv": args, "GH_HOST": os.environ.get("GH_HOST", ""),
+                                 "tokens": sorted(name for name in token_names if name in os.environ)}) + "\n")
+if args[:2] == ["api", "--hostname"]:
+    path = args[-1]
+    if path in os.environ.get("FAKE_GH_GHE_FAIL", "").split():
+        sys.stderr.write("gh: Bad credentials (HTTP 401)\n")
+        sys.exit(1)
+    bare = path.lstrip("/")
+    if bare == "user":
+        if "--include" in args:
+            sys.stdout.write("HTTP/2.0 200 OK\n")
+            if os.environ.get("FAKE_GH_SCOPES") is not None:
+                sys.stdout.write(f"X-Oauth-Scopes: {os.environ['FAKE_GH_SCOPES']}\n")
+            sys.stdout.write("\n")
+        print(json.dumps({"login": "dev"}))
+    elif bare.startswith(("orgs/", "users/")):
+        print(json.dumps({"login": bare.split("/", 1)[1]}))
+    elif bare == "meta":
+        print(json.dumps({"installed_version": os.environ.get("FAKE_GH_GHE_VERSION", "3.15.0")}))
+    else:
+        print("{}")
+    sys.exit(0)
 if os.environ.get("FAKE_GH_FAIL"):
     sys.stderr.write("fake gh: failing as asked\n")
     sys.exit(1)
