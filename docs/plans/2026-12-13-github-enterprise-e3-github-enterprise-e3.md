@@ -188,10 +188,10 @@ Expected: PASS once Tasks 1 and 2 are in. A failure is a defect in engine code: 
 **Files:**
 - Modify: `pyproject.toml` (`version = "3.82"`), `agentflow/pack.py` (`ENGINE_VERSION = "3.82"`), `CHANGELOG.md`
 
-- [ ] **Step 1:** Under `## [Unreleased]`, add these lines:
+- [x] **Step 1:** Under `## [Unreleased]`, add these lines:
   - `Added`: "GitHub Enterprise tracker: issue cards, `--issue N` intake, issue label/link/release and residual findings filed as issues work on a GHE repository through its connection."
   - `Fixed`: "A GitHub Enterprise run's issue label removal is owed while GHE is off or has no connection, and the sweep makes it on the GHE host; a GHE run whose config can't load sends no `gh` call."
 
   Then rename `[Unreleased]` to `## [3.82] - <today>` and add a fresh, empty `## [Unreleased]`. If `main` already has 3.82, bump past it.
-- [ ] **Step 2:** Run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_portability.py agentflow/tests/test_invariants.py agentflow/tests/test_feature_map.py --import-mode=prepend -q`. Expected: PASS.
-- [ ] **Step 3:** Run `uvx ruff@0.17.4 check .` and expect `All checks passed!`. Run `bin/agentflow validate` and expect `0 warnings`. Run `git diff --stat main -- agentflow/tests/fixtures/explain` and expect no output.
+- [x] **Step 2:** Run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_portability.py agentflow/tests/test_invariants.py agentflow/tests/test_feature_map.py --import-mode=prepend -q`. Expected: PASS.
+- [x] **Step 3:** Run `uvx ruff@0.17.4 check .` and expect `All checks passed!`. Run `bin/agentflow validate` and expect `0 warnings`. Run `git diff --stat main -- agentflow/tests/fixtures/explain` and expect no output.
