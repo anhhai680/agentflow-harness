@@ -69,6 +69,13 @@ class _Reply:
     headers: dict[str, str] = field(default_factory=dict)
 
 
+def _connection_data(query: str) -> _Reply:
+    """`GET _apis/connectionData`: Azure DevOps serves it only as a preview, so plain `api-version=7.1` is a 400 (#186)."""
+    if parse_qs(query).get("api-version") != ["7.1-preview.1"]:
+        return _Reply(400, {"message": "the requested version is not supported for connectionData"})
+    return _Reply(200, {"authenticatedUser": {"id": USER_ID, "providerDisplayName": DISPLAY_NAME}})
+
+
 def _units(text: str) -> int:
     """UTF-16 code units, counted here on purpose (not through `pr_fit`): the fake must judge a description by what
     Azure counts, so a wrong cut in the engine cannot also be wrong in the fake."""
@@ -259,7 +266,7 @@ class ReposState:
         if len(parts) < 3 or parts[0] != "" or parts[1] != self.org:
             return None
         if parts[2:] == ["_apis", "connectionData"] and method == "GET":
-            return _Reply(200, {"authenticatedUser": {"id": USER_ID, "providerDisplayName": DISPLAY_NAME}})
+            return _connection_data(query)
         if len(parts) < 5 or parts[2] != self.project or parts[3] != "_apis":
             return None
         with self._lock:
@@ -790,7 +797,7 @@ class BoardsState:
         if len(parts) < 3 or parts[0] != "" or parts[1] != self.org:
             return None
         if parts[2:] == ["_apis", "connectionData"] and method == "GET":
-            return _Reply(200, {"authenticatedUser": {"id": USER_ID, "providerDisplayName": DISPLAY_NAME}})
+            return _connection_data(query)
         if parts[2:] == ["_apis", "security", "permissionevaluationbatch"] and method == "POST":
             return self._permission(text)
         if len(parts) < 6 or parts[2] != self.project or parts[3] != "_apis" or parts[4] != "wit":

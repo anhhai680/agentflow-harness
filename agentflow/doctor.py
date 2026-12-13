@@ -349,7 +349,9 @@ def ado_valid_row(conn: Connection, token: str) -> Check:
     from agentflow import ado_http
 
     try:
-        ado_http.request(conn, token, "GET", ["connectionData"], project=False)
+        ado_http.request(
+            conn, token, "GET", ["connectionData"], project=False, api_version=ado_http.CONNECTION_DATA_API_VERSION
+        )
     except ado_http.AdoError as exc:
         az = conn.token == integrations.AZ_CLI
         row = _ado_refusal("ado token valid", exc, az=az)

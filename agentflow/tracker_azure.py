@@ -554,7 +554,9 @@ class AzureTracker(integrations.UnbuiltTracker):
             key = (conn.origin, conn.org)
             if key in _NAMES:
                 return _NAMES[key]
-            reply = self._call("GET", ["connectionData"], project=False)
+            reply = self._call(
+                "GET", ["connectionData"], project=False, api_version=ado_http.CONNECTION_DATA_API_VERSION
+            )
             user = reply.get("authenticatedUser") if isinstance(reply, dict) else None
             raw = user.get("providerDisplayName") if isinstance(user, dict) else None
         except (integrations.HostError, ValueError, OSError):

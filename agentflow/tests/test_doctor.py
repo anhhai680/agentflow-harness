@@ -964,6 +964,13 @@ def test_doctor_green_against_the_fake(tmp_cfg, repo, ado):
         '{"query": "SELECT [System.Id] FROM WorkItems WHERE [System.Id] = 0"}']
 
 
+def test_doctor_asks_connection_data_with_its_preview_api_version(tmp_cfg, repo, ado):
+    """Azure DevOps serves connectionData only as a preview: plain `api-version=7.1` is a 400 (issue #186)."""
+    _rows(tmp_cfg, repo)
+    asked = [r for r in ado.requests if r["path"] == "/contoso/_apis/connectionData"]
+    assert [r["query"] for r in asked] == ["api-version=7.1-preview.1"]
+
+
 @pytest.mark.parametrize("scope", ["Code", "Build", "Work Items"])
 def test_doctor_names_a_missing_scope(tmp_cfg, repo, ado, scope):
     method, path = SCOPE_PATHS[scope]

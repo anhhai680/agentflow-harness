@@ -340,9 +340,22 @@ def test_threads_post_find_patch(ado):
 
 def test_connection_data_names_the_user(ado):
     ado.repos()
-    assert call("GET", ["connectionData"], project=False) == {
-        "authenticatedUser": {"id": USER_ID, "providerDisplayName": fake_ado.DISPLAY_NAME}
-    }
+    got = ado_http.request(
+        CONN, TOKEN, "GET", ["connectionData"], project=False, api_version=ado_http.CONNECTION_DATA_API_VERSION
+    )
+    assert got == {"authenticatedUser": {"id": USER_ID, "providerDisplayName": fake_ado.DISPLAY_NAME}}
+
+
+@pytest.mark.parametrize("boards", [False, True])
+def test_connection_data_refuses_the_plain_api_version(ado, boards):
+    """Azure DevOps serves connectionData only as a preview: plain `7.1` is a 400 the client reports as refused (#186)."""
+    if boards:
+        ado.boards()
+    else:
+        ado.repos()
+    with pytest.raises(ado_http.AdoError) as refused:
+        call("GET", ["connectionData"], project=False)
+    assert refused.value.kind == "refused"
 
 
 def test_once_fails_one_call_then_falls_through(ado):
@@ -511,10 +524,11 @@ def test_boards_edit_comment_and_unknown_comment_is_404(ado):
 
 def test_boards_connection_data_has_display_name(ado):
     ado.boards()
-    got = ado_http.request(CONN, TOKEN, "GET", ["connectionData"], project=False)
+    preview = ado_http.CONNECTION_DATA_API_VERSION
+    got = ado_http.request(CONN, TOKEN, "GET", ["connectionData"], project=False, api_version=preview)
     assert got["authenticatedUser"] == {"id": USER_ID, "providerDisplayName": "Dana Lee"}
     ado.repos()
-    got = ado_http.request(CONN, TOKEN, "GET", ["connectionData"], project=False)
+    got = ado_http.request(CONN, TOKEN, "GET", ["connectionData"], project=False, api_version=preview)
     assert got["authenticatedUser"]["providerDisplayName"] == fake_ado.DISPLAY_NAME
 
 
