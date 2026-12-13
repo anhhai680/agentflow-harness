@@ -1225,8 +1225,6 @@ _USER_SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str | None, dic
           "max": integrations.MAX_CONNECTIONS}),
     ]),
 ]
-# Fields the page does not draw until the GHE panel ships (E4); the catalog still lists them, marked hidden.
-_HIDDEN_UNTIL_PANEL = frozenset({("github_enterprise", "enabled"), ("github_enterprise", "connections")})
 USER_FIELD_KEYS: tuple[tuple[str, ...], ...] = tuple(key for _, _, rows in _USER_SECTIONS for key, _, _ in rows)
 _PACK_FIELDS = {key: (label, extra) for _, _, rows in _SECTIONS for key, label, extra in rows}
 _USER_CONFLICT = "your user config changed since the page loaded it; reload the Settings page and redo the change"
@@ -1240,8 +1238,7 @@ def _user_catalog() -> list[dict]:
         for key, label, extra in rows:
             if label is None or extra is None:
                 label, extra = _PACK_FIELDS[key]
-            hidden = {"hidden": True} if key in _HIDDEN_UNTIL_PANEL else {}
-            fields.append({"key": list(key), "label": label, **extra, "optional": True, "target": "user", **hidden})
+            fields.append({"key": list(key), "label": label, **extra, "optional": True, "target": "user"})
         sections.append({"title": title, "note": note, "fields": fields})
     return sections
 
@@ -1453,8 +1450,6 @@ def _propose_user(base_sha256: str, changes: list, packs: UserPacks, path: Path 
             _refuse_bad_connections(value)
         if key == _GHE_CONNECTIONS_KEY and value is not None:
             _refuse_bad_ghe_connections(value)
-        if key == _GHE_ENABLED_KEY and value is True:
-            raise Refused(_GHE_ON_REFUSAL)
         if key[0] != "workspace":
             continue
         try:
@@ -1475,6 +1470,8 @@ def _propose_user(base_sha256: str, changes: list, packs: UserPacks, path: Path 
         raise Refused("the change would touch more of your user config than its personal settings; edit it by hand")
     candidate = _parse_user(new_text, path)
     _refuse_pat("", candidate)
+    if any(tuple(c["key"]) == _GHE_ENABLED_KEY and c["value"] is True for c in changes):
+        _refuse_unless_ghe_may_turn_on(candidate)
     if any(tuple(c["key"]) in _SWITCH_KEYS for c in changes) and _both_off(path, new_text, candidate):
         raise Refused(integrations.BOTH_OFF)
     issues = _check_user_text(path, new_text, packs)
@@ -1487,8 +1484,18 @@ _CONNECTIONS_KEY = ("azure_devops", "connections")
 _GHE_CONNECTIONS_KEY = ("github_enterprise", "connections")
 _GHE_ENABLED_KEY = ("github_enterprise", "enabled")
 _SWITCH_KEYS = frozenset({("github", "enabled"), ("azure_devops", "enabled"), _GHE_ENABLED_KEY})
-# E4 replaces this refusal with the test-before-save rule (C11); until then the file is edited by hand.
+# C11: the page turns GitHub Enterprise on only when a connection the candidate file lists has a token stored or a
+# passing test in the integrations log (the same rule that draws the switch).
 _GHE_ON_REFUSAL = "Add a connection and pass Test connection first"
+
+
+def _refuse_unless_ghe_may_turn_on(candidate: dict) -> None:
+    from agentflow import ghe_status, integrations_view  # inside: config_edit's import graph gains nothing at load
+
+    block = candidate.get("github_enterprise")
+    connections = block.get("connections") if isinstance(block, dict) else None
+    if not ghe_status.turn_on_allowed(connections, integrations_view.read_log()):
+        raise Refused(_GHE_ON_REFUSAL)
 
 
 def _refuse_pat(dotted: str, value: Any) -> None:

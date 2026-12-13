@@ -2614,11 +2614,11 @@ def test_user_connections_field():
 _GHE_ENTRY = {"hostname": "ghe.acme.example", "organization": "acme", "token": "keychain"}
 
 
-def test_ghe_keys_are_hidden_user_fields():
+def test_ghe_keys_are_drawn_user_fields():
     fields = _user_fields()
     for key in (("github_enterprise", "enabled"), ("github_enterprise", "connections")):
         assert key in config_edit.USER_FIELD_KEYS
-        assert fields[key]["hidden"] is True
+        assert "hidden" not in fields[key]
     assert fields[("github_enterprise", "connections")]["kind"] == "records"
     assert fields[("github_enterprise", "connections")]["fields"] == ["hostname", "organization", "token", "git_auth"]
     assert "hidden" not in fields[("github", "enabled")]
@@ -2646,16 +2646,77 @@ def test_ghe_connections_save_accepts_a_complete_entry():
     assert proposal.errors == []
 
 
-def test_turning_ghe_on_from_the_page_is_refused():
-    path = _user_file({"github": {"enabled": True}})
+_GHE_ON = ["github_enterprise", "enabled"]
+_GHE_CONNS = ["github_enterprise", "connections"]
+_GHE_REFUSAL = "Add a connection and pass Test connection first"
+
+
+def _ghe_log(event: str, org: str = "acme", host: str = "ghe.acme.example", **fields) -> None:
+    from agentflow import integrations_view
+
+    integrations_view.append_log(event, org, host=host, **fields)
+
+
+def test_ghe_on_refused_without_a_passing_test():
+    path = _user_file({"github": {"enabled": True}, "github_enterprise": {"connections": [_GHE_ENTRY]}})
     before = _user_text(path)
     with pytest.raises(Refused) as caught:
-        _user_propose((["github_enterprise", "enabled"], True), path=path)
-    assert str(caught.value) == "Add a connection and pass Test connection first"
+        _user_propose((_GHE_ON, True), path=path)
+    assert str(caught.value) == _GHE_REFUSAL
     with pytest.raises(Refused):
-        _user_save((["github_enterprise", "enabled"], True), path=path)
+        _user_save((_GHE_ON, True), path=path)
     assert _user_text(path) == before
-    _user_propose((["github_enterprise", "enabled"], False), path=path)  # turning it off is allowed
+    _user_propose((_GHE_ON, False), path=path)  # turning it off is allowed
+
+
+def test_ghe_on_refused_with_no_connection_at_all():
+    path = _user_file({"github": {"enabled": True}})
+    with pytest.raises(Refused) as caught:
+        _user_propose((_GHE_ON, True), path=path)
+    assert str(caught.value) == _GHE_REFUSAL
+
+
+def test_ghe_on_allowed_after_a_stored_token():
+    path = _user_file({"github": {"enabled": True}, "github_enterprise": {"connections": [_GHE_ENTRY]}})
+    _ghe_log("ghe_token_replaced")
+    proposal = _user_propose((_GHE_ON, True), path=path)
+    assert yaml.safe_load(proposal.text)["github_enterprise"]["enabled"] is True
+    assert "enabled: true" in proposal.text
+
+
+def test_ghe_on_allowed_after_a_passing_test_but_not_a_failed_one():
+    path = _user_file({"github": {"enabled": True}, "github_enterprise": {"connections": [_GHE_ENTRY]}})
+    _ghe_log("ghe_connection_tested", ok=False)
+    with pytest.raises(Refused):
+        _user_propose((_GHE_ON, True), path=path)
+    _ghe_log("ghe_connection_tested", ok=True)
+    _user_propose((_GHE_ON, True), path=path)
+
+
+def test_ghe_on_refused_when_the_same_save_removes_the_passed_connection():
+    path = _user_file({"github": {"enabled": True}, "github_enterprise": {"connections": [_GHE_ENTRY]}})
+    _ghe_log("ghe_token_replaced")
+    other = {"hostname": "ghe.other.example", "organization": "other", "token": "keychain"}
+    with pytest.raises(Refused) as caught:
+        _user_propose((_GHE_ON, True), (_GHE_CONNS, [other]), path=path)
+    assert str(caught.value) == _GHE_REFUSAL
+    _user_propose((_GHE_ON, True), (_GHE_CONNS, [_GHE_ENTRY, other]), path=path)  # the passed pair stays listed
+
+
+def test_ghe_on_allowed_when_the_same_save_adds_nothing_but_keeps_the_passed_connection():
+    path = _user_file({"github": {"enabled": True}, "github_enterprise": {"connections": [_GHE_ENTRY]}})
+    _ghe_log("ghe_token_replaced")
+    proposal = _user_propose((_GHE_ON, True), (_GHE_CONNS, [{**_GHE_ENTRY, "git_auth": "token"}]), path=path)
+    assert yaml.safe_load(proposal.text)["github_enterprise"]["enabled"] is True
+
+
+def test_ghe_on_refused_after_removal():
+    path = _user_file({"github": {"enabled": True}, "github_enterprise": {"connections": [_GHE_ENTRY]}})
+    _ghe_log("ghe_token_replaced")
+    _ghe_log("ghe_token_removed")
+    with pytest.raises(Refused) as caught:
+        _user_propose((_GHE_ON, True), path=path)
+    assert str(caught.value) == _GHE_REFUSAL
 
 
 def test_ghe_counts_for_both_off():

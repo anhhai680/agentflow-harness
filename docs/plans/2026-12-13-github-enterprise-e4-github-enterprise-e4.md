@@ -226,16 +226,16 @@ Route behaviour, in refusal order. `_ghe_requested(body)` is `parse_ghe_connecti
 - Consumes: `ghe_status.turn_on_allowed(connections, log_lines)` (Task 3) and `integrations_view.read_log()`. Import both inside the function, so `config_edit`'s import graph gains nothing at load.
 - Produces: `propose_user`/`save_user` raise `Refused(_GHE_ON_REFUSAL)` for a change that sets `github_enterprise.enabled` to `true` only when the rule is False for the **candidate** file's `github_enterprise.connections` (after the changes apply). The catalog's two GHE fields carry no `hidden` key.
 
-- [ ] **Step 1: Write the failing tests** (next to E1's GHE cases in `test_config_edit.py`; find them with `grep -n "_GHE_ON_REFUSAL\|github_enterprise" agentflow/tests/test_config_edit.py`):
+- [x] **Step 1: Write the failing tests** (next to E1's GHE cases in `test_config_edit.py`; find them with `grep -n "_GHE_ON_REFUSAL\|github_enterprise" agentflow/tests/test_config_edit.py`):
   - `test_ghe_on_refused_without_a_passing_test`: a file with one valid connection and an empty log; a change to `enabled: true` → `Refused` whose text is `"Add a connection and pass Test connection first"`.
   - `test_ghe_on_allowed_after_a_stored_token`: append `{"event": "ghe_token_replaced", "host": "github.contoso.com", "org": "fabrikam", "at": …}` to `integrations_view.log_path()` → the proposal succeeds, and its text has `enabled: true`.
   - `test_ghe_on_refused_when_the_same_save_removes_the_passed_connection`: the same log, with changes `enabled: true` and `connections: [<another pair>]` → `Refused`.
   - `test_ghe_on_refused_after_removal`: replaced, then removed → `Refused`.
   - Update E1's test that asserted `hidden` on the two fields: both are now drawn, with no `hidden` key.
-- [ ] **Step 2: Run** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit.py -k "ghe or github_enterprise" --import-mode=prepend -q`. Expected: the allowed case fails.
-- [ ] **Step 3: Implement.** Remove the per-change `raise Refused(_GHE_ON_REFUSAL)`. After `candidate = _parse_user(new_text, path)`, if any change sets `_GHE_ENABLED_KEY` to `True`, read the candidate's `github_enterprise.connections` (None when the block is not a mapping) and refuse unless `turn_on_allowed(...)`. Replace the E1 comment with one naming C11.
-- [ ] **Step 4: Run the same command, and then the whole file** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit.py --import-mode=prepend -q`. Expected: PASS.
-- [ ] **Step 5: Commit**: "Let Your settings turn GitHub Enterprise on once a connection has passed".
+- [x] **Step 2: Run** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit.py -k "ghe or github_enterprise" --import-mode=prepend -q`. Expected: the allowed case fails.
+- [x] **Step 3: Implement.** Remove the per-change `raise Refused(_GHE_ON_REFUSAL)`. After `candidate = _parse_user(new_text, path)`, if any change sets `_GHE_ENABLED_KEY` to `True`, read the candidate's `github_enterprise.connections` (None when the block is not a mapping) and refuse unless `turn_on_allowed(...)`. Replace the E1 comment with one naming C11.
+- [x] **Step 4: Run the same command, and then the whole file** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit.py --import-mode=prepend -q`. Expected: PASS.
+- [x] **Step 5: Commit**: "Let Your settings turn GitHub Enterprise on once a connection has passed".
 
 ### Task 6: The Integrations panel (`dashboard_ui/ghe_settings.js`)
 
