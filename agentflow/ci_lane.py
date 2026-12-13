@@ -190,6 +190,11 @@ class CILane:
                         return "stopped"
             if verdict == "pass":
                 return "pass"
+            moved = self._moved_target_sync(phase, key, url)  # the red may be the target's own, or fixed there since
+            if moved == "stopped":
+                return "stopped"
+            if moved == "wait":
+                continue
             if fixes >= int(self.cfg.ci["fix_rounds"]):
                 self._ci_stop(key, f"CI is still failing after {fixes} fix round(s): {detail}.", self._report(key, checks))
                 return "stopped"
@@ -798,6 +803,24 @@ class CILane:
                                            f"{used} sync(s), and GitHub runs no CI on a conflicting pull request.")
             return "stopped"
         status = self._sync_for("ci_synced", phase, key, "conflicts", used, url=url)
+        return "wait" if status == "wait" else "stopped"
+
+    def _moved_target_sync(self, phase: Phase, key: str, url: str) -> Literal["wait", "stopped", "none"]:
+        """Issue #197: checks came back red while `origin/<target>` is not in the pushed head, so the failure may be the
+        target's own or already fixed there. Merge the target in and push it (`ci_synced`, `base_moved`) before a fix
+        session or a rerun is spent on the branch: "wait" (watch the new head), "stopped", or "none" when the target is
+        in the head, no sync applies (a `pr_sync` record, no pushed sha, no `sync:` on `finish`) or `ci.sync_rounds`
+        syncs are used up, so the ordinary fix path goes on."""
+        sha = self._pushed_sha()
+        step = _ci_finish_step(self.cfg, phase)
+        if not sha or step is None or not self._syncs_conflicts():
+            return "none"
+        used = self._syncs_since_approval(key, "ci_synced")
+        if used >= int(self.cfg.ci.get("sync_rounds", DEFAULT_ROUNDS)):
+            return "none"
+        if base_contained(self.worktree, self.cfg.project.fork_from, sha):
+            return "none"
+        status = self._sync_for("ci_synced", phase, key, "base_moved", used, url=url)
         return "wait" if status == "wait" else "stopped"
 
     def _merge_sync(self, phase: Phase, key: str, url: str, reason: str) -> MergeOutcome:

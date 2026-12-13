@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.80] - 2026-12-13
+
+### Fixed
+
+- The `ci` step no longer spends fix rounds or reruns on red checks while `origin/<target>` is missing from the pushed head (issue #197): it first merges the target in and pushes it (`ci_synced`, reason `base_moved`, counted in `ci.sync_rounds`), then watches the new head. A red that remains on a head containing the target takes the usual fix path.
+
 ## [3.79] - 2026-12-13
 
 ### Added
