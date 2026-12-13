@@ -32,7 +32,8 @@ from agentflow import (
     views,
     workspace,
 )
-from agentflow.config import ASK_PIPELINE, load_config, validate
+from agentflow.config import ASK_PIPELINE, load_config
+from agentflow.config_validate import validate
 from agentflow.flow import main
 from agentflow.retro import _finished
 from agentflow.state import Run, find_run, list_runs, runs_root

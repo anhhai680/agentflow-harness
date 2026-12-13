@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 
 from agentflow import flow, pack, pack_fix
-from agentflow.config import load_config, validate
+from agentflow.config import load_config
+from agentflow.config_validate import validate
 
 
 def engine(name: str) -> str:

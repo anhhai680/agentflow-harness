@@ -11,7 +11,8 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 
 from agentflow import lessons, pack
-from agentflow.config import load_config, validate
+from agentflow.config import load_config
+from agentflow.config_validate import validate
 from agentflow.lessons import (LESSONS_HEADING, SOURCE, Lesson, Selection, effects, estimate_tokens, load, parse, render,
                                select)
 from agentflow.state import runs_root

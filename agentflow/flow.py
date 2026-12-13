@@ -56,7 +56,7 @@ def _pack_config() -> Path:
 
 def _print_validation(cfg, repo: Path, config_path: Path) -> int:
     """Print every issue `validate` finds and the summary lines; 1 when there is an error, else 0."""
-    from agentflow.config import deprecation_notes, validate
+    from agentflow.config_validate import deprecation_notes, validate
     from agentflow.guards import settings_coverage
     from agentflow.pack_fix import shown
 

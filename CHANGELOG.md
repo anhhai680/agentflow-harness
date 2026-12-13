@@ -12,6 +12,9 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 ### Fixed
 
 - Azure DevOps: `connectionData` (the `ado token valid` doctor row, the Boards display name, the Repos user id) is now asked with `api-version=7.1-preview.1`, the only version the endpoint serves; plain `7.1` was a 400 that read as "a reply agentflow refuses to use" (issue 186).
+### Changed
+
+- The config validator moved from `config.py` to `config_validate.py` (with `config_validate_steps.py`, `_lanes.py`, `_hosts.py` and `_rules.py`): import `validate`, `validate_usage` and `deprecation_notes` from `agentflow.config_validate`.
 
 ## [3.76] - 2026-12-12
 

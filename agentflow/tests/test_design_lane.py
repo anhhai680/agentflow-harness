@@ -300,7 +300,8 @@ def test_doc_checks_fail_on_a_missing_section_or_doc(design):
 
 
 def test_unknown_doc_check(design, tmp_cfg):
-    from agentflow.config import DOC_CHECK_NAMES, load_config, validate
+    from agentflow.config import DOC_CHECK_NAMES, load_config
+    from agentflow.config_validate import validate
 
     results = run_doc_checks(list(DOC_CHECK_NAMES), design.root, head(design.root), IDEA, DECISIONS)
     assert [r.name for r in results] == list(DOC_CHECK_NAMES)  # every name config accepts is a check
