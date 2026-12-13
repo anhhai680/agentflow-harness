@@ -324,6 +324,6 @@ Panel behaviour (section 6; D12, D13 and D16):
   - `Fixed`: "`ghe_scope_rows` without a repository judges a classic token's `repo` scope instead of always warning.";
   - then rename it to `## [3.81] - <date>` with a fresh, empty `## [Unreleased]` above it.
 
-- [ ] **Step 1:** Make the bump and the changelog entry.
-- [ ] **Step 2:** Run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q`. Expected: PASS.
-- [ ] **Step 3:** Run `uvx ruff@0.17.4 check .` (expect `All checks passed!`) and `bin/agentflow validate` (expect `0 warnings`). Check that `git diff --stat agentflow/tests/fixtures/explain/` is empty.
+- [x] **Step 1:** Make the bump and the changelog entry.
+- [x] **Step 2:** Run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q`. Expected: PASS.
+- [x] **Step 3:** Run `uvx ruff@0.17.4 check .` (expect `All checks passed!`) and `bin/agentflow validate` (expect `0 warnings`). Check that `git diff --stat agentflow/tests/fixtures/explain/` is empty.

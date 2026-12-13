@@ -7,6 +7,16 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.81] - 2026-12-13
+
+### Added
+
+- Your settings → Integrations: a GitHub Enterprise toggle and connections panel (hostname, organization, token source, git sign-in, write-only token, Test connection, Save token, Remove); `POST /api/user-config/ghe/test|token|remove`; the switch saves on only after a connection's token has passed; GitHub Enterprise host and parked badges; `/api/info` reports the GitHub Enterprise switch.
+
+### Fixed
+
+- `ghe_scope_rows` without a repository judges a classic token's `repo` scope instead of always warning.
+
 ## [3.80] - 2026-12-13
 
 ### Fixed
