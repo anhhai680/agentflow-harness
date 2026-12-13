@@ -490,7 +490,7 @@ Expected: PASS. Then lint.
   obligations).
 - Produces: none.
 
-- [ ] **Step 1: Edit the docs** as spec §9 lists:
+- [x] **Step 1: Edit the docs** as spec §9 lists:
   - The vuln spec gets a bullet in "Decided behaviour" (a major bump takes the plan-to-review path), the §2 rows for
     the six new steps and `patch`'s `unless: major_bump`, and the Boundaries line saying "triage approval approves
     the bump; plan approval approves the migration (issue #191)". Add the pointer section.
@@ -502,11 +502,11 @@ Expected: PASS. Then lint.
   - `ARCHITECTURES.md` §5 gets a `vuln_bump.py` line (the pure major-bump rule and the vuln plan key).
   - `CHANGELOG.md` under `## [Unreleased]` → `Added`: "A vuln run whose upgrade is a major bump takes the plan,
     per-task build and branch review path, and is never auto-merged (#191)."
-- [ ] **Step 2: Bump the version.** Set `3.78` in `pyproject.toml` and `ENGINE_VERSION` (check
+- [x] **Step 2: Bump the version.** Set `3.78` in `pyproject.toml` and `ENGINE_VERSION` (check
   `git show origin/main:pyproject.toml` first, and go past `main` if it moved). Rename `## [Unreleased]` to
   `## [3.78] - 2026-12-13`, and add an empty `## [Unreleased]` above it.
-- [ ] **Step 3: Run the doc checks**
+- [x] **Step 3: Run the doc checks**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_feature_map.py agentflow/tests/test_invariants.py --import-mode=prepend -q`
 Expected: PASS. Then `uvx ruff@0.17.4 check .` passes and `bin/agentflow validate` prints `0 warnings`.
-- [ ] **Step 4: Commit**: "Document the major-bump vuln path and bump the version to 3.78"
+- [x] **Step 4: Commit**: "Document the major-bump vuln path and bump the version to 3.78"

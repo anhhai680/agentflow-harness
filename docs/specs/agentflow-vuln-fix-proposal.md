@@ -78,6 +78,9 @@ ready for review, with the same guarantees a bug run gives: verify, review, CI, 
   never batched across packages.
 - **`advisory_cleared` is on the engine floor for the `vuln` lane.** A pack whose ecosystem has no scanner can't use
   the lane. It patches by hand, or with `bug`/`--task`.
+- **A major bump takes the plan-to-review path (issue #191).** When the triage says the upgrade is a major bump, the
+  run plans the migration, builds it task by task, probes again and reviews the whole branch, and it is never
+  auto-merged. See "Major bumps (issue #191)" below.
 
 ## Design
 
@@ -116,7 +119,11 @@ ready for review, with the same guarantees a bug run gives: verify, review, CI, 
 | define | `triage` (new, role `plan`, prompt `vuln_triage.md`, skill `@skills.map.patch`) | reads `alert.md` and the manifest, writes `runs/{run}/triage.md`; the phase's approval follows |
 | build | `setup` | existing gate step; `vuln` is added to its `lanes` |
 | build | `advisory_red` (new, `type: gate`, `gates: []`, `expect: advisory_present`) | the runner runs the `vuln.probe` gate on the fork commit; no agent |
-| build | `patch` (new, role `build`, prompt `vuln_patch.md`, `gates: build`, `expect: advisory_cleared`, `fix_loop`, `commit: true`, message `Patch {slug}`) | upgrades with the ecosystem's own package manager, regenerates the lockfile and fixes what breaks |
+| build | `patch` (new, role `build`, prompt `vuln_patch.md`, `gates: build`, `expect: advisory_cleared`, `fix_loop`, `commit: true`, message `Patch {slug}`; `unless: major_bump`) | upgrades with the ecosystem's own package manager, regenerates the lockfile and fixes what breaks |
+| define/plan | `vuln_plan`, `vuln_plan_reconcile`, `vuln_plan_review` (`when: major_bump`) | a major bump only: plan the migration, reconcile it, and a fresh doubt review before the plan's approval |
+| build | `vuln_build` (`when: major_bump`) | a major bump only: the plan's tasks, one session each, with `vuln_task_review` per task |
+| build | `advisory_green` (`type: gate`, `expect: advisory_cleared`, `when: major_bump`) | a major bump only: the runner probes again; no agent |
+| review | `vuln_branch_review` (`when: major_bump`) | a major bump only: a branch review before `vuln_review` |
 | verify | `setup`, `verify` | existing steps; `vuln` is added to their `lanes` |
 | review | `plan_fixes`, `fix_findings` | existing steps; `vuln` is added to their `lanes` |
 | review | `vuln_review` (new, role `review`, prompt `vuln_review.md`, `blocks_on_findings`) | the supply-chain review, in place of `branch_review` for this lane |
@@ -293,6 +300,14 @@ unplanned.
 - The key is protected, because turning it off from the dashboard weakens a run. `validate` wants a bool, and with
   `true` it wants `vuln` in `lanes`.
 
+## Major bumps (issue #191)
+
+The full design is in `docs/specs/agentflow-issue-191.md`. In short: `vuln_bump.py` reads the last
+`triage_rendered` event and decides whether the upgrade is a major bump; the `major_bump` condition (check
+`vuln_major_bump`, false before triage) turns on the steps in §2 and turns `patch` off. The vuln plan is keyed by the
+run slug. Two obligations, `vuln_plan_approved` and `vuln_branch_reviewed`, apply only to a major bump, and
+`auto_merge` refuses a major run with its own skip reason.
+
 ## Config (each key ships with its four obligations: Settings field or `_PROTECTED_KEYS`, `validate`, a `test_config_edit` case, a playbook §14 line)
 
 ```yaml
@@ -337,7 +352,7 @@ skills:
   - end at a PR that is ready for review.
 - **Ask first (a stop for a human):**
   - there is no upgrade path inside the manifest's constraints;
-  - the fix is a major bump (the triage approval covers this);
+  - the fix is a major bump (triage approval approves the bump; plan approval approves the migration, issue #191);
   - the fix replaces the package;
   - the probe can't reproduce the advisory.
 - **Never:**
