@@ -12,7 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from agentflow.config import FLOOR_ID, load_config, validate
+from agentflow.config import FLOOR_ID, load_config
+from agentflow.config_validate import validate
 from agentflow.gitops import merge_in_progress
 from agentflow.hitl import approve
 from agentflow.pipeline import RunOptions, advance, start

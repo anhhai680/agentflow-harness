@@ -20,7 +20,8 @@ import pytest
 import yaml
 
 from agentflow import gitops
-from agentflow.config import Gate, Phase, Step, load_config, validate
+from agentflow.config import Gate, Phase, Step, load_config
+from agentflow.config_validate import validate
 from agentflow.config_trust import ConfigUntrusted, trusted_config_path
 from agentflow.flow import main
 from conftest import PYTHON_CONFIG

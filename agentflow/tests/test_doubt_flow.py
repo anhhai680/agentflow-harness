@@ -718,7 +718,8 @@ def test_a_planted_signing_program_is_refused_before_the_commit(flow, tmp_path):
 def test_the_engine_defaults_run_the_doubt_review(sparse_repo):
     """A sparse pack states no `phases:`, so the doubt review comes from the engine defaults alone."""
     from agentflow import pack
-    from agentflow.config import load_config, validate
+    from agentflow.config import load_config
+    from agentflow.config_validate import validate
 
     cfg = load_config(pack.pack_config(sparse_repo))
     ctx = make_ctx(cfg, sparse_repo, "feature", {"module": "demo"})

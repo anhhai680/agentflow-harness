@@ -321,7 +321,7 @@ def test_settings_coverage_malformed_file_is_a_warning(tmp_path):
 
 
 def test_settings_file_that_is_a_directory_is_no_allow_rule_and_validate_does_not_raise(tmp_path):
-    from agentflow.config import validate
+    from agentflow.config_validate import validate
 
     (tmp_path / ".claude" / "settings.json").mkdir(parents=True)
     assert guards.has_bash_allow_rule(tmp_path) is False

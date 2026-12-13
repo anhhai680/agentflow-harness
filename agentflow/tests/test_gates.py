@@ -370,18 +370,27 @@ def test_without_a_resource_two_processes_do_overlap(tmp_git, tmp_path):
     assert sorted(r["passed"] for r in results) == [False, True]
 
 
-def test_an_ungrouped_gate_with_a_resource_still_takes_the_lock(tmp_git, tmp_path):
+def test_an_ungrouped_gate_with_a_resource_still_takes_the_lock(tmp_git, tmp_path, monkeypatch):
     import threading
     import time
+    from types import SimpleNamespace
 
+    from agentflow import gates
     from agentflow.gates import resource_lock
 
-    held, release = threading.Event(), threading.Event()
+    held, waiting = threading.Event(), threading.Event()
+
+    def polling_sleep(seconds):  # the gate found the lock taken and polls: it is waiting from here on
+        waiting.set()
+        time.sleep(seconds)
+
+    monkeypatch.setattr(gates, "time", SimpleNamespace(monotonic=time.monotonic, sleep=polling_sleep))
 
     def hold():
         with resource_lock(tmp_git, "db"):
             held.set()
-            release.wait(0.6)
+            if waiting.wait(5):  # hold 0.6 s from the gate's first wait, not from here: a slow runner can't eat it
+                time.sleep(0.6)
 
     thread = threading.Thread(target=hold)
     thread.start()
@@ -1108,7 +1117,7 @@ def test_gate_timeout_min_and_report_parse(tmp_cfg):
 
 
 def _gate_issues(tmp_cfg, **keys):
-    from agentflow.config import validate
+    from agentflow.config_validate import validate
 
     path = tmp_cfg(_gate_patch(**keys))
     return [i for i in validate(load_config(path), path.parent.parent) if i.path.startswith("gates.py_lint")]
@@ -1144,7 +1153,7 @@ def test_validate_gate_timeout_and_report(tmp_cfg):
 
 
 def test_gate_timeout_not_default_resolve_kind(tmp_cfg):
-    from agentflow.config import validate
+    from agentflow.config_validate import validate
 
     assert "gate_timeout" not in load_config(PYTHON_CONFIG).autonomy.get("resolve_kinds", {})
     path = tmp_cfg({"autonomy": {"resolve_kinds": {"gate_timeout": 1}}})

@@ -5,7 +5,8 @@ from __future__ import annotations
 import dataclasses
 
 from agentflow import flow
-from agentflow.config import Issue, WorkSource, deprecation_notes, validate
+from agentflow.config import Issue, WorkSource
+from agentflow.config_validate import deprecation_notes, validate
 
 
 def _with_kind(cfg, kind):
