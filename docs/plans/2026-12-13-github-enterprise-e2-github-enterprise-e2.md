@@ -119,25 +119,25 @@ Expected: PASS.
 - Consumes: `forge_github.GhHost`, `GITHUB_COM`, `enterprise_host(conn)`, and `_gh`/`gh_json` with `host=` (Task 1).
 - Produces: `class GitHubTracker: def __init__(self, host: GhHost = GITHUB_COM)`. `name` is `"github"` for github.com and `"github_enterprise"` otherwise. `finding_format` and `ref_prefix` are unchanged. `TRACKER = GitHubTracker(GITHUB_COM)`. `tracker_for_enterprise(connection: GheConnection) -> GitHubTracker`. `issue`, `issue_state`, `issue_status_facts`, `open_issues`, `_gh_out`, `_json` and `_api_link` gain `*, host: GhHost = GITHUB_COM`.
 
-- [ ] **Step 1: Write the failing tests** (the same fixtures as Task 1: fake `gh`, env log, `_origin_url` patched, `MY_GHE`).
+- [x] **Step 1: Write the failing tests** (the same fixtures as Task 1: fake `gh`, env log, `_origin_url` patched, `MY_GHE`).
   - `test_github_com_tracker_is_unchanged`: `TRACKER.name == "github"`. `TRACKER.add_label(repo, "5", "x")` runs with `env=None` and today's argv.
   - `test_ghe_tracker_calls_carry_the_host` (parametrized over `issue`, `issue_state`, `open_issues`, `add_label`, `remove_label`, `create_label`, `comment`, `create_issue`, `link_pr`): every logged call has `GH_HOST == "github.contoso.com"` and `tokens == ["GH_ENTERPRISE_TOKEN"]`, and every recorded env has `GH_REPO == "github.contoso.com/fabrikam/app"`.
   - `test_ghe_tracker_name_and_format`: `tracker_for_enterprise(CONN).name == "github_enterprise"`, `ref_prefix == "#"`, `finding_format == "markdown"`.
   - `test_ghe_tracker_token_error_is_a_gh_error`: `MY_GHE` unset makes `add_label` raise a `GhError` that names the connection, and runs nothing.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_tracker_github_ghe.py --import-mode=prepend -q`
 Expected: FAIL (`ImportError: cannot import name 'tracker_for_enterprise'`).
 
-- [ ] **Step 3: Implement** `GitHubTracker.__init__`, `**self._kw` forwarding as in Task 1, and `tracker_for_enterprise(conn) = GitHubTracker(forge_github.enterprise_host(conn))`.
+- [x] **Step 3: Implement** `GitHubTracker.__init__`, `**self._kw` forwarding as in Task 1, and `tracker_for_enterprise(conn) = GitHubTracker(forge_github.enterprise_host(conn))`.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_tracker_github_ghe.py agentflow/tests/test_tracker.py agentflow/tests/test_host_seams.py --import-mode=prepend -q`
 Expected: PASS. If `test_tracker.py` does not exist, run the tests that import `tracker_github` instead (`grep -l tracker_github agentflow/tests/*.py`).
 
-- [ ] **Step 5: Lint and hand off.**
+- [x] **Step 5: Lint and hand off.**
 
 ---
 
