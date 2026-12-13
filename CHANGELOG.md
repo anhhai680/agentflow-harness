@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.80] - 2026-12-13
+
+### Fixed
+
+- `ship` sync: a conflicted file that a person had settled in the run's work tree but not `git add`ed no longer stops the resumed run again as "a file without conflict markers"; the runner stages a markerless path whose stages had a real text conflict (a binary conflict still goes to a human) and goes on (part of #196; restarting a stopped sync on a moved target and the step guard's exemption for content taken from the target follow separately).
+
 ## [3.79] - 2026-12-13
 
 ### Added
