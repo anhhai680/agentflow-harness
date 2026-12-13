@@ -104,7 +104,7 @@ The chapter mirrors §19's shape. Its parts, in this order, with what each must 
 
 §19 part 10: append to its first paragraph "With GitHub Enterprise as well, §20 part 8 has the table for all three switches."
 
-- [ ] **Step 1: Write the failing tests** in `agentflow/tests/test_ghe_docs.py`
+- [x] **Step 1: Write the failing tests** in `agentflow/tests/test_ghe_docs.py`
 
 ```python
 def _chapter() -> str:
@@ -164,24 +164,24 @@ def test_pack_reference_ghe_lines_describe_the_panel():
         assert "Your settings → Integrations" in line
 ```
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [x] **Step 2: Run the tests to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ghe_docs.py --import-mode=prepend -q`
 Expected: FAIL (no `## 20. GitHub Enterprise`; §14 lines still say "until the GitHub Enterprise panel ships").
 
-- [ ] **Step 3: Write §20, the two §14 lines and the §19 pointer** as specified above, after reading `ghe_auth.py` (store and read argv), `doctor.py` (`ghe` rows and fixes) and `doctor_ghe.py`.
+- [x] **Step 3: Write §20, the two §14 lines and the §19 pointer** as specified above, after reading `ghe_auth.py` (store and read argv), `doctor.py` (`ghe` rows and fixes) and `doctor_ghe.py`.
 
-- [ ] **Step 4: Run the tests and the pack-reference invariant**
+- [x] **Step 4: Run the tests and the pack-reference invariant**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ghe_docs.py agentflow/tests/test_invariants.py agentflow/tests/test_config_edit.py::test_playbook_lists_the_azure_boards_keys --import-mode=prepend -q`
 Expected: all pass.
 
-- [ ] **Step 5: Lint**
+- [x] **Step 5: Lint**
 
 Run: `uvx ruff@0.17.4 check .`
 Expected: `All checks passed!`
 
-- [ ] **Step 6: Commit** (the runner commits in a run): `Add playbook chapter 20 on GitHub Enterprise and pin it to the engine's lines`
+- [x] **Step 6: Commit** (the runner commits in a run): `Add playbook chapter 20 on GitHub Enterprise and pin it to the engine's lines`
 
 ---
 

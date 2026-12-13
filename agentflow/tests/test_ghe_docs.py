@@ -1,0 +1,113 @@
+"""The GitHub Enterprise documentation (playbook chapter 20) is pinned to the engine's own lines."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from agentflow import ghe_auth, integrations
+
+REPO = Path(__file__).resolve().parents[2]
+PLAYBOOK = REPO / "docs" / "agentflow-playbook.md"
+
+
+def _between(text: str, start: str, end: str | None) -> str:
+    """The text from the first `start` up to the next `end` after it (or to the end when `end` is None)."""
+    begin = text.index(start)
+    if end is None:
+        return text[begin:]
+    return text[begin : text.index(end, begin + len(start))]
+
+
+def _chapter() -> str:
+    return _between(PLAYBOOK.read_text(encoding="utf-8"), "## 20. GitHub Enterprise", None)
+
+
+def test_playbook_ends_with_the_github_enterprise_chapter():
+    text = PLAYBOOK.read_text(encoding="utf-8")
+    assert text.index("\n## 19. Azure DevOps") < text.index("\n## 20. GitHub Enterprise")
+    assert "\n## " not in _chapter().split("\n", 1)[1]  # no chapter after it
+
+
+def test_ghe_chapter_has_its_parts_in_order():
+    parts = [
+        "### 1. Turning it on",
+        "### 2. The token",
+        "### 3. Connections and token sources",
+        "### 4. `git_auth`",
+        "### 5. Pack keys",
+        "### 6. Issues, claims and findings",
+        "### 7. The vuln lane is GitHub-only",
+        "### 8. A mixed workspace",
+        "### 9. Troubleshooting with `doctor`",
+    ]
+    chapter = _chapter()
+    assert [chapter.index(p) for p in parts] == sorted(chapter.index(p) for p in parts)
+
+
+def test_ghe_chapter_quotes_the_engine_lines():
+    chapter = _chapter()
+    for line in (
+        integrations.PARKED_LINE["github_enterprise"],
+        integrations.NO_GHE_CONNECTION_LINE,
+        integrations.BOTH_OFF,
+        integrations.GHE_VULN_LANE,
+        "Add a connection and pass Test connection first",
+        "Turn GitHub Enterprise off first, or add another connection.",
+    ):
+        assert line in chapter, line
+
+
+def test_ghe_chapter_names_every_doctor_row_in_order():
+    rows = [
+        "ghe connection",
+        "ghe token",
+        "ghe token valid",
+        "ghe organization",
+        "ghe scopes",
+        "ghe version",
+        "ghe git auth",
+    ]
+    part = _between(_chapter(), "### 9.", None)
+    assert [part.index(f"| `{r}` |") for r in rows] == sorted(part.index(f"| `{r}` |") for r in rows)
+
+
+def test_ghe_chapter_names_the_token_rules():
+    chapter = _chapter()
+    for fact in (
+        ghe_auth.KEYCHAIN_SERVICE,
+        "ghe-<hostname>-<organization>.token",
+        "`0600`",
+        "`GH_ENTERPRISE_TOKEN`",
+        "`GH_TOKEN`",
+        "`*.ghe.com`",
+        "`GITHUB_ENTERPRISE_TOKEN`",
+        "3.14",
+        "`ghe_host`",
+        "`ghe_git_auth`",
+    ):
+        assert fact in chapter, fact
+
+
+def test_ghe_chapter_never_shows_a_token():
+    chapter = _chapter()
+    assert not re.search(r"gh[pousr]_[A-Za-z0-9]|github_pat_[A-Za-z0-9]|\b[0-9a-f]{40}\b", chapter)
+    assert not re.search(r"-w +[^\s`]", chapter)  # `security ... -w` prompts; never `-w <token>`
+
+
+def test_ghe_mixed_workspace_table_has_every_combination():
+    part = _between(_chapter(), "### 8.", "### 9.")
+    rows = [line for line in part.splitlines() if re.match(r"^\| (on|off) \|", line)]
+    switches = {tuple(c.strip().split(" ")[0] for c in r.strip("|").split("|")[:3]) for r in rows}
+    assert len(rows) == 8 and len(switches) == 8
+    assert "| off | off | off | refused | refused | refused | refused |" in part
+    assert "| off | on | on | parked | works | works | works |" in part
+    assert "| on | off | on | works | parked | works | parked |" in part
+
+
+def test_pack_reference_ghe_lines_describe_the_panel():
+    section = _between(PLAYBOOK.read_text(encoding="utf-8"), "## 14.", "## 15.")
+    for key in ("github_enterprise.enabled", "github_enterprise.connections"):
+        line = next(x for x in section.splitlines() if x.startswith(f"- `{key}`:"))
+        assert "until the GitHub Enterprise panel ships" not in line
+        assert "Your settings → Integrations" in line
