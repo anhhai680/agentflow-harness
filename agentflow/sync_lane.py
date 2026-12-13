@@ -123,11 +123,12 @@ class SyncLane:
         self.run.emit("sync_started", key=key, target=target, target_sha=pulled.target_sha, conflicts=pulled.conflicts,
                       **extra)
         notes: list[str] = []  # what the resolver said, for the pull request
-        security: list[str] = []  # security-overlay paths a session resolved: recorded, and audited by conformance
-        if pulled.conflicts and self._resolve_conflicts(phase, step, key, notes, security) == "stopped":
+        # security-overlay paths a session resolved: each is recorded as it happens (so a stop and resume keeps it) and
+        # audited by conformance; this list starts from what an earlier pass of the same merge recorded
+        security: list[str] = self._recorded_security(pulled.target_sha)
+        if pulled.conflicts and self._resolve_conflicts(phase, step, key, notes, security, pulled.target_sha) == "stopped":
             return "stopped"
         if security:
-            self.run.emit("security_path_resolved_by_agent", key=key, paths=security, target_sha=pulled.target_sha)
             notes.append(f"Security paths resolved by the sync session: {', '.join(security)}")
         gated = self._verify_merge(phase, step, key, notes)
         if gated != "done":
@@ -157,9 +158,25 @@ class SyncLane:
                 latest = e
         return str(latest.get("backlog_blob") or "")
 
+    def _recorded_security(self, target_sha: str) -> list[str]:
+        """The security paths already recorded for the merge of `target_sha` (an earlier pass that stopped)."""
+        paths: list[str] = []
+        for e in self.run.events.read():
+            if e["type"] == "security_path_resolved_by_agent" and e.get("target_sha") == target_sha:
+                paths.extend(p for p in e.get("paths") or [] if p not in paths)
+        return paths
+
+    def _record_security(self, key: str, target_sha: str, found: list[str], security: list[str]) -> None:
+        """Add the security paths in `found` to `security` and emit the event for the new ones at once."""
+        new = [p for p in found if self._security_path(p) and p not in security]
+        if new:
+            security.extend(new)
+            self.run.emit("security_path_resolved_by_agent", key=key, paths=new, target_sha=target_sha)
+
     # ------------------------------------------------------------------ conflicts
 
-    def _resolve_conflicts(self, phase: Phase, step: Step, key: str, notes: list[str], security: list[str]) -> Outcome:
+    def _resolve_conflicts(self, phase: Phase, step: Step, key: str, notes: list[str], security: list[str],
+                           target_sha: str) -> Outcome:
         """Resolve the unmerged paths, round by round. `security` collects the security-overlay paths the sync session
         was handed (or whose markers were already gone and the runner staged): none is a human's stop, so the run keeps
         a record of each (`run_sync`)."""
@@ -175,7 +192,7 @@ class SyncLane:
             settled = [p for p in unmerged if p not in marked and not self._human_only(p, sync)
                        and had_text_conflict(self.worktree, p)]
             if settled:
-                security.extend(p for p in settled if self._security_path(p) and p not in security)
+                self._record_security(key, target_sha, settled, security)
                 _git_or_raise(self.worktree, "add", "--", *settled)
                 unmerged = unmerged_paths(self.worktree)
                 if not unmerged:
@@ -199,8 +216,8 @@ class SyncLane:
             if outcome != "done":
                 return "stopped"
             self._note(f"{key}/{sync.id}-{session}", notes)
-            security.extend(p for p in marked if self._security_path(p) and p not in security)
             still = conflict_markers(self.worktree, marked)
+            self._record_security(key, target_sha, [p for p in marked if p not in still], security)
             if not still:
                 _git_or_raise(self.worktree, "add", "--", *marked)  # what a person does once a file is resolved
                 return "done"

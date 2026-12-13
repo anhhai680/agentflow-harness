@@ -321,6 +321,28 @@ def test_a_security_path_conflict_the_session_leaves_unresolved_is_a_humans(flow
     assert not flow_repo.events(run, "security_path_resolved_by_agent") and not pushed(git, flow_repo, run)
 
 
+def test_a_security_path_the_session_resolved_stays_recorded_when_a_later_path_stops_for_a_human(flow_repo, gh, git):
+    """A stop and a resume must not lose the record of the security path the session already resolved."""
+    other = "toy/staff_auth/other.py"
+    markers = "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> next\n"
+    run = begin(flow_repo)
+    own_work(flow_repo, run, {SECURITY_PATH: "branch\n", other: "branch\n"})
+    target_moves(flow_repo, git, {SECURITY_PATH: "target\n", other: "target\n"})
+    step = {"write": {SECURITY_PATH: "both\n", other: markers},
+            "result": {"status": "done", "summary": "resolved one"}}
+    left = resolving(other, markers)
+    flow_repo.script({SYNC.format(n=1): [step], SYNC.format(n=2): [left]})
+    assert go(flow_repo, run) == "waiting_human"
+    (recorded,) = flow_repo.events(run, "security_path_resolved_by_agent")
+    assert SECURITY_PATH in recorded["paths"] and other not in recorded["paths"]
+    write(Path(run.state["worktree"]), {other: "settled by a person\n"})
+    approve(run, "ship/finish", by="me")
+    assert go(flow_repo, run) == "done", run.state.get("waiting")
+    (synced,) = flow_repo.events(run, "base_synced")
+    assert SECURITY_PATH in synced["security_paths"]
+    assert any(SECURITY_PATH in n for n in synced["notes"])
+
+
 def test_without_a_sync_session_a_conflict_is_a_humans(flow_repo, gh, git):
     run = begin(flow_repo)
     conflict(flow_repo, run, git)
