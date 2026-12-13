@@ -9,6 +9,13 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [3.81] - 2026-12-13
 
+### Added
+
+- GitHub Enterprise forge: runs on a GHE `origin` open, fix, mark ready and merge pull requests through `gh` with a per-call host environment; the runner's git over HTTPS sends the connection's token as a header scoped to its host; doctor's `ghe git auth` row; `run_started` records `ghe_host` and `ghe_git_auth`.
+
+### Removed
+
+- The GitHub Enterprise "not available in this version" refusal.
 ### Fixed
 
 - The `ci` step no longer spends fix rounds or reruns on red checks while `origin/<target>` is missing from the pushed head (issue #197): it first merges the target in and pushes it (`ci_synced`, reason `base_moved`, counted in `ci.sync_rounds`), then watches the new head. A red that remains on a head containing the target takes the usual fix path, and its stop names `origin/<target>` when the target fails the same checks.

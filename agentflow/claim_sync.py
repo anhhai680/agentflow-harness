@@ -467,6 +467,9 @@ def release_run(cfg: Config, run: Run, reason: str) -> None:
     if integrations_run.github_off(cfg, run):
         integrations_run.owe(run, "github", "claim_release", item, reason=reason)
         return
+    if integrations_run.ghe_off(cfg, run.repo, run):
+        integrations_run.owe(run, "github_enterprise", "claim_release", item, reason=reason)
+        return
     held = _run_claim(run, row)
     repo = Path(run.repo)
     try:
@@ -590,7 +593,8 @@ def release_merged(cfg: Config, repo: Path, fetch: bool = False) -> list[str]:
     released: list[str] = []
     try:
         repo = Path(repo)
-        git_on = backlog_path(cfg.work_source) is not None and not integrations_run.github_off(cfg)  # no push while off
+        git_on = (backlog_path(cfg.work_source) is not None and not integrations_run.github_off(cfg)
+                  and not integrations_run.ghe_off(cfg, repo))  # no push while off
         if not git_on and cfg.hosts.tracker != "azure_boards":
             return released
         runs = _candidates(repo)

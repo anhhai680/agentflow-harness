@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
-from agentflow.forge import GHE_NOT_SHIPPED_LINE, HostError
+from agentflow.forge import HostError
 
 if TYPE_CHECKING:
     from agentflow.config import Config
@@ -121,9 +121,10 @@ def for_repo(repo: Path | str, cfg: Config | None = None) -> Tracker:
     """The tracker a repository uses, behind the user's host switches (docs/agentflow-issue-156-proposal.md). `cfg`
     None (or a stand-in with no `hosts` or `switches`) means GitHub with the default switches. A host whose switch is
     off raises `integrations.HostOff`; Azure Boards with its switch on is `tracker_azure`'s tracker (issue-160), which
-    reads its connection and token only at its first call. Every refusal comes before any import of a host module, and
-    this runs no process and reads no file. `integrations` is imported here because it imports `forge`, which this
-    module imports."""
+    reads its connection and token only at its first call. Every `HostOff` comes before any import of a host module. The
+    GitHub Enterprise branch reads `origin` and the user file, never a token, and raises `HostError` when no connection
+    serves the repository; the other branches run no process and read no file. `integrations` is imported here because
+    it imports `forge`, which this module imports."""
     from agentflow import integrations
 
     hosts = getattr(cfg, "hosts", integrations.GITHUB_ONLY)
@@ -137,7 +138,9 @@ def for_repo(repo: Path | str, cfg: Config | None = None) -> Tracker:
     if hosts.tracker == "github_enterprise":
         if not switches.github_enterprise:
             raise integrations.HostOff("github_enterprise")
-        raise HostError(GHE_NOT_SHIPPED_LINE)
+        from agentflow import forge_github, tracker_github
+
+        return tracker_github.tracker_for_enterprise(forge_github.enterprise_connection(Path(repo), cfg))
     if not switches.github:
         raise integrations.HostOff("github")
     from agentflow import tracker_github

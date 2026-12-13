@@ -3,10 +3,11 @@ proposal section 8 and C4; github.com: issue-177, spec C2).
 
 An actor module. `env_for(repo)` is `{}` unless the host's switch is on and `origin` is that host's HTTPS remote: for
 Azure DevOps, a user connection matches it and that connection's `git_auth` is `pat`; for GitHub, `origin` is
-`https://github.com/...` and the user's `github.token` source gives a token. Then it is the three `GIT_CONFIG_*`
-variables that give one `git` subprocess the token, never argv and never `.git/config`. `ado_auth`, `ado_http` and
-`github_auth` are imported only after their switch and origin checks, so with a host off nothing of it loads and no
-token is read. It never writes `os.environ`: a caller merges the result into the env of the one subprocess it starts.
+`https://github.com/...` and the user's `github.token` source gives a token; for GitHub Enterprise (github-enterprise-e2),
+`origin` is an `https` remote on a connection's host and organization and that connection's `git_auth` is `token`.
+Then it is the three `GIT_CONFIG_*` variables that give one `git` subprocess the token, never argv and never
+`.git/config`. `ado_auth`, `ado_http`, `github_auth` and `ghe_auth` are imported only after their switch and origin
+checks, so with a host off nothing of it loads and no token is read. It never writes `os.environ`: a caller merges the result into the env of the one subprocess it starts.
 """
 
 from __future__ import annotations
@@ -37,7 +38,15 @@ GITHUB_NO_TOKEN_LINE = (
     "No GitHub token for git over HTTPS (github.token: {source}): set `github.token` in your user config, or run "
     "`gh auth login`."
 )
+GHE_REJECTED_LINE = (
+    "GitHub Enterprise ({who}) refused the token the runner sent; replace it (github_enterprise.connections) or "
+    "check that it may read this repository. No other source was tried."
+)
 _KEY = re.compile(r"GIT_CONFIG_KEY_[0-9]+")
+_SEAM = re.compile(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/")  # the test seams' one accepted form
+_EXTRAHEADER = re.compile(r"http\.(.+)\.extraheader")
+_HOST_SCOPE = re.compile(r"https://([^/]+)/")  # a header scope that is a host and nothing more
+_GITHUB_SCOPE = "https://github.com/"
 _FAILED = "Authentication failed for '"  # git's words when a server answers 401 to a request
 _NO_USER = "could not read Username for '"  # git's words when it has no credentials and may not prompt
 
@@ -82,7 +91,7 @@ def env_for(repo: Path) -> dict[str, str]:
         switches = integrations_run.switches()
     except layers.LayerError as exc:
         raise _git_error(str(exc)) from exc
-    if not (switches.azure_devops or switches.github):
+    if not (switches.azure_devops or switches.github or switches.github_enterprise):
         return {}
     url = integrations_run._origin_url(repo)
     if not isinstance(url, str):
@@ -93,7 +102,95 @@ def env_for(repo: Path) -> dict[str, str]:
             return _azure_env(url, remote)
     if switches.github and _github_https(url):
         return _github_env()
+    if switches.github_enterprise:
+        return _ghe_env(url)
     return {}
+
+
+def _scheme_https(url: str) -> bool:
+    try:
+        return urllib.parse.urlsplit(url).scheme.lower() == "https"
+    except ValueError:
+        return False
+
+
+def _ghe_connection(url: str) -> integrations.GheConnection | None:
+    """The user's GitHub Enterprise connection that serves `url`: an `https` remote on a connection's host whose owner
+    is its organization. Each check runs only if the earlier passed; it reads no token. Raises `layers.LayerError`."""
+    if not _scheme_https(url):
+        return None
+    remote = forge.Remote.parse(url, integrations_run.enterprise_hosts())
+    if remote is None or remote.host != forge.GITHUB_ENTERPRISE:
+        return None
+    conns, _ = integrations.parse_ghe_connections(layers.load_user_settings().github_enterprise.get("connections"))
+    return integrations.match_ghe(conns, remote.hostname, remote.owner)
+
+
+def _header_env(token: str, index: int, scope: str) -> dict[str, str]:
+    """The three variables that give one `git` subprocess `token` for `scope` (the same header GitHub's is)."""
+    header = base64.b64encode(f"{_GITHUB_USER}{token}".encode()).decode("ascii")
+    return {
+        "GIT_CONFIG_COUNT": str(index + 1),
+        f"GIT_CONFIG_KEY_{index}": f"http.{scope}.extraheader",
+        f"GIT_CONFIG_VALUE_{index}": f"{_BASIC}{header}",
+    }
+
+
+def _seam(name: str) -> str | None:
+    """`http://127.0.0.1:<port>/` when the test seam is on (`AGENTFLOW_TESTING` is `1`) and the variable `name` is
+    exactly that form with a port from 1 to 65535; None otherwise."""
+    if os.environ.get("AGENTFLOW_TESTING") != "1":
+        return None
+    found = _SEAM.fullmatch(os.environ.get(name, ""))
+    if found is None or int(found.group(1)) > 65535:
+        return None
+    return found.group(0)
+
+
+def _ghe_seam_scope() -> str | None:
+    """The test seam of GitHub Enterprise's header scope (`AGENTFLOW_GHE_GIT_BASE`), as `github_auth.seam_scope` is
+    GitHub's; `github_auth` is not imported."""
+    return _seam("AGENTFLOW_GHE_GIT_BASE")
+
+
+def _ghe_env(url: str) -> dict[str, str]:
+    """The GitHub Enterprise branch: an `https` remote on a connection's host and organization, that connection's
+    `git_auth` being `token`, the runner's `GIT_CONFIG_COUNT`, then the token."""
+    try:
+        conn = _ghe_connection(url)
+    except layers.LayerError as exc:
+        raise _git_error(str(exc)) from exc
+    if conn is None or conn.git_auth != "token":
+        return {}
+    index = _next_index()
+    from agentflow import ghe_auth  # here: with GitHub Enterprise off, nothing of it loads and no token is read
+
+    try:
+        token = ghe_auth.token(conn)
+    except ghe_auth.GhEnterpriseAuthError as exc:
+        raise _git_error(f"{exc} {exc.fix}") from exc
+    return _header_env(token, index, _ghe_seam_scope() or f"https://{conn.hostname}/")
+
+
+def ghe_source(repo: Path) -> str | None:
+    """Which source would give `repo`'s `origin` its token: `credential_manager` for a connection that leaves git to
+    the credential manager, else `ghe_auth.SOURCE_NAMES`; None when GitHub Enterprise's header does not apply (it is
+    off, `origin` is not an `https` remote that matches a connection, or the user file cannot be read). Reads no token
+    and runs no program; never raises."""
+    try:
+        if not integrations_run.switches().github_enterprise:
+            return None
+        url = integrations_run._origin_url(repo)
+        conn = _ghe_connection(url) if isinstance(url, str) else None
+    except layers.LayerError:
+        return None
+    if conn is None:
+        return None
+    if conn.git_auth != "token":
+        return "credential_manager"
+    from agentflow import ghe_auth  # here: only a matching connection loads it
+
+    return ghe_auth.source_name(conn.token)
 
 
 def _github_env() -> dict[str, str]:
@@ -208,9 +305,52 @@ def explain(text: str, env: Mapping[str, str]) -> str:
     if _FAILED not in text and _NO_USER not in text:
         return text
     try:
-        return _explain(text, env)
+        explained = _explain_ghe(text, env)
+        return _explain(text, env) if explained is None else explained
     except Exception:  # a message helper must never turn one failure into another
         return text
+
+
+def _refused_scope(text: str, scope: str) -> bool:
+    return f"{_FAILED}{scope}" in text or f"{_NO_USER}{scope.rstrip('/')}'" in text
+
+
+def _explain_ghe(text: str, env: Mapping[str, str]) -> str | None:
+    """GitHub Enterprise's line in front of `text` when `env` sent a GitHub Enterprise header (a `http.<scope>.extraheader`
+    whose scope is a connection's host, or the GHE seam) and git's words name that scope; the cached tokens of the
+    connections it covers are dropped, so the next call reads the source again. None for anything else, and then
+    nothing of GitHub Enterprise has been imported."""
+    github_seam = _seam("AGENTFLOW_GITHUB_GIT_BASE")
+    scopes = []
+    for name, value in env.items():
+        found = _EXTRAHEADER.fullmatch(value) if _KEY.fullmatch(name) else None
+        if found is not None and found[1] not in (_GITHUB_SCOPE, github_seam):
+            scopes.append(found[1])
+    if not scopes:
+        return None
+    seam = _ghe_seam_scope()
+    hosts = integrations_run.enterprise_hosts()  # LayerError: the user file cannot be read, so nothing is explained
+    for scope in scopes:
+        host_scope = _HOST_SCOPE.fullmatch(scope)
+        if scope != seam and not (host_scope is not None and host_scope[1] in hosts):
+            continue  # another host's header (Azure Repos', say)
+        if _refused_scope(text, scope):
+            return _ghe_line(text, scope, None if scope == seam or host_scope is None else host_scope[1])
+    return None
+
+
+def _ghe_line(text: str, scope: str, hostname: str | None) -> str:
+    from agentflow import ghe_auth  # here: only a GitHub Enterprise header that git refused loads it
+
+    conns, _ = integrations.parse_ghe_connections(layers.load_user_settings().github_enterprise.get("connections"))
+    covered = [conn for conn in conns if hostname is None or conn.hostname == hostname]
+    for conn in covered:
+        ghe_auth.drop_cached(conn)
+    if len(covered) == 1:
+        who = ghe_auth.account(covered[0])
+    else:
+        who = hostname or scope.removeprefix("http://").rstrip("/")
+    return f"{GHE_REJECTED_LINE.format(who=who)}\n{text}"
 
 
 def _explain(text: str, env: Mapping[str, str]) -> str:

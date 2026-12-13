@@ -1,5 +1,5 @@
 """GitHub Enterprise in `integrations_run` (github-enterprise-e1, Task 4): the hosts its connections name, the
-connection that serves a repository, the parked line, and the D15 start refusal while no GHE forge exists."""
+connection that serves a repository, the parked line, and (E2) the start that is no longer refused."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import pytest
 import yaml
 from conftest import run_git, user_config_file
 
-from agentflow import forge, integrations_run
+from agentflow import integrations_run
 from agentflow.config import load_config
 from agentflow.flow import main
 from agentflow.integrations import (
@@ -104,7 +104,7 @@ def test_start_refusal_ghe(pack_repo_python):
     ghe_repo(pack_repo_python)
     write_user(enabled=True, connections=[CONNECTION])
     cfg = cfg_of(pack_repo_python)
-    assert start_refusal(cfg, pack_repo_python, {"module": "demo"}) == forge.GHE_NOT_SHIPPED_LINE
+    assert start_refusal(cfg, pack_repo_python, {"module": "demo"}) is None
     write_user(enabled=False, connections=[CONNECTION])
     assert start_refusal(cfg, pack_repo_python, {"module": "demo"}) == PARKED_LINE["github_enterprise"]
 
@@ -115,15 +115,14 @@ def test_start_refusal_is_none_for_a_github_com_repository(pack_repo_python):
     assert start_refusal(cfg_of(pack_repo_python), pack_repo_python, {"module": "demo"}) is None
 
 
-def test_run_dry_run_is_refused_on_ghe(pack_repo_python, capsys, monkeypatch):
+def test_run_dry_run_on_ghe(pack_repo_python, capsys, monkeypatch):
     monkeypatch.chdir(pack_repo_python)  # the CLI reads `origin` of the repository it starts in
     ghe_repo(pack_repo_python)
     write_user(enabled=True, connections=[CONNECTION])
     config = str(pack_repo_python / ".agentflow" / "config.yaml")
-    assert main(["run", "feature", "--module", "demo", "--dry-run", "--config", config]) == 2
+    assert main(["run", "feature", "--module", "demo", "--dry-run", "--config", config]) == 0
     captured = capsys.readouterr()
-    assert forge.GHE_NOT_SHIPPED_LINE in captured.err
-    assert "dry run:" not in captured.out
+    assert "dry run:" in captured.out
     root = runs_root(pack_repo_python)
     assert not root.exists() or not [p for p in root.iterdir() if p.is_dir()]
 

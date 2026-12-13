@@ -26,11 +26,6 @@ if TYPE_CHECKING:
 GITHUB = "github"
 AZURE_REPOS = "azure_repos"
 GITHUB_ENTERPRISE = "github_enterprise"
-# E1 only (D15): the line a GitHub Enterprise pair gets while its switch is on, until the forge slice (E2) removes it.
-GHE_NOT_SHIPPED_LINE = (
-    "GitHub Enterprise runs are not available in this version yet; "
-    "turn GitHub Enterprise off or wait for the forge slice."
-)
 
 _GITHUB_HOST = "github.com"
 _AZURE_HTTPS_HOST = "dev.azure.com"
@@ -223,9 +218,10 @@ def for_repo(repo: Path | str, cfg: Config | None = None) -> Forge:
     """The forge a repository uses, behind the user's host switches (docs/agentflow-issue-156-proposal.md). `cfg` None
     (or a stand-in with no `hosts` or `switches`) means GitHub with the default switches. A host whose switch is off
     raises `integrations.HostOff`; Azure Repos with its switch on gets a new `forge_azure.AzureForge` per call (it holds
-    the repository and the config, and runs nothing until a method is called). Every refusal comes before any import
-    of a host module, and this runs no process and reads no file. `integrations` is imported here because it imports
-    this module."""
+    the repository and the config, and runs nothing until a method is called). Every `HostOff` comes before any import
+    of a host module. The GitHub Enterprise branch (switch on, no `github` switch needed) reads `origin` and the user
+    file, never a token; it raises `HostError` when no connection serves the repository. The other branches run no
+    process and read no file. `integrations` is imported here because it imports this module."""
     from agentflow import integrations
 
     hosts = getattr(cfg, "hosts", integrations.GITHUB_ONLY)
@@ -239,7 +235,9 @@ def for_repo(repo: Path | str, cfg: Config | None = None) -> Forge:
     if hosts.forge == GITHUB_ENTERPRISE:
         if not switches.github_enterprise:
             raise integrations.HostOff(GITHUB_ENTERPRISE)
-        raise HostError(GHE_NOT_SHIPPED_LINE)
+        from agentflow import forge_github
+
+        return forge_github.forge_for_enterprise(forge_github.enterprise_connection(Path(repo), cfg))
     if not switches.github:
         raise integrations.HostOff("github")
     from agentflow import forge_github
