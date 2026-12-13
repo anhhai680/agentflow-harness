@@ -1,6 +1,6 @@
 # Spec: retro checks — each lesson names its enforcement, and checks become backlog items — V1
 
-Status: proposed (pending approval)
+Status: done
 
 **Depends on:** invariant-checks
 

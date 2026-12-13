@@ -732,8 +732,10 @@ def add_vuln_lane(data: dict) -> None:
     follow `setup` and `vuln_review` follows `fix_findings`."""
     if "vuln" not in data["lanes"]:
         data["lanes"].append("vuln")
+    data.setdefault("conditions", {}).setdefault("major_bump", {"check": "vuln_major_bump", "on_unknown": False})
     skills = data.setdefault("skills", {}).setdefault("map", {})
-    for key, name in (("patch", "agentflow-patch"), ("review", "agentflow-review")):
+    for key, name in (("patch", "agentflow-patch"), ("review", "agentflow-review"), ("plan", "agentflow-plan"),
+                      ("build", "agentflow-build"), ("doubt", "agentflow-doubt")):
         skills.setdefault(key, name)
     for phase, wanted in vuln_steps().items():
         steps = data["phases"][phase]["steps"]

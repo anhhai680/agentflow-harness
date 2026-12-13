@@ -74,7 +74,7 @@ def test_validate_refuses_vuln_lane_without_its_steps(tmp_cfg):
 
 
 def test_prompts_point_at_the_alert_file():
-    for name in ("vuln_triage.md", "vuln_patch.md", "vuln_review.md"):
+    for name in ("vuln_triage.md", "vuln_patch.md", "vuln_review.md", "vuln_plan.md", "vuln_plan_review.md"):
         assert "{run_dir}/alert.md" in (PROMPTS / name).read_text(encoding="utf-8")
 
 
@@ -90,9 +90,9 @@ def test_the_patch_skill_is_bundled_and_the_lane_steps_use_it():
     assert text.startswith("---\nname: agentflow-patch\n")
     steps = vuln_steps()
     assert [s["id"] for s in steps["define"]] == ["triage"]
-    assert [s["id"] for s in steps["build"]] == ["setup", "advisory_red", "patch"]
+    assert [s["id"] for s in steps["build"]] == ["setup", "advisory_red", "patch", "vuln_build", "advisory_green"]
     assert [s["id"] for s in steps["review"]][-1] == "vuln_review"
-    assert {s["id"]: s["skill"] for s in steps["build"] if "skill" in s} == {"patch": "@skills.map.patch"}
+    assert {s["id"]: s["skill"] for s in steps["build"] if "skill" in s} == {"patch": "@skills.map.patch", "vuln_build": "@skills.map.build"}
 
 
 def test_review_blocks_on_high_for_a_fresh_target_version():

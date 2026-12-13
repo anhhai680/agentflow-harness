@@ -1,6 +1,6 @@
 # Spec: merge doors — a revert-rate door and path exclusions for `ci.auto_merge` — V1
 
-Status: proposed (pending approval)
+Status: done
 
 **Depends on:** verify-proof
 
