@@ -283,7 +283,9 @@ class AzureForge:
     def _user_id(self, conn: Connection, token: str) -> str:
         key = (conn.origin, conn.org)
         if key not in _USER_IDS:
-            reply = ado_http.request(conn, token, "GET", ["connectionData"], project=False)
+            reply = ado_http.request(
+                conn, token, "GET", ["connectionData"], project=False, api_version=ado_http.CONNECTION_DATA_API_VERSION
+            )
             _USER_IDS[key] = _guid(reply, "authenticatedUser", "id")
         return _USER_IDS[key]
 

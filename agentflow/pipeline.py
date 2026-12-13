@@ -71,7 +71,6 @@ from agentflow.conditions import Ctx, evaluate, fmt, make_ctx
 from agentflow.config_trust import layers_sha256, pin_hosts, start_options
 from agentflow.config import (
     PR_SYNC_PIPELINE, Config, ConfigError, Phase, Step, check_lane, early_pr_phase, for_lane, layer_files, load_config,
-    validate,
     worktrees_root,
 )
 from agentflow.flow_control import condition_label, halted, read_json, writes_triage
@@ -448,6 +447,8 @@ class _Loop:
         if sha is None or sha == self.config_sha:
             return
         self.config_sha = sha
+        from agentflow.config_validate import validate  # inline: config_validate -> retro -> pipeline
+
         try:
             cfg = pin_hosts(self.run, load_config(self.cfg.path))
             errors = [f"{i.path}: {i.message}" for i in validate(cfg, self.run.repo) if i.level == "error"]

@@ -11,9 +11,9 @@ import yaml
 
 from agentflow import pack
 from agentflow.config import (
-    CACHE_TTLS, FLOOR_IDS, ConfigError, Evidence, Issue, Usage, VulnPolicy, load_config, parse_evidence, validate,
-    validate_usage,
+    CACHE_TTLS, FLOOR_IDS, ConfigError, Evidence, Issue, Usage, VulnPolicy, load_config, parse_evidence,
 )
+from agentflow.config_validate import validate, validate_usage
 from agentflow.flow import main, repo_root
 from conftest import PYTHON_CONFIG, with_doubt
 

@@ -9,7 +9,8 @@ import pytest
 import yaml
 
 from agentflow import pack
-from agentflow.config import PROMPT_PLACEHOLDERS, ConfigError, load_config, validate
+from agentflow.config import PROMPT_PLACEHOLDERS, ConfigError, load_config
+from agentflow.config_validate import validate
 from agentflow.config_trust import ConfigUntrusted, trusted_config_path
 from agentflow.conditions import make_ctx
 from agentflow.state import Run, runs_root, workspaces_root

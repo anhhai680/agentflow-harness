@@ -12,7 +12,8 @@ import yaml
 
 from agentflow import autonomy, hitl, layers, preflight
 from agentflow.autonomy import blocking_of, eligible, is_blocking, phase_findings, recommended_answers, round_limit
-from agentflow.config import NEVER_RESOLVED, load_config, validate
+from agentflow.config import NEVER_RESOLVED, load_config
+from agentflow.config_validate import validate
 from agentflow.hitl import answer, approve, reject
 from agentflow.preflight import Probe
 from agentflow.pipeline import RunOptions, advance, approval_text, start

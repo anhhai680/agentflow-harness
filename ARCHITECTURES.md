@@ -116,7 +116,8 @@ flowchart LR
     L1["Layer 1: engine defaults<br/>defaults/config.yaml"] --> L2["Layer 2: starter<br/>starters/{name}/config.yaml<br/>(gates only)"]
     L2 --> L3["Layer 3: pack<br/>.agentflow/config.yaml"]
     L3 --> L4["Layer 4: user file<br/>(personal keys only: USER_KEYS)"]
-    L4 --> R["config.py<br/>resolve @refs → Config dataclasses<br/>→ validate"]
+    L4 --> R["config.py<br/>resolve @refs → Config dataclasses"]
+    R --> V["config_validate.py<br/>validate"]
 ```
 
 A pack therefore states only what differs. `agentflow config show --effective` prints each value together with the layer it came from. `agentflow validate` must print `0 warnings` after any config edit.
@@ -196,7 +197,8 @@ flowchart TB
     subgraph Config["Config"]
         pack["pack.py"]
         layers["layers.py"]
-        config["config.py<br/>dataclasses, @refs, validate"]
+        config["config.py<br/>dataclasses, @refs"]
+        config_validate["config_validate.py<br/>validate"]
         trust["config_trust.py"]
         conditions["conditions.py · sources.py"]
         cfgedit["config_edit.py · pack_fix.py"]
@@ -317,7 +319,7 @@ flowchart TB
 | | `worktree_cleanup.py` | Pure rules of the worktree cleanup: `verdict` (the first keeping check wins), `due` (a kept tree is looked at again after 10 minutes), `known_merge` and the reason names. Reads no file, clock or `gh`. |
 | | `worktree_cleanup_run.py` | The actor: `clean` is the one check (lock, recorded path, merge state, clean tree, everything pushed), then `gitops.remove_worktree`; one `worktree_removed` or `worktree_kept` event each time, never an exception. Its three triggers are `after_turn` (the run's own merge), `sweep` (dashboard refresh and each queue tick, under `runs/worktree_cleanup.lock`, at most `SWEEP_GH_MAX` `gh` reads a pass) and `archive`. |
 | | `issue_status.py` | Marks the source issue and links the PR, through the tracker (`tracker.for_repo`). A tracker error never fails a run. |
-| **Config** | `pack.py`, `layers.py`, `config.py`, `config_trust.py` | Find the pack, merge the layers, type and validate it, and decide which config a resumed run may use. |
+| **Config** | `pack.py`, `layers.py`, `config.py`, `config_validate.py` (with `config_validate_steps.py`, `_lanes.py`, `_hosts.py`, `_rules.py`), `config_trust.py` | Find the pack, merge the layers, type it, check it against the checkout, and decide which config a resumed run may use. |
 | | `conditions.py`, `sources.py` | Named condition checks, prompt placeholders, `explain`, and reading plans and specs. |
 | | `config_edit.py`, `pack_fix.py` | Dashboard Settings editing that keeps comments and anchors, and `validate --fix` for retired prompt text. |
 | | `backlog_file.py`, `backlog_writes.py`, `backlog_import.py`, `claim_sync.py` | The backlog file and its runner writes. `backlog_file.py` parses, renders and text-edits `backlog.yml` and never raises: a file-level fault gives no items and one error, an item-level error drops only that item, an unknown key is a warning (whether a spec exists or a lane is known is `validate`'s business). `backlog_writes.py` is the runner's own edits: one commit per change (`backlog_updated`, a runner commit), read from the run's `runner_head`, refused if the work tree's copy differs. `backlog_import.py` is `agentflow backlog import`: builds the first `backlog.yml` from a deprecated `capability_map` or `specs` pack and the Board's local cards (never over an existing file, never commits). `claim_sync.py` joins `claims.py` to a run: the claim at `pipeline.start` (a refused start leaves no run) placed by `place` (on the work item for Azure Boards, else a git ref), `sync` at each phase and status change, release at the end or after a merge. |

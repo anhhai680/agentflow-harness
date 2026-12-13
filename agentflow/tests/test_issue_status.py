@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from agentflow import config, integrations, issue_status, pipeline, run_control, tracker_github
+from agentflow import config, config_validate, integrations, issue_status, pipeline, run_control, tracker_github
 from agentflow.config import ConfigError, Issue
 from agentflow.feature_lane import render_pr_body
 from agentflow.pipeline import RunOptions, dry_run, start
@@ -51,7 +51,7 @@ def _error_paths(flow_repo, patch: dict) -> list[str]:
         cfg = flow_repo.configure({"issues": patch})
     except ConfigError as exc:
         return [exc.path]
-    issues: list[Issue] = config.validate(cfg, flow_repo.root)
+    issues: list[Issue] = config_validate.validate(cfg, flow_repo.root)
     return [i.path for i in issues if i.level == "error"]
 
 
@@ -88,7 +88,7 @@ def test_the_issue_sync_keys_default_to_off(flow_repo):
 
 def _warnings(flow_repo, patch: dict) -> list[str]:
     cfg = flow_repo.configure({"issues": patch})
-    return [i.path for i in config.validate(cfg, flow_repo.root) if i.level == "warning"]
+    return [i.path for i in config_validate.validate(cfg, flow_repo.root) if i.level == "warning"]
 
 
 @pytest.mark.parametrize("patch, path", [
@@ -114,14 +114,14 @@ def test_a_synced_issue_in_a_capability_map_module_lane_needs_a_module_row(flow_
     cfg = flow_repo.configure({"issues": {"sync_label": "agentflow"},
                                "dashboard": {"backlog": {"module_row": None,
                                                          "new_task": {"feature": ["issue"]}}}})
-    paths = [i.path for i in config.validate(cfg, flow_repo.root) if i.level == "error"]
+    paths = [i.path for i in config_validate.validate(cfg, flow_repo.root) if i.level == "error"]
     assert "issues.sync_label" in paths and "dashboard.backlog.new_task.feature" in paths
 
 
 def test_the_sync_without_a_module_lane_warns(flow_repo):
     cfg = flow_repo.configure({"issues": {"sync_label": "agentflow"},
                                "dashboard": {"backlog": {"module_lane": None}}})
-    assert "issues.sync_label" in [i.path for i in config.validate(cfg, flow_repo.root) if i.level == "warning"]
+    assert "issues.sync_label" in [i.path for i in config_validate.validate(cfg, flow_repo.root) if i.level == "warning"]
 
 
 def test_validate_refuses_an_epic_label_with_a_newline(flow_repo):
@@ -135,7 +135,7 @@ def test_validate_refuses_an_epic_label_with_a_newline(flow_repo):
 ])
 def test_validate_accepts_an_empty_label_and_no_epic_labels(flow_repo, patch):
     cfg = flow_repo.configure({"issues": patch})
-    assert [i for i in config.validate(cfg, flow_repo.root) if i.level == "error"] == []
+    assert [i for i in config_validate.validate(cfg, flow_repo.root) if i.level == "error"] == []
     assert cfg.issues.in_progress_label == patch.get("in_progress_label", "agentflow:in-progress")
     assert cfg.issues.epic_labels == tuple(patch.get("epic_labels", ["epic"]))
 
