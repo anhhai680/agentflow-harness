@@ -34,6 +34,16 @@ pytestmark = pytest.mark.usefixtures("eligible_rates")  # a lane that lists `ci.
 URL = "https://github.com/o/r/pull/42"
 SHA = "a" * 40
 CONFORMED = {"type": "conformance_checked", "passed": True}
+MINOR_TRIAGE = {
+    "type": "triage_rendered",
+    "key": "define/triage",
+    "facts": {"bump": "minor", "current_version": "2.31.0", "target_version": "2.32.0"},
+}
+MAJOR_TRIAGE = {
+    "type": "triage_rendered",
+    "key": "define/triage",
+    "facts": {"bump": "major", "current_version": "2.31.0", "target_version": "3.0.0"},
+}
 
 
 def _clean(n: int) -> list[reverts.Counted]:
@@ -60,8 +70,9 @@ def test_eligibility_order():
     cfg = _cfg(auto_merge=["feature", "vuln"])
     assert auto_merge.eligibility(cfg, [], "feature", True, [], **DOORS) == "conformance"
     assert auto_merge.eligibility(cfg, [CONFORMED], "feature", True, [], **DOORS) == "security_path"
-    assert auto_merge.eligibility(cfg, [CONFORMED], "vuln", False, ["src/a.py"], **DOORS) == "vuln_code_change"
-    assert auto_merge.eligibility(cfg, [CONFORMED], "vuln", False, [], **DOORS) == ""
+    vuln = [MINOR_TRIAGE, CONFORMED]
+    assert auto_merge.eligibility(cfg, vuln, "vuln", False, ["src/a.py"], **DOORS) == "vuln_code_change"
+    assert auto_merge.eligibility(cfg, vuln, "vuln", False, [], **DOORS) == ""
     with_hitl = [CONFORMED, {"type": "hitl_approved", "kind": "new_advisory"}]
     assert auto_merge.eligibility(cfg, with_hitl, "feature", False, [], **DOORS) == "human_override"
     with_constraint = [CONFORMED, {"type": "constraint_approved"}]
@@ -74,7 +85,7 @@ def test_eligibility_doors_order():
     ci_yml = [".github/workflows/ci.yml"]
     assert auto_merge.eligibility(cfg, [CONFORMED], "feature", True, [], excluded=["x"], rate=OK) == "security_path"
     assert (
-        auto_merge.eligibility(cfg, [CONFORMED], "vuln", False, ["src/a.py"], excluded=ci_yml, rate=OK)
+        auto_merge.eligibility(cfg, [MINOR_TRIAGE, CONFORMED], "vuln", False, ["src/a.py"], excluded=ci_yml, rate=OK)
         == "excluded_path"
     )
     assert auto_merge.eligibility(cfg, [CONFORMED], "feature", False, [], excluded=ci_yml, rate=OK) == "excluded_path"
@@ -179,7 +190,30 @@ def test_pre_merge_wait_rows_order():
 
 def test_skip_reasons():
     assert "failing" not in auto_merge.SKIP_REASONS and "pending" not in auto_merge.SKIP_REASONS
-    assert auto_merge.SKIP_REASONS[-3:] == ("closed", "excluded_path", "revert_rate")
+    assert auto_merge.SKIP_REASONS[-4:] == ("closed", "excluded_path", "revert_rate", "vuln_major_bump")
+
+
+def test_vuln_major_bump_door():
+    cfg = _cfg(auto_merge=["vuln"])
+    # the major-bump door beats the code-change door
+    got = auto_merge.eligibility(cfg, [MAJOR_TRIAGE, CONFORMED], "vuln", False, ["src/a.py"], **DOORS)
+    assert got == "vuln_major_bump"
+    # no triage at all is a major bump, and the door beats findings_filed
+    queued = {"type": "findings_queued", "phase": "review", "findings": [{"digest": "a" * 12}]}
+    assert auto_merge.eligibility(cfg, [queued, CONFORMED], "vuln", False, [], **DOORS) == "vuln_major_bump"
+    assert auto_merge.eligibility(cfg, [CONFORMED], "vuln", False, [], **DOORS) == "vuln_major_bump"
+    # the door is for the vuln lane only
+    assert auto_merge.eligibility(_cfg(auto_merge=["feature"]), [CONFORMED], "feature", False, [], **DOORS) == ""
+    assert auto_merge.eligibility(_cfg(auto_merge=["bug"]), [CONFORMED], "vuln", False, [], **DOORS) is None
+    assert auto_merge.skip_detail("vuln_major_bump", [], None) == ""
+
+
+def test_vuln_major_bump_uses_the_last_triage():
+    cfg = _cfg(auto_merge=["vuln"])
+    major_then_minor = [MAJOR_TRIAGE, MINOR_TRIAGE, CONFORMED]
+    minor_then_major = [MINOR_TRIAGE, MAJOR_TRIAGE, CONFORMED]
+    assert auto_merge.eligibility(cfg, major_then_minor, "vuln", False, [], **DOORS) == ""
+    assert auto_merge.eligibility(cfg, minor_then_major, "vuln", False, [], **DOORS) == "vuln_major_bump"
 
 
 def test_merge_args_squash():
@@ -418,6 +452,7 @@ def test_skip_vuln_code_change(flow_repo, gh_alerts, monkeypatch, tmp_path):
     _fail_conformance(monkeypatch, passed=True)  # so that the vuln rule, not conformance, is what stops the merge
     patch = {**vl.CI_PATCH, "ci": {**vl.CI_PATCH["ci"], "auto_merge": ["vuln"]}}
     run = vl._at_ship(flow_repo, write={"app.py": "import requests\n"}, patch=patch, autopilot=True)
+    run.emit("triage_rendered", key="define/triage", path="x", facts=vl.TRIAGE_FACTS)  # a minor bump: the code-change door decides
     assert advance(run, flow_repo.cfg, RunOptions()) == "done"
     [scope] = flow_repo.events(run, "vuln_scope")
     assert scope["code_paths"] == ["app.py"]

@@ -231,7 +231,7 @@ Expected: PASS. Then `uvx ruff@0.17.4 check .` prints `All checks passed!` and `
   check when `lane == "vuln"` and `from_events(events)` is None or `.major`. `SKIP_REASONS[-1] == "vuln_major_bump"`.
   `skip_detail("vuln_major_bump", ...) == ""`.
 
-- [ ] **Step 1: Write the failing tests / change the existing ones** in `test_auto_merge.py`:
+- [x] **Step 1: Write the failing tests / change the existing ones** in `test_auto_merge.py`:
   - Add a module constant `MINOR_TRIAGE = {"type": "triage_rendered", "key": "define/triage", "facts": {"bump":
     "minor", "current_version": "2.31.0", "target_version": "2.32.0"}}` (or reuse `test_vuln_lane.TRIAGE_FACTS`).
   - Lines 60–64 and 73–77: put `MINOR_TRIAGE` in the vuln events lists (`[MINOR_TRIAGE, CONFORMED]`), so they still
@@ -248,21 +248,21 @@ Expected: PASS. Then `uvx ruff@0.17.4 check .` prints `All checks passed!` and `
   - New `test_vuln_major_bump_uses_the_last_triage()` (Review Focus 3): major then minor → `""`, minor then major →
     `"vuln_major_bump"`.
 
-- [ ] **Step 2: Run the tests to see them fail**
+- [x] **Step 2: Run the tests to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_auto_merge.py --import-mode=prepend -q`
 Expected: the new tests and the tail assertion FAIL.
 
-- [ ] **Step 3: Implement** in `auto_merge.py`: `from agentflow import ci_evidence, reverts, vuln_bump`. Append
+- [x] **Step 3: Implement** in `auto_merge.py`: `from agentflow import ci_evidence, reverts, vuln_bump`. Append
   `"vuln_major_bump"` to `SKIP_REASONS`. Right after `if not listed(...)`, add the door per C8. Name the new event in
   the docstring.
 
-- [ ] **Step 4: Run the tests to see them pass**
+- [x] **Step 4: Run the tests to see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_auto_merge.py agentflow/tests/test_vuln_bump.py --import-mode=prepend -q`
 Expected: PASS. Then `uvx ruff@0.17.4 check .` passes.
 
-- [ ] **Step 5: Commit**: "Keep a major-bump vuln run from auto-merging"
+- [x] **Step 5: Commit**: "Keep a major-bump vuln run from auto-merging"
 
 ---
 
