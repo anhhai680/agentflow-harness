@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.78] - 2026-12-13
+
+### Added
+
+- GitHub Enterprise switch (`github_enterprise.enabled`, user file, default off), `github_enterprise.connections`, `validate` rules, the `run_env` token floor, parking, and doctor `ghe` rows. GHE runs are refused until the forge slice ships.
+
 ## [3.77] - 2026-12-12
 
 ### Fixed

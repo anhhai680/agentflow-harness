@@ -549,6 +549,6 @@ Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/tes
   - under `## [Unreleased]` → `Added`: "GitHub Enterprise switch (`github_enterprise.enabled`, user file, default off), `github_enterprise.connections`, `validate` rules, the `run_env` token floor, parking, and doctor `ghe` rows. GHE runs are refused until the forge slice ships.";
   - then rename it to `## [3.78] - <date>` with a fresh empty `## [Unreleased]` above it.
 
-- [ ] **Step 1:** Make the bump and the changelog entry.
-- [ ] **Step 2:** Run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q`. Expected: PASS.
-- [ ] **Step 3:** Run `uvx ruff@0.17.4 check .` (expect `All checks passed!`) and `bin/agentflow validate` (expect `0 warnings`). Confirm that `git diff --stat agentflow/tests/fixtures/explain/` is empty.
+- [x] **Step 1:** Make the bump and the changelog entry.
+- [x] **Step 2:** Run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q`. Expected: PASS.
+- [x] **Step 3:** Run `uvx ruff@0.17.4 check .` (expect `All checks passed!`) and `bin/agentflow validate` (expect `0 warnings`). Confirm that `git diff --stat agentflow/tests/fixtures/explain/` is empty.
