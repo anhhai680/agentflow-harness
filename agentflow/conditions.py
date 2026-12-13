@@ -16,7 +16,7 @@ from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from agentflow import finished, forge, pack, route, sources, work_source
+from agentflow import finished, forge, pack, route, sources, vuln_bump, work_source
 from agentflow.config import ON_UNKNOWN_VALUES, Config, Phase, Step, check_lane, for_lane, resolve_model
 from agentflow.doubt import RECONCILE_ONLY
 from agentflow.forge import HostError
@@ -66,8 +66,9 @@ def make_ctx(cfg: Config, repo: Path, pipeline: str, params: dict, run: Run | No
             slug_source = Path(str(value)).stem if name == "log" else str(value)
             break
     slug = slugify(slug_source) or slugify(pipeline)
-    plan = sources.find_plan(repo / docs["plans"], module)
-    spec = f"{docs['specs']}/{cfg.project.spec_file.format(module=module)}" if module else ""
+    key = vuln_bump.plan_key(pipeline, module, slug)  # a vuln run has no module: its plan is `<date>-vuln-<slug>.md`
+    plan = sources.find_plan(repo / docs["plans"], key or module)
+    spec =f"{docs['specs']}/{cfg.project.spec_file.format(module=module)}" if module else ""
     if module and work_source.kind(cfg) == "backlog":  # an item that names a spec says where it is
         spec = work_source.item_spec(cfg, repo, module, _fork(run)) or spec
     values = {
@@ -76,7 +77,8 @@ def make_ctx(cfg: Config, repo: Path, pipeline: str, params: dict, run: Run | No
         "lane": pipeline,
         "spec": spec,
         "plan": plan.relative_to(repo).as_posix() if plan else "",
-        "plan_target": f"{docs['plans']}/{today}-{module}-{slug}.md" if module else "",
+        "plan_target": (f"{docs['plans']}/{today}-{module}-{slug}.md" if module
+                        else f"{docs['plans']}/{today}-{key}.md" if key else ""),
         "idea": docs.get("idea") or "",
         "capability_map": (cfg.work_source.path if cfg.work_source is not None
                            and cfg.work_source.kind == "capability_map" else ""),
@@ -404,6 +406,13 @@ def _refine_round(spec: dict, ctx: Ctx) -> tuple[bool | None, str]:
     return False, "not in a refine round"
 
 
+def _vuln_major_bump(spec: dict, ctx: Ctx) -> tuple[bool | None, str]:
+    assessment = vuln_bump.from_events(ctx.run.events.read()) if ctx.run is not None else None
+    if assessment is None:
+        return None, "no triage yet"
+    return assessment.major, assessment.reason
+
+
 CHECKS: dict[str, Check] = {
     "file_exists": _file_exists,
     "grep": _grep,
@@ -419,6 +428,7 @@ CHECKS: dict[str, Check] = {
     "command": _command,
     "lane": _lane,
     "refine_round": _refine_round,
+    "vuln_major_bump": _vuln_major_bump,
 }
 
 
