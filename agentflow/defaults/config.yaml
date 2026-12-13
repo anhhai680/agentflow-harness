@@ -169,9 +169,9 @@ azure_boards:
   complete_on_merge: true      # a merged PR also completes the work item
   area_path: ""                # the Backlog shows work items under this area path ("" is the whole project)
   team: ""                     # the Backlog shows this team's backlog level and areas ("" is no team filter)
-  iteration: ""                # an iteration path, or "@CurrentIteration" ("" is every iteration)
+  iteration: "@CurrentIteration"  # the team's current sprint; "" is every iteration; or an iteration path
   types: [User Story, Product Backlog Item, Requirement, Issue, Bug]  # the work item types the Backlog shows
-  sync_tag: ""                 # work items with this tag become Backlog cards ("*": every item of these types; "" turns the sync off)
+  sync_tag: "*"                # "*" (the default): every work item of these types becomes a Backlog card; "" turns the sync off; a tag syncs the items with it
   type_lanes: {Bug: bug}       # work item type: lane, for a synced work item; a tag_lanes entry wins over it
   tag_lanes: {agentflow:review-finding: bug}  # work item tag: lane, for a synced work item (a finding the engine filed starts in the bug lane)
   finding_type: Task           # the work item type a residual review finding is filed as (`autonomy.residual_findings: issue`)

@@ -158,7 +158,7 @@ def test_config_tag_ok_uses_tag_problem():
 
 
 def policy(**kw):
-    return AzureBoardsPolicy(**kw)
+    return AzureBoardsPolicy(**{"iteration": "", **kw})  # these tests build queries with no iteration filter unless asked
 
 
 def issues(**kw):

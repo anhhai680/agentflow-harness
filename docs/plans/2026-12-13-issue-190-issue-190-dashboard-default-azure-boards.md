@@ -68,7 +68,7 @@
 - Consumes: `layers.origin_of(origins, dotted) -> str | None`, `Config.layer_origins`, `boards_sync.CURRENT_ITERATION`, `boards_sync.ALL_ITEMS`.
 - Produces: `AzureBoardsPolicy().sync_tag == "*"` and `AzureBoardsPolicy().iteration == "@CurrentIteration"`. Tasks 2, 3 and 6 rely on these.
 
-- [ ] **Step 1: Write the failing tests** (in `test_config.py`, using its `_boards_on`, `_integration_issues` and `tmp_cfg`)
+- [x] **Step 1: Write the failing tests** (in `test_config.py`, using its `_boards_on`, `_integration_issues` and `tmp_cfg`)
 
 ```python
 def test_boards_sync_defaults_are_every_item_in_the_current_iteration(tmp_cfg):
@@ -111,30 +111,30 @@ def test_a_dotted_lane_map_entry_keeps_its_warning(tmp_cfg):  # Review Focus 5
 
 The `<...>` lane lists are the only placeholders. Derive them in the test from the fixture pack (`load_config(tmp_cfg()).lanes`), and keep whatever form the `lanes:` key takes in that pack. If removing `bug` or `feature` from the lanes makes some other check fail (a phase or `route` that names the lane), filter the assertions to the `azure_boards.*` / `issues.sync_lane` paths. Don't patch more of the pack.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config.py -k "boards_sync_defaults or turns_the_sync_off or engine_sync_tag or engine_lane_map or feature_lane_gets or dotted_lane_map" --import-mode=prepend -q`
 Expected: FAIL. The defaults are `""`, and the module_lane / lane-map warnings fire.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 - `defaults/config.yaml`: `sync_tag: "*"` (comment: `"*"`, the default: every item of these types; `""` turns the sync off; a tag syncs the items with it) and `iteration: "@CurrentIteration"` (comment: the team's current sprint; `""` for every iteration; or an iteration path).
 - `config.py` `AzureBoardsPolicy`: `iteration: str = boards_sync.CURRENT_ITERATION` and `sync_tag: str = boards_sync.ALL_ITEMS`, with the comments updated.
 - `config_validate_hosts.boards_sync_lanes`: compute `engine_tag = layers.origin_of(cfg.layer_origins, "azure_boards.sync_tag") == "engine"` once. Skip the per-entry warning when `engine_tag and layers.origin_of(cfg.layer_origins, f"azure_boards.{key}.{name}") == "engine"`. A skipped entry adds nothing to `targets`. When `module_lane` is not set, skip only the `add("warning", ...)` when `engine_tag`, and keep the `return`. The `issues.sync_lane` error is unchanged.
 
-- [ ] **Step 4: Run the new tests and see them pass** (the Step 2 command). Expected: PASS.
+- [x] **Step 4: Run the new tests and see them pass** (the Step 2 command). Expected: PASS.
 
-- [ ] **Step 5: Fix the fallout in the Boards test files, then run them**
+- [x] **Step 5: Fix the fallout in the Boards test files, then run them**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config.py agentflow/tests/test_doctor.py agentflow/tests/test_backlog_boards.py agentflow/tests/test_boards_sync.py agentflow/tests/test_azure_boards_run.py agentflow/tests/test_claims_boards.py agentflow/tests/test_tracker_azure.py agentflow/tests/test_finding_boards_run.py agentflow/tests/test_mixed_workspace.py agentflow/tests/test_azure_lane.py agentflow/tests/test_backlog_import.py agentflow/tests/test_integrations.py agentflow/tests/test_integrations_run.py agentflow/tests/test_switches.py agentflow/tests/test_explain_golden.py agentflow/tests/test_plug_and_play.py --import-mode=prepend -q`
 Expected: PASS. A test that fails because the sync is now on gets `sync_tag: ""`. A test that fails for any other reason is a real regression: stop and debug it.
 
-- [ ] **Step 6: Check the CLI**
+- [x] **Step 6: Check the CLI**
 
 Run: `bin/agentflow validate`. Expected: `0 warnings`.
 Run: `bin/agentflow config show --effective azure_boards`. Expected: `sync_tag` `"*"` and `iteration` `"@CurrentIteration"`, layer `engine`.
 
-- [ ] **Step 7: Lint**, `uvx ruff@0.17.4 check .`, then commit ("Default the Azure Boards sync to every item in the current iteration").
+- [x] **Step 7: Lint**, `uvx ruff@0.17.4 check .`, then commit ("Default the Azure Boards sync to every item in the current iteration").
 
 **Depends on:** none
 
