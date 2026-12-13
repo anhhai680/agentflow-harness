@@ -285,7 +285,7 @@ Expected: PASS. Then `uvx ruff@0.17.4 check .` passes.
   `gate_failed` (when the advisory is still named), each with the probe's `_gate_report`. It runs no agent and no fix
   loop.
 
-- [ ] **Step 1: Write the failing tests** in `agentflow/tests/test_vuln_major.py`. Use `test_vuln_lane`'s `GHSA`,
+- [x] **Step 1: Write the failing tests** in `agentflow/tests/test_vuln_major.py`. Use `test_vuln_lane`'s `GHSA`,
   `AUDIT`, `FIXED`, `_vuln_run`, `_stop` and `_done`. Pass `_vuln_run` a pack edit that inserts the step
   `{id: advisory_green, lanes: [vuln], type: gate, gates: [], expect: advisory_cleared}` after `advisory_red` (the
   defaults gain it in Task 4). Add a helper `_green(flow_repo, run, requirements: str) -> str`. It writes
@@ -304,25 +304,25 @@ Expected: PASS. Then `uvx ruff@0.17.4 check .` passes.
     `hitl.raise_hitl(cfg, run, "blocked", "build/advisory_green", "x")` (so `current_wait()` is not None) →
     `"stopped"` and no new `expectation_checked`.
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_vuln_major.py --import-mode=prepend -q`
 Expected: FAIL (the step runs as a plain gate step, so there is no `expectation_checked` and no stop).
 
-- [ ] **Step 3: Implement `_run_cleared_step`.** Mirror `_run_probe_step` (`bug_eval.py:273`): `touched` → `_fail`,
+- [x] **Step 3: Implement `_run_cleared_step`.** Mirror `_run_probe_step` (`bug_eval.py:273`): `touched` → `_fail`,
   `failed` → `_probe_failed`. `present` → `self._stop(sr, "gate_failed", f"The probe gate `{result.name}` still
   names {', '.join(matched)} after the build: the upgrade did not clear the advisory.", extra=self._gate_report([replace(result, reason=f"advisory still reported: {', '.join(matched)}")]))`.
   `absent` → `step_finished` done. Add the dispatch line in `_run_gate_step`, and the docstring sentence (the
   `advisory_green` gate step). `bug_eval.py` stays under 400 lines.
 
-- [ ] **Step 4: Run the tests to see them pass**
+- [x] **Step 4: Run the tests to see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_vuln_major.py --import-mode=prepend -q`
 Expected: PASS. Also run
 `uv run --no-project --with pyyaml --with pytest pytest "agentflow/tests/test_vuln_lane.py::test_happy_path_red_patch_cleared" "agentflow/tests/test_vuln_lane.py::test_probe_failed_never_green" --import-mode=prepend -q`
 to check that the patch step's `_check_cleared` path is unchanged. Then lint.
 
-- [ ] **Step 5: Commit**: "Probe the advisory in a runner-only gate step after a vuln build"
+- [x] **Step 5: Commit**: "Probe the advisory in a runner-only gate step after a vuln build"
 
 ---
 
