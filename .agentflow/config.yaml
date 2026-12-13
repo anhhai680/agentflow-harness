@@ -107,6 +107,7 @@ verify:
   # the full suite runs in CI only: a run's local verify runs the affected tier (the tests its changes touch),
   # and CI's `test` job on the pushed commit is the evidence (the PR stays a draft until it passes)
   evidence: ci
+  feature_map: docs/feature-map.md   # verify's prompt lists the features a change touches, and `proven` needs each accounted for
   ci_checks: [test]
 
 guardrails:
@@ -371,3 +372,4 @@ dashboard:
 vuln: {min_severity: medium}
 graph: {enabled: true}
 usage: {governor: observe}
+parallel: {max_subagents: 3}

@@ -1,7 +1,7 @@
 """The rules of the ship phase's opt-in auto-merge. Pure: reads no file, no clock, runs no process.
 
-It reads these events of a run (as dicts): `conformance_checked` (`passed`), `hitl_approved`
-(`kind`), `constraint_approved`, `pr_merged`, and `auto_merge_skipped` (`reason`, `detail`), `auto_merge_waiting` (`reason`), `merge_requested` and `merge_cancelled`.
+It reads these events of a run (as dicts): `triage_rendered` (`facts`, the last one decides a vuln run's major-bump door via `vuln_bump`), `conformance_checked`
+(`passed`), `hitl_approved` (`kind`), `constraint_approved`, `pr_merged`, and `auto_merge_skipped` (`reason`, `detail`), `auto_merge_waiting` (`reason`), `merge_requested` and `merge_cancelled`.
 `ci_lane` acts on what it decides; `forge_github` supplies the `MergeState` it judges. Two doors take their input from
 `ci_lane`: the changed paths among `exclusions` (the CI paths floor, `verify.ci_paths`, `ci.auto_merge_exclude`) and the
 lane's `reverts.Rate`, which must be `ELIGIBLE`; `skip_detail` words what an `auto_merge_skipped` event says of them.
@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, NamedTuple
 
-from agentflow import ci_evidence, reverts
+from agentflow import ci_evidence, reverts, vuln_bump
 
 if TYPE_CHECKING:
     from agentflow.config import Config
@@ -33,6 +33,7 @@ SKIP_REASONS = (
     "closed",
     "excluded_path",
     "revert_rate",
+    "vuln_major_bump",
 )
 # Reasons a PR is held back for a while (policies failing or still running), not a skip: the run watches again.
 WAIT_REASONS = ("failing", "pending")
@@ -90,6 +91,10 @@ def eligibility(
     the PR changes among `exclusions(cfg)`, `rate` the lane's revert rate (None when it could not be read)."""
     if not listed(cfg, lane):
         return None
+    if lane == "vuln":  # no triage, or an unusable one, counts as a major bump: a person merges it
+        bump = vuln_bump.from_events(events)
+        if bump is None or bump.major:
+            return "vuln_major_bump"
     if any(e.get("type") == "findings_queued" for e in events):  # a finding left for a person to look at
         return "findings_filed"
     conformance = [e for e in events if e.get("type") == "conformance_checked"]

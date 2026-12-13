@@ -7,11 +7,22 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
-## [3.78] - 2026-12-13
+## [3.79] - 2026-12-13
 
 ### Added
 
 - GitHub Enterprise switch (`github_enterprise.enabled`, user file, default off), `github_enterprise.connections`, `validate` rules, the `run_env` token floor, parking, and doctor `ghe` rows. GHE runs are refused until the forge slice ships.
+
+## [3.78] - 2026-12-13
+
+### Changed
+
+- This repository's pack sets `verify.feature_map: docs/feature-map.md`, so its runs' verify prompt lists the touched features and the `proven` obligation needs each one accounted for.
+- This repository's `plan.md` prompt override asks for a `**Parallel group:**` line, so its plans can form waves and `validate` prints 0 warnings.
+- The verify-proof, merge-doors, feature-map, retro-checks and settings-gaps specs are marked `Status: done`.
+### Added
+
+- A vuln run whose upgrade is a major bump takes the plan, per-task build and branch review path, and is never auto-merged (#191).
 
 ## [3.77] - 2026-12-12
 

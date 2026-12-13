@@ -1,6 +1,6 @@
 # Spec: settings gaps — a Settings field or protection for the four B2 keys — V1
 
-Status: proposed
+Status: done
 
 **Depends on:** invariant-checks
 

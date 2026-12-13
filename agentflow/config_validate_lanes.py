@@ -681,13 +681,13 @@ class _LaneChecks:
             for unknown in entry:
                 if unknown not in ("require", "when", "lanes"):
                     self.error(_join(where, str(unknown)), "unknown obligation key; an obligation has `require`, `when` and `lanes`")
-            if ob.when is not None:
-                self.condition(ob.when, _join(where, "when"))
             if not engine:
                 for lane in ob.lanes:
                     if lane not in cfg.lanes:
                         self.error(_join(where, "lanes"), f"unknown lane '{lane}'; known: {', '.join(cfg.lanes)}")
             applicable = [lane for lane in (ob.lanes or tuple(cfg.lanes)) if lane in cfg.lanes]
+            if ob.when is not None and applicable:  # an obligation of a lane the pack lacks never reads its `when`
+                self.condition(ob.when, _join(where, "when"))
             items = entry.get("require")
             if not isinstance(items, list) or not items:
                 self.error(_join(where, "require"), "needs at least one evidence item such as `step:verify`")
@@ -701,7 +701,7 @@ class _LaneChecks:
                     self.error(at, f"'{evidence.arg}' is not a gate set{off}")
                 elif evidence.kind == "step" and applicable and not any(evidence.arg in lane_steps[lane] for lane in applicable):
                     self.error(at, f"no step '{evidence.arg}' in the workflow of {', '.join(applicable)}{off}")
-                elif evidence.kind == "approval":
+                elif evidence.kind == "approval" and applicable:
                     phase = cfg.phases.get(evidence.arg)
                     if phase is None or not phase.needs_approval:
                         # an engine default only warns: Settings can turn a phase's approval off, and the pack can then
