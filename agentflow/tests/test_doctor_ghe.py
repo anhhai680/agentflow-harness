@@ -14,7 +14,7 @@ import pytest
 import yaml
 from conftest import user_config_file
 
-from agentflow import doctor, ghe_auth, ghe_checks, integrations_run
+from agentflow import doctor, doctor_ghe, ghe_auth, ghe_checks, integrations_run
 from agentflow.config import load_config
 from agentflow.doctor import Check, render, run_checks
 from agentflow.integrations import NO_GHE_CONNECTION_LINE, PARKED_LINE
@@ -24,7 +24,8 @@ SYSTEM_PATH = os.environ.get("PATH", "")
 SENTINEL = "GHE-SENTINEL-TOKEN-9f3a7c"
 GHE_URL = "https://github.contoso.com/fabrikam/app.git"
 CONNECTION = {"hostname": "github.contoso.com", "organization": "fabrikam", "token": "env:GHE_PAT"}
-GHE_NAMES = ["ghe connection", "ghe token", "ghe token valid", "ghe organization", "ghe scopes", "ghe version"]
+GHE_NAMES = ["ghe connection", "ghe token", "ghe token valid", "ghe organization", "ghe scopes", "ghe version",
+             "ghe git auth"]
 
 
 @pytest.mark.parametrize("head, expected", [
@@ -97,6 +98,8 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("FAKE_GH_ENV_LOG", str(tmp_path / "gh-env.log"))
     integrations_run._ORIGINS.clear()
     ghe_auth._CACHE.clear()
+    # the `ghe git auth` row reaches the network; test_doctor_ghe_git.py runs the real one against a local remote
+    monkeypatch.setattr(doctor_ghe, "ghe_git_row", lambda repo, conn: Check("ghe git auth", "ok", "stubbed"))
     subprocess.run(["git", "init", "-q", "-b", "main"], cwd=tmp_path, check=True, capture_output=True)
     subprocess.run(["git", "remote", "add", "origin", GHE_URL], cwd=tmp_path, check=True, capture_output=True)
     yield tmp_path
@@ -176,7 +179,7 @@ def test_all_green_on_a_server(tmp_cfg, repo):
     write_user()
     rows = ghe_rows(tmp_cfg, repo)
     assert [c.name for c in rows] == GHE_NAMES
-    assert [c.status for c in rows] == ["ok"] * 6, rows
+    assert [c.status for c in rows] == ["ok"] * 7, rows
     assert rows[0].detail == "github.contoso.com/fabrikam (github_enterprise.connections[0])"
     assert rows[1].detail == "from the environment variable GHE_PAT"
     calls = env_log(repo)
@@ -192,8 +195,8 @@ def test_ghe_com(tmp_cfg, repo):
                    check=True, capture_output=True)
     write_user(connections=[{**CONNECTION, "hostname": "fabrikam.ghe.com"}])
     rows = ghe_rows(tmp_cfg, repo)
-    assert [c.name for c in rows] == GHE_NAMES[:5]
-    assert [c.status for c in rows] == ["ok"] * 5, rows
+    assert [c.name for c in rows] == [*GHE_NAMES[:5], "ghe git auth"]
+    assert [c.status for c in rows] == ["ok"] * 6, rows
     calls = env_log(repo)
     assert calls and all(call["tokens"] == ["GH_TOKEN"] for call in calls)
     assert all(call["GH_HOST"] == "fabrikam.ghe.com" for call in calls)

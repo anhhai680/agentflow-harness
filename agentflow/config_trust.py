@@ -19,13 +19,17 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
-from agentflow import pack
+from agentflow import forge, pack
 from agentflow.config import Config, ConfigError, layer_files
 from agentflow.integrations import FORGES, GITHUB_ONLY, TRACKERS, Hosts
+from agentflow.layers import LayerError
 from agentflow.state import Run
 
-__all__ = ["ConfigUntrusted", "changed_layers", "config_sha256", "layers_sha256", "pin_hosts", "run_config_path",
-           "run_hosts", "start_options", "trusted_config_path"]
+__all__ = ["GHE_HOST_MOVED", "ConfigUntrusted", "changed_layers", "config_sha256", "ghe_host_moved", "layers_sha256",
+           "pin_hosts", "run_config_path", "run_hosts", "start_options", "trusted_config_path"]
+
+GHE_HOST_MOVED = ("{run} started on GitHub Enterprise host {host}, and origin is not on that host now; a run never "
+                  "changes host. Put origin back, or cancel the run and start a new one.")
 
 
 class ConfigUntrusted(ConfigError):
@@ -118,9 +122,31 @@ def run_hosts(run: Run) -> Hosts:
     return GITHUB_ONLY
 
 
+def ghe_host_moved(run: Run) -> str | None:
+    """`GHE_HOST_MOVED` for `run` when it began on a GitHub Enterprise host (`ghe_host` in its `run_started`) and
+    `origin` is not on that host now, else None (also for a run with no such host). It fails closed: a user file that
+    cannot be read gives that error's text. It reads no token and runs no `gh`."""
+    host = run.state.get("ghe_host")
+    if not isinstance(host, str) or not host:
+        return None
+    from agentflow import integrations_run  # here: `config` imports it, and a run on github.com never loads it
+
+    try:
+        remote = forge.Remote.parse(integrations_run._origin_url(run.repo), integrations_run.enterprise_hosts())
+    except LayerError as exc:
+        return str(exc)
+    if remote is not None and remote.host == forge.GITHUB_ENTERPRISE and remote.hostname == host:
+        return None
+    return GHE_HOST_MOVED.format(run=run.id, host=host)
+
+
 def pin_hosts(run: Run, cfg: Config) -> Config:
     """`cfg` with `hosts` set to the pair `run` recorded, for every config a run loads after it began (resume, the
-    live loop's reload, the control actions). A copy: `cfg` itself is not changed."""
+    live loop's reload, the control actions). A copy: `cfg` itself is not changed. `ConfigUntrusted` when the run
+    began on a GitHub Enterprise host that `origin` has left (`ghe_host_moved`): a run never changes host."""
+    moved = ghe_host_moved(run)
+    if moved is not None:
+        raise ConfigUntrusted("", moved)
     pinned = copy.copy(cfg)
     pinned.hosts = run_hosts(run)
     return pinned

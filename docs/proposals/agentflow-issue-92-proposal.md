@@ -210,8 +210,9 @@ retried, and it holds a `{slot}`.
    sub-step and the `sync_conflicts.md` prompt) and its `ci` step (for the `fix:` sub-step). If the lane has no
    `finish` step with a `sync:` sub-step, the record stops `blocked` with no session, as `_merge_sync` does.
 4. The loop (the shared helpers, q7):
-   1. `sync_and_push` with the `finish` step at the full gate tier: the same `_human_only` rule sends security,
-      `guardrails.human_paths` and forbidden-path conflicts, and conflicts with no markers, to a person; the vuln
+   1. `sync_and_push` with the `finish` step at the full gate tier: the same `_human_only` rule sends the `finish`
+      step's `human_paths` and forbidden-path conflicts (raised `human_only`: the resolver never takes them), and
+      conflicts with no markers, to a person; a security-path conflict goes to the session and is recorded (issue #198); the vuln
       probe runs before the push in a vuln lane's PR; the runner pushes by sha. On success emit
       `pr_synced` (key, sha, round, reason `conflicts`).
    2. A push git refuses because the branch moved (non-fast-forward): emit `pr_sync_skipped` `head_moved` and end

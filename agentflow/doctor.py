@@ -596,6 +596,9 @@ def _ghe_checks(cfg: Config, repo: Path, on: integrations.Switches) -> list[Chec
     version = ghe_version_row(conn, token)
     if version is not None:
         rows.append(version)
+    from agentflow import doctor_ghe  # here: it imports this module
+
+    rows.append(doctor_ghe.ghe_git_row(repo, conn))
     return rows
 
 

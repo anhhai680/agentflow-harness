@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from agentflow import backlog_file, finished, gitops, module_queue, pack, pack_fix, work_source
+from agentflow.conditions import BUILTIN_CONDITIONS
 from agentflow.config import (
     AGENT_RULE_MAX_BYTES, BACKLOG_POLICY_KEYS, BRIEF_FILES, BUILTIN_CHECKS, CACHE_TTLS, CLAIM_REFS,
     CLAIM_STALE_H_MAX, CLAIM_STEP_ID, DEFAULT_AGENT_RULES, DEFAULT_BACKLOG_FILE, DOC_CHECK_NAMES, EXPECT_VALUES,
@@ -27,7 +28,7 @@ class _StepChecks:
     def condition(self, value: Any, path: str, named: bool = False) -> None:
         """Check a condition reference: a defined name, or an inline check/all/any/not."""
         if isinstance(value, str):
-            if value not in self.cfg.conditions:
+            if value not in self.cfg.conditions and value not in BUILTIN_CONDITIONS:
                 self.error(path, f"undefined condition '{value}'")
             return
         if not isinstance(value, dict):

@@ -413,6 +413,22 @@ def _vuln_major_bump(spec: dict, ctx: Ctx) -> tuple[bool | None, str]:
     return assessment.major, assessment.reason
 
 
+def _security_path_resolved(spec: dict, ctx: Ctx) -> tuple[bool | None, str]:
+    """Whether the run recorded that an agent resolved a security-overlay path in a merge of the target branch
+    (`sync_lane`: a `security_path_resolved_by_agent` event). False with no run or no such event."""
+    events = [e for e in ctx.run.events.read() if e.get("type") == "security_path_resolved_by_agent"] if ctx.run else []
+    if not events:
+        return False, "no security path was resolved by an agent in a merge of the target branch"
+    paths = sorted({str(p) for e in events for p in e.get("paths") or []})
+    return True, f"an agent resolved a security path in a merge of the target branch: {', '.join(paths)}"
+
+
+BUILTIN_CONDITIONS: dict[str, dict] = {
+    # a name an engine default (an obligation's `when`) uses in every pack, even one whose own `conditions` replace the
+    # engine's; a pack's condition of the same name wins
+    "security_path_resolved_by_agent": {"check": "security_path_resolved", "on_unknown": False},
+}
+
 CHECKS: dict[str, Check] = {
     "file_exists": _file_exists,
     "grep": _grep,
@@ -429,6 +445,7 @@ CHECKS: dict[str, Check] = {
     "lane": _lane,
     "refine_round": _refine_round,
     "vuln_major_bump": _vuln_major_bump,
+    "security_path_resolved": _security_path_resolved,
 }
 
 
@@ -452,11 +469,12 @@ def _first_unknown(results: list[CondResult]) -> str | bool:
 def evaluate(cfg: Config, cond: str | dict, ctx: Ctx, _stack: tuple[str, ...] = ()) -> CondResult:
     """Evaluate a named condition or an inline check/composition to true, false or unknown."""
     if isinstance(cond, str):
-        if cond not in cfg.conditions:
+        spec = cfg.conditions.get(cond) or BUILTIN_CONDITIONS.get(cond)
+        if spec is None:
             raise ValueError(f"undefined condition '{cond}'")
         if cond in _stack:
             raise ValueError(f"condition cycle: {' -> '.join((*_stack, cond))}")
-        inner = evaluate(cfg, cfg.conditions[cond], ctx, (*_stack, cond))
+        inner = evaluate(cfg, spec, ctx, (*_stack, cond))
         return CondResult(inner.value, f"{cond} = {_word(inner.value)}: {inner.reason}", inner.on_unknown)
     if not isinstance(cond, dict):
         raise ValueError(f"a condition is a name or a mapping, got {cond!r}")

@@ -47,6 +47,7 @@ BUILTIN_CHECKS = (
     "lane",
     "refine_round",
     "vuln_major_bump",
+    "security_path_resolved",
 )
 BASELINES = ("red", "green")  # what a gate's `baseline` may say about it on the base branch when the pack was set up
 ON_UNKNOWN_VALUES = ("ask_human", "agent", True, False)

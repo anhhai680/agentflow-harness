@@ -63,7 +63,7 @@ from agentflow.autonomy import (
     runner_settles,
 )
 from agentflow import (
-    auto_merge, backlog_writes, claim_sync, claims_boards, constraint, doubt, finding_issues, forge, git_auth, governor, graph_pin, integrations, integrations_run, layers, overlays, pack, preflight, route_lane, run_env, safeio, slots, speculation,
+    auto_merge, backlog_writes, claim_sync, claims_boards, constraint, doubt, finding_issues, git_auth, governor, graph_pin, integrations, integrations_run, layers, overlays, pack, preflight, route_lane, run_env, safeio, slots, speculation,
     work_source, worktree_cleanup_run,
 )
 from agentflow.commit_checks import runner_head
@@ -166,8 +166,7 @@ def _free_branch(repo: Path, name: str) -> str:
 
 class StartRefused(Exception):
     """A run, dry run or explain was refused before anything existed: `line` is the one fixed sentence to print
-    (`integrations.PARKED_LINE`, `NO_CONNECTION_LINE`, `NO_GHE_CONNECTION_LINE`, or `forge.GHE_NOT_SHIPPED_LINE` for a
-    GitHub Enterprise repository while the engine has no forge for it). The CLI exits 2."""
+    (`integrations.PARKED_LINE`, `NO_CONNECTION_LINE` or `NO_GHE_CONNECTION_LINE`). The CLI exits 2."""
 
     def __init__(self, line: str) -> None:
         super().__init__(line)
@@ -178,17 +177,12 @@ def start_refusal(cfg: Config, repo: Path, params: dict) -> str | None:
     """Why a run for `repo` may not start now, or None. A repository whose host is off or has no connection is
     parked (`integrations_run.parked`, read from the user file now). It fails closed: a user file that cannot be
     read refuses the start with the reason. Pure of side effects. `params` is kept for the callers: no pair is
-    refused by its parameters any more (an `--issue` on an Azure Boards tracker is a work item, issue-160). A usable
-    GitHub Enterprise pair is refused with `forge.GHE_NOT_SHIPPED_LINE` (D15) until the GHE forge ships."""
+    refused by its parameters any more (an `--issue` on an Azure Boards tracker is a work item, issue-160)."""
     try:
         found = integrations_run.parked(cfg, repo)
     except layers.LayerError as exc:
         return str(exc)
-    if found is not None:
-        return found.line
-    if integrations.GHE in integrations.needs(cfg.hosts):
-        return forge.GHE_NOT_SHIPPED_LINE  # D15: no GitHub Enterprise forge exists until E2
-    return None
+    return found.line if found is not None else None
 
 
 def start(cfg: Config, repo: Path, pipeline: str, params: dict, opts: RunOptions) -> Run:
@@ -248,8 +242,12 @@ def start(cfg: Config, repo: Path, pipeline: str, params: dict, opts: RunOptions
         # one hold of the slots lock: the check again, the run and its number, so a start that lost the last number
         # while it read its inputs raises `SlotsFull` with no run created
         with slots.starting(cfg, repo) as take:
+            ghe = integrations.GHE in integrations.needs(cfg.hosts)
+            conn = integrations_run.ghe_connection_for(repo, cfg) if ghe else None
             run = Run.create(cfg, repo, pipeline, params, run_id=claimed[0] if claimed else None,
-                             github_git_auth=git_auth.github_source(repo))
+                             github_git_auth=git_auth.github_source(repo),
+                             ghe_host=conn.hostname if conn else None,
+                             ghe_git_auth=git_auth.ghe_source(repo) if ghe else None)
             if claimed:
                 claim_sync.record(cfg, run, claimed[1])
             take(run)
