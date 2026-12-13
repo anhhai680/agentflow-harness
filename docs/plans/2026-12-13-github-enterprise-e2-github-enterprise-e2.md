@@ -281,26 +281,26 @@ Expected: PASS. If `test_config_trust.py` does not exist, run the files `grep -l
 - Consumes: `config_trust.run_hosts`, `ghe_connection_for`, `owe`, `integrations.pending`.
 - Produces: `integrations_run.ghe_off(cfg: Config, repo: Path, run: Run | None = None) -> bool`. It is true when the forge (the run's recorded pair, else `cfg.hosts`) is `github_enterprise` and either `cfg.switches.github_enterprise` is off or `ghe_connection_for(repo, cfg with that pair)` is None. A `LayerError` counts as off. `claim_sync.release` owes `("github_enterprise", "claim_release", item)` with `reason` when `ghe_off(cfg, run.repo, run)`. `release_merged` pushes nothing while `ghe_off(cfg, repo)`. `_settle` keeps a `github_enterprise` write owed (no attempt, no `host_write_failed`) while `ghe_off(live, run.repo, run)`.
 
-- [ ] **Step 1: Write the failing tests.** Mirror `test_switches.py`'s GitHub owed-claim test (around line 400) and `test_integrations_run.py::test_cancel_with_github_off_owes_the_claim_release`, on a GHE pair.
+- [x] **Step 1: Write the failing tests.** Mirror `test_switches.py`'s GitHub owed-claim test (around line 400) and `test_integrations_run.py::test_cancel_with_github_off_owes_the_claim_release`, on a GHE pair.
   - `test_cancel_with_ghe_off_owes_the_claim_release`: one `host_write_pending` with `host == "github_enterprise"` and `what == "claim_release"`, and no git process reached `origin` (record `claims` git argv).
   - `test_cancel_with_no_connection_owes_the_claim_release` (D11): the switch is on and the connection names another owner.
   - `test_sweep_does_the_owed_write_once_ghe_is_on_with_a_connection`: turn it on and add the connection, then `settle_pending` returns 1 and `host_write_done` has `host == "github_enterprise"`.
   - `test_sweep_waits_while_no_connection_matches`: switch on, no match. `settle_pending` returns 0, there is no `host_write_failed`, and the write is still pending.
   - `test_github_com_owed_writes_unchanged`: the existing GitHub case still owes host `github`.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ghe_owed.py --import-mode=prepend -q`
 Expected: FAIL (no pending write is recorded).
 
-- [ ] **Step 3: Implement** as given under Interfaces.
+- [x] **Step 3: Implement** as given under Interfaces.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ghe_owed.py agentflow/tests/test_switches.py agentflow/tests/test_integrations_run.py agentflow/tests/test_host_lane.py --import-mode=prepend -q`
 Expected: PASS.
 
-- [ ] **Step 5: Lint and hand off.**
+- [x] **Step 5: Lint and hand off.**
 
 ---
 
