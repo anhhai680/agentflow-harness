@@ -173,6 +173,33 @@ def test_a_second_failure_with_no_change_stops_for_a_human(flow_repo, gh):
     assert not gh.did("pr", "ready", URL)
 
 
+def _target_checks(monkeypatch, conclusion):
+    rows = [{"name": "backend", "status": "completed", "conclusion": conclusion, "id": 1,
+             "app": {"slug": "github-actions"}}]
+    monkeypatch.setattr(forge_github.GitHubForge, "checks_at",
+                        lambda self, wt, sha, *, url="": forge_github.CommitChecks(rows, []))
+
+
+def test_a_red_ci_that_the_target_shares_stops_naming_the_target(flow_repo, gh, monkeypatch):
+    """Issue #197: the head holds the target and CI is still red; when the target fails the same check, the stop says so."""
+    _target_checks(monkeypatch, "failure")
+    gh.play(FAIL)
+    run = to_ship(flow_repo)
+    assert go(flow_repo, run) == "waiting_human"
+    summary = run.state["waiting"]["summary"]
+    assert run.state["waiting"]["kind"] == "ci_failed"
+    assert f"origin/{flow_repo.cfg.project.fork_from}" in summary and "backend" in summary
+    assert "fails the same checks itself" in summary
+
+
+def test_a_red_ci_with_a_green_target_keeps_the_plain_stop(flow_repo, gh, monkeypatch):
+    _target_checks(monkeypatch, "success")
+    gh.play(FAIL)
+    run = to_ship(flow_repo)
+    assert go(flow_repo, run) == "waiting_human"
+    assert "fails the same checks itself" not in run.state["waiting"]["summary"]
+
+
 def test_rounds_run_out_then_a_human_earns_fresh_ones(flow_repo, gh):
     gh.play(FAIL, FAIL, FAIL, FAIL, FAIL, PASS)
     run = to_ship(flow_repo, acts={f"ship/ci/fix-{n}": [change(f"src/ci{n}.py")] for n in (1, 2, 3, 4)})

@@ -36,9 +36,10 @@ from typing import TYPE_CHECKING, Any, Literal
 from agentflow import backlog_writes, forge, vuln
 from agentflow.backlog_file import EditRefused
 from agentflow.ci_evidence import left_to_ci
-from agentflow.config import Config, Phase, Step, backlog_path
+from agentflow.config import Config, Phase, Step, backlog_path, worktrees_root
 from agentflow.conformance import probe_before_push
 from agentflow.forge import HostError
+from agentflow.gate_report import failed_paths
 from agentflow.gates import GateResult, gates_ok, record_results, run_gates, run_gates_reusing
 from agentflow.gitops import (
     CommitRejected,
@@ -46,17 +47,22 @@ from agentflow.gitops import (
     PullResult,
     PushRejected,
     _git_or_raise,
+    add_detached_worktree,
+    changed_between,
     commit_sync,
     conflict_markers,
     head,
+    merge_base,
     merge_in_progress,
     merge_target,
     pull_base,
     push,
+    remove_worktree,
     unmerged_paths,
 )
-from agentflow.guards import changed_paths, path_matches, snapshot
+from agentflow.guards import HARDENED, path_matches, snapshot
 from agentflow.hitl import ResultError, raise_hitl, read_result
+from agentflow.sync_baseline import both_sides, split
 
 if TYPE_CHECKING:
     from agentflow.conditions import Ctx
@@ -218,14 +224,27 @@ class SyncLane:
         if gates_ok(results):
             return "done"
         failed = [r for r in results if not (r.passed or r.skipped)]
+        target = self.cfg.project.fork_from
+        target_red = self._target_red(key, failed)
+        own = [r for r in failed if r.name not in target_red]
+        if failed and not own:  # every failure is the target's own: the branch has nothing to fix
+            raise_hitl(self.cfg, self.run, "gate_failed", key,
+                       f"origin/{target} (`{merge_target(self.worktree)[:12]}`) already fails the same tests: "
+                       f"{', '.join(target_red)}. The target itself is red; the merge did not cause it.",
+                       extra="Nothing was committed or pushed.\n\n" + self._gate_report(failed))
+            return "stopped"
         if not sync.fix_loop:
             raise_hitl(self.cfg, self.run, "gate_failed", key,
-                       f"The merge of origin/{self.cfg.project.fork_from} fails: {', '.join(r.name for r in failed)}. "
-                       "Nothing was committed or pushed.", extra=self._gate_report(failed))
+                       f"The merge of origin/{target} fails: {', '.join(r.name for r in own)}. "
+                       "Nothing was committed or pushed.", extra=self._gate_report(own))
             return "stopped"
+        failed = own
+        report = self._sync_report([], "")
+        if target_red:
+            report += f"\n\nThese gates also fail on origin/{target} itself, so leave them: {', '.join(target_red)}."
         session = self._next_sync_session(key, sync)
         outcome = self.run_agent_step(self._plain(phase), sync, f"{key}/{sync.id}-{session}",
-                                      extra={"sync_report": self._sync_report([], "")}, role=sync.role,
+                                      extra={"sync_report": report}, role=sync.role,
                                       fix_first=failed)
         if outcome != "done":
             return "stopped"
@@ -242,11 +261,15 @@ class SyncLane:
 
     def _run_merge_gates(self, key: str, names: list[str], with_eval: bool, tier: str = "full") -> list[GateResult]:
         """The `sync` gates on the merged, uncommitted tree, at `tier` (the `sync` step's `gate_tier`): an affected
-        run takes the paths the merge changed against `HEAD`, the branch before the merge. The eval gate runs in full."""
+        run takes the paths both sides changed since the merge base, plus the conflicted ones (`sync_baseline.both_sides`);
+        what only the target changed was checked there already. With no merge base it runs in full. The eval gate
+        runs in full."""
         results: list[GateResult] = []
         tree = snapshot(self.worktree)
         if names:
-            changed = changed_paths(self.worktree, "HEAD", tree) if tier == "affected" else []
+            changed = self._both_sides() if tier == "affected" else []
+            if changed is None:
+                tier, changed = "full", []
             results += run_gates_reusing(self.cfg, self.run, key, names if len(names) > 1 else names[0],
                                          self.worktree, self.run.gate_log_dir(key), tree,
                                          tier="affected" if tier == "affected" else "full", changed=changed)
@@ -255,6 +278,61 @@ class SyncLane:
                                          tree)
         record_results(self.run, key, results, tree)
         return results
+
+    def _both_sides(self) -> list[str] | None:
+        """The paths the branch and the target both changed since their merge base, plus the conflicted ones; None when
+        there is no merge or no merge base (the caller runs the full tier then, never a wider affected set)."""
+        wt = self.worktree
+        target = merge_target(wt)
+        if not target:
+            return None
+        base = merge_base(wt, "HEAD", target)
+        if not base:
+            return None
+        try:
+            return both_sides(changed_between(wt, base, "HEAD"), changed_between(wt, base, target),
+                              unmerged_paths(wt))
+        except (GitError, subprocess.CalledProcessError, OSError):
+            return None
+
+    def _target_red(self, key: str, failed: list[GateResult]) -> list[str]:
+        """The names of the failed gates whose failing files fail on the target alone too. The failed files run in a
+        throwaway work tree of the target's commit (never the run's own), through the normal gate runner; a gate
+        with no `affected` command or no named file is never judged here, so it stays the branch's."""
+        sha = merge_target(self.worktree)
+        runs = [(r, g) for r in failed if not r.skipped and not r.timed_out and sha
+                and (g := self.cfg.gates.get(r.name)) is not None and g.affected is not None]
+        if not runs:
+            return []
+        on_merge = {r.name: files for r, g in runs
+                    if (files := failed_paths(r.report, r.raw_tail, self._tree_paths(snapshot(self.worktree)),
+                                              g.affected.paths if g.affected else []))}
+        if not on_merge:
+            return []
+        path = worktrees_root(self.cfg, self.run.repo) / f"{self.run.id}-baseline"
+        on_target: dict[str, list[str]] = {}
+        tracked = self._tree_paths(sha)
+        try:
+            remove_worktree(self.worktree, path)
+            add_detached_worktree(self.worktree, path, sha)
+            logs = self.run.gate_log_dir(key) / "baseline"
+            logs.mkdir(parents=True, exist_ok=True)
+            for name, files in on_merge.items():
+                gate = self.cfg.gates[name]
+                for res in run_gates(self.cfg, [name], path, logs, tier="affected", changed=files):
+                    if not (res.passed or res.skipped):
+                        on_target[name] = failed_paths(res.report, res.raw_tail, tracked,
+                                                       gate.affected.paths if gate.affected else [])
+        except (GitError, subprocess.CalledProcessError, OSError):
+            return []  # no baseline: the failure is the branch's, as before
+        finally:
+            remove_worktree(self.worktree, path)
+        return split(on_merge, on_target, list(on_merge))[0]
+
+    def _tree_paths(self, treeish: str) -> set[str]:
+        proc = subprocess.run(["git", *HARDENED, "ls-tree", "-r", "-z", "--name-only", treeish], cwd=self.worktree,
+                              capture_output=True, text=True, encoding="utf-8", errors="surrogateescape", check=False)
+        return {p for p in proc.stdout.split("\0") if p} if proc.returncode == 0 else set()
 
     def _merge_gates_line(self, key: str) -> str:
         last: dict[str, dict] = {}
