@@ -767,3 +767,9 @@ def test_host_line():
     assert (repo_context.host_line(Hosts("azure_repos", "azure_boards"), "needs Azure DevOps (off)")
             == "host: Azure Repos · Azure Boards (parked: needs Azure DevOps (off))")
     assert repo_context.host_line(Hosts("gitlab", "github"), None) == "host: gitlab · GitHub"  # no label: the raw value
+
+
+def test_host_line_ghe():
+    from agentflow.integrations import Hosts
+
+    assert repo_context.host_line(Hosts("github_enterprise", "github_enterprise"), None) == "host: GitHub Enterprise"

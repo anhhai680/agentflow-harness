@@ -304,14 +304,14 @@ Panel behaviour (section 6; D12, D13 and D16):
   - `hostBadges(hosts)` leaves out the `GitHub Enterprise` label while `hostSwitches.github_enterprise === false` (section 1: the dashboard hides the GHE badges when off).
   - `parkedBadge(line)`: a line that includes `"GitHub Enterprise (off)"` gives `"needs GitHub Enterprise (off)"`, and a line that starts with `"GitHub Enterprise is on"` gives `"needs a GitHub Enterprise connection"`. Both are checked before the GitHub checks.
 
-- [ ] **Step 1: Write the failing tests**:
+- [x] **Step 1: Write the failing tests**:
   - `test_ghe_badges`: `hostBadges({forge: "github_enterprise", tracker: "github_enterprise"})` is `["GitHub Enterprise"]`. After `setHostSwitches({integrations: {github: true, azure_devops: false, github_enterprise: false}})` it is `[]`. With Azure Boards as the tracker it is `["GitHub Enterprise", "Azure Boards"]`.
   - `test_ghe_parked_badges`: the verbatim `PARKED_LINE["github_enterprise"]` and `NO_GHE_CONNECTION_LINE` (read from `agentflow.integrations` in the test) map to the two texts, and `"This repository uses GitHub (off)…"` still gives `"needs GitHub (off)"`.
   - `test_host_line_ghe`: `host_line(Hosts("github_enterprise", "github_enterprise"), None) == "host: GitHub Enterprise"`.
-- [ ] **Step 2: Run** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js_ghe.py -k badge agentflow/tests/<host_line test file> -k host_line --import-mode=prepend -q`. Expected: FAIL.
-- [ ] **Step 3: Implement** the label, the switch default, the hide-while-off rule in `hostBadges`, and the two `parkedBadge` branches.
-- [ ] **Step 4: Run the same command, and then** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py -k "badge or host" --import-mode=prepend -q`. Expected: PASS.
-- [ ] **Step 5: Commit**: "Show GitHub Enterprise host and parked badges on the dashboard".
+- [x] **Step 2: Run** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js_ghe.py -k badge agentflow/tests/<host_line test file> -k host_line --import-mode=prepend -q`. Expected: FAIL.
+- [x] **Step 3: Implement** the label, the switch default, the hide-while-off rule in `hostBadges`, and the two `parkedBadge` branches.
+- [x] **Step 4: Run the same command, and then** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js.py -k "badge or host" --import-mode=prepend -q`. Expected: PASS.
+- [x] **Step 5: Commit**: "Show GitHub Enterprise host and parked badges on the dashboard".
 
 ### Task 8: Version, changelog, final gates
 
