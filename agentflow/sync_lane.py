@@ -7,7 +7,9 @@ the latest `origin/<fork_from>` first, and never lets the merge break the system
 1. `git pull --no-commit` starts the merge and leaves it uncommitted in the work tree: up to date (nothing to do),
    clean, or conflicted.
 2. Conflicts are the `sync` session's to resolve (a human's when a path is a security path, a `human_paths` match,
-   a forbidden path, or has no conflict markers to work with). The session edits files only; it never commits.
+   a forbidden path, or has no conflict markers to work with: a binary file, a deleted side). The session edits files
+   only; it never commits. A text conflict whose markers are already gone, because a person or an earlier session
+   settled it and stopped before `git add`, is staged by the runner (`merge_stages.had_text_conflict`).
 3. Nothing is committed until the merged tree has passed the `sync` session's gates (and the eval gate when
    the pack defines `eval_required` and it holds). A clean merge is checked too: a textually clean merge can
    still break behaviour. A failing gate goes back to the `sync` session as a fix attempt; none left, or no
@@ -20,6 +22,8 @@ the latest `origin/<fork_from>` first, and never lets the merge break the system
    merge takes the blob back from the `sync_started` of the same target; with none, the file is refused as before.
 
 A stop leaves the merge in progress in the work tree and pushes nothing, so a human can finish it and resume.
+A resumed merge keeps the target it started on; to take a newer one, a person runs `git merge --abort` in the run's
+work tree and resumes.
 This module only brings the target branch into the run's branch: nothing is pushed to the target, and a human
 merges the pull request.
 """
@@ -62,6 +66,7 @@ from agentflow.gitops import (
 )
 from agentflow.guards import HARDENED, path_matches, snapshot
 from agentflow.hitl import ResultError, raise_hitl, read_result
+from agentflow.merge_stages import had_text_conflict
 from agentflow.sync_baseline import both_sides, split
 
 if TYPE_CHECKING:
@@ -162,6 +167,15 @@ class SyncLane:
             if not unmerged:
                 return "done"
             marked = conflict_markers(self.worktree, unmerged)
+            # a text conflict whose markers are gone was settled by a person or a session that stopped before `git add`
+            settled = [p for p in unmerged if p not in marked and not self._human_only(p, sync)
+                       and had_text_conflict(self.worktree, p)]
+            if settled:
+                _git_or_raise(self.worktree, "add", "--", *settled)
+                unmerged = unmerged_paths(self.worktree)
+                if not unmerged:
+                    return "done"
+                marked = conflict_markers(self.worktree, unmerged)
             manual = [p for p in unmerged if p not in marked or self._human_only(p, sync)]
             if manual or sync is None:
                 shown = manual or unmerged
