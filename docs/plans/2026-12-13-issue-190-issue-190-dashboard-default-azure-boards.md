@@ -281,7 +281,7 @@ with lock:
 
 The symlink refusal raises inside the `try` so that it goes through the same `except` and is logged once per stamp. Wrap the whole function so that nothing escapes, not even from `config_stamp`. Don't use `replace` here: set the fields on the live objects, as the Settings save does.
 
-- [ ] **Step 1: Write the failing tests** in `test_config_reload.py`. Reuse `write_pack` and `ref_of` from `test_repo_context`. Each test sets `XDG_CONFIG_HOME` to a tmp dir with `monkeypatch`.
+- [x] **Step 1: Write the failing tests** in `test_config_reload.py`. Reuse `write_pack` and `ref_of` from `test_repo_context`. Each test sets `XDG_CONFIG_HOME` to a tmp dir with `monkeypatch`.
 
 ```python
 def test_config_stamp_hashes_both_files_and_is_empty_for_a_missing_one(tmp_path, monkeypatch):
@@ -311,10 +311,10 @@ def test_a_symlinked_agentflow_is_refused_on_reload_for_a_workspace_context(...)
 def test_reload_changed_never_touches_state_error_or_runs(...): # also: non-live ctx or cfg None -> None, no load
 ```
 
-- [ ] **Step 2: Run and see them fail**, `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_reload.py --import-mode=prepend -q`. Expected: FAIL (import error).
-- [ ] **Step 3: Implement** the Interfaces above in `repo_context.py`. Read with `path.open("rb")` and `read(layers.MAX_CONFIG_BYTES + 1)`, as `layers.read_config_text` does, and catch `OSError` per file. Update the module docstring with one sentence on the stamp.
-- [ ] **Step 4: Run the new file and `test_repo_context.py`.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_reload.py agentflow/tests/test_repo_context.py --import-mode=prepend -q`. Expected: PASS.
-- [ ] **Step 5: Lint**, then commit ("Stamp a repository context's config so a changed file can be loaded again").
+- [x] **Step 2: Run and see them fail**, `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_reload.py --import-mode=prepend -q`. Expected: FAIL (import error).
+- [x] **Step 3: Implement** the Interfaces above in `repo_context.py`. Read with `path.open("rb")` and `read(layers.MAX_CONFIG_BYTES + 1)`, as `layers.read_config_text` does, and catch `OSError` per file. Update the module docstring with one sentence on the stamp.
+- [x] **Step 4: Run the new file and `test_repo_context.py`.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_reload.py agentflow/tests/test_repo_context.py --import-mode=prepend -q`. Expected: PASS.
+- [x] **Step 5: Lint**, then commit ("Stamp a repository context's config so a changed file can be loaded again").
 
 **Depends on:** none
 
