@@ -352,19 +352,19 @@ Expected: PASS (`test_invariants` reaches the new module from `flow.py`).
 **Interfaces:**
 - Consumes: everything above. `to_ship` from `test_azure_repos_run`, `PIPE`/`PASS`/`FAIL` shapes from `test_ci`, `views._pr_link(state, repo, cfg)`.
 
-- [ ] **Step 1: Write the tests.** Setup: `flow_repo`, the `gh` fixture, `_origin_url` patched to `https://<host>/fabrikam/app.git`, a GHE user file (`env:MY_GHE`, `MY_GHE=SENTINEL`), `FAKE_GH_URL=https://<host>/fabrikam/app/pull/1`, `FAKE_GH_ENV_LOG`, and the checks file `[FAIL, PASS]`, where each check `link` is `https://<host>/fabrikam/app/actions/runs/11/job/22`. Configure `ci: {auto_merge: [feature]}` and autopilot. Record each `git_auth.env_for` result's `GIT_CONFIG_KEY_*` values. Parametrize `("github.contoso.com", "GH_ENTERPRISE_TOKEN")` and `("contoso.ghe.com", "GH_TOKEN")`.
+- [x] **Step 1: Write the tests.** Setup: `flow_repo`, the `gh` fixture, `_origin_url` patched to `https://<host>/fabrikam/app.git`, a GHE user file (`env:MY_GHE`, `MY_GHE=SENTINEL`), `FAKE_GH_URL=https://<host>/fabrikam/app/pull/1`, `FAKE_GH_ENV_LOG`, and the checks file `[FAIL, PASS]`, where each check `link` is `https://<host>/fabrikam/app/actions/runs/11/job/22`. Configure `ci: {auto_merge: [feature]}` and autopilot. Record each `git_auth.env_for` result's `GIT_CONFIG_KEY_*` values. Parametrize `("github.contoso.com", "GH_ENTERPRISE_TOKEN")` and `("contoso.ghe.com", "GH_TOKEN")`.
   - `test_feature_run_on_ghe_ships`: status `done`. Events hold `pr_opened` (or the repository's PR-open event) with the GHE URL, a CI fix round, the PR marked ready, and a merge. `run_started.forge == "github_enterprise"` and `ghe_host == host`. Every env-log entry has `GH_HOST == host` and `tokens == [var]`. A push carried `http.https://<host>/.extraheader`. `views._pr_link(run.state, flow_repo.root, cfg) == the PR URL`.
   - `test_feature_run_on_ghe_with_github_off`: the user file has `github.enabled: false`. Status `done`, and no env-log entry has an empty `GH_HOST`.
   - `test_feature_run_on_ghe_leaks_no_token`: with a gate that runs `env`, the sentinel is in no file under `XDG_STATE_HOME`, not in the fake agent's argv or env, not in any recorded subprocess argv, not in `.git/config`, and not in the gate log. No `GIT_CONFIG_*` or `MY_GHE` reaches an agent or gate env.
   - `test_same_events_as_github_com`: the same scenario on `https://github.com/fabrikam/app.git` (GHE off) gives the same list of event types. Its env log has `GH_HOST == ""` for every call, and its github.com `gh` argv list equals the GHE run's with the host-specific URLs replaced.
   - `test_ghe_off_parks_and_runs_no_gh`: GHE off with the same origin. `start` raises `StartRefused(PARKED_LINE["github_enterprise"])`, and the env log is empty.
 
-- [ ] **Step 2: Run the tests**
+- [x] **Step 2: Run the tests**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ghe_run.py --import-mode=prepend -q`
 Expected: PASS once Tasks 1–5 are in. A failure here is a defect in an earlier task's code: fix it there, with a regression test in that task's test file.
 
-- [ ] **Step 3: Lint and hand off.**
+- [x] **Step 3: Lint and hand off.**
 
 ---
 
