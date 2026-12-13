@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-from agentflow import backlog, claims_boards, config
+from agentflow import backlog, boards_sync, claims_boards, config
 from agentflow.backlog_file import BacklogItem
 from agentflow.config import AzureBoardsPolicy, IssuePolicy
 from agentflow.boards_sync import (
@@ -163,6 +163,17 @@ def policy(**kw):
 
 def issues(**kw):
     return IssuePolicy(**kw)
+
+
+@pytest.mark.parametrize("iteration, team, tag, note", [
+    ("@CurrentIteration", "Core", "*", "no work items in the current iteration of team 'Core'"),
+    ("@CurrentIteration", "", "*", "no work items in the current iteration of the project's default team"),
+    ("Fab\\Sprint 1", "", "*", "no work items in iteration 'Fab\\\\Sprint 1'"),
+    ("", "", "*", "no work items in any iteration"),
+    ("", "", "ready", "no work items tagged 'ready' in any iteration"),
+])
+def test_empty_note_follows_the_settings(iteration, team, tag, note):
+    assert boards_sync.empty_note(policy(iteration=iteration, team=team, sync_tag=tag)) == note
 
 
 def test_wiql_minimal():

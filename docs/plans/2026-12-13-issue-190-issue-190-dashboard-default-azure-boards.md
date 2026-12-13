@@ -152,7 +152,7 @@ Run: `bin/agentflow config show --effective azure_boards`. Expected: `sync_tag` 
 - Consumes: `AzureBoardsPolicy` (Task 1 defaults), `integrations_run.azure_off(cfg)`, `backlog._boards(cfg)`.
 - Produces: `boards_sync.empty_note(policy: AzureBoardsPolicy) -> str`. `backlog.BOARDS_SYNC_OFF: str`. `backlog._issues_note(cfg: Config, state: dict) -> str`, the payload's `issues_note` rule.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 In `test_boards_sync.py`:
 
@@ -189,19 +189,19 @@ def test_refresh_reply_is_unchanged_while_the_sync_is_off(...):
 
 `BOARDS_SYNC_OFF` is exactly `'Azure Boards sync is off: set azure_boards.sync_tag in Settings ("*" for every work item).'`.
 
-- [ ] **Step 2: Run and see them fail**
+- [x] **Step 2: Run and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_boards_sync.py agentflow/tests/test_backlog_boards.py --import-mode=prepend -q`
 Expected: FAIL (`empty_note` / `BOARDS_SYNC_OFF` not defined).
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 - `empty_note`: `what = "work items" if policy.sync_tag == ALL_ITEMS else f"work items tagged {policy.sync_tag!r}"`. The `where` part follows the table in Design §4, chosen by `iteration == CURRENT_ITERATION`, then `== ""`, else a path. Return `f"no {what} in {where}"`.
 - `_sync_boards`: after a successful `tracker_azure.sync`, when `entries == []`, set `note = "; ".join(p for p in (boards_sync.empty_note(cfg.azure_boards), note) if p)` before `_save_state` and the return.
 - `_issues_note(cfg, state)`: return `BOARDS_SYNC_OFF` when `_boards(cfg) and not integrations_run.azure_off(cfg) and cfg.azure_boards.sync_tag == ""`. Otherwise return `state.get("issues_note") or "" if sync_on(cfg) else ""`, today's expression. `snapshot` uses it at :1402.
 
-- [ ] **Step 4: Run the Step 2 command.** Expected: PASS.
-- [ ] **Step 5: Lint**, then commit ("Say on the Board when the Azure Boards sync is off or found nothing").
+- [x] **Step 4: Run the Step 2 command.** Expected: PASS.
+- [x] **Step 5: Lint**, then commit ("Say on the Board when the Azure Boards sync is off or found nothing").
 
 **Depends on:** Task 1
 
