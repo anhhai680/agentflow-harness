@@ -275,6 +275,7 @@ flowchart TB
 | | `bug_eval.py` | Red/green expectations: the regression test must fail, then the fix must make it pass. |
 | | `intake.py` | What a bug or eval run starts from (`--issue`, `--log`, `--task`). |
 | | `sync_lane.py` | `finish` merges `origin/<fork_from>` and resolves conflicts in an agent session. |
+| | `merge_stages.py` | Reads a merge's index stages: whether an unmerged path had a text conflict, so a settled, unstaged file is staged by the runner. |
 | | `ci_lane.py` | Waits for CI, fixes failures, marks the PR ready. It merges only for a lane `ci.auto_merge` lists, inside the `ci` step (rules in `auto_merge.py`). |
 | | `reverts.py` | Pure rules of the revert rate: `land` finds the base-branch commit each merged run landed as, `rate` turns the newest settled merged PRs of a lane into a `Rate` (counts and a verdict), `as_json` is its wire shape. `auto_merge.eligibility` reads it as the `revert_rate` door. |
 | | `reverts_run.py` | The actor of the revert rate: `rates(repo, cfg, now)` reads the runs' logs and the base branch's history (read-only git, no fetch) and returns each lane's `Rate`; `ci_lane.py`, `agentflow scorecard`, `/api/scorecard`, the Metrics tab and `validate` use it. |
