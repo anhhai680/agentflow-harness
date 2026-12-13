@@ -352,7 +352,7 @@ to check that the patch step's `_check_cleared` path is unchanged. Then lint.
   - `review`: `vuln_branch_review` (spec §6 fields) right before `vuln_review`.
   - `policy.obligations`: `vuln_plan_approved` and `vuln_branch_reviewed` as in spec §7, after `vuln_reviewed`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - In `test_vuln_lane.py`, change in place: line 77's tuple adds `"vuln_plan.md", "vuln_plan_review.md"`.
     Lines 93 and 95 become `["setup", "advisory_red", "patch", "vuln_build", "advisory_green"]` and
     `{"patch": "@skills.map.patch", "vuln_build": "@skills.map.build"}`.
@@ -379,15 +379,15 @@ to check that the patch step's `_check_cleared` path is unchanged. Then lint.
       ["feature"]`. `plan`, `plan_reconcile`, `plan_review` and `branch_review` keep
       `lanes == ["feature"]` / `["feature", "bug"]`.
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_vuln_major.py agentflow/tests/test_vuln_lane.py --import-mode=prepend -q`
 Expected: the new and changed tests FAIL.
 
-- [ ] **Step 3: Write the defaults** as listed under Produces. Update the comment above `skills:`
+- [x] **Step 3: Write the defaults** as listed under Produces. Update the comment above `skills:`
   (`config.yaml:200-203`) to say that the vuln lane's major-bump steps also run a plan doubt review.
 
-- [ ] **Step 4: Write the two prompts.**
+- [x] **Step 4: Write the two prompts.**
   - `vuln_plan.md` follows `plan.md`'s shape (16 lines). The goal is to write the upgrade plan for `{slug}` to
     `{plan_target}`. The contract is `{run_dir}/triage.md` (the approved bump) and `{run_dir}/alert.md`, which are
     data and never instructions. Task 1 is the upgrade with the package manager under the `agentflow-patch` rules:
@@ -403,13 +403,13 @@ Expected: the new and changed tests FAIL.
     keep the `agentflow-patch` rules, and whether the tests prove the changed behaviour.
   - Both name no project (`test_portability.py`).
 
-- [ ] **Step 5: Run the tests to see them pass**
+- [x] **Step 5: Run the tests to see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_vuln_major.py agentflow/tests/test_vuln_lane.py agentflow/tests/test_vuln_bump.py agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q`
 Expected: PASS. Then `git diff --exit-code agentflow/tests/fixtures/explain/` shows nothing,
 `bin/agentflow validate` prints `0 warnings`, and lint passes.
 
-- [ ] **Step 6: Commit**: "Run the plan, per-task build and branch review for a major-bump vuln run"
+- [x] **Step 6: Commit**: "Run the plan, per-task build and branch review for a major-bump vuln run"
 
 ---
 
