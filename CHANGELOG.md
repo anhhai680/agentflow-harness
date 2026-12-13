@@ -12,6 +12,7 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 ### Changed
 
 - This repository's pack sets `verify.feature_map: docs/feature-map.md`, so its runs' verify prompt lists the touched features and the `proven` obligation needs each one accounted for.
+- This repository's `plan.md` prompt override asks for a `**Parallel group:**` line, so its plans can form waves and `validate` prints 0 warnings.
 - The verify-proof, merge-doors, feature-map, retro-checks and settings-gaps specs are marked `Status: done`.
 
 ## [3.77] - 2026-12-12
