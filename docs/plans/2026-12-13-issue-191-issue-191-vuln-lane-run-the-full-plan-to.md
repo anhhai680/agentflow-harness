@@ -430,7 +430,7 @@ Expected: PASS. Then `git diff --exit-code agentflow/tests/fixtures/explain/` sh
   (`test_vuln_lane.py:263`), so the plan path is `f"{docs['plans']}/{date}-vuln-requests-ghsa-cfgh-2345-vwxj.md"`.
 - Produces: none (tests).
 
-- [ ] **Step 1: Write the tests.** Add a helper `_major_run(flow_repo, gh_alerts, bump="major")`. It starts
+- [x] **Step 1: Write the tests.** Add a helper `_major_run(flow_repo, gh_alerts, bump="major")`. It starts
   `_vuln_run` with `CI_PATCH`-style `gate_sets.setup: []`, and scripts the triage with `bump`. `vuln_plan` writes a
   two-task plan (task 1 writes `requirements.txt` = `FIXED`, task 2 writes `app.py`), the reviews return `done` with
   no findings, and verify is `done`. The helper approves `define`, then advances.
@@ -456,19 +456,19 @@ Expected: PASS. Then `git diff --exit-code agentflow/tests/fixtures/explain/` sh
     with a major triage event and a manifest-only patch. The run has one `auto_merge_skipped` with
     `reason == "vuln_major_bump"`, and there is no `pr merge` gh call.
 
-- [ ] **Step 2: Run them**
+- [x] **Step 2: Run them**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_vuln_major.py --import-mode=prepend -q`
 Expected: PASS. If a test fails because the engine mishandles a moduleless plan run, find the root cause first
 (`systematic-debugging`). Fix it in the engine, inside the spec's contracts. A fix that needs a new interface is a
 stop for a human.
 
-- [ ] **Step 3: Run the neighbours**
+- [x] **Step 3: Run the neighbours**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_vuln_lane.py agentflow/tests/test_auto_merge.py agentflow/tests/test_conformance.py --import-mode=prepend -q`
 Expected: PASS. Then lint.
 
-- [ ] **Step 4: Commit**: "Test the major and minor vuln runs end to end"
+- [x] **Step 4: Commit**: "Test the major and minor vuln runs end to end"
 
 ---
 
