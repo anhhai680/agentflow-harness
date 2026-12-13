@@ -307,7 +307,7 @@ items:
     issue: 146
   - id: azure-devops
     title: "Proposal: Azure DevOps as a second host — Azure Repos for branches and PRs, Azure Boards for the backlog"
-    status: backlog
+    status: done
     spec: docs/specs/agentflow-azure-devops-proposal.md
     notes: Built through one GitHub issue per slice, A1-A9
   - id: issue-145
