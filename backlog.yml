@@ -470,7 +470,7 @@ items:
     plan: docs/plans/2026-12-13-github-enterprise-e5-github-enterprise-e5.md
     title: "GitHub Enterprise E5: docs — playbook §20, feature map, architecture and CLAUDE.md"
     lane: feature
-    status: ready
+    status: done
     spec: docs/specs/agentflow-github-enterprise-proposal.md
     depends_on: [github-enterprise-e2, github-enterprise-e3, github-enterprise-e4]
     notes: "Spec Rollout E5. Playbook §20 GitHub Enterprise (a mixed workspace end to end), the github-enterprise feature-map entry completed, ARCHITECTURES.md §5 module map, CLAUDE.md seam line (ghe_auth.py may run gh). Done when test_feature_map.py passes and the playbook covers a mixed workspace."
