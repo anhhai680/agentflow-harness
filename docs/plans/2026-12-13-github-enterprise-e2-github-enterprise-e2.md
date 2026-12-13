@@ -196,7 +196,7 @@ Expected: PASS.
   - `GHE_REJECTED_LINE = "GitHub Enterprise ({who}) refused the token the runner sent; replace it (github_enterprise.connections) or check that it may read this repository. No other source was tried."`
   - `explain(text, env)` checks GHE first. When `env` holds a `GIT_CONFIG_KEY_*` value `http.<scope>.extraheader` whose scope is neither `https://github.com/` nor the GitHub seam, and `text` holds `_FAILED + scope` or `_NO_USER + scope.rstrip('/') + "'"`, it puts `GHE_REJECTED_LINE` in front of `text`. `who` is `ghe_auth.account(conn)` when exactly one valid connection has that scope's hostname (for the seam scope: all valid connections), else the hostname (the seam's `127.0.0.1:<port>`). Each of those connections gets `ghe_auth.drop_cached`. Otherwise the GitHub logic runs as today. A call whose env has no GHE header imports nothing of GHE. It never raises.
 
-- [ ] **Step 1: Write the failing tests** in `test_git_auth_ghe.py`. Reuse `GH_SENTINEL`, `_recording`, `gh_leaks`, `git`, `_http_backend` and `Served` from `test_git_auth`, and `FakeAdo` from `fake_ado`. Add `write_ghe_user(enabled=True, token="env:MY_GHE", git_auth="token", hostname="github.contoso.com")` and `GHE_ORIGIN = "https://github.contoso.com/fabrikam/app.git"`.
+- [x] **Step 1: Write the failing tests** in `test_git_auth_ghe.py`. Reuse `GH_SENTINEL`, `_recording`, `gh_leaks`, `git`, `_http_backend` and `Served` from `test_git_auth`, and `FakeAdo` from `fake_ado`. Add `write_ghe_user(enabled=True, token="env:MY_GHE", git_auth="token", hostname="github.contoso.com")` and `GHE_ORIGIN = "https://github.contoso.com/fabrikam/app.git"`.
   - `test_env_for_ghe_gives_the_three_variables`: the key is `http.https://github.contoso.com/.extraheader`, and the value decodes to `x-access-token:` + sentinel.
   - `test_env_for_ghe_is_empty` (parametrized): GHE off (and then `ghe_auth` is not in a fresh interpreter's `sys.modules`); an ssh origin `git@github.contoso.com:fabrikam/app.git`; `credential_manager`; another owner; `https://github.contoso.com.evil.test/fabrikam/app.git`; no connections. In each case, a recorder on `ghe_auth.token` stays empty.
   - `test_env_for_ghe_with_github_off`: `github: false`, GHE on gives the header.
@@ -211,19 +211,19 @@ Expected: PASS.
   - Real git (a `ghe_served` fixture copied from `gh_served`, with `AGENTFLOW_GHE_GIT_BASE` instead of `AGENTFLOW_GITHUB_GIT_BASE`, `_origin_url` patched to `GHE_ORIGIN`, and the server requiring `Basic base64("x-access-token:" + sentinel)`): `test_ghe_token_reaches_a_remote_that_requires_the_header`. `git ls-remote origin` fails without `env_for` and passes with it. `gitops.push`, `gitops.sync_branch` and `claims._ls_remote` succeed. The sentinel is in no recorded argv, no `.git/config` and no `os.environ` value.
   - `test_ghe_wrong_token_is_explained`: `MY_GHE=wrongtoken0123`. `gitops.sync_branch` returns a line starting with `GitHub Enterprise (github.contoso.com/fabrikam) refused the token`.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_git_auth_ghe.py --import-mode=prepend -q`
 Expected: FAIL (`env_for` returns `{}`, and `ghe_source` is undefined).
 
-- [ ] **Step 3: Implement** the branch, `_ghe_seam_scope`, `ghe_source`, `GHE_REJECTED_LINE` and the GHE part of `explain`, as given under Interfaces. Build the header triple in a private `_header_env(token, index, scope)` inside `git_auth.py`. Do not import `github_auth` for it.
+- [x] **Step 3: Implement** the branch, `_ghe_seam_scope`, `ghe_source`, `GHE_REJECTED_LINE` and the GHE part of `explain`, as given under Interfaces. Build the header triple in a private `_header_env(token, index, scope)` inside `git_auth.py`. Do not import `github_auth` for it.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_git_auth_ghe.py agentflow/tests/test_git_auth.py agentflow/tests/test_github_https_run.py --import-mode=prepend -q`
 Expected: PASS.
 
-- [ ] **Step 5: Lint and hand off.**
+- [x] **Step 5: Lint and hand off.**
 
 ---
 
