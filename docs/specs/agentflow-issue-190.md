@@ -88,30 +88,46 @@ A pack that sets `sync_tag` itself, `"*"` included, keeps the warning as today. 
 
 A context remembers the stamp its `cfg` was loaded from. Every place that uses a context checks the stamp first:
 
-- **Stamp.** `repo_context.config_stamp(config: Path) -> tuple[str, str]`: the SHA-256 hex digests of the pack file's
-  bytes and of the user file's bytes (`""` for a file that does not exist or cannot be read). It reads only those two
-  files, never through a symlink the loader would refuse, and never raises.
+- **Stamp.** `repo_context.config_stamp(config: Path) -> tuple[str, str]`: `(pack, user)`, the SHA-256 hex digests of
+  the bytes of `config` (the pack file the context's `cfg` was loaded from, `Path(ctx.cfg.path)`) and of
+  `layers.user_config_path()`. Each file is read as `layers.read_config_text` opens it (the same path, so a symlink is
+  followed exactly when the loader follows it), at most `layers.MAX_CONFIG_BYTES + 1` bytes, and those bytes are
+  hashed. A file that does not exist or raises `OSError` gives `""`. It reads nothing else, parses nothing, and never
+  raises.
 - **State on the context.** `RepoContext` gains `stamp: tuple[str, str] | None = None` (the stamp of the files `cfg`
-  was loaded from) and `failed_stamp: tuple[str, str] | None = None` (the last stamp whose load failed). `load_context`,
-  `single_context`, the Settings save (`dashboard.py:1449-1452`) and `user_saved` (`dashboard.py:652`) set `stamp` when
-  they load `cfg`.
-- **The check.** `DashboardServer.fresh(ctx: RepoContext) -> None`. It does nothing unless `ctx` is live with a `cfg`.
-  It computes the stamp. When the stamp equals `ctx.stamp`, it returns and the `cfg` object is kept. When the stamp
-  equals `ctx.failed_stamp`, it also returns (the failure was already logged). Otherwise, under `_scan_lock`, it calls
-  `load_config(Path(ctx.cfg.path))`:
+  was loaded from; `None` is "not known") and `failed_stamp: tuple[str, str] | None = None` (the last stamp whose load
+  failed). The stamp is always computed **before** the `load_config` call it belongs to, so a write that lands during a
+  load leaves a stamp that differs from the files and is loaded again on the next check, never missed.
+  `load_context`, the Settings save (`dashboard.py:1441-1452`), `user_saved` (`dashboard.py:652`) and `fresh` set
+  `stamp` this way when they load `cfg`. `single_context(repo, cfg, config)` keeps its signature and leaves
+  `stamp=None`, because its `cfg` was loaded by its caller: the first `fresh` on it loads the config once.
+- **The check.** `DashboardServer.fresh(ctx: RepoContext) -> None`. It does nothing unless `ctx.state == "live"` and
+  `ctx.cfg is not None`. It computes `config_stamp(Path(ctx.cfg.path))`. When the stamp equals `ctx.stamp`, it returns
+  and the `cfg` object is kept. When the stamp equals `ctx.failed_stamp`, it also returns (the failure was already
+  logged). Otherwise it takes `_scan_lock`, compares the stamp with `ctx.stamp` and `ctx.failed_stamp` again (another
+  thread may have loaded it meanwhile), and only then loads:
+  - The load is `load_config(Path(ctx.cfg.path))`. For a workspace context (`ctx.runs is not None`) it first applies
+    `load_context`'s rule: when `ctx.repo / pack.PACK_DIR` is a symlink, the load fails with `load_context`'s reason
+    and the pack it leads to is not read.
   - On success it stores the new `cfg` and `stamp` on `ctx`, and on the current snapshot's context for the same id
     when that is another live object, as the Settings save does (`dashboard.py:1447-1452`). It clears `failed_stamp`.
-  - On any exception it keeps `cfg` and `stamp`, sets `failed_stamp`, and writes one stderr line naming the repository
-    and the reason (`doctor.printable`), like `user_saved` (`dashboard.py:654`). The next failure is logged only after
-    the files change again.
-  It never raises.
+  - On any exception it keeps `cfg` and `stamp`, sets `failed_stamp`, and writes one stderr line,
+    `dashboard: <name>: could not reload its config: <reason>` (both through `doctor.printable`), in the form
+    `user_saved` uses (`dashboard.py:654`). The next failure is logged only after the files change again.
+  It never raises. It never changes `ctx.state`, `ctx.error` or `ctx.runs`: a pack that no longer loads keeps serving
+  its last good config, and `fresh` never moves a context to `error`.
 - **Callers.**
-  - The request handler, after it picks `ctx` and before `route(...)` (`dashboard.py:1093`). For a workspace route
-    (`dashboard.py:1084`) it checks every usable context. `/api/info` is included. The user-file routes
-    (`USER_ROUTES`) are not: `user_saved` already handles their saves.
-  - `_refresh` (`dashboard.py:814`), at its start, so a background round (`refresh_round`, `refresh_once`) never syncs
-    with a stale `cfg`. `_refresh` gets the server, or the check is made in `refresh_round`/`refresh_once` before
-    `_refresh`; the plan picks one.
+  - The request handler, after a request passes the refusal check and before `route(...)` (`dashboard.py:1093`): for
+    a repository route (`/api/repos/<id>/...` or the default context) it calls `fresh(ctx)`; for a workspace route
+    (`dashboard.py:1084`) it calls `fresh` on every usable context of the snapshot. `/api/info` is included. The
+    user-file routes (`USER_ROUTES`, handled before this point at `dashboard.py:1067`) are not: `user_saved` already
+    handles their saves. A refused request (404, 409, …) loads nothing.
+  - `refresh_once(server, ctx)` and `refresh_round(server)` (`dashboard.py:836`, `:847`) call `server.fresh(ctx)`
+    right before each `_refresh(snap, ctx)`, so a background round never syncs with a stale `cfg`.
+    `_refresh(snap, ctx)` keeps its signature.
+- **No new route, field or status code.** The check changes no response shape. A request that triggered a reload is
+  answered from the new `cfg`; one that triggered a failed load is answered from the kept `cfg`, with the same status
+  it would have had before.
 - **Single-repository servers too.** `rescan` keeps returning at once on a single-repository server. The new check is
   separate from it and runs for both kinds.
 - **What is not reloaded:** engine defaults, the starter, a pack's prompts or skills (they are read per run already),
@@ -126,10 +142,15 @@ on that save keeps the next request from loading it a second time.
   (`not integrations_run.azure_off(cfg)`), and `cfg.azure_boards.sync_tag == ""`, `issues_note` is the constant
   `backlog.BOARDS_SYNC_OFF`:
   `Azure Boards sync is off: set azure_boards.sync_tag in Settings ("*" for every work item).`
-  A GitHub repository never gets it. Neither does a Boards repository with Azure DevOps off (D24).
-- **Empty sync.** In `_sync_boards` (`backlog.py:683`), when `tracker_azure.sync` returns no entries, the note is a
-  pure `boards_sync.empty_note(policy) -> str` joined in front of any note `sync` returned (`"; "`, as today). The
-  wording follows the settings, with no extra call to Azure (`read_cards` is unchanged, issue "Out of scope"):
+  A GitHub repository never gets it. Neither does a Boards repository with Azure DevOps off (D24). The field keeps
+  its type (`str`, `""` for no note); the rule is evaluated from `cfg` on every payload, so it is not stored in
+  `backlog_state.json`. The Backlog refresh action's reply (`backlog.py:2240`, `"issues_note"`, what `sync_issues`
+  returns) is unchanged: it stays `""` while the sync is off, and the Board shows the payload's note.
+- **Empty sync.** In `_sync_boards` (`backlog.py:683`), when `tracker_azure.sync` returns `entries == []`, the note
+  stored and returned is `"; ".join(part for part in (boards_sync.empty_note(cfg.azure_boards), note) if part)`, where
+  `note` is the one `sync` returned. A sync that raises keeps today's `Azure Boards not updated: …` note and gets no
+  empty note. The wording follows the settings, with no extra call to Azure (`read_cards` is unchanged, issue
+  "Out of scope"):
 
   | `iteration` | Note |
   |---|---|
@@ -138,9 +159,11 @@ on that save keeps the next request from loading it a second time.
   | a path | `no work items in iteration '<path>'` |
   | `""` | `no work items in any iteration` |
 
-  When `sync_tag` is a tag rather than `"*"`, "work items" becomes `work items tagged '<tag>'`. The values are pack
-  values that `validate` and `boards_sync.wiql` already grammar-check. They are quoted with `{!r}`-style single
-  quotes, as `leaves_text` does (`backlog.py:648`).
+  When `sync_tag` is a tag rather than `boards_sync.ALL_ITEMS` (`"*"`), "work items" becomes
+  `work items tagged '<tag>'`. The `iteration` row is chosen by `iteration == boards_sync.CURRENT_ITERATION`, then
+  `iteration == ""`, else "a path". The values are pack values that `validate` and `boards_sync.wiql` already
+  grammar-check. Each is formatted with `{!r}`, as `leaves_text` does (`backlog.py:648`), so the quoting is Python's
+  `repr`. `empty_note` returns the note only; the caller decides that the sync is on and found nothing.
 - The Board renders `issues_note` as it does today. The plan checks `board.js` shows it with no synced cards, and
   adds that if it doesn't. Text is set as text, never `innerHTML`.
 
@@ -176,9 +199,25 @@ Section note: "Which Azure Boards work items the Backlog shows, and what a run d
 
 - **When it shows (D3):** only when Azure DevOps is on and this repository's tracker resolves to `azure_boards`
   (the loaded `Config`'s `switches.azure_devops` and `hosts.tracker`). Otherwise the section is absent, and a form
-  change to one of these keys is refused like any key that is not a field (`Refused`). `_catalog` only sees the merged
-  mapping today (`config_edit.py:452`), so the plan passes it the resolved hosts (or the loaded `Config`). This module
-  doesn't define how.
+  change to one of these keys is refused like any key that is not a field (`Refused`, with today's message
+  `… is not a setting this page can change; use the YAML tab`, and today's status for `Refused`).
+- **The interface (additive, keyword-only, default off):**
+  - `config_edit.boards_section_on(cfg: Config) -> bool`: pure, `cfg.switches.azure_devops and
+    cfg.hosts.tracker == "azure_boards"`.
+  - `config_edit.form_fields(path: Path, *, boards: bool = False) -> dict` and
+    `config_edit.propose(path, base_sha256, *, changes=None, text=None, repo=None, boards: bool = False) -> Proposal`.
+    `boards` reaches `_catalog(raw, *, boards: bool = False)` through `_field_index(lay, *, boards: bool = False)` and
+    `_apply_form`, so the section, the field index and the form's allowed keys agree. With `boards=False` (every
+    existing caller, the CLI and the tests) the result is byte-for-byte today's, minus the 11 keys in `protected` and
+    `protected_sources`.
+  - The dashboard's two callers (`dashboard.py:1170` for the form, `:1425` for a preview or save) pass
+    `boards=config_edit.boards_section_on(ctx.cfg)`, from the context's loaded `Config` at the time of the request
+    (after `fresh`), never from the text being saved.
+- **`@CurrentIteration` is a value, not a reference, in the form.** The form treats a string starting with `@` as a
+  reference to another key: it marks the field read-only (`config_edit.py:542`) and refuses a change to it (`:842`).
+  Both checks skip a value that `config._LITERAL_AT` lists for that key (today only `azure_boards.iteration` →
+  `@CurrentIteration`), as the loader does (`config.py:995`). So the Iteration field shows the new default, is
+  editable, and can be set to `@CurrentIteration`, a path or `""`. Any other `@…` value keeps today's behaviour.
 - **Validation:** a save runs the same `load_config` + `validate` as every save (`config_edit.py` docstring). The
   values are grammar-checked by `boards_sync_keys` and quoted in `boards_sync.wiql`. `finding_type` and
   `state_on_start` are checked by the existing `boards_finding_type` and `boards_keys`.
@@ -212,25 +251,49 @@ Section note: "Which Azure Boards work items the Backlog shows, and what a run d
 
 - **C1 — defaults.** `AzureBoardsPolicy().sync_tag == "*"` and `AzureBoardsPolicy().iteration == "@CurrentIteration"`;
   the engine layer of `defaults/config.yaml` holds the same values. Every other `azure_boards` default is unchanged.
-- **C2 — `repo_context.config_stamp(config: Path) -> tuple[str, str]`**: `(sha256 of the pack file, sha256 of the
-  user file)`, each `""` when the file is missing or can't be read. Never raises.
-- **C3 — `RepoContext.stamp` and `RepoContext.failed_stamp`** (both `tuple[str, str] | None`, default `None`). Every
-  code path that sets `ctx.cfg` from `load_config` also sets `ctx.stamp`.
-- **C4 — `DashboardServer.fresh(ctx: RepoContext) -> None`**: as in Design §3. It keeps the `cfg` object when the
-  stamp is unchanged, loads at most once per new stamp, logs a failed load once per stamp, and never raises. It runs
-  before every repository-scoped API route and before each background refresh of a repository.
-- **C5 — `backlog.BOARDS_SYNC_OFF: str`** and the Backlog payload's `issues_note` rule (Design §4). For a GitHub
-  tracker, `issues_note` is computed as today.
-- **C6 — `boards_sync.empty_note(policy: AzureBoardsPolicy) -> str`**: pure, the wording table in Design §4.
-- **C7 — `config_edit.PROTECTED`** holds `azure_boards.project` and `azure_boards.in_progress_tag` and no other
-  `azure_boards.*` key. `config_edit.form_fields` has the Azure Boards section exactly when D3 holds.
-- **C8 — `validate`** no longer emits the `azure_boards.sync_tag` "`module_lane` is not set" warning when `sync_tag`'s
-  layer is `engine`. Every other issue is unchanged, except what OQ1 settles.
+- **C2 — `repo_context.config_stamp(config: Path) -> tuple[str, str]`**: `(pack, user)`, the SHA-256 hex digests of
+  the bytes of `config` and of `layers.user_config_path()`, each read as `layers.read_config_text` opens it and capped
+  at `layers.MAX_CONFIG_BYTES + 1` bytes; `""` for a file that is missing or raises `OSError`. Pure over those two
+  files, parses nothing, never raises.
+- **C3 — `RepoContext.stamp` and `RepoContext.failed_stamp`** (both `tuple[str, str] | None`, default `None`;
+  `None` = not known). Every code path that sets `ctx.cfg` from `load_config` computes the stamp before that call and
+  stores it with the result. `single_context` keeps its signature and sets no stamp. Both fields are new and
+  defaulted, so every existing `RepoContext(...)` and `replace(...)` call is unchanged.
+- **C4 — `DashboardServer.fresh(ctx: RepoContext) -> None`**: as in Design §3. It acts only on a live context with a
+  `cfg`; keeps the `cfg` object when the stamp is unchanged; loads at most once per new stamp (the stamp is compared
+  again under `_scan_lock`); for a workspace context refuses a symlinked `.agentflow` as `load_context` does; logs a
+  failed load once per stamp as `dashboard: <name>: could not reload its config: <reason>`; never changes `state`,
+  `error` or `runs`; never raises. It runs before `route(...)` for every request past the refusal check other than
+  `USER_ROUTES` (on every usable context for a workspace route), and in `refresh_once` / `refresh_round` before each
+  `_refresh(snap, ctx)`. No route, response field or status code changes.
+- **C5 — `backlog.BOARDS_SYNC_OFF: str`** = `Azure Boards sync is off: set azure_boards.sync_tag in Settings ("*" for
+  every work item).` The Backlog payload's `issues_note` (`str`) is `BOARDS_SYNC_OFF` exactly when
+  `_boards(cfg) and not integrations_run.azure_off(cfg) and cfg.azure_boards.sync_tag == ""`; otherwise it is computed
+  as today. It is never stored in `backlog_state.json`. The refresh action's reply `issues_note` is unchanged.
+- **C6 — `boards_sync.empty_note(policy: AzureBoardsPolicy) -> str`**: pure, never empty, the wording table in
+  Design §4 (rows chosen by `CURRENT_ITERATION`, `""`, else a path; tag wording when `sync_tag != ALL_ITEMS`; values
+  formatted with `{!r}`). `_sync_boards` stores and returns
+  `"; ".join(p for p in (empty_note(cfg.azure_boards), note) if p)` when `sync` returns no entries.
+- **C7 — Settings.** `config_edit.PROTECTED` and `_PROTECTED_KEYS` hold `azure_boards.project` and
+  `azure_boards.in_progress_tag` and no other `azure_boards.*` key. `config_edit.boards_section_on(cfg: Config) ->
+  bool` is `cfg.switches.azure_devops and cfg.hosts.tracker == "azure_boards"`. `form_fields(path, *, boards=False)`
+  and `propose(..., *, boards=False)` include the Azure Boards section and accept its 11 keys exactly when
+  `boards=True`; the dashboard passes `boards_section_on(ctx.cfg)`. The form's `@`-reference checks
+  (`config_edit.py:542`, `:842`) skip a value `config._LITERAL_AT` lists for its key, so `azure_boards.iteration`
+  `@CurrentIteration` is shown and changed as plain text.
+- **C8 — `validate`** no longer emits the `azure_boards.sync_tag` "`module_lane` is not set" warning when
+  `layers.origin_of(cfg.layer_origins, "azure_boards.sync_tag") == "engine"`. Every other issue is unchanged, except
+  what OQ1 settles.
+- **C9 — `doctor`'s `ado boards` row**: when `policy.sync_tag == ""`, its status is what it would be otherwise and its
+  detail ends with `; the Backlog sync is off (azure_boards.sync_tag is "")`. The row is written in the same cases
+  as today.
 
 ### Contracts this module needs
 
 - `config.load_config`, `Config.layer_origins`, `Config.switches.azure_devops`, `Config.hosts.tracker`,
-  `layers.origin_of`, `layers.user_config_path`: unchanged.
+  `config._LITERAL_AT`, `layers.origin_of`, `layers.user_config_path`, `layers.read_config_text`,
+  `layers.MAX_CONFIG_BYTES`, `boards_sync.ALL_ITEMS`, `boards_sync.CURRENT_ITERATION`, `pack.PACK_DIR`,
+  `integrations_run.azure_off`, `doctor.printable`: unchanged.
 - `tracker_azure.sync` and `read_cards`: unchanged (issue "Out of scope").
 - `config_edit`'s form machinery (`_SECTIONS`, `_catalog`, `_field_index`, `_GROUPS`, the `map`, `list`, `text` and
   `bool` kinds).
@@ -378,6 +441,21 @@ other field. None of the touched files is on the security overlay's `when_paths`
     exist. Name the possible new error in the `CHANGELOG.md` `Changed` line.
   - B: skip all of `boards_sync_lanes` while `sync_tag` comes from the engine layer.
   - C: leave (a) and (b) as they are and accept the new warnings for such packs.
+
+**Resolved (2026-12-13, API review)**
+
+- The API review checked every contract against the code it names (`config_edit.form_fields`/`propose`/`_catalog`/
+  `_field_index`/`_apply_changes`, `config._LITERAL_AT`, `layers.read_config_text`, the dashboard's request dispatch
+  and `refresh_once`/`refresh_round`, `backlog._sync_boards` and the payload's `issues_note`, `RepoContext`). No module
+  depends on `issue-190`, and no route, response field or status code is added. It made the contracts exact without
+  a new decision, each change following a rule the code or the docs already state: the stamp is computed before its
+  load, and `single_context` leaves it `None` (C2, C3); `fresh` compares the stamp again under `_scan_lock`, keeps
+  `load_context`'s symlinked-`.agentflow` refusal for a workspace context, and has fixed callers and a fixed log line
+  (C4); the "sync is off" note is computed per payload, and the refresh reply is unchanged (C5); the empty note's join
+  is spelled out (C6); the Settings section's visibility is a keyword-only `boards=False` flag on `form_fields` and
+  `propose`, set from the loaded `Config` (C7); and the form treats `@CurrentIteration` as a value, as the loader
+  does. Without that last change the new default would make the Iteration field read-only (C7). `doctor`'s row is a
+  contract (C9). No new question. OQ1 stays open for a human, and it changes no decision record.
 
 ## Next step
 
