@@ -461,7 +461,7 @@ class _HostChecks:
             layers.switch_values(cfg.merged)
         except layers.LayerError as exc:
             self.error(exc.path, exc.message)
-        if not cfg.switches.github and not cfg.switches.azure_devops:
+        if not (cfg.switches.github or cfg.switches.azure_devops or cfg.switches.github_enterprise):
             self.error("github.enabled", integrations.BOTH_OFF)
         if not cfg.switches.github:
             self.add("note", "github.enabled", "GitHub is off: the vuln lane, GitHub issue cards, the Dependabot sync "
@@ -474,6 +474,7 @@ class _HostChecks:
             for path, message in integrations.parse_connections(azure.get("connections"))[1]:
                 self.error(path, message)
         self.connection_for_repo()
+        self.ghe()
         if cfg.switches.azure_devops:
             self.keychain_tool(user)
             self.az_tool(user)
@@ -660,7 +661,9 @@ class _HostChecks:
             return
         if parked is None:
             return
-        if parked.line != integrations.NO_CONNECTION_LINE:
+        if parked.line == integrations.NO_GHE_CONNECTION_LINE:
+            self.error("github_enterprise.connections", parked.line)
+        elif parked.line != integrations.NO_CONNECTION_LINE:
             self.error(f"{parked.host}.enabled", parked.line)
         elif hosts.forge == "github" and not boards_project:
             return  # the unset project above is the report

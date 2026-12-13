@@ -358,6 +358,8 @@ def _on_run_held(state: dict, ev: dict) -> None:
     state["hold"] = {"key": ev["key"], "reason": ev["reason"], "until": ev["until"]}
     if ev.get("host") is not None:  # a `host_disabled` hold names the host that is off
         state["hold"]["host"] = ev["host"]
+    if ev.get("cause") is not None:  # a hold for a missing GitHub Enterprise connection says so
+        state["hold"]["cause"] = ev["cause"]
 
 
 def _on_run_hold_ended(state: dict, ev: dict) -> None:

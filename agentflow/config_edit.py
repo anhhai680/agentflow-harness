@@ -1219,8 +1219,14 @@ _USER_SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str | None, dic
         (("azure_devops", "enabled"), "Azure DevOps", {"kind": "bool"}),
         (("azure_devops", "connections"), "Azure DevOps connections",
          {"kind": "records", "fields": ["url", "token", "git_auth"], "max": integrations.MAX_CONNECTIONS}),
+        (("github_enterprise", "enabled"), "GitHub Enterprise", {"kind": "bool"}),
+        (("github_enterprise", "connections"), "GitHub Enterprise connections",
+         {"kind": "records", "fields": ["hostname", "organization", "token", "git_auth"],
+          "max": integrations.MAX_CONNECTIONS}),
     ]),
 ]
+# Fields the page does not draw until the GHE panel ships (E4); the catalog still lists them, marked hidden.
+_HIDDEN_UNTIL_PANEL = frozenset({("github_enterprise", "enabled"), ("github_enterprise", "connections")})
 USER_FIELD_KEYS: tuple[tuple[str, ...], ...] = tuple(key for _, _, rows in _USER_SECTIONS for key, _, _ in rows)
 _PACK_FIELDS = {key: (label, extra) for _, _, rows in _SECTIONS for key, label, extra in rows}
 _USER_CONFLICT = "your user config changed since the page loaded it; reload the Settings page and redo the change"
@@ -1234,7 +1240,8 @@ def _user_catalog() -> list[dict]:
         for key, label, extra in rows:
             if label is None or extra is None:
                 label, extra = _PACK_FIELDS[key]
-            fields.append({"key": list(key), "label": label, **extra, "optional": True, "target": "user"})
+            hidden = {"hidden": True} if key in _HIDDEN_UNTIL_PANEL else {}
+            fields.append({"key": list(key), "label": label, **extra, "optional": True, "target": "user", **hidden})
         sections.append({"title": title, "note": note, "fields": fields})
     return sections
 
@@ -1444,6 +1451,10 @@ def _propose_user(base_sha256: str, changes: list, packs: UserPacks, path: Path 
             raise (Refused if index[key]["kind"] == "records" else EditError)(problem)
         if key == _CONNECTIONS_KEY and value is not None:
             _refuse_bad_connections(value)
+        if key == _GHE_CONNECTIONS_KEY and value is not None:
+            _refuse_bad_ghe_connections(value)
+        if key == _GHE_ENABLED_KEY and value is True:
+            raise Refused(_GHE_ON_REFUSAL)
         if key[0] != "workspace":
             continue
         try:
@@ -1473,7 +1484,11 @@ def _propose_user(base_sha256: str, changes: list, packs: UserPacks, path: Path 
 
 
 _CONNECTIONS_KEY = ("azure_devops", "connections")
-_SWITCH_KEYS = frozenset({("github", "enabled"), ("azure_devops", "enabled")})
+_GHE_CONNECTIONS_KEY = ("github_enterprise", "connections")
+_GHE_ENABLED_KEY = ("github_enterprise", "enabled")
+_SWITCH_KEYS = frozenset({("github", "enabled"), ("azure_devops", "enabled"), _GHE_ENABLED_KEY})
+# E4 replaces this refusal with the test-before-save rule (C11); until then the file is edited by hand.
+_GHE_ON_REFUSAL = "Add a connection and pass Test connection first"
 
 
 def _refuse_pat(dotted: str, value: Any) -> None:
@@ -1489,6 +1504,15 @@ def _refuse_bad_connections(value: Any) -> None:
     """`Refused` with the first problem `integrations.parse_connections` finds in a connections list: its dotted path
     and the reason, never the value."""
     _, errors = integrations.parse_connections(value)
+    if errors:
+        where, message = errors[0]
+        raise Refused(f"{where} {message}")
+
+
+def _refuse_bad_ghe_connections(value: Any) -> None:
+    """`_refuse_bad_connections` for `github_enterprise.connections`: the first problem
+    `integrations.parse_ghe_connections` finds, its dotted path and the reason, never the value."""
+    _, errors = integrations.parse_ghe_connections(value)
     if errors:
         where, message = errors[0]
         raise Refused(f"{where} {message}")

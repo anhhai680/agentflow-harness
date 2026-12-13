@@ -5052,3 +5052,12 @@ def test_github_token_keychain_needs_the_tool(tmp_cfg, monkeypatch):
 def test_github_token_valid_user_value_is_quiet(tmp_cfg, value):
     _github_token_user(value)
     assert _integration_issues(_validated(tmp_cfg), "github.token") == []
+
+
+def test_the_github_enterprise_switch_counts_only_from_the_user_file(tmp_cfg):
+    assert load_config(tmp_cfg()).switches.github_enterprise is False
+    assert load_config(tmp_cfg({"github_enterprise": {"enabled": True}})).switches.github_enterprise is False  # D4
+    _write_user_file({"github_enterprise": {"enabled": True}})
+    on = load_config(tmp_cfg()).switches
+    assert on.github_enterprise is True and on.github is True and on.azure_devops is False
+    assert load_config(tmp_cfg({"github_enterprise": {"enabled": False}})).switches.github_enterprise is True

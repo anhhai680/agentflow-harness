@@ -1702,20 +1702,21 @@ def _loaded_switches(merged: dict, origins: dict) -> Switches:
     so a pack (or a starter) can never turn a host on or off. A value `switch_values` refuses is the default here
     (`validate` reports it; the live `integrations_run.switches()` refuses the user file)."""
     trusted: dict = {}
-    for name in ("github", "azure_devops"):
+    for name in ("github", "azure_devops", "github_enterprise"):
         block = merged.get(name)
         if isinstance(block, dict) and origins.get((name, "enabled")) in ("user", "engine"):
             trusted[name] = {"enabled": block.get("enabled")}
     try:
-        github, azure = layers.switch_values(trusted)
+        values = layers.switch_values(trusted)
     except layers.LayerError:
         return DEFAULT_SWITCHES
-    return Switches(github, azure)
+    return Switches(*values)
 
 
 def _loaded_hosts(path: Path, merged: dict) -> Hosts:
     """The forge and tracker of the repository the pack at `path` belongs to (`integrations_run.resolve`); a
-    `forge.host` or `tracker.kind` it refuses is A1's GitHub-only pair (`validate` reports the value)."""
+    `forge.host` or `tracker.kind` it refuses, or a user file `validate` rejects (its connections name the GitHub
+    Enterprise hosts), is A1's GitHub-only pair (`validate` reports the value)."""
     from agentflow import integrations_run
 
     def key(block: str, name: str) -> str:
@@ -1726,7 +1727,7 @@ def _loaded_hosts(path: Path, merged: dict) -> Hosts:
     repo = path.parent.parent if path.parent.name == ".agentflow" else path.parent
     try:
         return integrations_run.resolve(repo, key("forge", "host"), key("tracker", "kind"))
-    except ValueError:
+    except (ValueError, layers.LayerError):
         return GITHUB_ONLY
 
 

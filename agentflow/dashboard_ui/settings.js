@@ -448,6 +448,7 @@ function fieldId(field) {
 }
 
 function fieldRow(field, scope, words) {
+  if (field.hidden) return null;  // a field the page does not draw yet (the catalog still lists it); callers skip null
   const id = fieldId(field);
   const dotted = field.key.join(".");
   const layer = layerOf(field);
