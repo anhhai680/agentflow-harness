@@ -322,7 +322,7 @@ Expected: all pass.
 - Consumes: nothing.
 - Produces: version `3.83` (or the next free minor past `main`'s; check `git show origin/main:agentflow/pack.py | grep ENGINE_VERSION` first).
 
-- [ ] **Step 1: Add the changelog lines under `## [Unreleased]`**
+- [x] **Step 1: Add the changelog lines under `## [Unreleased]`**
 
 ```markdown
 ### Added
@@ -334,15 +334,15 @@ Expected: all pass.
 - Playbook §14: the `github_enterprise.enabled` and `github_enterprise.connections` lines describe the Integrations panel that now ships.
 ```
 
-- [ ] **Step 2: Bump the version**: `3.83` in `pyproject.toml` and `ENGINE_VERSION` in `agentflow/pack.py`; rename `## [Unreleased]` to `## [3.83] - 2026-12-13` and add a fresh empty `## [Unreleased]` above it. Leave `.agentflow/config.yaml`'s `version:` alone.
+- [x] **Step 2: Bump the version**: `3.83` in `pyproject.toml` and `ENGINE_VERSION` in `agentflow/pack.py`; rename `## [Unreleased]` to `## [3.83] - 2026-12-13` and add a fresh empty `## [Unreleased]` above it. Leave `.agentflow/config.yaml`'s `version:` alone.
 
-- [ ] **Step 3: Run the packaging test and the docs tests**
+- [x] **Step 3: Run the packaging test and the docs tests**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_ghe_docs.py --import-mode=prepend -q`
 Expected: all pass.
 
-- [ ] **Step 4: Lint and validate**
+- [x] **Step 4: Lint and validate**
 
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`; `bin/agentflow validate` → `0 warnings`.
 
-- [ ] **Step 5: Commit**: `Record the GitHub Enterprise docs in the changelog and bump the version to 3.83`
+- [x] **Step 5: Commit**: `Record the GitHub Enterprise docs in the changelog and bump the version to 3.83`
