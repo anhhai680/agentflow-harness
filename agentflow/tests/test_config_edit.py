@@ -2553,7 +2553,7 @@ def test_user_toggle_github_and_azure():
     _user_save((["azure_devops", "enabled"], True), (["github", "enabled"], False))
     assert yaml.safe_load(_user_text()) == {"azure_devops": {"enabled": True}, "github": {"enabled": False}}
     settings = layers.load_user_settings(layers.user_config_path())
-    assert layers.switch_values({"github": settings.github, "azure_devops": settings.azure_devops}) == (False, True)
+    assert layers.switch_values({"github": settings.github, "azure_devops": settings.azure_devops}) == (False, True, False)
     _user_save((["github", "enabled"], True), (["azure_devops", "enabled"], False))
     assert yaml.safe_load(_user_text()) == {"azure_devops": {"enabled": False}, "github": {"enabled": True}}
     with pytest.raises(EditError):

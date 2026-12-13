@@ -32,8 +32,8 @@ def switches() -> Switches:
     """The host switches in the user file now. Raises the `layers.LayerError` of a user file that cannot be read or
     holds a value `layers.switch_values` refuses; there is no cache."""
     settings = layers.load_user_settings()
-    github, azure = layers.switch_values({"github": settings.github, "azure_devops": settings.azure_devops})
-    return Switches(github, azure)
+    return Switches(*layers.switch_values({"github": settings.github, "azure_devops": settings.azure_devops,
+                                           "github_enterprise": settings.github_enterprise}))
 
 
 def _origin_url(repo: Path) -> str | None:

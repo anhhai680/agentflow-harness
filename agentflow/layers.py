@@ -30,6 +30,7 @@ USER_KEYS = (  # dotted patterns of the settings that are personal; `*` matches 
     "workspace.digest", "workspace.graph", "workspace.graph_refresh", "workspace.default", "workspace.calls",
     "dashboard.board_refresh_s", "dashboard.done_shown",
     "github.enabled", "github.token", "azure_devops.enabled", "azure_devops.connections",
+    "github_enterprise.enabled", "github_enterprise.connections",
 )
 MAX_WORKSPACE_ENTRIES = 256  # per list of `workspace`: a hand-written file never nears it, a hostile one is cut off
 WORKSPACE_LISTS = ("roots", "repos", "exclude")  # the lists that say which repositories the workspace holds
@@ -451,14 +452,16 @@ class UserSettings(NamedTuple):
     path: Path | None  # the user file, when it exists
     github: dict = {}  # the merged `github` block (`enabled`); `{}` when it is not a mapping
     azure_devops: dict = {}  # the merged `azure_devops` block (`enabled`, `connections`); `{}` when it is not a mapping
+    github_enterprise: dict = {}  # the merged `github_enterprise` block (`enabled`, `connections`); `{}` when it is not a mapping
 
 
-def switch_values(merged: dict) -> tuple[bool, bool]:
-    """`(github enabled, azure_devops enabled)` from a merged config: an absent block or key is the engine's
-    default (GitHub on, Azure DevOps off). A block that is not a mapping, or an `enabled` that is not a bool, is a
-    `LayerError` at `github`, `azure_devops` or `<block>.enabled`."""
+def switch_values(merged: dict) -> tuple[bool, bool, bool]:
+    """`(github, azure_devops, github_enterprise enabled)` from a merged config: an absent block or key is the
+    engine's default (GitHub on, Azure DevOps and GitHub Enterprise off). A block that is not a mapping, or an
+    `enabled` that is not a bool, is a `LayerError` at `github`, `azure_devops`, `github_enterprise` or
+    `<block>.enabled`."""
     found: list[bool] = []
-    for name, default in (("github", True), ("azure_devops", False)):
+    for name, default in (("github", True), ("azure_devops", False), ("github_enterprise", False)):
         block = merged.get(name)
         if block is None:
             found.append(default)
@@ -469,7 +472,7 @@ def switch_values(merged: dict) -> tuple[bool, bool]:
         if not isinstance(value, bool):
             raise LayerError(f"{name}.enabled", "must be true or false")
         found.append(value)
-    return found[0], found[1]
+    return found[0], found[1], found[2]
 
 
 def _path_shaped(entry: str) -> bool:
@@ -601,6 +604,8 @@ def load_user_settings(path: Path | None = None) -> UserSettings:
         raise LayerError(f"{path}: {exc.path}" if path else exc.path, exc.message) from exc
     dashboard = merged.get("dashboard")
     github, azure = merged.get("github"), merged.get("azure_devops")
+    enterprise = merged.get("github_enterprise")
     return UserSettings(workspace, copy.deepcopy(dashboard) if isinstance(dashboard, dict) else {}, path,
                         copy.deepcopy(github) if isinstance(github, dict) else {},
-                        copy.deepcopy(azure) if isinstance(azure, dict) else {})
+                        copy.deepcopy(azure) if isinstance(azure, dict) else {},
+                        copy.deepcopy(enterprise) if isinstance(enterprise, dict) else {})

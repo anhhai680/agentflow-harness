@@ -1701,15 +1701,15 @@ def _loaded_switches(merged: dict, origins: dict) -> Switches:
     so a pack (or a starter) can never turn a host on or off. A value `switch_values` refuses is the default here
     (`validate` reports it; the live `integrations_run.switches()` refuses the user file)."""
     trusted: dict = {}
-    for name in ("github", "azure_devops"):
+    for name in ("github", "azure_devops", "github_enterprise"):
         block = merged.get(name)
         if isinstance(block, dict) and origins.get((name, "enabled")) in ("user", "engine"):
             trusted[name] = {"enabled": block.get("enabled")}
     try:
-        github, azure = layers.switch_values(trusted)
+        values = layers.switch_values(trusted)
     except layers.LayerError:
         return DEFAULT_SWITCHES
-    return Switches(github, azure)
+    return Switches(*values)
 
 
 def _loaded_hosts(path: Path, merged: dict) -> Hosts:

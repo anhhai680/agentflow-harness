@@ -273,3 +273,21 @@ def test_base_never_carries_git_config(main, make, monkeypatch):
     assert not [name for name in os.environ if name.startswith("GIT_CONFIG_")]
     cfg = make()
     assert not [name for name in run_env.base(cfg, dict(os.environ)) if name.startswith("GIT_CONFIG_")]
+
+
+def test_ghe_token_names_are_always_dropped(main, make):
+    # the entry is invalid (a bad hostname) and the GHE switch is off: its `env:NAME` is still dropped, and the
+    # check never imports the connection parser's module
+    import sys
+
+    write_user("github_enterprise:\n  enabled: false\n  connections:\n"
+               "    - hostname: bad host\n      token: env:MY_GHE_PAT\n")
+    environ = {"GH_ENTERPRISE_TOKEN": "x", "GITHUB_ENTERPRISE_TOKEN": "x", "MY_GHE_PAT": "x", "GH_TOKEN": "x"}
+    assert run_env.floor_names(environ) == {"GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "MY_GHE_PAT"}
+    assert "agentflow.ghe_auth" not in sys.modules
+
+
+@pytest.mark.parametrize("connections", ["not-a-list", "[3, {token: 4}, {token: 'env:lower'}, {token: gh}]"])
+def test_a_malformed_ghe_connections_list_drops_only_the_floor(main, make, connections):
+    write_user(f"github_enterprise:\n  connections: {connections}\n")
+    assert run_env.floor_names({"GH_ENTERPRISE_TOKEN": "x", "KEEP": "1"}) == {"GH_ENTERPRISE_TOKEN"}

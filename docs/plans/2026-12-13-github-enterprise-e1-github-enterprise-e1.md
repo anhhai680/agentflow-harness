@@ -206,7 +206,7 @@ Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/tes
 - Produces: `layers.switch_values(merged) -> tuple[bool, bool, bool]`; `UserSettings.github_enterprise: dict = {}`; `USER_KEYS` gains `"github_enterprise.enabled", "github_enterprise.connections"`; `run_env.TOKEN_FLOOR == frozenset({"AZURE_DEVOPS_EXT_PAT", "SYSTEM_ACCESSTOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"})`.
 - `config_edit._both_off` needs no edit: `Switches(*three) == Switches(False, False)` already compares all three. Task 7 tests it.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
 - `test_layers.py`:
   - `switch_values({}) == (True, False, False)`;
   - `switch_values({"github_enterprise": {"enabled": True}}) == (True, False, True)`;
@@ -219,12 +219,12 @@ Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/tes
   - With GHE off and a user file whose only entry is `{hostname: "bad host", token: "env:MY_GHE_PAT"}`, `floor_names({"GH_ENTERPRISE_TOKEN": "x", "GITHUB_ENTERPRISE_TOKEN": "x", "MY_GHE_PAT": "x", "GH_TOKEN": "x"}) == {"GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "MY_GHE_PAT"}`.
   - Afterwards `"agentflow.ghe_auth" not in sys.modules`.
 
-- [ ] **Step 2: Run and see them fail**
+- [x] **Step 2: Run and see them fail**
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_layers.py agentflow/tests/test_run_env.py agentflow/tests/test_config.py agentflow/tests/test_config_edit.py --import-mode=prepend -q`. Expected: the new cases FAIL.
 
-- [ ] **Step 3: Implement.** `_ghe_env_names(settings)` reads the raw `settings.github_enterprise.get("connections")`. For each dict entry whose `token` is a str that fullmatches `env:[A-Z_][A-Z0-9_]{0,63}`, it collects `NAME`, whatever the switch and whether or not the entry is otherwise valid. It does not import `ghe_auth`.
+- [x] **Step 3: Implement.** `_ghe_env_names(settings)` reads the raw `settings.github_enterprise.get("connections")`. For each dict entry whose `token` is a str that fullmatches `env:[A-Z_][A-Z0-9_]{0,63}`, it collects `NAME`, whatever the switch and whether or not the entry is otherwise valid. It does not import `ghe_auth`.
 
-- [ ] **Step 4: Run** the same command plus `agentflow/tests/test_integrations_run.py agentflow/tests/test_switches.py agentflow/tests/test_explain.py`. Expected: PASS. The golden files are unchanged; a test that prints the engine defaults may need the new block added to its expectation.
+- [x] **Step 4: Run** the same command plus `agentflow/tests/test_integrations_run.py agentflow/tests/test_switches.py agentflow/tests/test_explain.py`. Expected: PASS. The golden files are unchanged; a test that prints the engine defaults may need the new block added to its expectation.
 
 ---
 

@@ -961,13 +961,32 @@ def test_user_settings_blocks_default_to_the_engine_values(tmp_path):
     got = load_user_settings(tmp_path / "none.yaml")
     assert got.github == {"enabled": True}
     assert got.azure_devops == {"enabled": False, "connections": []}
+    assert got.github_enterprise == {"enabled": False, "connections": []}
+
+
+def test_user_file_may_hold_a_github_enterprise_block(tmp_path):
+    user = tmp_path / "u.yaml"
+    block = {"enabled": True, "connections": [{"hostname": "ghe.contoso.com", "token": "env:MY_GHE_PAT"}]}
+    user.write_text(yaml.safe_dump({"github_enterprise": block}))
+    check_user({"github_enterprise": block}, {}, USER_FILE)
+    assert load_user_settings(user).github_enterprise == block
+    with pytest.raises(LayerError, match="not a personal setting"):
+        check_user({"github_enterprise": {"foo": 1}}, {}, USER_FILE)
 
 
 def test_switch_values_shape():
-    assert layers.switch_values({}) == (True, False)
-    assert layers.switch_values({"github": None, "azure_devops": None}) == (True, False)
-    assert layers.switch_values({"github": {"enabled": False}, "azure_devops": {"enabled": True}}) == (False, True)
-    assert layers.switch_values({"github": {}, "azure_devops": {"connections": []}}) == (True, False)
+    assert layers.switch_values({}) == (True, False, False)
+    assert layers.switch_values({"github": None, "azure_devops": None}) == (True, False, False)
+    assert layers.switch_values({"github": {"enabled": False}, "azure_devops": {"enabled": True}}) == (False, True, False)
+    assert layers.switch_values({"github": {}, "azure_devops": {"connections": []}}) == (True, False, False)
+    assert layers.switch_values({"github_enterprise": {"enabled": True}}) == (True, False, True)
+    assert layers.switch_values({"github_enterprise": {"connections": []}}) == (True, False, False)
+    with pytest.raises(LayerError) as err:
+        layers.switch_values({"github_enterprise": ["x"]})
+    assert err.value.path == "github_enterprise"
+    with pytest.raises(LayerError) as err:
+        layers.switch_values({"github_enterprise": {"enabled": "yes"}})
+    assert err.value.path == "github_enterprise.enabled"
     with pytest.raises(LayerError) as err:
         layers.switch_values({"github": {"enabled": "no"}})
     assert err.value.path == "github.enabled" and "true or false" in err.value.message
