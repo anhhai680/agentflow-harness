@@ -358,6 +358,13 @@ def _auto_answers(cfg: Config, questions: list[dict], accepted: dict[str, dict])
                                      cfg.autonomy.get("answer_recommended") is True, human_kinds(cfg))
 
 
+def human_only(run: Run, key: str) -> bool:
+    """Whether the stop now open on `key` was raised `human_only`: a rule reserves it for a person (a conflict in a
+    `sync.human_paths` or forbidden path), so the runner and its resolver never take it, whatever `resolve` says."""
+    raised = [e for e in run.events.read() if e.get("type") == "hitl_raised" and e.get("key") == key]
+    return bool(raised) and raised[-1].get("human_only") is True
+
+
 def runner_settles(cfg: Config, run: Run, kind: str, key: str, questions: list[dict]) -> bool:
     """Whether the runner takes this stop over (`Resolver.take_over`), so no human is told of it yet: `eligible`, and
     for questions not a set it already answered on this step. With `autonomy.precedent: observe`, a set with an
@@ -366,7 +373,7 @@ def runner_settles(cfg: Config, run: Run, kind: str, key: str, questions: list[d
     recommended option and none is of a reserved kind, even when `answer_recommended` is off; with no accepted
     precedent the rule above applies. A `pr_sync` record's stop is never the runner's: a person decides what a sync of
     a finished run's PR does next."""
-    if run.state.get("pipeline") == PR_SYNC_PIPELINE:
+    if run.state.get("pipeline") == PR_SYNC_PIPELINE or human_only(run, key):
         return False
     if asks(kind, questions) and cfg.autonomy.get("precedent", "off") == "auto":
         accepted = accepted_entries(run, key, questions)

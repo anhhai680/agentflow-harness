@@ -6,8 +6,11 @@ the latest `origin/<fork_from>` first, and never lets the merge break the system
 
 1. `git pull --no-commit` starts the merge and leaves it uncommitted in the work tree: up to date (nothing to do),
    clean, or conflicted.
-2. Conflicts are the `sync` session's to resolve (a human's when a path is a security path, a `human_paths` match,
-   a forbidden path, or has no conflict markers to work with: a binary file, a deleted side). The session edits files
+2. Conflicts are the `sync` session's to resolve, a security-overlay path included (issue #198): the run records each
+   one an agent resolved (`security_path_resolved_by_agent`, `base_synced.security_paths`, the merge message), and
+   the conformance audit's `security_path_reviewed` obligation wants a review after it. A conflict is a human's when
+   a path is a `human_paths` match or a forbidden path (the stop is raised `human_only`: the generic `resolve` session
+   never takes it), or has no conflict markers to work with: a binary file, a deleted side. The session edits files
    only; it never commits. A text conflict whose markers are already gone, because a person or an earlier session
    settled it and stopped before `git add`, is staged by the runner (`merge_stages.had_text_conflict`).
 3. Nothing is committed until the merged tree has passed the `sync` session's gates (and the eval gate when
@@ -126,8 +129,13 @@ class SyncLane:
         self.run.emit("sync_started", key=key, target=target, target_sha=pulled.target_sha, conflicts=pulled.conflicts,
                       **extra)
         notes: list[str] = []  # what the resolver said, for the pull request
-        if pulled.conflicts and self._resolve_conflicts(phase, step, key, notes) == "stopped":
+        # security-overlay paths a session resolved: each is recorded as it happens (so a stop and resume keeps it) and
+        # audited by conformance; this list starts from what an earlier pass of the same merge recorded
+        security: list[str] = self._recorded_security(pulled.target_sha)
+        if pulled.conflicts and self._resolve_conflicts(phase, step, key, notes, security, pulled.target_sha) == "stopped":
             return "stopped"
+        if security:
+            notes.append(f"Security paths resolved by the sync session: {', '.join(security)}")
         gated = self._verify_merge(phase, step, key, notes)
         if gated != "done":
             return gated
@@ -144,7 +152,7 @@ class SyncLane:
             raise_hitl(self.cfg, self.run, "blocked", key, f"Could not commit the merge of origin/{target}: {exc}")
             return "stopped"
         self.run.emit("base_synced", key=key, sha=sha, target=pulled.target_sha, branch=target,
-                      conflicts=pulled.conflicts, notes=notes, gates=self._merge_gates_line(key))
+                      conflicts=pulled.conflicts, notes=notes, gates=self._merge_gates_line(key), security_paths=security)
         return "done"
 
     def _settled_backlog(self, target_sha: str) -> str:
@@ -156,9 +164,28 @@ class SyncLane:
                 latest = e
         return str(latest.get("backlog_blob") or "")
 
+    def _recorded_security(self, target_sha: str) -> list[str]:
+        """The security paths already recorded for the merge of `target_sha` (an earlier pass that stopped)."""
+        paths: list[str] = []
+        for e in self.run.events.read():
+            if e["type"] == "security_path_resolved_by_agent" and e.get("target_sha") == target_sha:
+                paths.extend(p for p in e.get("paths") or [] if p not in paths)
+        return paths
+
+    def _record_security(self, key: str, target_sha: str, found: list[str], security: list[str]) -> None:
+        """Add the security paths in `found` to `security` and emit the event for the new ones at once."""
+        new = [p for p in found if self._security_path(p) and p not in security]
+        if new:
+            security.extend(new)
+            self.run.emit("security_path_resolved_by_agent", key=key, paths=new, target_sha=target_sha)
+
     # ------------------------------------------------------------------ conflicts
 
-    def _resolve_conflicts(self, phase: Phase, step: Step, key: str, notes: list[str]) -> Outcome:
+    def _resolve_conflicts(self, phase: Phase, step: Step, key: str, notes: list[str], security: list[str],
+                           target_sha: str) -> Outcome:
+        """Resolve the unmerged paths, round by round. `security` collects the security-overlay paths the sync session
+        was handed (or whose markers were already gone and the runner staged): none is a human's stop, so the run keeps
+        a record of each (`run_sync`)."""
         sync = step.sync
         rounds = int(self.cfg.ci.get("sync_rounds", DEFAULT_ROUNDS))
         left_over = ""  # what the last round left unresolved, told to the next session
@@ -171,6 +198,7 @@ class SyncLane:
             settled = [p for p in unmerged if p not in marked and not self._human_only(p, sync)
                        and had_text_conflict(self.worktree, p)]
             if settled:
+                self._record_security(key, target_sha, settled, security)
                 _git_or_raise(self.worktree, "add", "--", *settled)
                 unmerged = unmerged_paths(self.worktree)
                 if not unmerged:
@@ -179,12 +207,13 @@ class SyncLane:
             manual = [p for p in unmerged if p not in marked or self._human_only(p, sync)]
             if manual or sync is None:
                 shown = manual or unmerged
-                why = ("the conflict is not one the runner resolves on its own (a security path, a protected path, "
-                       "a file without conflict markers, or no `sync` session is configured)")
+                why = ("the conflict is not one the runner resolves on its own (a `human_paths` match, a forbidden "
+                       "path, a file without conflict markers, or no `sync` session is configured)")
                 raise_hitl(self.cfg, self.run, "blocked", key,
                            f"origin/{self.cfg.project.fork_from} conflicts with the branch in: {', '.join(shown)}.",
                            extra=f"{why}.\n\nIn the run's work tree, resolve the conflicts, `git add` each resolved "
-                                 "file, and resume. Nothing was committed or pushed.")
+                                 "file, and resume. Nothing was committed or pushed.",
+                           human_only=any(self._human_only(p, sync) for p in shown))  # a rule's, never the resolver's
                 return "stopped"
             report = self._sync_report(marked, left_over)
             session = self._next_sync_session(key, sync)
@@ -194,6 +223,7 @@ class SyncLane:
                 return "stopped"
             self._note(f"{key}/{sync.id}-{session}", notes)
             still = conflict_markers(self.worktree, marked)
+            self._record_security(key, target_sha, [p for p in marked if p not in still], security)
             if not still:
                 _git_or_raise(self.worktree, "add", "--", *marked)  # what a person does once a file is resolved
                 return "done"
@@ -204,9 +234,13 @@ class SyncLane:
         return "stopped"
 
     def _human_only(self, path: str, sync: Step | None) -> bool:
-        security = self.cfg.overlays.get("security", {}).get("when_paths", [])
-        patterns = [*security, *(sync.human_paths if sync else []), *self.cfg.guardrails.forbidden_paths]
+        """A path a rule reserves for a person: a `sync.human_paths` match or a forbidden path."""
+        patterns = [*(sync.human_paths if sync else []), *self.cfg.guardrails.forbidden_paths]
         return any(path_matches(path, pattern) for pattern in patterns)
+
+    def _security_path(self, path: str) -> bool:
+        """A path of the security overlay: the sync session resolves it, and the run records that it did."""
+        return any(path_matches(path, pattern) for pattern in self.cfg.overlays.get("security", {}).get("when_paths", []))
 
     def _sync_report(self, paths: list[str], left_over: str) -> str:
         target = self.cfg.project.fork_from

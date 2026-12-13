@@ -9,6 +9,13 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [3.81] - 2026-12-13
 
+### Changed
+
+- `ship` sync: a conflict in a security-overlay path (for example `agentflow/pack.py`, which every version bump touches) goes to the `sync` session like any other conflict instead of a `blocked` stop that the generic `resolve` session settled without a human. The run records it: a `security_path_resolved_by_agent` event, `security_paths` on `base_synced` and a line in the merge message; the new `security_path_reviewed` obligation (feature and bug lanes, built-in condition `security_path_resolved_by_agent`) asks for a review after it (#198).
+
+### Fixed
+
+- `ship` sync: a conflict in a `human_paths` or forbidden path (for example `**/uv.lock`) now stays with a human even when the phase sets `resolve: true`: the stop is raised `human_only` (`hitl_raised.human_only`), which `runner_settles` never takes (#198).
 ### Added
 
 - GitHub Enterprise forge: runs on a GHE `origin` open, fix, mark ready and merge pull requests through `gh` with a per-call host environment; the runner's git over HTTPS sends the connection's token as a header scoped to its host; doctor's `ghe git auth` row; `run_started` records `ghe_host` and `ghe_git_auth`.

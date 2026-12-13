@@ -134,8 +134,8 @@ Before the verify step finishes, the runner checks its account against the gate 
 - **Code:** [feature_map.py](../agentflow/feature_map.py), [verification.py](../agentflow/verification.py), [conformance.py](../agentflow/conformance.py), [verify_proof.py](../agentflow/verify_proof.py), [proof_lane.py](../agentflow/proof_lane.py)
 
 ### `ci-watch`: Wait for CI and fix it
-After the PR is open the `ci` step polls the PR's checks. On a red check it first merges the target in when the pushed head lacks it (a sync commit, `ci_synced` with reason `base_moved`), then gives failures to a fix session; it syncs a PR GitHub calls conflicting, names the target in its stop when `origin/<target>` fails the same checks, and marks the PR ready when the checks pass. The `finish` sync checks only the paths both sides changed (plus conflicted ones), and a merged-tree gate that also fails on the target stops naming it instead of starting a fix session.
-- **GitHub:** the checks on the PR, a fix commit per CI round, a sync commit for a conflict, and the PR marked ready for review
+After the PR is open the `ci` step polls the PR's checks, gives failures to a fix session, syncs a PR GitHub calls conflicting, and marks the PR ready when the checks pass.
+- **GitHub:** the checks on the PR, a fix commit per CI round, a sync commit for a conflict, and the PR marked ready for review. In `finish`'s sync a conflict in a security-overlay path goes to the `sync` session and is recorded (`security_path_resolved_by_agent`, a line in the merge message), and a `human_paths` or forbidden-path conflict stays a human's, even when the phase resolves its own stops.
 - **See it work:** `bin/agentflow config show --effective ci` prints the polling, timeout and round limits the step uses, and the PR's CI section lists one `round N` line per fix round.
 - **Code:** [ci_lane.py](../agentflow/ci_lane.py), [ci_evidence.py](../agentflow/ci_evidence.py)
 
