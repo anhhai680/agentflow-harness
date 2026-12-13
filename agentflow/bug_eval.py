@@ -12,7 +12,8 @@
   `patch`): the runner runs the pack's probe gate (`vuln.run_probe`) and judges its output against the run's
   advisory ids. Before the patch an id must be named, or the run stops (`advisory_not_reproduced`); after it none
   may be, or that is one more failing "gate" (`advisory_cleared`) for the fix loop. A probe that did not run
-  cleanly stops the run either way (`probe_failed`) and is never a clean scan. The probe's effect on the tree is
+  cleanly stops the run either way (`probe_failed`) and is never a clean scan. The same expectation on a gate step
+  (the `advisory_green` step after a vuln build) runs no agent: an id still named is a `gate_failed` stop. The probe's effect on the tree is
   guard-checked like the test command's, and in a vuln run the scanner ignore files are forbidden
   (`vuln.forbidden`).
 - A gate step with `fix_loop` (the eval gate) runs its gates first; when they fail, an agent session is
@@ -289,13 +290,35 @@ class BugEvalLane:
         self.run.emit("step_finished", key=key, status="done", summary=f"advisory reported: {', '.join(matched)}")
         return "done"
 
+    def _run_cleared_step(self, step: Step, key: str) -> str:
+        """A gate step with `expect: advisory_cleared` (`advisory_green`): the probe must run cleanly and name none of
+        the run's advisory ids. It runs no agent and no fix loop: a probe that still names one is a `gate_failed` stop."""
+        if self.current_wait() is not None:
+            return "stopped"
+        sr = GateStepRef(key, step)
+        verdict, matched, result, touched = self._probe(key, ADVISORY_CLEARED)
+        if touched:
+            return self._fail(sr, touched)
+        if verdict == "failed":
+            return self._probe_failed(sr, result)
+        if verdict != "absent":
+            report = self._gate_report([replace(result, reason=f"advisory still reported: {', '.join(matched)}")])
+            return self._stop(sr, "gate_failed", f"The probe gate `{result.name}` still names {', '.join(matched)} "
+                              "after the build: the upgrade did not clear the advisory.", extra=report)
+        ids = vuln.read_alert(self.run.dir)["ids"]
+        self.run.emit("step_finished", key=key, status="done", summary=f"advisory cleared: {', '.join(ids)}")
+        return "done"
+
     # ------------------------------------------------------------------ gate steps with a fix loop
 
     def _run_gate_step(self, phase: Phase, step: Step, key: str) -> str:
         """A gate step: its gates, then (with `fix_loop`) an agent fix session, and the `on_fail` stop. A step with
-        `expect: advisory_present` runs the vuln probe instead (`_run_probe_step`)."""
+        `expect: advisory_present` runs the vuln probe instead (`_run_probe_step`), and one with
+        `expect: advisory_cleared` checks that it names none (`_run_cleared_step`)."""
         if step.expect == ADVISORY_PRESENT:
             return self._run_probe_step(step, key)
+        if step.expect == ADVISORY_CLEARED:
+            return self._run_cleared_step(step, key)
         if not step.fix_loop and step.on_fail != BLOCK:
             return super()._run_gate_step(phase, step, key)  # the plain gate step of `flow_control`
         if self.run.state["waiting"] is not None:

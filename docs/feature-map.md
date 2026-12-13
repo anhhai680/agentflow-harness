@@ -230,6 +230,7 @@ With a `github.com` HTTPS `origin`, the runner's own git calls to `origin` (`pus
 
 ### `vuln-lane`: Fix a vulnerable dependency
 The `vuln` lane takes a Dependabot alert or an advisory, proves the dependency is affected with a probe, fixes it, and puts a Security advisory section in the PR.
+A major-bump upgrade takes the plan, per-task build and branch review path and is never auto-merged (`vuln_bump.py`).
 - **GitHub:** the Dependabot alert or advisory the run started from, and the PR's Security advisory section
 - **Dashboard:** open alert groups appear as Backlog cards when `vuln.sync` is on
 - **See it work:** `bin/agentflow config show --effective vuln` prints the lane's source, probe and review settings, and a finished run's PR shows the Security advisory section with the probe's verdict (`vuln.py` writes it).

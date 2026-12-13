@@ -904,7 +904,9 @@ STEP_SKILLS = {  # each default step, by its id path, and the `skills.map` key i
     "define/spec_review": "doubt", "plan/plan": "plan", "plan/plan_reconcile": "plan", "plan/plan_review": "doubt",
     "build/build": "build",
     "build/build/review": "review", "build/build/small_plan": "build_small", "build/regression_test": "build",
-    "build/fix": "build", "build/patch": "patch", "verify/verify": "verify", "review/plan_fixes": "review_feedback", "review/fix_findings": "review_feedback",
+    "build/fix": "build", "build/patch": "patch", "build/vuln_build": "build", "build/vuln_build/vuln_task_review": "review",
+    "build/vuln_build/small_plan": "build_small", "plan/vuln_plan": "plan", "plan/vuln_plan_reconcile": "plan",
+    "plan/vuln_plan_review": "doubt", "review/vuln_branch_review": "review", "verify/verify": "verify", "review/plan_fixes": "review_feedback", "review/fix_findings": "review_feedback",
     "review/branch_review": "review", "review/vuln_review": "review", "ship/finish/sync": "debug", "ship/ci/fix": "debug",
     "record_step": "design_doc", "resolve_step": "debug",
 }
@@ -1020,7 +1022,8 @@ def test_every_default_step_has_an_explicit_id_and_a_mapped_skill():
 def test_engine_default_verify_has_no_refine_round_step():
     ids = {name: [step["id"] for step in DEFAULTS["phases"][name]["steps"]] for name in ("verify", "review")}
     assert ids["verify"] == ["setup", "verify"]
-    assert ids["review"] == ["setup", "plan_fixes", "fix_findings", "branch_review", "vuln_review"]
+    assert ids["review"] == ["setup", "plan_fixes", "fix_findings", "branch_review", "vuln_branch_review",
+                           "vuln_review"]
 
 
 def test_a_sparse_pack_maps_a_default_step_to_its_own_skill(sparse_repo):
@@ -2116,7 +2119,8 @@ def test_a_null_policy_or_obligations_reports_every_default_it_switches_off(tmp_
     path = tmp_cfg(apply)
     cfg = load_config(path)
     assert list(cfg.policy.obligations) == ["advisory_cleared", "engine_floor"]  # the two floors, whatever the layers say
-    assert cfg.policy.disabled == ("verified", "reviewed", "plan_approved", "red_then_green", "proven", "vuln_reviewed")
+    assert cfg.policy.disabled == ("verified", "reviewed", "plan_approved", "red_then_green", "proven", "vuln_reviewed",
+                                   "vuln_plan_approved", "vuln_branch_reviewed")
     found = {i.path: i for i in validate(cfg, path.parent.parent) if i.level == "warning"}
     for key in cfg.policy.disabled:
         assert key in found[f"policy.obligations.{key}"].message

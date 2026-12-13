@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.78] - 2026-12-13
+
+### Added
+
+- A vuln run whose upgrade is a major bump takes the plan, per-task build and branch review path, and is never auto-merged (#191).
+
 ## [3.77] - 2026-12-12
 
 ### Fixed
