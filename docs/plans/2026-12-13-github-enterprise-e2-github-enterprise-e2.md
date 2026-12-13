@@ -320,25 +320,25 @@ Expected: PASS.
   - `doctor_ghe.GHE_GIT_FIX = "replace the token of github_enterprise.connections[{index}] with one that may read this repository, or check origin"`
   - `doctor_ghe.ghe_git_row(repo: Path, conn: GheConnection) -> Check`: name `"ghe git auth"`. It runs `git ls-remote origin HEAD` with `gitops._origin_env(repo, {**os.environ, "GIT_TERMINAL_PROMPT": "0"})`. ok gives `"git reads origin (token from <ghe_source>)"`, `"git reads origin (credential manager)"` or `"git reads origin (ssh)"`. A `GitError` from the env (its cause a `GhEnterpriseAuthError`) is a fail with that error's text and `.fix`. A failed `ls-remote` is a fail with `"git could not read origin: <first line of explain, else the last line>"` and `GHE_GIT_FIX.format(index=conn.index)`. Output is redacted first.
 
-- [ ] **Step 1: Write the failing tests**, using the `ghe_served` fixture from `test_git_auth_ghe` and the `write_user`/`ghe_rows` helpers from `test_doctor_ghe`.
+- [x] **Step 1: Write the failing tests**, using the `ghe_served` fixture from `test_git_auth_ghe` and the `write_user`/`ghe_rows` helpers from `test_doctor_ghe`.
   - `test_ghe_git_auth_ok_is_the_last_ghe_row`: the row names are `[..., "ghe version", "ghe git auth"]` and the last is `ok` with `token from env`.
   - `test_ghe_git_auth_wrong_token_fails_with_one_fix`: the detail starts `git could not read origin: GitHub Enterprise (github.contoso.com/fabrikam) refused`, and `fix == GHE_GIT_FIX.format(index=0)`.
   - `test_ghe_git_auth_absent_when_an_earlier_row_ends_the_list`: with the token missing there is no `ghe git auth` row.
   - `test_ghe_git_auth_never_shows_the_token`: the sentinel is in no detail or fix.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_doctor_ghe_git.py --import-mode=prepend -q`
 Expected: FAIL (`ModuleNotFoundError: agentflow.doctor_ghe`).
 
-- [ ] **Step 3: Implement** `doctor_ghe.py`. In `doctor._ghe_checks`, import it lazily (it imports `doctor`) and append its row after the version row.
+- [x] **Step 3: Implement** `doctor_ghe.py`. In `doctor._ghe_checks`, import it lazily (it imports `doctor`) and append its row after the version row.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_doctor_ghe_git.py agentflow/tests/test_doctor_ghe.py agentflow/tests/test_invariants.py --import-mode=prepend -q`
 Expected: PASS (`test_invariants` reaches the new module from `flow.py`).
 
-- [ ] **Step 5: Lint and hand off.**
+- [x] **Step 5: Lint and hand off.**
 
 ---
 
