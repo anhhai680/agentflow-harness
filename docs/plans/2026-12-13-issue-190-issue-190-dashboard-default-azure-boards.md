@@ -471,9 +471,9 @@ The `<...>` spots tell the implementer which value to assert. They are the only 
 
 **Interfaces:** none.
 
-- [ ] **Step 1: Make the doc edits above.**
-- [ ] **Step 2: Run the doc and packaging checks.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_feature_map.py agentflow/tests/test_invariants.py agentflow/tests/test_portability.py agentflow/tests/test_explain_golden.py --import-mode=prepend -q`. Expected: PASS.
-- [ ] **Step 3: Run the CLI and lint checks.** `bin/agentflow validate` prints `0 warnings`, and `uvx ruff@0.17.4 check .` prints `All checks passed!`.
-- [ ] **Step 4: Commit** ("Document the Azure Boards defaults, the config reload and the Boards settings, and bump the version to 3.78").
+- [x] **Step 1: Make the doc edits above.**
+- [x] **Step 2: Run the doc and packaging checks.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_feature_map.py agentflow/tests/test_invariants.py agentflow/tests/test_portability.py agentflow/tests/test_explain_golden.py --import-mode=prepend -q`. Expected: PASS.
+- [x] **Step 3: Run the CLI and lint checks.** `bin/agentflow validate` prints `0 warnings`, and `uvx ruff@0.17.4 check .` prints `All checks passed!`.
+- [x] **Step 4: Commit** ("Document the Azure Boards defaults, the config reload and the Boards settings, and bump the version to 3.78").
 
 **Depends on:** Task 1, Task 2, Task 3, Task 4, Task 5, Task 6

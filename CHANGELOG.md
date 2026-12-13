@@ -7,6 +7,17 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.78] - 2026-12-13
+
+### Added
+
+- The Settings page has an Azure Boards section (11 fields), and the Board says "sync is off" or that the iteration holds no work items.
+
+### Changed
+
+- The Azure Boards sync defaults to `sync_tag: "*"` and `iteration: "@CurrentIteration"`, which changes behaviour for Boards packs that never set them; a Boards pack whose `lanes` lack `feature` now gets the `issues.sync_lane` error from `validate`.
+- A dashboard loads a hand-edited pack or user file again on the next refresh.
+
 ## [3.77] - 2026-12-12
 
 ### Fixed
