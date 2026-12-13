@@ -15,15 +15,17 @@ from urllib.parse import unquote, urlsplit
 
 from agentflow.forge import HostError
 
-HOSTS = ("github", "azure_devops")  # the switch names, in the order verdict() checks them
-FORGES = ("github", "azure_repos")
-TRACKERS = ("github", "azure_boards")
+HOSTS = ("github", "azure_devops", "github_enterprise")  # the switch names, in the order verdict() checks them
+FORGES = ("github", "azure_repos", "github_enterprise")
+TRACKERS = ("github", "azure_boards", "github_enterprise")
+GHE = "github_enterprise"
 
 
 @dataclass(frozen=True)
 class Switches:
     github: bool
     azure_devops: bool
+    github_enterprise: bool = False  # a default, so every existing Switches(a, b) stays valid
 
 
 DEFAULT_SWITCHES = Switches(github=True, azure_devops=False)  # the engine defaults
@@ -49,6 +51,15 @@ class Connection:
 
 
 @dataclass(frozen=True)
+class GheConnection:
+    index: int  # its position in github_enterprise.connections (messages name it)
+    hostname: str  # lower-cased DNS name
+    organization: str  # lower-cased
+    token: str  # "keychain" | "file" | "env:NAME"
+    git_auth: str  # "token" | "credential_manager"
+
+
+@dataclass(frozen=True)
 class Usable:
     pass
 
@@ -63,14 +74,26 @@ class Parked:
 PARKED_LINE: dict[str, str] = {
     "github": "This repository uses GitHub (off). Turn it on in Your settings → Integrations.",
     "azure_devops": "This repository uses Azure DevOps (off). Turn it on in Your settings → Integrations.",
+    "github_enterprise": "This repository uses GitHub Enterprise (off). Turn it on in Your settings → Integrations.",
 }
 NO_CONNECTION_LINE = (
     "Azure DevOps is on, but no connection matches this repository. Add one in Your settings → Integrations."
+)
+NO_GHE_CONNECTION_LINE = (
+    "GitHub Enterprise is on, but no connection matches this repository's host and organization. "
+    "Add one in Your settings → Integrations."
 )
 BOTH_OFF = "At least one integration must stay on."
 AZURE_VULN_LANE = "the vuln lane needs GitHub (Dependabot and its advisories); remove vuln from lanes on Azure Repos."
 AZURE_VULN_SYNC = "vuln.sync needs GitHub's Dependabot alerts; set it to false on Azure Repos."
 AZURE_VULN_REVIEW = "vuln.dependency_review needs GitHub's dependency review; set it to false on Azure Repos."
+GHE_VULN_LANE = (
+    "the vuln lane needs GitHub (Dependabot and its advisories); remove vuln from lanes on GitHub Enterprise."
+)
+GHE_VULN_SYNC = "vuln.sync needs GitHub's Dependabot alerts; set it to false on GitHub Enterprise."
+GHE_VULN_REVIEW = "vuln.dependency_review needs GitHub's dependency review; set it to false on GitHub Enterprise."
+PAIR_NEEDS_GHE_FORGE = "GitHub Enterprise issues need a GitHub Enterprise forge"
+PAIR_GHE_FORGE_TRACKER = "a GitHub Enterprise forge takes a GitHub Enterprise or Azure Boards tracker"
 NOTE_NO_CARDS = ("GitHub issue cards are not synced here: this repository's tracker is Azure Boards; set "
                  "azure_boards.sync_tag to sync work items.")
 
@@ -91,10 +114,14 @@ def resolve_hosts(forge_key: str, tracker_key: str, origin_host: str | None) -> 
         raise ValueError(f"unknown tracker.kind: {tracker_key!r}")
     forge = forge_key
     if forge == "auto":
-        forge = "azure_repos" if origin_host == "azure_repos" else "github"
+        forge = origin_host if origin_host in ("azure_repos", GHE) else "github"
     tracker = tracker_key
     if tracker == "auto":
-        tracker = "azure_boards" if forge == "azure_repos" else "github"
+        tracker = {"azure_repos": "azure_boards", GHE: GHE}.get(forge, "github")
+    if tracker == GHE and forge != GHE:
+        raise ValueError(PAIR_NEEDS_GHE_FORGE)
+    if forge == GHE and tracker not in (GHE, "azure_boards"):
+        raise ValueError(PAIR_GHE_FORGE_TRACKER)
     return Hosts(forge, tracker)
 
 
@@ -105,10 +132,17 @@ def needs(hosts: Hosts) -> frozenset[str]:
         found.add("github")
     if hosts.forge == "azure_repos" or hosts.tracker == "azure_boards":
         found.add("azure_devops")
+    if GHE in (hosts.forge, hosts.tracker):
+        found.add(GHE)
     return frozenset(found)
 
 
-def verdict(hosts: Hosts, switches: Switches, connection: Connection | None) -> Usable | Parked:
+def verdict(
+    hosts: Hosts,
+    switches: Switches,
+    connection: Connection | None,
+    ghe_connection: GheConnection | None = None,
+) -> Usable | Parked:
     """Usable, or the parked line that says why not."""
     wanted = needs(hosts)
     for host in HOSTS:
@@ -116,6 +150,8 @@ def verdict(hosts: Hosts, switches: Switches, connection: Connection | None) -> 
             return Parked(host, PARKED_LINE[host])
     if "azure_devops" in wanted and connection is None:
         return Parked("azure_devops", NO_CONNECTION_LINE)
+    if GHE in wanted and ghe_connection is None:
+        return Parked(GHE, NO_GHE_CONNECTION_LINE)
     return Usable()
 
 
@@ -142,6 +178,14 @@ _GIT_AUTHS = ("credential_manager", "pat")
 _KEYS = ("url", "token", "git_auth")
 _AT = "azure_devops.connections"
 _VS_SUFFIX = ".visualstudio.com"
+_GHE_AT = "github_enterprise.connections"
+_GHE_KEYS = ("hostname", "organization", "token", "git_auth")
+_GHE_GIT_AUTHS = ("token", "credential_manager")
+_GHE_TOKEN_PREFIXES = ("ghp_", "github_pat_", "gho_", "ghs_")
+_HEX40 = re.compile(r"[0-9a-fA-F]{40}")
+_DNS = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
+_GHE_OWNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
+_GHE_SHAPED = "looks like a token; store it in the keychain, a file or a variable"
 
 
 def _pat_value(value: object) -> bool:
@@ -155,9 +199,20 @@ def _pat_value(value: object) -> bool:
     return False
 
 
+def _ghe_token_shaped(value: object) -> bool:
+    """Is this string a GitHub token's shape: a known prefix, or 40 hex characters holding a digit? Length first for
+    the hex case. The digit keeps a plain 40-letter name such as 'a' * 40 an ordinary bad value; a random token
+    has no digit in 40 hex characters with probability (6/16)**40."""
+    if not isinstance(value, str):
+        return False
+    if value.startswith(_GHE_TOKEN_PREFIXES):
+        return True
+    return len(value) == 40 and _HEX40.fullmatch(value) is not None and any(ch.isdigit() for ch in value)
+
+
 def _clip(value: object) -> str:
-    """At most 40 printable ASCII characters of an untrusted name, or a fixed word; never a PAT-shaped value."""
-    if not isinstance(value, str) or _pat_value(value):
+    """At most 40 printable ASCII characters of an untrusted name, or a fixed word; never a token-shaped value."""
+    if not isinstance(value, str) or _pat_value(value) or _ghe_token_shaped(value):
         return "<hidden>"
     text = "".join(ch if " " <= ch <= "~" else "?" for ch in value[:40])
     return text + ("..." if len(value) > 40 else "")
@@ -271,6 +326,88 @@ def parse_connections(raw: object) -> tuple[list[Connection], list[tuple[str, st
         seen.add(identity)
         found.append(Connection(index, org, project, origin, token, git_auth))
     return found, errors
+
+
+def _ghe_field(entry: dict, key: str, at: str, errors: list[tuple[str, str]]) -> str | None:
+    """The string value of a required key, or None after one error (a token-shaped value is never echoed)."""
+    value = entry.get(key)
+    if not isinstance(value, str):
+        errors.append((f"{at}.{key}", "is required and must be a string"))
+        return None
+    if _ghe_token_shaped(value):
+        errors.append((f"{at}.{key}", _GHE_SHAPED))
+        return None
+    return value
+
+
+def _ghe_hostname_problem(host: str) -> str:
+    if len(host) > 253 or _DNS.fullmatch(host) is None:
+        return "must be a DNS name with no scheme, port, path or userinfo"
+    if host == "github.com" or host.endswith(".github.com"):
+        return "names GitHub itself; use the GitHub integration"
+    return ""
+
+
+def parse_ghe_connections(raw: object) -> tuple[list[GheConnection], list[tuple[str, str]]]:
+    """The valid connections of `github_enterprise.connections`, and (dotted path, message) for everything else.
+
+    It never raises. A bad entry is left out of the list but keeps its place in the indexes. A message names the
+    reason, never the value (a name is cut to 40 characters, and a token-shaped one is hidden)."""
+    errors: list[tuple[str, str]] = []
+    if not isinstance(raw, list):
+        return [], [(_GHE_AT, "must be a list of connections")]
+    if len(raw) > MAX_CONNECTIONS:
+        errors.append((_GHE_AT, f"holds more than {MAX_CONNECTIONS} connections; the rest are not read"))
+    found: list[GheConnection] = []
+    seen: set[tuple[str, str]] = set()
+    for index, entry in enumerate(raw[:MAX_CONNECTIONS]):
+        at = f"{_GHE_AT}[{index}]"
+        if not isinstance(entry, dict):
+            errors.append((at, "must be a mapping with hostname, organization, token and git_auth keys"))
+            continue
+        before = len(errors)
+        for key, value in entry.items():
+            if key not in _GHE_KEYS:
+                errors.append((at, f"has an unknown key {_clip(key)!r}"))
+                if _ghe_token_shaped(value):
+                    errors.append((f"{at}.{_clip(key)}", _GHE_SHAPED))
+        hostname = _ghe_field(entry, "hostname", at, errors)
+        if hostname is not None:
+            hostname = hostname.lower()
+            problem = _ghe_hostname_problem(hostname)
+            if problem:
+                errors.append((f"{at}.hostname", problem))
+                hostname = None
+        organization = _ghe_field(entry, "organization", at, errors)
+        if organization is not None and _GHE_OWNER.fullmatch(organization) is None:
+            errors.append((f"{at}.organization", "must be a GitHub owner name (letters, digits and -, 1 to 39)"))
+            organization = None
+        token = _ghe_field(entry, "token", at, errors)
+        if token is not None and not (token in ("keychain", "file") or _TOKEN_ENV.fullmatch(token)):
+            errors.append((f"{at}.token", "must be keychain, file, or env:NAME with NAME in capitals, digits and _"))
+            token = None
+        git_auth = entry.get("git_auth", "token")
+        if not isinstance(git_auth, str) or git_auth not in _GHE_GIT_AUTHS:
+            errors.append((f"{at}.git_auth", "must be token or credential_manager"))
+            git_auth = None
+        if len(errors) > before or hostname is None or organization is None or token is None or git_auth is None:
+            continue
+        identity = (hostname, organization.lower())
+        if identity in seen:
+            errors.append((at, "repeats the hostname and organization of an earlier connection"))
+            continue
+        seen.add(identity)
+        found.append(GheConnection(index, hostname, organization.lower(), token, git_auth))
+    return found, errors
+
+
+def match_ghe(conns: Sequence[GheConnection], hostname: str, owner: str) -> GheConnection | None:
+    """The connection whose hostname and organization equal these, ignoring case. Never a prefix or suffix match."""
+    host, org = hostname.lower(), owner.lower()
+    for conn in conns:
+        if conn.hostname == host and conn.organization == org:
+            return conn
+    return None
 
 
 def _one(candidates: list[Connection]) -> Connection | None:

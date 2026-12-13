@@ -73,7 +73,7 @@
 - Produces (C1, verbatim names): `HOSTS = ("github", "azure_devops", "github_enterprise")`, `FORGES = ("github", "azure_repos", "github_enterprise")`, `TRACKERS = ("github", "azure_boards", "github_enterprise")`; `Switches(github: bool, azure_devops: bool, github_enterprise: bool = False)`; `GheConnection(index: int, hostname: str, organization: str, token: str, git_auth: str)` (frozen); `PARKED_LINE["github_enterprise"]`, `NO_GHE_CONNECTION_LINE`, `GHE_VULN_LANE`, `GHE_VULN_SYNC`, `GHE_VULN_REVIEW`; `resolve_hosts(forge_key, tracker_key, origin_host) -> Hosts`; `needs(hosts) -> frozenset[str]`; `verdict(hosts, switches, connection, ghe_connection: GheConnection | None = None) -> Usable | Parked`; `parse_ghe_connections(raw: object) -> tuple[list[GheConnection], list[tuple[str, str]]]`; `match_ghe(conns: Sequence[GheConnection], hostname: str, owner: str) -> GheConnection | None`.
 - Also produced: `PAIR_NEEDS_GHE_FORGE = "GitHub Enterprise issues need a GitHub Enterprise forge"` and `PAIR_GHE_FORGE_TRACKER = "a GitHub Enterprise forge takes a GitHub Enterprise or Azure Boards tracker"`. These are the C8 texts as module constants; `resolve_hosts` raises `ValueError` with exactly one of them, and Task 6 reports `str(exc)`.
 
-- [ ] **Step 1: Write the failing tests** in `test_integrations_ghe.py`:
+- [x] **Step 1: Write the failing tests** in `test_integrations_ghe.py`:
 
 ```python
 SERVER = GheConnection(0, "github.contoso.com", "fabrikam", "keychain", "token")
@@ -138,11 +138,11 @@ Parse tests: one `_parse(*entries)` helper, as in `test_integrations.py:176`.
   - A bad entry keeps its index: if entry 1 is bad, entry 2's `index` is 2.
 - `test_match_ghe`: an exact, case-insensitive match is found; `github.contoso.com.evil.test` gives None; another owner gives None; a personal-account owner matches.
 
-- [ ] **Step 2: Run and see them fail**
+- [x] **Step 2: Run and see them fail**
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_integrations_ghe.py agentflow/tests/test_integrations.py --import-mode=prepend -q`
 Expected: FAIL (ImportError on `GheConnection`).
 
-- [ ] **Step 3: Implement** in `integrations.py`:
+- [x] **Step 3: Implement** in `integrations.py`:
 - `parse_ghe_connections` mirrors `parse_connections` (`:224`) and takes section 6's rules:
   - lower-case the hostname, then require the DNS regex and `len <= 253`;
   - lower-case the organization after `^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$`;
@@ -152,7 +152,7 @@ Expected: FAIL (ImportError on `GheConnection`).
 - `verdict` keeps its order: an off switch in `HOSTS` order, then Azure's connection, then `ghe_connection`.
 - The module stays pure: `test_integrations_module_is_pure` must still pass.
 
-- [ ] **Step 4: Run the tests and see them pass** (same command). Expected: PASS.
+- [x] **Step 4: Run the tests and see them pass** (same command). Expected: PASS.
 
 ---
 
