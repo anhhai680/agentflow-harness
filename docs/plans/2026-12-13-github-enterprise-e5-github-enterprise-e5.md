@@ -272,7 +272,7 @@ Expected: all pass (`test_every_feature_is_whole`, `test_every_tab_has_exactly_o
 - Seam bullet 1: replace "Only `vuln.py` and `doctor.py` may also run `gh` (`test_host_seams.py`)." with "Only `vuln.py`, `doctor.py` and `github_auth.py` may also run `gh` (`test_host_seams.py`). GitHub Enterprise reuses `forge_github.py` and `tracker_github.py` with a per-call `GH_HOST` and token environment that `ghe_auth.gh_env` builds; `ghe_auth.py` reads a connection's token and never runs `gh`."
 - Seam bullet 2: "(`github.enabled`, `azure_devops.enabled`)" → "(`github.enabled`, `azure_devops.enabled`, `github_enterprise.enabled`)".
 
-- [ ] **Step 1: Write the failing tests** in `agentflow/tests/test_ghe_docs.py`
+- [x] **Step 1: Write the failing tests** in `agentflow/tests/test_ghe_docs.py`
 
 ```python
 import test_host_seams
@@ -293,21 +293,21 @@ def test_claude_md_seam_lines_match_the_seam_test():
     assert "§20 GitHub Enterprise" in text
 ```
 
-- [ ] **Step 2: Run them to verify they fail**
+- [x] **Step 2: Run them to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ghe_docs.py --import-mode=prepend -q`
 Expected: FAIL on both new tests (no `ghe_auth.py` in §5; `github_auth.py` absent from the seam bullet).
 
-- [ ] **Step 3: Edit `ARCHITECTURES.md` and `CLAUDE.md`** as above.
+- [x] **Step 3: Edit `ARCHITECTURES.md` and `CLAUDE.md`** as above.
 
-- [ ] **Step 4: Run the docs and seam tests**
+- [x] **Step 4: Run the docs and seam tests**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ghe_docs.py agentflow/tests/test_host_seams.py --import-mode=prepend -q`
 Expected: all pass.
 
-- [ ] **Step 5: Lint** — `uvx ruff@0.17.4 check .` prints `All checks passed!`
+- [x] **Step 5: Lint** — `uvx ruff@0.17.4 check .` prints `All checks passed!`
 
-- [ ] **Step 6: Commit**: `Name the GitHub Enterprise modules in the architecture map and the agent rules`
+- [x] **Step 6: Commit**: `Name the GitHub Enterprise modules in the architecture map and the agent rules`
 
 ---
 

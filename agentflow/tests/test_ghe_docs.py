@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import test_host_seams
 from agentflow import ghe_auth, integrations
 
 REPO = Path(__file__).resolve().parents[2]
@@ -133,3 +134,46 @@ def test_feature_map_has_the_github_enterprise_entry():
     assert "tab:" not in entry
     badges = _between(text, "### `host-badges`", "## ")
     assert "`GitHub Enterprise`" in badges
+
+
+def test_architecture_names_every_ghe_module():
+    section = _between((REPO / "ARCHITECTURES.md").read_text(encoding="utf-8"), "## 5. Module map", "## 6.")
+    for name in (
+        "ghe_auth.py",
+        "doctor_ghe.py",
+        "config_validate_ghe.py",
+        "ghe_status.py",
+        "ghe_settings.js",
+        "forge_for_enterprise",
+        "`github_enterprise.enabled`",
+        "/api/user-config/ghe/",
+    ):
+        assert name in section, name
+
+
+def test_architecture_ghe_names_match_the_code():
+    section = _between((REPO / "ARCHITECTURES.md").read_text(encoding="utf-8"), "## 5. Module map", "## 6.")
+    for func in ("parse_ghe_connections", "match_ghe"):
+        assert callable(getattr(integrations, func)), func
+        assert f"`{func}`" in section, func
+    assert "`match_connection`" not in section
+    row = next(line for line in section.splitlines() if line.startswith("| | `ghe_auth.py`"))
+    importers = {
+        path.name
+        for path in (REPO / "agentflow").glob("*.py")
+        if re.search(r"^\s*(from agentflow import .*\bghe_auth\b|import .*\bghe_auth\b)", path.read_text("utf-8"), re.M)
+    }
+    claimed = _between(row, "imported only after", "(`config_validate_ghe.py`")
+    assert importers == {name for name in importers if f"`{name}`" in claimed}
+    for name in ("config_validate_ghe.py", "run_env.py"):
+        assert name not in importers
+
+
+def test_claude_md_seam_lines_match_the_seam_test():
+    text = (REPO / "CLAUDE.md").read_text(encoding="utf-8")
+    seams = _between(text, "**Seam rules", "- Repository bytes")
+    for name in test_host_seams.ALLOWED:
+        assert f"`{name}`" in seams, name
+    assert "`ghe_auth.py`" in seams and "never runs `gh`" in seams
+    assert "`github_enterprise.enabled`" in seams
+    assert "§20 GitHub Enterprise" in text
