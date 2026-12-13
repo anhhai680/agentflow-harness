@@ -1716,14 +1716,16 @@ def _ci_lines(events: list[dict]) -> list[str]:
 def _issue_link(state: dict, run_id: str, key: str, finding: dict) -> str:
     """` ([#N](url))` for a finding filed as a GitHub issue (`residual_findings: issue`), ` (filed as [AB#N](url))` for
     one filed as an Azure Boards work item, "" for one that is not. Only a URL that is an issue's or a work item's own
-    (`finding_issues.ISSUE_URL`, `WORK_ITEM_URL`) is written, never the text a finding, `gh` or Azure printed."""
+    (`finding_issues.issue_url`, on the run's GitHub Enterprise host when it has one, and `WORK_ITEM_URL`) is written,
+    never the text a finding, `gh` or Azure printed."""
     if not run_id:
         return ""
     filed = (state.get("finding_issues") or {}).get(finding_issues.digest(run_id, {**finding, "key": key}))
     if not isinstance(filed, dict):
         return ""
     url = str(filed.get("url") or "")
-    match = finding_issues.ISSUE_URL.fullmatch(url)
+    host = state.get("ghe_host")
+    match = finding_issues.issue_url(host if isinstance(host, str) and host else None).fullmatch(url)
     if match:
         return f" ([#{match.group(1)}]({url}))"
     match = finding_issues.WORK_ITEM_URL.fullmatch(url)

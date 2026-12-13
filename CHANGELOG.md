@@ -16,6 +16,8 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 ### Fixed
 
 - `ghe_scope_rows` without a repository judges a classic token's `repo` scope instead of always warning.
+- GitHub Enterprise tracker: issue cards, `--issue N` intake, issue label/link/release and residual findings filed as issues work on a GHE repository through its connection.
+- A GitHub Enterprise run's issue label removal is owed while GHE is off or has no connection, and the sweep makes it on the GHE host; a GHE run whose config can't load sends no `gh` call.
 
 ## [3.81] - 2026-12-13
 
