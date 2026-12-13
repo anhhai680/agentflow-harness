@@ -451,6 +451,7 @@ items:
     depends_on: [github-enterprise-e1]
     notes: "Spec Rollout E2, §3, §5. GhHost, the per-call gh env with token_variable (D9: GH_TOKEN for *.ghe.com, GH_ENTERPRISE_TOKEN otherwise), host-aware PR and job URLs, forge.for_repo's github_enterprise branch, git_auth's GHE header (D6) and the ghe git auth doctor row. Done when a feature run on a GHE origin ends with a ready PR through the fake gh, with the CI fix loop and ci.auto_merge. Security overlay (git_auth.py, forge_github.py)."
   - id: github-enterprise-e3
+    plan: docs/plans/2026-12-13-github-enterprise-e3-github-enterprise-e3.md
     title: "GitHub Enterprise E3: the tracker — issue intake, status, cards and findings on a GHE host"
     lane: feature
     status: ready
