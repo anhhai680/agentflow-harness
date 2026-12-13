@@ -2084,6 +2084,34 @@ def test_a_user_config_that_cannot_be_edited_renders_every_field_disabled():
     assert got[2] is True and got[3] == "/u/config.yaml"
 
 
+def test_hidden_user_fields_are_not_drawn():
+    base = {"optional": True, "target": "user", "present": False, "source": "engine"}
+    data = {"path": "/u/config.yaml", "sha256": "0" * 64, "exists": True, "editable": True, "rescans": True,
+            "groups": [{"id": "workspace", "title": "Workspace"}],
+            "sections": [{"id": "integrations", "group": "workspace", "title": "Integrations", "note": "n", "fields": [
+                {"key": ["github", "enabled"], "label": "GitHub", "kind": "bool", "value": True, **base},
+                {"key": ["github_enterprise", "enabled"], "label": "GitHub Enterprise", "kind": "bool", "value": False,
+                 "hidden": True, **base},
+                {"key": ["github_enterprise", "connections"], "label": "GitHub Enterprise connections",
+                 "kind": "records", "fields": ["hostname", "organization", "token", "git_auth"], "max": 32,
+                 "value": [], "hidden": True, **base}]}]}
+    got = js(PAGE, """userSettings.data = args; openSettings({scope: 'you', section: null, key: null});
+      const rows = walkAll(nodes['set-body']).filter((n) => /^frow/.test(n.p && n.p.class || ''));
+      const ids = walkAll(nodes['set-body']).map((n) => n.p && n.p.id).filter((id) => /^ucfg-/.test(id || ''));
+      [rows.length, ids.some((id) => /github_enterprise|github-enterprise/.test(id)), ids.some((id) => /ucfg-github-enabled/.test(id))]""",
+             data)
+    assert got == [1, False, True]
+    found = js(PAGE, """userSettings.data = args; openSettings({scope: 'you', section: null, key: null, q: 'enterprise', show: null});
+      const body = walkAll(nodes['set-body']);
+      [body.filter((n) => /^frow/.test(n.p && n.p.class || '')).length,
+       body.filter((n) => /\\bsec\\b/.test(n.p && n.p.class || '')).length,
+       body.filter((n) => /\\bempty\\b/.test(n.p && n.p.class || '')).length > 0]""", data)
+    assert found == [0, 0, True]  # no row, no Integrations section header, and the "no match" answer
+    nav = js(PAGE, """userSettings.data = args; openSettings({scope: 'you', section: null, key: null});
+      walkAll(nodes['set-nav']).filter((n) => /\\bn\\b/.test(n.p && n.p.class || '')).map((n) => n.p.text)""", data)
+    assert nav == ["0/1", "0/1"]  # the group and its Integrations link count only the field the page draws
+
+
 def test_only_the_workspace_folders_section_carries_the_restart_note():
     roots = {"key": ["workspace", "roots"], "label": "Roots", "kind": "list", "lines": True, "value": [], "present": False,
              "source": "engine", "optional": True, "target": "user"}

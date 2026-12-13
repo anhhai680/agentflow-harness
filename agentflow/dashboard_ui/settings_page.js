@@ -76,7 +76,7 @@ function dotOf(marks) {
 // A section's counts and mark: how many of its fields the file sets, how many it has, "bad" when `bad` holds for any of
 // them (a field with a problem), else "pend" when any holds an unsaved edit (`edits` is a scope's Map, keyed by the field's key).
 function sectionMarks(section, edits, bad) {
-  const fields = section.fields || [];
+  const fields = (section.fields || []).filter((f) => !f.hidden);  // a hidden field is never drawn, so never counted
   const dot = bad && fields.some(bad) ? "bad" : (fields.some((f) => edits.has(JSON.stringify(f.key))) ? "pend" : null);
   return { set: fields.filter((f) => f.present).length, total: fields.length, dot: dot };
 }
@@ -220,7 +220,7 @@ const settingsFiltering = () => !!(settingsPage.q || settingsPage.show);
 function visibleFields(model, section, words) {
   const group = model.groups.find((g) => g.id === section.group);
   const show = settingsPage.show;
-  return section.fields.filter((f) => (show === "set" ? !!f.present : show === "changed" ? model.obj.edits.has(keyId(f.key)) : true)
+  return section.fields.filter((f) => !f.hidden && (show === "set" ? !!f.present : show === "changed" ? model.obj.edits.has(keyId(f.key)) : true)
     && fieldMatches(f, section, group, words));
 }
 
@@ -366,7 +366,7 @@ function sectionNode(model, section, words, fields) {
   const tabled = useTable(section, settingsFiltering(), section.fields.some((f) => !!rowProblem(f, model.obj)));
   return el("section", { class: "sec", id: "set-sec-" + model.scope + "-" + section.id },
     el("div", { class: "sh" }, el("h3", { text: section.title }), group ? el("span", { class: "crumb", text: group.title }) : null, note ? el("p", { text: note }) : null),
-    ...(tabled ? [tableNode(model, section)] : (fields || section.fields).map((f) => fieldRow(f, model.obj, words))));
+    ...(tabled ? [tableNode(model, section)] : (fields || section.fields).map((f) => fieldRow(f, model.obj, words)).filter(Boolean)));
 }
 
 // The page's body while a search or a filter is on: the matching rows of each file, a section at a time. A search draws

@@ -2620,6 +2620,64 @@ def test_user_connections_field():
     assert _user_text() == before
 
 
+_GHE_ENTRY = {"hostname": "ghe.acme.example", "organization": "acme", "token": "keychain"}
+
+
+def test_ghe_keys_are_hidden_user_fields():
+    fields = _user_fields()
+    for key in (("github_enterprise", "enabled"), ("github_enterprise", "connections")):
+        assert key in config_edit.USER_FIELD_KEYS
+        assert fields[key]["hidden"] is True
+    assert fields[("github_enterprise", "connections")]["kind"] == "records"
+    assert fields[("github_enterprise", "connections")]["fields"] == ["hostname", "organization", "token", "git_auth"]
+    assert "hidden" not in fields[("github", "enabled")]
+    assert "hidden" not in fields[("azure_devops", "connections")]
+
+
+def test_ghe_connections_save_refuses_a_bad_entry():
+    before = _user_text(_user_file({}))
+    with pytest.raises(Refused) as caught:
+        _user_propose((["github_enterprise", "connections"],
+                       [{"hostname": "github.com", "organization": "f", "token": "keychain"}]))
+    assert str(caught.value) == ("github_enterprise.connections[0].hostname names GitHub itself; "
+                                 "use the GitHub integration")
+    with pytest.raises(Refused) as caught:
+        _user_propose((["github_enterprise", "connections"], [{**_GHE_ENTRY, "organization": _CLASSIC_PAT}]))
+    assert "github_enterprise.connections[0]" in str(caught.value)
+    assert _CLASSIC_PAT not in str(caught.value)
+    assert _user_text() == before
+
+
+def test_ghe_connections_save_accepts_a_complete_entry():
+    proposal = _user_propose((["github_enterprise", "connections"], [{**_GHE_ENTRY, "git_auth": "token"}]))
+    assert "ghe.acme.example" in proposal.text
+    assert yaml.safe_load(proposal.text)["github_enterprise"]["connections"][0]["organization"] == "acme"
+    assert proposal.errors == []
+
+
+def test_turning_ghe_on_from_the_page_is_refused():
+    path = _user_file({"github": {"enabled": True}})
+    before = _user_text(path)
+    with pytest.raises(Refused) as caught:
+        _user_propose((["github_enterprise", "enabled"], True), path=path)
+    assert str(caught.value) == "Add a connection and pass Test connection first"
+    with pytest.raises(Refused):
+        _user_save((["github_enterprise", "enabled"], True), path=path)
+    assert _user_text(path) == before
+    _user_propose((["github_enterprise", "enabled"], False), path=path)  # turning it off is allowed
+
+
+def test_ghe_counts_for_both_off():
+    from agentflow import integrations
+
+    path = _user_file({"github": {"enabled": False}, "azure_devops": {"enabled": False},
+                       "github_enterprise": {"enabled": True}})
+    with pytest.raises(Refused) as caught:
+        _user_propose((["github_enterprise", "enabled"], False), path=path)
+    assert str(caught.value) == integrations.BOTH_OFF
+    _user_propose((["azure_devops", "enabled"], False), path=path)  # GHE keeps one host on
+
+
 def test_pack_form_refuses_host_keys(shipped):
     _, sha = config_edit.read(shipped)
     for key, value in (("forge", "host: azure_repos"), ("tracker", "kind: azure_boards"),

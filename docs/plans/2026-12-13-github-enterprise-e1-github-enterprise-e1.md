@@ -373,7 +373,7 @@ Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/tes
 - Modify: `docs/agentflow-playbook.md` §14. Add lines for `github_enterprise.enabled` and `github_enterprise.connections` after `azure_devops.connections` (`:883`), in the style of that line: default, user file only, a pack that sets it is a `validate` **error`, not on the Settings page until the GHE panel ships, and the token sources. Add `github_enterprise` to the `forge.host` (`:884`) and `tracker.kind` (`:885`) lines, with D14's pair rule.
 - Test: `agentflow/tests/test_config_edit.py`, `agentflow/tests/test_dashboard_js.py`
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
 - `test_ghe_keys_are_hidden_user_fields`: both keys are in `USER_FIELD_KEYS`, and their catalog fields have `hidden is True`.
 - `test_ghe_connections_save_refuses_a_bad_entry`: `propose_user` with `[{"hostname": "github.com", "organization": "f", "token": "keychain"}]` raises `Refused` with `"github_enterprise.connections[0].hostname names GitHub itself; use the GitHub integration"`. A token-shaped organization is refused, and the value is not in the message.
 - `test_ghe_connections_save_accepts_a_complete_entry`: a complete entry gives a `Proposal` whose `new_text` holds the hostname.
@@ -381,12 +381,12 @@ Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/tes
 - `test_ghe_counts_for_both_off`: the user file (written by hand) has GitHub off, Azure off and GHE on. Setting `github_enterprise.enabled` to `False` raises `Refused(BOTH_OFF)`. Setting `azure_devops.enabled` to `False` there is accepted.
 - `test_dashboard_js.py::test_hidden_user_fields_are_not_drawn`: an Integrations section with a hidden bool field and a hidden records field draws neither row, and still draws the visible `github.enabled` row.
 
-- [ ] **Step 2: Run and see them fail**
+- [x] **Step 2: Run and see them fail**
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit.py agentflow/tests/test_dashboard_js.py -k "ghe or hidden" --import-mode=prepend -q`. Expected: FAIL.
 
-- [ ] **Step 3: Implement** as listed under Files.
+- [x] **Step 3: Implement** as listed under Files.
 
-- [ ] **Step 4: Run** `agentflow/tests/test_config_edit.py agentflow/tests/test_dashboard_js.py agentflow/tests/test_invariants.py agentflow/tests/test_switches.py`. `test_invariants` checks the §14 lines and the fields. Expected: PASS.
+- [x] **Step 4: Run** `agentflow/tests/test_config_edit.py agentflow/tests/test_dashboard_js.py agentflow/tests/test_invariants.py agentflow/tests/test_switches.py`. `test_invariants` checks the §14 lines and the fields. Expected: PASS.
 
 ---
 
