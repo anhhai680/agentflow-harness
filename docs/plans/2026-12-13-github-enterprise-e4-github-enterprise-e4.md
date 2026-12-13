@@ -275,7 +275,7 @@ Panel behaviour (section 6; D12, D13 and D16):
 - **Held turn-on.** `reviewUserSettings` calls `gheSaveSplit(userSettings.edits)`. When it returns a split, the preview and save send `split.changes` and `userSettings.heldGhe = split.held`. After `afterUserSave()`, `setEdit` re-applies the held switch edit and the toast says `"Connections saved. Store a token with Save token, then save again to turn GitHub Enterprise on."` Turning the switch on after that is a plain save that the server decides (Task 5).
 - `switchesOf(data)` joins three booleans: GitHub, Azure DevOps and `gheOn(data)`.
 
-- [ ] **Step 1: Write the failing tests** in `test_dashboard_js_ghe.py`, in the style of `test_dashboard_js.py:3891-4060`, with a `ghe_data(enabled, conns)` helper and a `GHE_FIELD` catalog entry:
+- [x] **Step 1: Write the failing tests** in `test_dashboard_js_ghe.py`, in the style of `test_dashboard_js.py:3891-4060`, with a `ghe_data(enabled, conns)` helper and a `GHE_FIELD` catalog entry:
   - `test_ghe_pure_helpers`: `gheLine` for each case above. `gheStatusFor` matches case-insensitively and needs the same index. `gheRecord` with `env` gives `token: "env:MY_PAT"`. `gheSaveSplit` returns null without the switch edit, null with only the switch edit, and a split with both.
   - `test_ghe_panel_off_note`: off with no edit → the note text, and no input.
   - `test_ghe_panel_opens_on_the_switch_edit`: the edit of `GHE_ON_KEY` is `true` with no connection → one blank row with the hostname, organization, token source, git sign-in and pat inputs. Typing gives `setEdit` the value `[{"hostname": "github.contoso.com", "organization": "fabrikam", "token": "keychain"}]`.
@@ -283,10 +283,10 @@ Panel behaviour (section 6; D12, D13 and D16):
   - `test_ghe_request_clears_the_pat_and_shows_rows`: a stubbed `api` records `(path, body)`. Test connection sends `{"hostname", "organization", "pat"}` to `/api/user-config/ghe/test`, the pat input's value is `""` afterwards, and the rows are drawn as text nodes.
   - `test_ghe_labels_are_text`: a hostname status of `"<img src=x>"` appears only as a `text` property, and `ghe_settings.js` contains no `innerHTML`.
   - `test_held_turn_on`: `reviewUserSettings` with both edits posts the preview without the switch change, and the switch edit is back in `userSettings.edits` after the save.
-- [ ] **Step 2: Run** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js_ghe.py --import-mode=prepend -q`. Expected: FAIL (`ghe_settings.js` is missing).
-- [ ] **Step 3: Implement** `ghe_settings.js` and the three small edits. In `settings.js`, the `records` kind calls `keyId(field.key) === GHE_CONN_KEY ? gheRecordsInput(field, id, scope) : recordsInput(field, id, scope)`. The user-bool select's change handler calls `renderSettingsPage()` after `edit(...)` when `keyId(field.key) === GHE_ON_KEY`.
-- [ ] **Step 4: Run** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js_ghe.py agentflow/tests/test_dashboard_js.py --import-mode=prepend -q`. Expected: PASS. Then check the served list: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard.py -k "ui or script" --import-mode=prepend -q` → PASS.
-- [ ] **Step 5: Commit**: "Add the GitHub Enterprise panel to Your settings → Integrations".
+- [x] **Step 2: Run** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js_ghe.py --import-mode=prepend -q`. Expected: FAIL (`ghe_settings.js` is missing).
+- [x] **Step 3: Implement** `ghe_settings.js` and the three small edits. In `settings.js`, the `records` kind calls `keyId(field.key) === GHE_CONN_KEY ? gheRecordsInput(field, id, scope) : recordsInput(field, id, scope)`. The user-bool select's change handler calls `renderSettingsPage()` after `edit(...)` when `keyId(field.key) === GHE_ON_KEY`.
+- [x] **Step 4: Run** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_js_ghe.py agentflow/tests/test_dashboard_js.py --import-mode=prepend -q`. Expected: PASS. Then check the served list: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard.py -k "ui or script" --import-mode=prepend -q` → PASS.
+- [x] **Step 5: Commit**: "Add the GitHub Enterprise panel to Your settings → Integrations".
 
 ### Task 7: GHE host badges and parked badges
 
