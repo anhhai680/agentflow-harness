@@ -190,6 +190,45 @@ def test_a_human_finishes_the_merge_and_the_run_goes_on(flow_repo, gh, git):
     assert on_origin(git, flow_repo, run, "README.md") == "settled by a person\n"
 
 
+def test_a_conflict_resolved_but_not_staged_is_finished_by_the_runner_not_sent_to_a_human(flow_repo, gh, git):
+    """Issue #196: a resolved file still has index stages 1/2/3 and no markers, so it was treated as a conflict
+    the runner can't resolve ("a file without conflict markers") although its content was already settled."""
+    run = begin(flow_repo)
+    conflict(flow_repo, run, git)
+    marked = resolving("README.md", "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> next\n")
+    flow_repo.script({SYNC.format(n=1): [marked], SYNC.format(n=2): [marked]})
+    assert go(flow_repo, run) == "waiting_human"
+    worktree = Path(run.state["worktree"])
+    write(worktree, {"README.md": "settled by a person, never staged\n"})  # no `git add`
+    approve(run, "ship/finish", by="me")
+    assert go(flow_repo, run) == "done", run.state.get("waiting")
+    assert on_origin(git, flow_repo, run, "README.md") == "settled by a person, never staged\n"
+    assert [c["step"] for c in flow_repo.calls()] == [SYNC.format(n=1), SYNC.format(n=2)]  # no new agent session
+
+
+def test_a_binary_conflict_still_goes_to_a_human(flow_repo, gh, git):
+    run = begin(flow_repo)
+    own_work(flow_repo, run, {"logo.bin": "branch\x00\n"})
+    target_moves(flow_repo, git, {"logo.bin": "target\x00\n"})
+    assert go(flow_repo, run) == "waiting_human"
+    assert run.state["waiting"]["kind"] == "blocked" and "logo.bin" in run.state["waiting"]["summary"]
+    assert merge_in_progress(Path(run.state["worktree"])) and flow_repo.calls() == []
+    assert not pushed(git, flow_repo, run) and not flow_repo.events(run, "base_synced")
+
+
+def test_a_modify_delete_conflict_still_goes_to_a_human(flow_repo, gh, git):
+    run = begin(flow_repo)
+    worktree = Path(run.state["worktree"])
+    run_git(worktree, "rm", "-q", "README.md")
+    run_git(worktree, "-c", "user.name=Test", "-c", "user.email=t@example.com", "commit", "-q", "-m", "Own work")
+    run.emit("step_committed", key="build/own", sha=run_git(worktree, "rev-parse", "HEAD").strip(), summary="own")
+    target_moves(flow_repo, git, {"README.md": "changed upstream\n"})
+    assert go(flow_repo, run) == "waiting_human"
+    assert run.state["waiting"]["kind"] == "blocked" and "README.md" in run.state["waiting"]["summary"]
+    assert merge_in_progress(worktree) and flow_repo.calls() == []
+    assert not pushed(git, flow_repo, run) and not flow_repo.events(run, "base_synced")
+
+
 @pytest.mark.parametrize("path", ["CONSTRAINTS.md", "uv.lock", "toy/staff_auth/tokens.py"])
 def test_conflicts_in_protected_paths_are_a_humans_without_calling_the_agent(flow_repo, gh, git, path):
     run = begin(flow_repo)
