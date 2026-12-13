@@ -16,6 +16,17 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 ### Fixed
 
 - `ship` sync: a conflict in a `human_paths` or forbidden path (for example `**/uv.lock`) now stays with a human even when the phase sets `resolve: true`: the stop is raised `human_only` (`hitl_raised.human_only`), which `runner_settles` never takes (#198).
+### Added
+
+- GitHub Enterprise forge: runs on a GHE `origin` open, fix, mark ready and merge pull requests through `gh` with a per-call host environment; the runner's git over HTTPS sends the connection's token as a header scoped to its host; doctor's `ghe git auth` row; `run_started` records `ghe_host` and `ghe_git_auth`.
+
+### Removed
+
+- The GitHub Enterprise "not available in this version" refusal.
+### Fixed
+
+- The `ci` step no longer spends fix rounds or reruns on red checks while `origin/<target>` is missing from the pushed head (issue #197): it first merges the target in and pushes it (`ci_synced`, reason `base_moved`, counted in `ci.sync_rounds`), then watches the new head. A red that remains on a head containing the target takes the usual fix path, and its stop names `origin/<target>` when the target fails the same checks.
+- The `finish` sync's affected tier now checks only the paths both sides changed since the merge base, plus conflicted ones, and a merged-tree gate whose failed files also fail on a throwaway work tree of the target stops naming the target instead of starting a fix session (issue #197).
 
 ## [3.80] - 2026-12-13
 

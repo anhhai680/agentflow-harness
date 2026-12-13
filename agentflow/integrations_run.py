@@ -172,6 +172,29 @@ def azure_off(cfg: Config, run: Run | None = None) -> bool:
     return hosts.tracker == "azure_boards" and not getattr(cfg, "switches", integrations.DEFAULT_SWITCHES).azure_devops
 
 
+def ghe_off(cfg: Config, repo: Path, run: Run | None = None) -> bool:
+    """A GitHub Enterprise forge's writes are owed: the forge is GitHub Enterprise (the `run`'s recorded pair, else
+    `cfg`'s) and either `cfg`'s switch for it is off or no connection of the user file serves `repo`'s `origin`
+    (`ghe_connection_for`, read live, on that pair). A user file that cannot be read counts as off. It reads no token
+    and runs no `gh`."""
+    if run is not None:
+        from agentflow import config_trust  # here: it imports config, which imports this module
+
+        hosts = config_trust.run_hosts(run)
+    else:
+        hosts = getattr(cfg, "hosts", integrations.GITHUB_ONLY)
+    if hosts.forge != integrations.GHE:
+        return False
+    if not getattr(cfg, "switches", integrations.DEFAULT_SWITCHES).github_enterprise:
+        return True
+    pinned = copy.copy(cfg)
+    pinned.hosts = hosts
+    try:
+        return ghe_connection_for(Path(repo), pinned) is None
+    except layers.LayerError:
+        return True
+
+
 def owe(run: Run, host: str, what: str, target: str, **extra: str) -> None:
     """Record `host_write_pending` for a write to `host` that is off, once: a write already owed (no later
     `host_write_done`) is not recorded again. Raises nothing the event log does not."""
@@ -268,7 +291,8 @@ def _settle(cfg: Config, repo: Path, on: Switches) -> tuple[int, bool]:
     for run in list_runs(repo):
         for event in integrations.pending(run.events.read()):
             host = event.get("host")
-            if host not in integrations.HOSTS or not getattr(on, str(host)):
+            if (host not in integrations.HOSTS or not getattr(on, str(host))
+                    or (host == integrations.GHE and ghe_off(live, run.repo, run))):  # no connection: no attempt
                 owed = True
                 continue
             key = (host, event.get("what"), event.get("target"))
