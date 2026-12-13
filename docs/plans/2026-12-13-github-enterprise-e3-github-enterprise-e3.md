@@ -152,7 +152,7 @@ Expected: PASS.
   - `pipeline.start` and `pipeline.advance`, and `test_issue_status`'s `SMALL`, `CLOSING_QUERY` and `begin_ship` shape (a run that starts at `ship`).
   - From `test_backlog`: `Merges`, `write`, `MAP`, `SYNC`, `ISSUE_FORM`, `_issue` and `_list_issues`. From `test_ghe_run`: `world`, `HOSTS`, `SENTINEL` and `_clean_env`. Also `test_git_auth_ghe.write_ghe_user(hostname=...)` and `test_finding_issue_lane`'s `queue`/`finish` shapes.
 
-- [ ] **Step 1: Write the tests.** Setup:
+- [x] **Step 1: Write the tests.** Setup:
   - Write a GHE user file for `host` (`env:MY_GHE`, `MY_GHE=SENTINEL`) and call `world(...)`, which gives the fake `gh`, `_origin_url` → `https://<host>/fabrikam/app.git` and the env log. Configure `{**SMALL, **SYNC, **ISSUE_FORM}`.
   - Set `FAKE_GH_ISSUE_LIST` to `_issue(12, labels=("agentflow",), url=f"https://{host}/fabrikam/app/issues/12")`.
   - Set `FAKE_GH_ISSUE` to `{"title": "Login breaks", "body": "b", "url": f"https://{host}/fabrikam/app/issues/12"}`, and set `FAKE_GH_CLOSING=12`.
@@ -172,12 +172,12 @@ Expected: PASS.
   - `test_ghe_off_issue_sync_runs_no_gh`: with the user file's `github_enterprise.enabled: false` and the same origin, `backlog.refresh(...)["issues_note"]` contains `PARKED_LINE["github_enterprise"]`. The env log and gh log are empty, and `ghe_auth.token` was never called (patch it to raise).
   - `test_ghe_issue_run_leaks_no_token`: after the card run, `SENTINEL` is in no file under `XDG_STATE_HOME`, not in `issue.md`, `issue-comment.md` or `pr.md`, and not in any recorded gh argv.
 
-- [ ] **Step 2: Run the tests**
+- [x] **Step 2: Run the tests**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ghe_issues.py --import-mode=prepend -q`
 Expected: PASS once Tasks 1 and 2 are in. A failure is a defect in engine code: fix it there, as **Files** says.
 
-- [ ] **Step 3: Lint and hand off.** `uvx ruff@0.17.4 check .` prints `All checks passed!`.
+- [x] **Step 3: Lint and hand off.** `uvx ruff@0.17.4 check .` prints `All checks passed!`.
 
 ---
 
