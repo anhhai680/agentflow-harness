@@ -886,8 +886,8 @@ A live run sees a change to any layer file between its phases: the runner takes 
 - `github.token`: where the runner gets a GitHub token for its own git calls to `origin` over HTTPS: `keychain`, `file`, `gh`, `none` or `env:NAME` (`NAME` in `[A-Z_][A-Z0-9_]{0,63}`). Unset tries `gh auth token` quietly. User file only: a pack (or starter) that sets it is a `validate` error, because a pack may never hold it, and a value that is none of the five forms is an error too; `keychain` is an error when the platform's tool (`security` on macOS, `secret-tool` elsewhere) is not on `PATH` while GitHub is on. The variable `env:NAME` names is always dropped from every agent's and gate's environment (`GH_TOKEN` and `GITHUB_TOKEN` are not). Protected. Not on the Settings page: write it in the user file.
 - `azure_devops.enabled`: `true` or `false` (the default). With `false`, Azure DevOps is absent: no request goes to an Azure origin and no token source is read. The same rules, user-file-only and hold behaviour as `github.enabled`. Protected. On the Settings page under Integrations.
 - `azure_devops.connections`: a list of `{url, token, git_auth}`: `url` is an organization or organization and project URL, `token` is `keychain` (the default), `file`, `env:NAME` or `az_cli` (a Microsoft Entra token from the Azure CLI sign-in, never stored; section 19 "Organizations that restrict PATs"), and `git_auth` is `credential_manager` or `pat`. At most 32; an invalid entry is a `validate` error (checked even with Azure off) and is left out. A repository matches the connections of its organization, the one with a project winning over one without; no match or a tie parks it (section 13). User file only: a pack that sets it gets a `validate` warning and the value is ignored. On the Settings page in the Azure DevOps panel, which can also test and remove a connection.
-- `github_enterprise.enabled`: `true` or `false` (the default). With `false`, GitHub Enterprise is absent: no `gh` call goes to an Enterprise host and no token source is read. At least one of `github.enabled`, `azure_devops.enabled` and `github_enterprise.enabled` must be on. User file only: a pack that sets it is a `validate` **error** and the value is ignored. Not drawn on the Settings page until the GitHub Enterprise panel ships, and a save from the page that turns it on is refused ("Add a connection and pass Test connection first"): turn it on by editing your user file, which `validate` checks. A repository whose host is off is parked (section 12). Protected.
-- `github_enterprise.connections`: a list of `{hostname, organization, token, git_auth}`: `hostname` is the Enterprise host's DNS name (never `github.com`, which is the GitHub integration), `organization` is a GitHub owner name, `token` is `keychain`, `file` or `env:NAME` (a source that holds the token, never the token itself; a token-shaped value anywhere in the user file is refused), and `git_auth` is `token` (the default) or `credential_manager`. At most 32; an invalid entry is a `validate` error (checked even with GitHub Enterprise off) and is left out. A repository matches the connection of its host and organization; no match parks it. User file only: a pack that sets it is a `validate` **error** and the value is ignored. Not on the Settings page until the GitHub Enterprise panel ships (a hidden field there).
+- `github_enterprise.enabled`: `true` or `false` (the default). With `false`, GitHub Enterprise is absent: no `gh` call goes to an Enterprise host and no token source is read. At least one of `github.enabled`, `azure_devops.enabled` and `github_enterprise.enabled` must be on. User file only: a pack that sets it is a `validate` **error** and the value is ignored. The GitHub Enterprise toggle of Your settings → Integrations sets it; a save that turns it on is refused ("Add a connection and pass Test connection first") until a connection's token has passed Test connection (§20). A repository whose host is off is parked (section 12). Protected.
+- `github_enterprise.connections`: a list of `{hostname, organization, token, git_auth}`: `hostname` is the Enterprise host's DNS name (never `github.com`, which is the GitHub integration), `organization` is a GitHub owner name, `token` is `keychain`, `file` or `env:NAME` (a source that holds the token, never the token itself; a token-shaped value anywhere in the user file is refused), and `git_auth` is `token` (the default) or `credential_manager`. At most 32; an invalid entry is a `validate` error (checked even with GitHub Enterprise off) and is left out. A repository matches the connection of its host and organization; no match parks it. User file only: a pack that sets it is a `validate` **error** and the value is ignored. Edited in the GitHub Enterprise panel of Your settings → Integrations (§20 part 3).
 - `forge.host`: `auto` (the default), `github`, `azure_repos` or `github_enterprise`: where the repository's code and pull requests live. `auto` reads it from `origin`; a remote it does not recognise is GitHub, and a host named by a `github_enterprise.connections` entry is GitHub Enterprise. A run records the pair it uses in `run_started`. A `github_enterprise` forge is accepted only with a `github_enterprise` or `azure_boards` tracker, and any other pair naming it is a `validate` error. Protected: edit it in YAML.
 - `tracker.kind`: `auto` (the default), `github`, `azure_boards` or `github_enterprise`: where the repository's work items live. `auto` follows the forge. A `github_enterprise` tracker is accepted only with a `github_enterprise` forge. Protected: edit it in YAML.
 - `azure_boards.project`: the Azure DevOps project a GitHub repository's `azure_boards` tracker lives in (1 to 64 characters), or `""` (the default). It must be set on a GitHub forge with an `azure_boards` tracker, and selects the connections whose project equals it, case-insensitively. Protected: edit it in YAML.
@@ -2273,7 +2273,7 @@ The vuln lane reads Dependabot alerts and advisories, which Azure DevOps has no 
 
 ### 10. A mixed workspace
 
-Nothing about the workspace is host-wide except the two switches. Each repository carries its own forge and tracker, so one GitHub repository and one Azure repository sit side by side: the GitHub one keeps calling `gh` with no Azure code on its path, and the reverse.
+Nothing about the workspace is host-wide except the two switches. Each repository carries its own forge and tracker, so one GitHub repository and one Azure repository sit side by side: the GitHub one keeps calling `gh` with no Azure code on its path, and the reverse. With GitHub Enterprise as well, §20 part 8 has the table for all three switches.
 
 - **Badges.** The picker row, the Board header and the run page's header show the repository's hosts: `GitHub`; `GitHub` `Azure Boards` (GitHub code, Boards work items); `Azure Repos` `Azure Boards`. A parked repository keeps its "needs …" badge after them. A Boards work item card's `AB#N` links to the work item.
 - **`--all`.** `status`, `inbox`, `agents`, `next` and `doctor` with `--all` print `host: <forge> · <tracker>` under each repository's header (for example `host: Azure Repos · Azure Boards`), followed by `(parked: <reason>)` when it is parked. A repository with only GitHub prints `host: GitHub`.
@@ -2330,3 +2330,116 @@ azure_devops:
 - **Agents in a run.** The token is never in an environment, but an agent's `HOME` still holds `az`'s own sign-in cache. For a run whose connection is `az_cli`, the runner therefore adds six Claude deny rules: `Bash(az account get-access-token*)`, `Bash(az rest*)`, `Bash(az devops*)`, `Bash(az repos*)`, `Bash(az boards*)` and `Bash(az pipelines*)`. Other `az` commands stay allowed. The rules are best effort: a script or a wrapper can still call `az`, and **Codex has no deny rules**. Where that is not acceptable, use a PAT if the organization allows one.
 - **A PAT left from before.** Changing a connection to `az_cli` (or removing it) never deletes a PAT stored earlier for the organization. Delete it by hand: on macOS `security delete-generic-password -s agentflow-ado -a <org>`; on Linux `secret-tool clear service agentflow-ado org <org>`; for a `file` source, remove `<user state root>/secrets/ado-<org>.token`. Revoke the PAT in Azure DevOps too, if it still exists there.
 - **`validate` and `az`.** `validate` warns, and runs no program, when a connection says `az_cli` and `az` is not on `PATH`.
+
+## 20. GitHub Enterprise
+
+GitHub Enterprise Server and GHE.com (`*.ghe.com`) are a third integration, beside GitHub and Azure DevOps. Enterprise Cloud on `github.com` (SAML SSO included) is the GitHub integration, not this one. Keys are in §14 ("Pack reference"); Azure DevOps is §19.
+
+### 1. Turning it on
+
+`github_enterprise.enabled` is a user-file key (a pack that sets it is a `validate` error) and defaults to `false`. At least one of the three switches must stay on; with all three off, `validate` and the dashboard refuse with "At least one integration must stay on."
+
+A repository whose host is off is parked, and `status`, `inbox` and the dashboard say "This repository uses GitHub Enterprise (off). Turn it on in Your settings → Integrations." With the switch on but no connection matching the repository's host and organization, it is parked with "GitHub Enterprise is on, but no connection matches this repository's host and organization. Add one in Your settings → Integrations."
+
+"Off" means the integration is absent: no `gh` call with an enterprise `GH_HOST`, no token source read, no git call to the hostname. Setting `github.enabled: false` while GitHub Enterprise is on still runs `gh` for the enterprise repositories, always with `GH_HOST` set.
+
+The dashboard's save needs a connection that passed Test connection: a save that turns it on without one is refused with "Add a connection and pass Test connection first".
+
+Turning it off while runs are in flight holds those runs as `host_disabled` and their owed writes as `host_write_pending`. Removing the connection of a run in flight holds it with `cause: no_connection`; it resumes when a matching connection is back.
+
+### 2. The token
+
+A personal access token (PAT) belongs to one (hostname, organization) pair.
+
+- **Classic token:** needs `repo`, plus `workflow` when the repository has `.github/workflows`.
+- **Fine-grained token:** it has no scope header, so `doctor` probes read access to the repository, its pull requests and its issues. Give it read and write access to contents, pull requests, issues and checks.
+- Choose the shortest expiry you can live with.
+- Enterprise Server below 3.14 is a `doctor` warning only; runs still start.
+
+### 3. Connections and token sources
+
+```yaml
+github_enterprise:
+  enabled: true
+  connections:
+    - hostname: github.contoso.com
+      organization: fabrikam
+      token: keychain
+      git_auth: token
+```
+
+`hostname` is a DNS name and never `github.com` or `*.github.com` (those are the GitHub integration). `organization` is the URL's owner: an organization or a personal account. It is compared case-insensitively. A repository of another owner on the same host is parked.
+
+`token` names where the token lives; it is never the token itself:
+
+- `keychain`: service `agentflow-ghe`, account `<hostname>/<organization>`.
+- `file`: `<user state root>/secrets/ghe-<hostname>-<organization>.token`, a regular file you own with mode `0600`.
+- `env:NAME`: an environment variable of the process that runs agentflow.
+
+There is no `gh` source and no `gh auth token` fallback. To store a token by hand, type it at the prompt:
+
+```bash
+# macOS (the flag ends the line with no value after it: security prompts for the token)
+security add-generic-password -s agentflow-ghe -a <hostname>/<organization> -w
+# Linux (secret-tool reads the token from stdin)
+secret-tool store --label="agentflow GitHub Enterprise <hostname>/<organization>" service agentflow-ghe host <hostname> org <organization>
+```
+
+Your settings → Integrations has a GitHub Enterprise panel: hostname and organization are read-only once a connection is saved, the token field is write-only, and each connection has Test connection, Save token and Remove. Removing the last connection while GitHub Enterprise is on is refused: "Turn GitHub Enterprise off first, or add another connection."
+
+For its calls the runner gives `gh` the token as `GH_TOKEN` for a `*.ghe.com` host and as `GH_ENTERPRISE_TOKEN` otherwise, in that one call's environment, after all four `gh` token variables are removed. Agents and gates never see it: `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN` and every `env:NAME` a connection names are dropped from their environment.
+
+### 4. `git_auth`
+
+- `token` (the default): the runner's own git calls to an HTTPS `origin` send `Authorization: Basic` as a `GIT_CONFIG_*` header scoped to `https://<hostname>/`, in that subprocess only.
+- `credential_manager`: the runner adds nothing; your git credential helper answers.
+- An SSH `origin` gets nothing.
+
+`run_started` records `ghe_host` and `ghe_git_auth` (the source's name, never a value).
+
+### 5. Pack keys
+
+`forge.host` and `tracker.kind` accept `github_enterprise`; `auto` resolves a configured hostname to it. The accepted pairs: a GitHub Enterprise tracker only with a GitHub Enterprise forge, and a GitHub Enterprise forge with a GitHub Enterprise or `azure_boards` tracker. Any other pair is a `validate` error. The `issues.*` keys and claims (git refs on `origin`) keep their meaning. Both keys are protected.
+
+### 6. Issues, claims and findings
+
+Issue cards, `--issue N` intake, label, link and release, and residual findings work as on GitHub, through the connection of the repository's host and organization.
+
+### 7. The vuln lane is GitHub-only
+
+The vuln lane reads Dependabot alerts and advisories. On a GitHub Enterprise forge `validate` refuses `vuln` in `lanes` ("the vuln lane needs GitHub (Dependabot and its advisories); remove vuln from lanes on GitHub Enterprise."); `vuln.sync` and `vuln.dependency_review` must be `false`.
+
+### 8. A mixed workspace
+
+Each repository carries its own forge and tracker, so GitHub, Azure and GitHub Enterprise repositories sit side by side.
+
+- **Badges.** The picker row, the Board header and the run page's header show the `GitHub Enterprise` label alone, with no hostname.
+- **`--all`.** `status`, `inbox`, `agents`, `next` and `doctor` with `--all` print `host: GitHub Enterprise` under the repository's header.
+- **Each switch combination:**
+
+| `github.enabled` | `azure_devops.enabled` | `github_enterprise.enabled` | GitHub only | Azure only | GitHub Enterprise only | GitHub Enterprise code + Azure Boards |
+|---|---|---|---|---|---|---|
+| on | off | off (default) | works | parked | parked | parked |
+| off | on | off | parked | works | parked | parked |
+| off | off | on | parked | parked | works | parked |
+| on | on | off | works | works | parked | parked |
+| on | off | on | works | parked | works | parked |
+| off | on | on | parked | works | works | works |
+| on | on | on | works | works | works | works |
+| off | off | off | refused | refused | refused | refused |
+
+"Works" for a GitHub Enterprise repository also needs a matching connection.
+
+### 9. Troubleshooting with `doctor`
+
+`agentflow doctor` adds `ghe` rows for a repository that uses GitHub Enterprise. A failed `ghe connection`, `ghe token` or `ghe token valid` row ends the list, so nothing is requested without a token. With GitHub Enterprise off, the one row is `ghe connection`, with the parked line.
+
+| Row | Fails or warns when | Fix |
+|---|---|---|
+| `ghe connection` | GitHub Enterprise is off, or no connection matches the repository's host and organization | set `github_enterprise.enabled: true`, or add a connection under `github_enterprise.connections` in your user config |
+| `ghe token` | the connection's token source is missing, unreadable or refused | store the token again (part 3) |
+| `ghe token valid` | the host refuses the token (expired, revoked, made for another host), its TLS certificate is not trusted, or it cannot be reached | make a new token and store it again; add the host's CA certificate to the system trust store (there is no switch to skip verification); check the network and the hostname |
+| `ghe organization` | the token cannot see the connection's organization or user | give the token access to it, or correct the connection's `organization` |
+| `ghe scopes` | a classic token lacks `repo` (or `workflow`, for a repository with `.github/workflows`), or a fine-grained token cannot read the repository's contents, pull requests or issues | make a token with those rights and store it again |
+| `ghe version` | warns (never fails; skipped for `*.ghe.com`) when the server is below 3.14, or its version cannot be read | ask your administrator to upgrade; runs still start |
+| `ghe git auth` | `git ls-remote origin HEAD`, with the header the runner would send, cannot read `origin` | replace the token of that connection with one that may read the repository, or check `origin` |
