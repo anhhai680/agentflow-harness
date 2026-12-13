@@ -10,6 +10,15 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 ### Fixed
 
 - Ship no longer waits forever on a pull request whose head GitHub moved ahead by merging the target in ("Update branch"): a head that descends from the pushed sha and adds no commit but a merge of the target is adopted (`head_adopted`) and its checks count; a head with anyone else's commit stays stale (#205).
+## [3.83] - 2026-12-13
+
+### Added
+
+- Playbook §20 "GitHub Enterprise": turning it on, the token, connections and token sources, `git_auth`, pack keys, issues, the vuln lane, a mixed workspace with all three switches, and the `doctor` rows; a `github-enterprise` feature-map entry; `ARCHITECTURES.md` and `CLAUDE.md` name the GitHub Enterprise modules and switch.
+
+### Changed
+
+- Playbook §14: the `github_enterprise.enabled` and `github_enterprise.connections` lines describe the Integrations panel that now ships.
 
 ## [3.82] - 2026-12-13
 

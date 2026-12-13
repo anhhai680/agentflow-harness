@@ -159,7 +159,7 @@ With `autonomy.residual_findings: issue`, each medium or high review finding the
 - **Code:** [finding_issues.py](../agentflow/finding_issues.py), [finding_issue_lane.py](../agentflow/finding_issue_lane.py), [tracker_azure.py](../agentflow/tracker_azure.py)
 
 ### `host-badges`: See which hosts a repository uses
-Each repository shows its forge and tracker (`GitHub`, `Azure Repos`, `Azure Boards`), so a workspace that mixes hosts is easy to read.
+Each repository shows its forge and tracker (`GitHub`, `GitHub Enterprise`, `Azure Repos`, `Azure Boards`), so a workspace that mixes hosts is easy to read.
 - **CLI:** `--all` on `status`, `inbox`, `agents`, `next` and `doctor` prints a `host: <forge> · <tracker>` line under each repository's header, with its parked reason when it is parked
 - **Dashboard:** badges in the repository picker, the Board header and the run page's header; a Boards work item card's `AB#N` links to the work item
 - **See it work:** `bin/agentflow status --all` prints the `host:` line under each `== name ==` header; in the dashboard, the picker row of an Azure Repos repository shows `Azure Repos` `Azure Boards`.
@@ -228,6 +228,14 @@ With a `github.com` HTTPS `origin`, the runner's own git calls to `origin` (`pus
 - **GitHub:** the token reaches only `https://github.com/`; it is never in argv, `.git/config` or the environment of an agent or a gate, and git's output is redacted before it reaches an event or a log; a rejected token is named in the error line
 - **See it work:** `bin/agentflow doctor` has a `github git auth` row (only for a GitHub HTTPS `origin`) that runs the runner's own `git ls-remote origin HEAD` and prints `git reads origin (token from <source>)`; a run's `run_started` event carries `github_git_auth`, the source's name.
 - **Code:** [github_auth.py](../agentflow/github_auth.py), [git_auth.py](../agentflow/git_auth.py)
+
+### `github-enterprise`: Run on GitHub Enterprise
+With GitHub Enterprise switched on and a connection for the repository's host and owner, runs on a GitHub Enterprise Server or `*.ghe.com` `origin` open, fix, mark ready and merge their PR and work with its issues through `gh`, with the connection's token only in each call's own environment.
+- **Files:** the user config's `github_enterprise` switch and connections (a connection's `token` is `keychain`, `file` or `env:NAME`, and its `git_auth` is `token` or `credential_manager`); a pack that sets either key is a `validate` error
+- **Dashboard:** Your settings → Integrations: the GitHub Enterprise toggle and connections panel, with Test connection, Save token and Remove; the `GitHub Enterprise` host badge
+- **GitHub:** the PR, its checks, issues, labels and claims live on the Enterprise host; the token reaches only `https://<hostname>/` and is never in argv, `.git/config`, an event, a log or an agent's or gate's environment
+- **See it work:** `bin/agentflow doctor` in a repository with a GitHub Enterprise `origin` prints the `ghe connection`, `ghe token`, `ghe token valid`, `ghe organization`, `ghe scopes`, `ghe version` and `ghe git auth` rows (playbook §20); a run's `run_started` event carries `ghe_host` and `ghe_git_auth`, the token source's name.
+- **Code:** [ghe_auth.py](../agentflow/ghe_auth.py), [forge_github.py](../agentflow/forge_github.py), [tracker_github.py](../agentflow/tracker_github.py), [git_auth.py](../agentflow/git_auth.py), [doctor_ghe.py](../agentflow/doctor_ghe.py), [ghe_status.py](../agentflow/ghe_status.py), [ghe_settings.js](../agentflow/dashboard_ui/ghe_settings.js)
 
 ### `vuln-lane`: Fix a vulnerable dependency
 The `vuln` lane takes a Dependabot alert or an advisory, proves the dependency is affected with a probe, fixes it, and puts a Security advisory section in the PR.
