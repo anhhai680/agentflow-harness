@@ -219,7 +219,7 @@ Expected: FAIL (`empty_note` / `BOARDS_SYNC_OFF` not defined).
 - Consumes: Task 1's defaults.
 - Produces: none.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_boards_row_without_a_sync_tag_runs_no_query(tmp_cfg, repo, ado):  # existing test, now with sync_tag=""
@@ -234,10 +234,10 @@ def test_boards_row_with_the_default_sync_runs_the_query(tmp_cfg, repo, ado):
     assert ado.board.queries[-1] == boards_sync.wiql(AzureBoardsPolicy(), "Fabrikam", ["Closed"])
 ```
 
-- [ ] **Step 2: Run them**, `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_doctor.py -k boards_row --import-mode=prepend -q`. Expected: the first FAILS (no suffix).
-- [ ] **Step 3: Implement.** In `_ado_boards_row`, add `else: detail += '; the Backlog sync is off (azure_boards.sync_tag is "")'` to the final `if policy.sync_tag:` block. Leave the status and the cases that write the row unchanged. Update the docstring and the module docstring (:6) where they say the query runs "with `azure_boards.sync_tag`".
-- [ ] **Step 4: Run the whole file**, `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_doctor.py --import-mode=prepend -q`. Expected: PASS.
-- [ ] **Step 5: Lint**, then commit ("Say in doctor's ado boards row when the Backlog sync is off").
+- [x] **Step 2: Run them**, `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_doctor.py -k boards_row --import-mode=prepend -q`. Expected: the first FAILS (no suffix).
+- [x] **Step 3: Implement.** In `_ado_boards_row`, add `else: detail += '; the Backlog sync is off (azure_boards.sync_tag is "")'` to the final `if policy.sync_tag:` block. Leave the status and the cases that write the row unchanged. Update the docstring and the module docstring (:6) where they say the query runs "with `azure_boards.sync_tag`".
+- [x] **Step 4: Run the whole file**, `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_doctor.py --import-mode=prepend -q`. Expected: PASS.
+- [x] **Step 5: Lint**, then commit ("Say in doctor's ado boards row when the Backlog sync is off").
 
 **Depends on:** Task 1
 
