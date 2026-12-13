@@ -146,7 +146,7 @@ def test_info_names_the_engine_version(dash):
                                "inbox_legacy": False, "done_shown": 10,
                                "graph": {"enabled": False, "repos": False, "freshness": None},
                                "hosts": {"forge": "github", "tracker": "github"},
-                               "integrations": {"github": True, "azure_devops": False}}
+                               "integrations": {"github": True, "azure_devops": False, "github_enterprise": False}}
     assert dash.get("/api/info", token=None)[0] == 403
     page = page_source()
     assert 'id="version"' in page and "/api/info" in page
@@ -2927,7 +2927,9 @@ def test_with_no_default_a_legacy_route_is_404_and_info_still_answers(empty_dash
     assert status == 200 and payload(body) == {"name": "agentflow-harness", "version": pack.ENGINE_VERSION,
                                                 "board_refresh_s": 2.0, "inbox_legacy": False, "done_shown": 10,
                                                 "graph": {"enabled": False, "repos": False},
-                                                "hosts": None, "integrations": {"github": True, "azure_devops": False}}
+                                                "hosts": None,
+                                                "integrations": {"github": True, "azure_devops": False,
+                                                                 "github_enterprise": False}}
     assert empty_dash.get("/api/workflow")[0] == 404
     assert empty_dash.post("/api/backlog", {"lane": "feature"})[0] == 404
     assert empty_dash.get("/api/board", token=None)[0] == 403  # the token is still checked first
@@ -4842,13 +4844,16 @@ def azure_repos(dash, monkeypatch) -> None:
 
 
 def test_info_carries_integrations(dash):
-    assert payload(dash.get("/api/info")[2])["integrations"] == {"github": True, "azure_devops": False}
+    def shown() -> dict:
+        return payload(dash.get("/api/info")[2])["integrations"]
+
+    assert shown() == {"github": True, "azure_devops": False, "github_enterprise": False}
     azure_user()
-    assert payload(dash.get("/api/info")[2])["integrations"] == {"github": True, "azure_devops": True}  # no restart
+    assert shown() == {"github": True, "azure_devops": True, "github_enterprise": False}  # no restart
     write_user("github:\n  enabled: false\nazure_devops:\n  enabled: true\n")
-    assert payload(dash.get("/api/info")[2])["integrations"] == {"github": False, "azure_devops": True}
+    assert shown() == {"github": False, "azure_devops": True, "github_enterprise": False}
     write_user("github: [unclosed")  # a user file that cannot be read: the engine defaults
-    assert payload(dash.get("/api/info")[2])["integrations"] == {"github": True, "azure_devops": False}
+    assert shown() == {"github": True, "azure_devops": False, "github_enterprise": False}
 
 
 def test_backlog_parked(dash, monkeypatch):

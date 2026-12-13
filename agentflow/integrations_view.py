@@ -17,7 +17,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import integrations, pack, safeio
+from agentflow import ghe_status, integrations, pack, safeio
 from agentflow.events import now_iso, parse_iso
 from agentflow.integrations import Switches
 
@@ -85,12 +85,14 @@ def _status(index: int, url: str, conn: integrations.Connection, lines: Sequence
             "scopes": _scopes(checked.get("scopes")) if checked is not None else None}
 
 
-def user_status(switches: Switches, connections: object, log_lines: Sequence[dict], gh: str | None) -> dict:
+def user_status(switches: Switches, connections: object, log_lines: Sequence[dict], gh: str | None,
+                ghe_connections: object = None) -> dict:
     """C7's `integrations` object. `connections` is the user file's `azure_devops.connections` as written (its `url`,
     `token` and `git_auth` are the user's own values, served only on the token-guarded user route); only a valid
     connection is listed, under its position in that list. `gh` is `doctor.gh_sign_in`'s answer, and the caller asks
     it only when GitHub is on: with GitHub off it is `None` whatever was passed. With Azure DevOps off there are no
-    connections."""
+    connections. `ghe_connections` is the user file's `github_enterprise.connections`, listed by `ghe_status.status`
+    in the same way."""
     found: list[dict] = []
     if switches.azure_devops:
         valid, _ = integrations.parse_connections(connections)
@@ -100,7 +102,8 @@ def user_status(switches: Switches, connections: object, log_lines: Sequence[dic
             found.append(_status(conn.index, url if isinstance(url, str) else "", conn, log_lines))
     # keyword arguments, not a "gh" key: test_host_seams allows no `gh` string constant outside the host modules
     return {"github": dict(enabled=switches.github, gh=gh if switches.github and gh in GH_STATES else None),
-            "azure_devops": {"enabled": switches.azure_devops, "connections": found}}
+            "azure_devops": {"enabled": switches.azure_devops, "connections": found},
+            "github_enterprise": ghe_status.status(switches.github_enterprise, ghe_connections, log_lines)}
 
 
 # --------------------------------------------------------------------------- part 2: the Azure routes (C7)

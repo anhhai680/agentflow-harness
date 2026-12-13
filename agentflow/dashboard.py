@@ -818,11 +818,14 @@ def _user_integrations() -> dict:
     `integrations.log` and, with GitHub on, one bounded `gh auth status` (nothing from `gh` with it off)."""
     on = live_switches()
     try:
-        connections = layers.load_user_settings().azure_devops.get("connections")
+        settings = layers.load_user_settings()
+        connections = settings.azure_devops.get("connections")
+        ghe_connections = settings.github_enterprise.get("connections")
     except layers.LayerError:
-        connections = None
+        connections = ghe_connections = None
     gh = doctor.gh_sign_in(Path.home()) if on.github else None
-    return integrations_view.user_status(on, connections, integrations_view.read_log() if on.azure_devops else [], gh)
+    log = integrations_view.read_log() if on.azure_devops or on.github_enterprise else []
+    return integrations_view.user_status(on, connections, log, gh, ghe_connections)
 
 
 def _refresh(snap: Snapshot, ctx: RepoContext) -> None:
@@ -1170,7 +1173,8 @@ class _Handler(BaseHTTPRequestHandler):
                              "graph": graph,
                              "hosts": ({"forge": ctx.cfg.hosts.forge, "tracker": ctx.cfg.hosts.tracker}
                                        if ctx is not None and ctx.cfg is not None else None),
-                             "integrations": {"github": on.github, "azure_devops": on.azure_devops}})
+                             "integrations": {"github": on.github, "azure_devops": on.azure_devops,
+                                              "github_enterprise": on.github_enterprise}})
         elif path == "/api/graph":  # a blank value counts, so the shared parse is not used
             status, body = graph_view.diagram(self._ctx.repo, self._ctx.cfg,
                                               parse_qs(urlsplit(self.path).query, keep_blank_values=True))
