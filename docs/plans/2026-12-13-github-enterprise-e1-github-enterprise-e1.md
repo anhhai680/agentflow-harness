@@ -514,7 +514,7 @@ Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/tes
     - with `repo` None: warn `"checked per repository by doctor"`.
   - `ghe version`: absent for `*.ghe.com`; warn below 3.14, `f"GitHub Enterprise Server {v} is below 3.14"` / `"ask your administrator to upgrade; runs still start"`; warn when unreadable.
 
-- [ ] **Step 1: Write the failing tests.** Fake `gh` is first on `PATH`, as `test_doctor.py` arranges. The user file holds `{hostname: github.contoso.com, organization: fabrikam, token: env:GHE_PAT}`, and `GHE_PAT` is the sentinel.
+- [x] **Step 1: Write the failing tests.** Fake `gh` is first on `PATH`, as `test_doctor.py` arranges. The user file holds `{hostname: github.contoso.com, organization: fabrikam, token: env:GHE_PAT}`, and `GHE_PAT` is the sentinel.
 - `test_ghe_checks_tables`: parametrized rows for `oauth_scopes` (`"X-OAuth-Scopes: repo, workflow"` gives `["repo", "workflow"]`; no header gives None), `missing_scopes`, `version_below` (`"3.13.9"` is True, `"3.14.0"` is False, `"x"` is None), `refusal_kind` and `has_workflows`.
 - `test_ghe_off_one_row`: the `ghe*` rows are exactly `[("ghe connection", "fail", PARKED_LINE["github_enterprise"])]`, and `ghe_auth` is not imported (checked in a subprocess).
 - `test_no_connection_ends_the_list`, `test_missing_token_ends_the_list`.
@@ -530,12 +530,12 @@ Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/tes
 - `test_sentinel_never_shown`: the sentinel is in no `Check` field, no `FAKE_GH_LOG` or `FAKE_GH_ENV_LOG` line, and not in `render(checks)`.
 - `test_a_github_repo_gets_no_ghe_rows`: with GHE on, a `github.com` repository has no `ghe*` rows.
 
-- [ ] **Step 2: Run and see them fail**
+- [x] **Step 2: Run and see them fail**
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_doctor_ghe.py --import-mode=prepend -q`. Expected: FAIL.
 
-- [ ] **Step 3: Implement** as listed under Interfaces. `import ghe_auth` happens inside `_ghe_checks` and the row functions, after the switch check. `ghe_checks` is imported at the top of `doctor.py`.
+- [x] **Step 3: Implement** as listed under Interfaces. `import ghe_auth` happens inside `_ghe_checks` and the row functions, after the switch check. `ghe_checks` is imported at the top of `doctor.py`.
 
-- [ ] **Step 4: Run** the same command plus `agentflow/tests/test_doctor.py agentflow/tests/test_host_seams.py agentflow/tests/test_invariants.py agentflow/tests/test_portability.py`. Expected: PASS. `doctor.py` is already in the seam's `ALLOWED`, so no seam rule changes.
+- [x] **Step 4: Run** the same command plus `agentflow/tests/test_doctor.py agentflow/tests/test_host_seams.py agentflow/tests/test_invariants.py agentflow/tests/test_portability.py`. Expected: PASS. `doctor.py` is already in the seam's `ALLOWED`, so no seam rule changes.
 
 ---
 

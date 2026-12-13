@@ -23,7 +23,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal, Sequence
 
-from agentflow import claims, forge, integrations, integrations_run, keepawake, layers, metrics, pack, repo_set, run_env, safeio
+from agentflow import claims, forge, ghe_checks, integrations, integrations_run, keepawake, layers, metrics, pack, repo_set, run_env, safeio
 from agentflow.config import AzureBoardsPolicy, Config, ConfigError, load_config
 from agentflow.integrations import Connection, Hosts
 from agentflow.state import runs_root
@@ -278,7 +278,7 @@ def gh_sign_in(repo: Path) -> str:
 # --------------------------------------------------------------------------- hosts (issue-156, slice A2)
 
 SCOPES = ("Code", "Build", "Work Items")  # the Azure DevOps token scopes doctor probes, in the order it reports them
-_HOST_NAMES = {"github": "GitHub", "azure_devops": "Azure DevOps"}
+_HOST_NAMES = {"github": "GitHub", "azure_devops": "Azure DevOps", "github_enterprise": "GitHub Enterprise"}
 _WIQL_PROBE = "SELECT [System.Id] FROM WorkItems WHERE [System.Id] = 0"
 _FIELD_MAX = 80  # the most of an event's field a row repeats
 
@@ -456,6 +456,146 @@ def _github_git_auth_row(repo: Path) -> Check | None:
 
 GITHUB_GIT_FIX = ("set `github.token` in your user config to a token that may read this repository, or run "
                   "`gh auth login`")
+
+
+# --------------------------------------------------------------------------- GitHub Enterprise (C9)
+
+_GHE_PROBES = (("contents", ""), ("pull requests", "/pulls?per_page=1"), ("issues", "/issues?per_page=1"))
+
+
+def _ghe_gh(conn: integrations.GheConnection, token: str, args: list[str], cwd: Path) -> tuple[int | None, str]:
+    """`gh api --hostname <host> <args>` with the connection's own environment (`ghe_auth.gh_env`: its token is the
+    only one present), bounded; the output has the token removed."""
+    from agentflow import ghe_auth
+
+    code, output = run_bounded(["gh", "api", "--hostname", conn.hostname, *args], cwd,
+                               ghe_auth.gh_env(conn, token, os.environ))
+    return code, _scrubbed(output, token)
+
+
+def ghe_valid_row(conn: integrations.GheConnection, token: str) -> Check:
+    """`ghe token valid`: the host accepts the token (`GET /user`). A refused token leaves the cache."""
+    name = "ghe token valid"
+    code, output = _ghe_gh(conn, token, ["/user"], Path.cwd())
+    if code == 0:
+        return Check(name, "ok", f"{conn.hostname} accepts the token")
+    from agentflow import ghe_auth
+
+    ghe_auth.drop_cached(conn)
+    kind = ghe_checks.refusal_kind(output)
+    if kind == "tls":
+        return Check(name, "fail", "the host's TLS certificate is not trusted", "add the host's CA certificate to the "
+                     "system trust store; agentflow has no switch to skip verification")
+    if kind == "auth":
+        return Check(name, "fail", "the host refused the token (expired, revoked or made for another host)",
+                     f"make a new token on {conn.hostname} and store it again")
+    return Check(name, "fail", _last_line(output) or f"exit {code}",
+                 "check the network and the hostname, then run doctor again")
+
+
+def ghe_org_row(conn: integrations.GheConnection, token: str) -> Check:
+    """`ghe organization`: the token can see the connection's organization (`orgs/<org>`, else `users/<org>`)."""
+    for path in (f"orgs/{conn.organization}", f"users/{conn.organization}"):
+        code, _ = _ghe_gh(conn, token, [path], Path.cwd())
+        if code == 0:
+            return Check("ghe organization", "ok", f"{conn.organization} on {conn.hostname}")
+    return Check("ghe organization", "fail", f"the token cannot see {conn.organization} on {conn.hostname}",
+                 "give the token access to that organization or user, or correct the connection's organization")
+
+
+def _needs_workflow_scope(repo: Path) -> bool:
+    """Whether the repository's base commit holds workflows. It reads git only, never the working tree."""
+    from agentflow import gitops
+
+    sha = gitops.commit_at(repo, "origin/HEAD") or gitops.commit_at(repo, "HEAD")
+    return sha is not None and ghe_checks.has_workflows(gitops.verified_tree_paths(repo, sha) or [])
+
+
+def ghe_scope_rows(conn: integrations.GheConnection, token: str, repo: Path | None) -> list[Check]:
+    """`ghe scopes`: a classic token's `repo` scope (and `workflow` for a repository with workflows), read from the
+    `X-OAuth-Scopes` header; a fine-grained token has no header, so its repository, pull requests and issues are
+    probed instead. One failing row per missing scope or unreadable area."""
+    name = "ghe scopes"
+    if repo is None:
+        return [Check(name, "warn", "checked per repository by doctor")]
+    code, output = _ghe_gh(conn, token, ["--include", "/user"], repo)
+    if code != 0:
+        return [Check(name, "warn", f"could not read the token's scopes: {_last_line(output) or f'exit {code}'}",
+                      "check the network and the hostname, then run doctor again")]
+    scopes = ghe_checks.oauth_scopes(output)
+    if scopes is not None:
+        missing = ghe_checks.missing_scopes(scopes, _needs_workflow_scope(repo))
+        if not missing:
+            return [Check(name, "ok", f"classic token with the {', '.join(scopes) or 'no'} scopes")]
+        return [Check(name, "fail", f"missing the {scope} scope", "make a classic token with the repo scope (and "
+                      "workflow, for a repository with .github/workflows) and store it again") for scope in missing]
+    remote = forge.Remote.parse(integrations_run._origin_url(repo), integrations_run.enterprise_hosts())
+    if remote is None or not remote.owner or not remote.name:
+        return [Check(name, "warn", "origin names no repository to probe", "set origin to the repository's URL")]
+    base = f"repos/{remote.owner}/{remote.name}"
+    failed = [what for what, tail in _GHE_PROBES if _ghe_gh(conn, token, [base + tail], repo)[0] != 0]
+    if not failed:
+        return [Check(name, "ok", "fine-grained token reads contents, pull requests and issues")]
+    return [Check(name, "fail", f"the token cannot read the repository's {what}", "give the fine-grained token read "
+                  "and write access to contents, pull requests, issues and checks") for what in failed]
+
+
+def ghe_version_row(conn: integrations.GheConnection, token: str) -> Check | None:
+    """`ghe version`: None for a `*.ghe.com` host (a hosted service). A server below 3.14, or one whose version cannot
+    be read, is a warning: runs still start."""
+    if conn.hostname.endswith(".ghe.com"):
+        return None
+    name = "ghe version"
+    code, output = _ghe_gh(conn, token, ["meta"], Path.cwd())
+    version = None
+    if code == 0:
+        try:
+            body = json.loads(output)
+        except ValueError:
+            body = None
+        version = body.get("installed_version") if isinstance(body, dict) else None
+    below = ghe_checks.version_below(version)
+    if below is None:
+        return Check(name, "warn", "the server's version could not be read", "check that the host answers `meta`, "
+                     "then run doctor again")
+    if below:
+        return Check(name, "warn", f"GitHub Enterprise Server {version} is below 3.14",
+                     "ask your administrator to upgrade; runs still start")
+    return Check(name, "ok", f"GitHub Enterprise Server {version}")
+
+
+def _ghe_checks(cfg: Config, repo: Path, on: integrations.Switches) -> list[Check]:
+    """The `ghe` rows (this repository uses GitHub Enterprise): the connection, its token, whether the host accepts
+    it, the organization, the scopes and the server version. Each row that cannot go on ends the list, so no request
+    is made without a token."""
+    name = "ghe connection"
+    if not on.github_enterprise:
+        return [Check(name, "fail", integrations.PARKED_LINE["github_enterprise"],
+                      "set github_enterprise.enabled: true in your user config")]
+    try:
+        conn = integrations_run.ghe_connection_for(repo, cfg)
+    except layers.LayerError:
+        conn = None
+    if conn is None:
+        return [Check(name, "fail", integrations.NO_GHE_CONNECTION_LINE, "add a connection for this host and owner "
+                      "under github_enterprise.connections in your user config")]
+    from agentflow import ghe_auth
+
+    rows = [Check(name, "ok", f"{conn.hostname}/{conn.organization} (github_enterprise.connections[{conn.index}])")]
+    try:
+        token = ghe_auth.token(conn)
+    except ghe_auth.GhEnterpriseAuthError as err:
+        return [*rows, Check("ghe token", "fail", str(err), err.fix)]
+    rows.append(Check("ghe token", "ok", f"from {ghe_auth.source_label(conn.token)}"))
+    valid = ghe_valid_row(conn, token)
+    rows.append(valid)
+    if valid.status == "fail":
+        return rows
+    rows.extend([ghe_org_row(conn, token), *ghe_scope_rows(conn, token, repo)])
+    version = ghe_version_row(conn, token)
+    if version is not None:
+        rows.append(version)
+    return rows
 
 
 def _source_label(conn: Connection) -> str:
@@ -1118,6 +1258,8 @@ def run_checks(cfg: Config, repo: Path) -> list[Check]:
             checks.append(_merge_method_check(repo, str(cfg.ci.get("merge_method") or "squash")))
     if on.azure_devops:
         checks.extend(_ado_checks(cfg, repo))
+    if "github_enterprise" in integrations.needs(cfg.hosts):
+        checks.extend(_ghe_checks(cfg, repo, on))
     checks.extend(_owed_checks(repo))
     checks.append(_remote_check(repo))
     github_git = _github_git_auth_row(repo)
