@@ -288,8 +288,10 @@ subprocess only. `redact` and `explain` learn the GHE key, and a rejected token 
   first, or add another connection." and changes nothing. Turning the integration off is always its own visible
   action, never a side effect. Each store, replace or remove appends one non-secret `ghe_token_replaced` or
   `ghe_token_removed` line (hostname, organization, time, scopes seen) to `integrations.log`.
-- `/api/info.integrations` gains `github_enterprise: bool`. Badges and run cards show `GitHub Enterprise` and the
-  hostname.
+- `/api/info.integrations` gains `github_enterprise: bool`. Badges and run cards show the label
+  `GitHub Enterprise` alone (E4 adds no hostname field to `/api/repos` rows or `/api/info`, and C11 is unchanged).
+  The hostname waits for a later spec delta that adds the field, or, for run cards, for E2's
+  `run_started.ghe_host` (C10).
 - The pack's `forge.host` value list gains `github_enterprise`, and its Settings field's choices add it.
 
 ### 7. Doctor
@@ -760,6 +762,12 @@ None. The four questions of the first draft are D1, D2, D3 and D4; the three the
   not drawn; a page save with `enabled` true is refused until E4 applies C11's condition; page-saved connections are
   checked with `parse_ghe_connections`; GHE counts for the all-off rule; users enable GHE in E1 by editing the user
   file (D17; section 6, C5, Rollout E1 and E4).
+
+**Resolved (2026-12-13, build phase of E4, as recommended)**
+
+- **Q8 — The hostname on badges and run cards.** E4 draws the label `GitHub Enterprise` alone; no approved route
+  carries a repository's GHE hostname, and C11 adds none. The hostname waits for a spec delta that adds the field,
+  or for E2's `run_started.ghe_host` on run cards (section 6, C10, C11).
 
 ## Next step
 
