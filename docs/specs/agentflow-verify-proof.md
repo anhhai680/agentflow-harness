@@ -1,6 +1,6 @@
 # Spec: verify proof — check verify's evidence against what ran, and a `proven` obligation — V1
 
-Status: proposed (pending approval)
+Status: done
 
 **Depends on:** feature-map
 
