@@ -424,7 +424,7 @@ def _git_auth_row(conn: Connection, token: str, repo: Path) -> Check:
 def _github_git_auth_row(repo: Path) -> Check | None:
     """`github git auth`: `git ls-remote origin HEAD` with prompts off, given the token header the runner would give
     it (`gitops._origin_env`). None unless GitHub is on and `origin` is a `github.com` HTTPS remote."""
-    from agentflow import git_auth, github_auth, gitops
+    from agentflow import git_auth, git_network, github_auth, gitops
 
     if git_auth.github_source(repo) is None:
         return None
@@ -436,7 +436,7 @@ def _github_git_auth_row(repo: Path) -> Check | None:
         if isinstance(cause, github_auth.GitHubAuthError):
             return Check(name, "fail", str(cause), cause.fix)
         return Check(name, "fail", str(exc), GITHUB_GIT_FIX)
-    code, output = run_bounded(["git", *gitops.NETWORK, "ls-remote", "origin", "HEAD"], repo, env)
+    code, output = run_bounded(["git", *git_network.network_args(repo, env), "ls-remote", "origin", "HEAD"], repo, env)
     if code == 0:
         try:
             source = github_auth.source_name(github_auth.configured())
