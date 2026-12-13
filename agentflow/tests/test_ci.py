@@ -173,6 +173,33 @@ def test_a_second_failure_with_no_change_stops_for_a_human(flow_repo, gh):
     assert not gh.did("pr", "ready", URL)
 
 
+def _target_checks(monkeypatch, conclusion):
+    rows = [{"name": "backend", "status": "completed", "conclusion": conclusion, "id": 1,
+             "app": {"slug": "github-actions"}}]
+    monkeypatch.setattr(forge_github.GitHubForge, "checks_at",
+                        lambda self, wt, sha, *, url="": forge_github.CommitChecks(rows, []))
+
+
+def test_a_red_ci_that_the_target_shares_stops_naming_the_target(flow_repo, gh, monkeypatch):
+    """Issue #197: the head holds the target and CI is still red; when the target fails the same check, the stop says so."""
+    _target_checks(monkeypatch, "failure")
+    gh.play(FAIL)
+    run = to_ship(flow_repo)
+    assert go(flow_repo, run) == "waiting_human"
+    summary = run.state["waiting"]["summary"]
+    assert run.state["waiting"]["kind"] == "ci_failed"
+    assert f"origin/{flow_repo.cfg.project.fork_from}" in summary and "backend" in summary
+    assert "fails the same checks itself" in summary
+
+
+def test_a_red_ci_with_a_green_target_keeps_the_plain_stop(flow_repo, gh, monkeypatch):
+    _target_checks(monkeypatch, "success")
+    gh.play(FAIL)
+    run = to_ship(flow_repo)
+    assert go(flow_repo, run) == "waiting_human"
+    assert "fails the same checks itself" not in run.state["waiting"]["summary"]
+
+
 def test_rounds_run_out_then_a_human_earns_fresh_ones(flow_repo, gh):
     gh.play(FAIL, FAIL, FAIL, FAIL, FAIL, PASS)
     run = to_ship(flow_repo, acts={f"ship/ci/fix-{n}": [change(f"src/ci{n}.py")] for n in (1, 2, 3, 4)})
@@ -247,6 +274,32 @@ def test_a_pull_request_that_stays_conflicting_with_no_checks_is_a_humans(flow_r
     approve(run, "ship/ci", by="me")
     monkeypatch.setattr("agentflow.sync_lane.SyncLane._mergeable", lambda self, url: "MERGEABLE")
     assert go(flow_repo, run) == "done" and gh.did("pr", "ready", URL)
+
+
+def test_a_red_ci_on_a_moved_target_is_synced_before_any_fix_round(flow_repo, gh, git, tmp_path, monkeypatch):
+    """Issue #197: the target moved on while CI ran and the checks came back red. The red may be the target's own
+    (or fixed there since), so the `ci` step merges the target in and watches the new head (`ci_synced`,
+    `base_moved`) before it spends a fix session or a rerun on the branch."""
+    from conftest import land_on_origin
+
+    gh.play(FAIL, PASS)
+    run = to_ship(flow_repo, acts={FIX: [change()]})
+    real, state = forge_github.pr_checks, {"n": 0}
+
+    def moved(worktree, url):
+        state["n"] += 1
+        if state["n"] == 1:  # the target moves on while the first checks run
+            land_on_origin(flow_repo, tmp_path, {"docs/later.md": "later\n"})
+        return real(worktree, url)
+
+    monkeypatch.setattr("agentflow.forge_github.pr_checks", moved)
+    assert go(flow_repo, run) == "done"
+    (synced,) = flow_repo.events(run, "ci_synced")
+    assert synced["key"] == "ship/ci" and synced["reason"] == "base_moved"
+    assert synced["sha"] == git(flow_repo.origin, "rev-parse", run.state["branch"]).strip()
+    assert not flow_repo.events(run, "ci_round")
+    assert FIX not in [c["step"] for c in flow_repo.calls()]
+    assert gh.did("pr", "ready", URL)
 
 
 def test_checks_that_never_settle_stop(flow_repo, gh):
