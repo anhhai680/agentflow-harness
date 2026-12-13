@@ -236,6 +236,7 @@ conditions:                    # evaluated by the runner from files and git, nev
     on_unknown: ask_human
   spec_awaits_approval: {not: spec_is_approved, on_unknown: false}
   refine_round:           {check: refine_round}
+  major_bump:             {check: vuln_major_bump, on_unknown: false}   # a vuln run whose triage is a major bump (vuln_bump.py); false before triage
   plan_is_small:          {check: plan_tasks, file: "{plan}", max: 3}
   plan_exists_unchecked:  {check: plan_unchecked, file: "{plan}"}
   plan_done:

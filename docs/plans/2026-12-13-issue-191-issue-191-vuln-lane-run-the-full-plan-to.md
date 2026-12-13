@@ -117,7 +117,7 @@ alone.
   - ctx for a vuln run with no module: `plan_target = f"{docs['plans']}/{date}-vuln-{slug}.md"`, and `plan` = the
     newest `YYYY-MM-DD-vuln-<slug>[-suffix].md` relative path or `""` (C4)
 
-- [ ] **Step 1: Write the failing tests** in `agentflow/tests/test_vuln_bump.py`:
+- [x] **Step 1: Write the failing tests** in `agentflow/tests/test_vuln_bump.py`:
 
 ```python
 @pytest.mark.parametrize("current,target,label,major", [
@@ -183,12 +183,12 @@ def test_make_ctx_gives_a_vuln_run_its_plan_key(flow_repo):
     # a feature run's plan/plan_target and a vuln run's with a module are what they were before the change
 ```
 
-- [ ] **Step 2: Run the tests to see them fail**
+- [x] **Step 2: Run the tests to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_vuln_bump.py --import-mode=prepend -q`
 Expected: FAIL (`ModuleNotFoundError: agentflow.vuln_bump`).
 
-- [ ] **Step 3: Implement `agentflow/vuln_bump.py`** with the C1 signatures and spec §1's rule.
+- [x] **Step 3: Implement `agentflow/vuln_bump.py`** with the C1 signatures and spec §1's rule.
   `parse_version`: strip whitespace and backticks, then one leading `v`/`V`; reject text over 64 characters; match
   `^\d+(\.\d+)*` (`re.match`); return None when nothing matches. `assess` reads each fact through
   `str(facts.get(k) or "")`. A `_quote(value)` helper gives `repr(value)[:64]` (repr first, then cut), so a value
@@ -197,7 +197,7 @@ Expected: FAIL (`ModuleNotFoundError: agentflow.vuln_bump`).
   none, any difference counts. Module docstring: pure, and which events it reads. Stdlib only (`re`, `dataclasses`,
   `collections.abc`).
 
-- [ ] **Step 4: Wire the check and the ctx.**
+- [x] **Step 4: Wire the check and the ctx.**
   - `conditions.py`: `_vuln_major_bump(spec, ctx)` per C2 (`ctx.run is None` or `from_events(ctx.run.events.read())`
     is None → `(None, "no triage yet")`). Register it in `CHECKS` after `"refine_round"`.
   - `config.py:34`: add `"vuln_major_bump"` after `"refine_round"` in `BUILTIN_CHECKS`.
@@ -207,13 +207,13 @@ Expected: FAIL (`ModuleNotFoundError: agentflow.vuln_bump`).
   - `defaults/config.yaml`: under `conditions:` after `refine_round`, add
     `major_bump: {check: vuln_major_bump, on_unknown: false}   # a vuln run whose triage is a major bump (vuln_bump.py); false before triage`.
 
-- [ ] **Step 5: Run the tests to see them pass**
+- [x] **Step 5: Run the tests to see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_vuln_bump.py agentflow/tests/test_conditions.py agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q`
 Expected: PASS. Then `uvx ruff@0.17.4 check .` prints `All checks passed!` and `bin/agentflow validate` prints
 `0 warnings`.
 
-- [ ] **Step 6: Commit** (the runner commits): "Decide a vuln run's major bump from its triage and give it a plan key"
+- [x] **Step 6: Commit** (the runner commits): "Decide a vuln run's major bump from its triage and give it a plan key"
 
 ---
 
