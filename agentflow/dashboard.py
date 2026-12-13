@@ -1185,7 +1185,7 @@ class _Handler(BaseHTTPRequestHandler):
         elif path == "/api/events":  # `all=1` merges every repository, on the legacy path only
             self._events(quiet=query.get("quiet") == ["1"], merged=not self._scoped and query.get("all") == ["1"])
         elif path == "/api/config":
-            self._json(200, config_edit.form_fields(self._ctx.cfg.path))
+            self._json(200, config_edit.form_fields(self._ctx.cfg.path, boards=config_edit.boards_section_on(self._ctx.cfg)))
         elif path == "/api/metrics":
             self._metrics(query)
         elif path == "/api/scorecard":
@@ -1440,7 +1440,8 @@ class _Handler(BaseHTTPRequestHandler):
             return
         config_path = Path(ctx.cfg.path)
         try:
-            proposal = config_edit.propose(config_path, base, changes=changes, text=text, repo=ctx.repo)
+            proposal = config_edit.propose(config_path, base, changes=changes, text=text, repo=ctx.repo,
+                                           boards=config_edit.boards_section_on(ctx.cfg))
             if path == "/api/config/preview":
                 self._json(200, proposal.as_dict())
                 return

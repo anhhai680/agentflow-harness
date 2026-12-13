@@ -392,7 +392,7 @@ Write the bodies with the existing helpers (`dash.get`, `dash.post`, `payload`, 
   - `_BOARDS_SECTION`: `("Azure Boards", "Which Azure Boards work items the Backlog shows, and what a run does to its work item.", rows)`, with the 11 rows of the Design §6 table in that order, keys `("azure_boards", <key>)`, labels and kinds exactly as in the table (`text` rows that say `allow_empty` get `"allow_empty": True`, and the `map` rows get `"value_kind": "text"`). `_catalog` yields it right after the "Issues" section when `boards` is true. It is not in `_SECTIONS`, so `_PACK_FIELDS` and Your settings don't change.
   - The `@` checks: a value `v` at `key` is a reference unless `v in config._LITERAL_AT.get(".".join(key), ())`.
 
-- [ ] **Step 1: Write the failing tests** in `test_config_edit_boards.py`. Build a Boards pack with the shipped config's text plus `tracker: {kind: azure_boards}` and `azure_boards: {project: Fabrikam}`, and a user file with Azure DevOps on, as `test_config.py`'s `_user(azure=True)` does. Copy that helper, or import it.
+- [x] **Step 1: Write the failing tests** in `test_config_edit_boards.py`. Build a Boards pack with the shipped config's text plus `tracker: {kind: azure_boards}` and `azure_boards: {project: Fabrikam}`, and a user file with Azure DevOps on, as `test_config.py`'s `_user(azure=True)` does. Copy that helper, or import it.
 
 ```python
 BOARDS_FIELDS = ("sync_tag", "iteration", "team", "area_path", "types", "type_lanes", "tag_lanes", "epic_types",
@@ -449,10 +449,10 @@ def test_dashboard_save_takes_the_flag_from_the_loaded_config_not_the_text(dash,
 
 The `<...>` spots tell the implementer which value to assert. They are the only open shapes. The bad values are examples: pick ones that `validate` (`boards_sync_keys`, `boards_keys`, `boards_finding_type`) or the field's kind check refuses, and assert whichever of the two the code gives.
 
-- [ ] **Step 2: Run and see them fail**, `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit_boards.py --import-mode=prepend -q`. Expected: FAIL.
-- [ ] **Step 3: Implement** the Interfaces above and the playbook §14 edit.
-- [ ] **Step 4: Run the Settings, invariant and dashboard tests.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit_boards.py agentflow/tests/test_config_edit.py agentflow/tests/test_invariants.py agentflow/tests/test_dashboard_reload.py agentflow/tests/test_dashboard_js.py --import-mode=prepend -q`. Expected: PASS.
-- [ ] **Step 5: Lint**, then commit ("Add an Azure Boards section to Settings on Boards repositories").
+- [x] **Step 2: Run and see them fail**, `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit_boards.py --import-mode=prepend -q`. Expected: FAIL.
+- [x] **Step 3: Implement** the Interfaces above and the playbook §14 edit.
+- [x] **Step 4: Run the Settings, invariant and dashboard tests.** Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit_boards.py agentflow/tests/test_config_edit.py agentflow/tests/test_invariants.py agentflow/tests/test_dashboard_reload.py agentflow/tests/test_dashboard_js.py --import-mode=prepend -q`. Expected: PASS.
+- [x] **Step 5: Lint**, then commit ("Add an Azure Boards section to Settings on Boards repositories").
 
 **Depends on:** Task 1, Task 5
 
