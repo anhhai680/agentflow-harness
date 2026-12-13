@@ -73,7 +73,7 @@ The plan finishes with one end-to-end test file for the rollout row's "done when
   - `GitHubTracker.file_finding` returns `Filed(finding_issues.issue_number(url, self.host.hostname), url)`.
   - `feature_lane._issue_link` matches with `finding_issues.issue_url(host)`, where `host` is `state.get("ghe_host")` if that is a non-empty `str`, else None. The `WORK_ITEM_URL` branch is unchanged (a GHE forge with an Azure Boards tracker files work items).
 
-- [ ] **Step 1: Write the failing tests** in `test_ghe_findings.py`:
+- [x] **Step 1: Write the failing tests** in `test_ghe_findings.py`:
   - `test_issue_url_for_github_com_is_unchanged`: `issue_url() is finding_issues.ISSUE_URL`, and `issue_number("https://github.com/acme/repo/issues/3") == 3`.
   - `test_issue_number_on_a_ghe_host`: `issue_number("https://github.contoso.com/fabrikam/app/issues/12\n", "github.contoso.com") == 12`, and `issue_number("https://contoso.ghe.com/fabrikam/app/issues/5", "contoso.ghe.com") == 5`.
   - `test_a_ghe_issue_url_on_another_host_is_refused`: parametrize the url over `https://github.com/fabrikam/app/issues/12`, `https://github.contoso.com.evil.test/fabrikam/app/issues/12`, `https://githubXcontoso.com/fabrikam/app/issues/12`, `https://evil.test/github.contoso.com/app/issues/12`, `http://github.contoso.com/fabrikam/app/issues/12`, `https://github.contoso.com/fabrikam/app/issues/0` and `https://github.contoso.com/fabrikam/app/pull/12`. `pytest.raises(ValueError, match="not an issue URL")` with hostname `"github.contoso.com"`.
@@ -81,19 +81,19 @@ The plan finishes with one end-to-end test file for the rollout row's "done when
   - `test_ghe_tracker_refuses_a_github_com_issue_url`: the default `FAKE_GH_ISSUE_BASE` (github.com) makes `file_finding` raise `ValueError`.
   - `test_pr_body_links_a_ghe_finding_only_on_its_host`: build `state = {"ghe_host": "github.contoso.com", "finding_issues": {finding_issues.digest("r1", {**F, "key": "review/review"}): {"url": U}}}`. With `U = "https://github.contoso.com/fabrikam/app/issues/12"`, `feature_lane._issue_link(state, "r1", "review/review", F) == " ([#12](https://github.contoso.com/fabrikam/app/issues/12))"`. With `U` on github.com it is `""`. Without `ghe_host`, a github.com `U` still gives today's link.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ghe_findings.py --import-mode=prepend -q`
 Expected: FAIL (`AttributeError: module 'agentflow.finding_issues' has no attribute 'issue_url'`).
 
-- [ ] **Step 3: Implement** the interfaces above. Update `ISSUE_URL`'s comment to say it is github.com's pattern and that `issue_url(hostname)` gives a GHE host's.
+- [x] **Step 3: Implement** the interfaces above. Update `ISSUE_URL`'s comment to say it is github.com's pattern and that `issue_url(hostname)` gives a GHE host's.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ghe_findings.py agentflow/tests/test_finding_issues.py agentflow/tests/test_finding_issue_lane.py agentflow/tests/test_tracker_github_ghe.py --import-mode=prepend -q`
 Expected: PASS.
 
-- [ ] **Step 5: Lint and hand off.** `uvx ruff@0.17.4 check .` prints `All checks passed!`.
+- [x] **Step 5: Lint and hand off.** `uvx ruff@0.17.4 check .` prints `All checks passed!`.
 
 ---
 

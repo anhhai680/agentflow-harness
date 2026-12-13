@@ -17,8 +17,9 @@ LABEL = "agentflow:review-finding"
 TEXT_CAP = 4000  # characters of the finding's text an issue quotes
 TITLE_CAP = 80  # characters of an issue's title
 MARKER = "<!-- agentflow-finding: {run_id} {digest} -->"
-# what `gh issue create` prints on success: the new issue's URL and nothing else
-ISSUE_URL = re.compile(r"https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/issues/([1-9][0-9]*)")
+# what `gh issue create` prints on success on github.com: the new issue's URL and nothing else; a GitHub Enterprise
+# host's pattern is `issue_url(hostname)`
+ISSUE_URL =re.compile(r"https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/issues/([1-9][0-9]*)")
 # an Azure Boards work item's web URL as `AzureTracker.web_url` writes it (the organization grammars are
 # `integrations._ORG` and `ado_http._ORIGINS`'; the project is one quoted segment); used with `fullmatch` only
 WORK_ITEM_URL = re.compile(
@@ -146,9 +147,18 @@ def labels(finding: dict) -> list[str]:
     return [LABEL, f"severity:{_severity(finding)}"]
 
 
-def issue_number(url: str) -> int:
-    """The issue number of the URL `gh issue create` printed; raises `ValueError` for anything but an issue's URL."""
-    match = ISSUE_URL.fullmatch(url.strip())
+def issue_url(hostname: str | None = None) -> re.Pattern[str]:
+    """The pattern of an issue's URL: github.com's (`ISSUE_URL`) for None, else the one on the GitHub Enterprise host
+    `hostname`, `https` only. Use it with `fullmatch`."""
+    if hostname is None:
+        return ISSUE_URL
+    return re.compile(r"https://" + re.escape(hostname) + r"/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/issues/([1-9][0-9]*)")
+
+
+def issue_number(url: str, hostname: str | None = None) -> int:
+    """The issue number of the URL `gh issue create` printed (on `hostname`, a GitHub Enterprise host, when given);
+    raises `ValueError` for anything but an issue's URL."""
+    match = issue_url(hostname).fullmatch(url.strip())
     if match is None:
         raise ValueError(f"not an issue URL: {url.strip()[:200]!r}")
     return int(match.group(1))

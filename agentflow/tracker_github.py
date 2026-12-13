@@ -174,7 +174,7 @@ class GitHubTracker:
         """The issue `create_issue` opens, with no link: GitHub links through the pull request's `Closes` line, so
         `parent` and `pr_url` stay unused here."""
         url = self.create_issue(repo, filing.title, filing.body_file, filing.labels)
-        return Filed(finding_issues.issue_number(url), url)
+        return Filed(finding_issues.issue_number(url, self.host.hostname), url)
 
     def closing_line(self, number: str, epic: bool) -> str:
         return f"{'Refs' if epic else 'Closes'} #{number}"
