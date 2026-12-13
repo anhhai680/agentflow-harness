@@ -500,9 +500,22 @@ def test_success_is_quiet_and_a_stop_notifies(flow_repo, gh, monkeypatch, tmp_pa
     assert only_record(flow_repo).refresh()["status"] == "done" and notified == []
 
 
-def test_security_path_conflict_stops_for_a_person(flow_repo, gh, monkeypatch, tmp_path, notified):
+def test_a_security_path_conflict_is_resolved_by_the_session_and_recorded(flow_repo, gh, monkeypatch, tmp_path, notified):
+    """Issue #198: a security-overlay path is the sync session's, like any other; the record keeps the fact."""
     run = finished(flow_repo, gh)
     monkeypatch.setitem(flow_repo.cfg.overlays, "security", {"when_paths": ["fixed.txt"]})
+    hub(monkeypatch, flow_repo, run, CONFLICT, CLEAN)
+    conflict(flow_repo, tmp_path)
+    flow_repo.script({SYNC1: [RESOLVE]})
+    sync_prs(flow_repo)
+    record = only_record(flow_repo)
+    assert record.refresh()["status"] == "done" and SYNC1 in [c["step"] for c in flow_repo.calls()]
+    assert flow_repo.events(record, "security_path_resolved_by_agent")[0]["paths"] == ["fixed.txt"]
+
+
+def test_human_paths_conflict_stops_for_a_person(flow_repo, gh, monkeypatch, tmp_path, notified):
+    run = finished(flow_repo, gh)
+    flow_repo.cfg.phases["ship"].steps[1].sync.human_paths = ["fixed.txt"]
     notified.clear()
     pushed = origin_head(flow_repo, run)
     hub(monkeypatch, flow_repo, run, CONFLICT)

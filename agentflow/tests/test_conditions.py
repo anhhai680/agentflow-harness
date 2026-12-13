@@ -254,6 +254,17 @@ def test_named_condition_inside_composition(cfg):
     assert evaluate(cfg, "plan_done", real_ctx(cfg, "no-such-module")).value is False  # no plan, so not done
 
 
+def test_the_security_path_condition_is_built_in_and_false_without_a_recorded_resolution(cfg):
+    assert "security_path_resolved_by_agent" not in cfg.conditions  # defined by the engine, not by any pack
+    result = evaluate(cfg, "security_path_resolved_by_agent", real_ctx(cfg, "greet"))
+    assert result.value is False and "no security path was resolved" in result.reason
+
+
+def test_a_packs_own_condition_of_a_built_in_name_wins(cfg):
+    cfg.conditions["security_path_resolved_by_agent"] = T
+    assert evaluate(cfg, "security_path_resolved_by_agent", real_ctx(cfg, "greet")).value is True
+
+
 def test_undefined_condition_raises(cfg):
     with pytest.raises(ValueError, match="undefined condition 'nope'"):
         evaluate(cfg, "nope", real_ctx(cfg, "settings"))

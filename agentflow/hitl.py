@@ -692,8 +692,11 @@ EVENT_EXTRA_MAX = 4000  # the stop report kept in `hitl_raised`: the last charac
 
 def raise_hitl(cfg: Config, run: Run, kind: str, key: str, summary: str, questions: list[Question] | tuple = (),
                extra: str = "", notify: bool | None = None,
-               precedents: Mapping[str, Sequence[str]] | None = None) -> Path:
+               precedents: Mapping[str, Sequence[str]] | None = None, human_only: bool = False) -> Path:
     """Stop the run for a human: write the inbox file, record `hitl_raised`, notify. Returns the inbox path.
+
+    `human_only`: a rule reserves this stop for a person, so the runner's resolver never takes it, whatever the phase's
+    `resolve` says (`autonomy.human_only`); the event carries the mark.
 
     `notify`: None is the usual rule (quiet while the runner settles the stop itself, while a plan task's stop may
     still park, or for a wave's stop, which dissolves the wave: the runner tells a human if it cannot settle, park or
@@ -714,11 +717,12 @@ def raise_hitl(cfg: Config, run: Run, kind: str, key: str, summary: str, questio
     elif notify is None:
         from agentflow.autonomy import runner_settles  # the runner tries this stop first; it notifies if it cannot settle it
 
-        notify = (not runner_settles(cfg, run, kind, key, [asdict(q) for q in questions]) and not parks_first(cfg, kind, key)
-                  and WAVE_STOP.search(key) is None)
+        notify = (not (not human_only and runner_settles(cfg, run, kind, key, [asdict(q) for q in questions]))
+                  and not parks_first(cfg, kind, key) and WAVE_STOP.search(key) is None)
     run.emit("hitl_raised", kind=kind, key=key, phase=key.split("/")[0], summary=summary,
              questions=[asdict(q) for q in questions], inbox=str(path), extra=extra[-EVENT_EXTRA_MAX:],
-             notified=bool(notify), **({"speculative": True} if speculative else {}), **counted)
+             notified=bool(notify), **({"speculative": True} if speculative else {}),
+             **({"human_only": True} if human_only else {}), **counted)
     if notify:
         notify_run(cfg, run, notice_text({"key": key, "summary": summary, **counted}) or f"{key} needs a decision")
     return path

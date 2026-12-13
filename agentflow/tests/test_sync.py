@@ -12,11 +12,13 @@ from pathlib import Path
 
 import pytest
 
+from agentflow.conditions import make_ctx
 from agentflow.config import FLOOR_ID, load_config
 from agentflow.config_validate import validate
 from agentflow.gitops import merge_in_progress
 from agentflow.hitl import approve
 from agentflow.pipeline import RunOptions, advance, start
+from agentflow.policy import applicable
 from conftest import PYTHON_CONFIG, run_git
 
 AGENTFLOW = Path(__file__).resolve().parents[1]
@@ -229,14 +231,94 @@ def test_a_modify_delete_conflict_still_goes_to_a_human(flow_repo, gh, git):
     assert not pushed(git, flow_repo, run) and not flow_repo.events(run, "base_synced")
 
 
-@pytest.mark.parametrize("path", ["CONSTRAINTS.md", "uv.lock", "toy/staff_auth/tokens.py"])
-def test_conflicts_in_protected_paths_are_a_humans_without_calling_the_agent(flow_repo, gh, git, path):
+@pytest.mark.parametrize("path", ["CONSTRAINTS.md", "uv.lock"])
+def test_conflicts_in_human_paths_are_a_humans_without_calling_the_agent(flow_repo, gh, git, path):
     run = begin(flow_repo)
     own_work(flow_repo, run, {path: "branch\n"})
     target_moves(flow_repo, git, {path: "target\n"})
     assert go(flow_repo, run) == "waiting_human"
     assert path in run.state["waiting"]["summary"]
     assert flow_repo.calls() == [] and not pushed(git, flow_repo, run) and not verbs(gh, "create")
+
+
+@pytest.mark.parametrize("path", ["CONSTRAINTS.md", "uv.lock"])
+def test_a_human_paths_conflict_reaches_a_human_even_when_ship_resolves_its_stops(flow_repo, gh, git, path):
+    """Issue 198: a pack that sets `resolve: true` on ship (this repository's does) sent the stop for a path that is
+    a human's by rule straight to the generic resolver, so the human the docs promise never saw it."""
+    run = begin(flow_repo)
+    flow_repo.cfg.phases["ship"].resolve = True
+    own_work(flow_repo, run, {path: "branch\n"})
+    target_moves(flow_repo, git, {path: "target\n"})
+    assert go(flow_repo, run) == "waiting_human"
+    assert not flow_repo.events(run, "resolve_started")
+    assert flow_repo.calls() == [] and not pushed(git, flow_repo, run)
+
+
+SECURITY_PATH = "toy/staff_auth/tokens.py"
+
+
+def security_conflict(flow_repo, git, run, path: str = SECURITY_PATH) -> None:
+    own_work(flow_repo, run, {path: "branch\n"})
+    target_moves(flow_repo, git, {path: "target\n"})
+
+
+def test_a_security_path_conflict_is_resolved_by_the_sync_session_and_recorded(flow_repo, gh, git):
+    """Issue 198: option A. The sync session takes it, and the run keeps an honest record that an agent resolved a
+    security path (the merge message, `base_synced` and a `security_path_resolved_by_agent` event)."""
+    run = begin(flow_repo)
+    security_conflict(flow_repo, git, run)
+    flow_repo.script({SYNC.format(n=1): [resolving(SECURITY_PATH, "both\n")]})
+    assert go(flow_repo, run) == "done"
+    assert on_origin(git, flow_repo, run, SECURITY_PATH) == "both\n"
+    assert [c["step"] for c in flow_repo.calls()] == [SYNC.format(n=1)]
+    (recorded,) = flow_repo.events(run, "security_path_resolved_by_agent")
+    assert recorded["paths"] == [SECURITY_PATH] and recorded["key"] == "ship/finish"
+    (synced,) = flow_repo.events(run, "base_synced")
+    assert synced["security_paths"] == [SECURITY_PATH]
+    assert f"Security paths resolved by the sync session: {SECURITY_PATH}" in synced["notes"]
+    assert recorded["seq"] < synced["seq"]
+
+
+def obligation_ids(flow_repo, run) -> list[str]:
+    ctx = make_ctx(flow_repo.cfg, Path(run.state["worktree"]), "feature", {"module": "demo"}, run)
+    return [o.id for o, _why in applicable(flow_repo.cfg, ctx, "feature")]
+
+
+def test_a_security_path_an_agent_resolved_makes_a_review_after_it_an_obligation(flow_repo, gh, git):
+    run = begin(flow_repo)
+    assert "security_path_reviewed" not in obligation_ids(flow_repo, run)  # nothing resolved yet
+    security_conflict(flow_repo, git, run)
+    flow_repo.script({SYNC.format(n=1): [resolving(SECURITY_PATH, "both\n")]})
+    assert go(flow_repo, run) == "done"
+    assert "security_path_reviewed" in obligation_ids(flow_repo, run)
+
+
+def test_a_conflict_outside_the_security_paths_adds_no_security_obligation(flow_repo, gh, git):
+    run = begin(flow_repo)
+    conflict(flow_repo, run, git)
+    flow_repo.script({SYNC.format(n=1): [resolving("README.md", "hello from both\n")]})
+    assert go(flow_repo, run) == "done"
+    (synced,) = flow_repo.events(run, "base_synced")
+    assert synced["security_paths"] == [] and not flow_repo.events(run, "security_path_resolved_by_agent")
+    assert "security_path_reviewed" not in obligation_ids(flow_repo, run)
+
+
+def test_a_security_path_conflict_is_the_sync_sessions_even_when_ship_resolves_its_stops(flow_repo, gh, git):
+    run = begin(flow_repo)
+    flow_repo.cfg.phases["ship"].resolve = True
+    security_conflict(flow_repo, git, run)
+    flow_repo.script({SYNC.format(n=1): [resolving(SECURITY_PATH, "both\n")]})
+    assert go(flow_repo, run) == "done"
+    assert not flow_repo.events(run, "resolve_started") and not flow_repo.events(run, "hitl_raised")
+
+
+def test_a_security_path_conflict_the_session_leaves_unresolved_is_a_humans(flow_repo, gh, git):
+    run = begin(flow_repo)
+    security_conflict(flow_repo, git, run)
+    marked = resolving(SECURITY_PATH, "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> next\n")
+    flow_repo.script({SYNC.format(n=1): [marked], SYNC.format(n=2): [marked]})
+    assert go(flow_repo, run) == "waiting_human"
+    assert not flow_repo.events(run, "security_path_resolved_by_agent") and not pushed(git, flow_repo, run)
 
 
 def test_without_a_sync_session_a_conflict_is_a_humans(flow_repo, gh, git):
