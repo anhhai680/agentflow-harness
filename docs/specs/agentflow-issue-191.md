@@ -118,7 +118,9 @@ doesn't take part (D3): a `replace` is already an "ask first" stop at triage and
   Otherwise it returns `(assessment.major, assessment.reason)`. It reads only the run's own events.
 - The engine defaults' `conditions:` gain `major_bump: {check: vuln_major_bump, on_unknown: false}`. Before triage
   and in `explain` (no run) the condition is false, so the `explain vuln` output for the short path doesn't change.
-  `validate` accepts the new check like the others, and rejects arguments on it the way it does for `refine_round`.
+  `validate` accepts the new check because it is in `config.BUILTIN_CHECKS`
+  (`config_validate_steps.condition`). Like `refine_round` and `lane`, it reads no argument, and `validate` adds no
+  argument rule for it (it has none for `refine_round` either), so extra keys are ignored.
 
 ### 3. A plan key without a module (`conditions.make_ctx`)
 
@@ -225,8 +227,9 @@ comes right after `listed`. `skip_detail` gives it no detail. Patch and minor ru
   approval approves the migration (D1).
 - **Playbook:** the vuln lane's steps line in §14 (`docs/agentflow-playbook.md:927`) lists the new steps and the
   `major_bump` condition, and says how a pack with its own `phases:` copies them (as it already does for the lane).
-  The triage-approval line in §13 (`:782`) says that a major bump then also gets a plan approval. The playbook gets a
-  line on the `vuln_major_bump` reason for a skipped auto-merge where the other skip reasons are listed.
+  The triage-approval line in §13 (`:782`) says that a major bump then also gets a plan approval. The playbook's §8
+  skip-reason table gets a `vuln_major_bump` row next to `vuln_code_change`. §13's "What the lane never does" line
+  says that a major-bump run is never merged either.
 - **`docs/feature-map.md`:** the existing `vuln-lane` entry (its id doesn't change) gets one line on the major-bump
   path. There is no new command or tab.
 - **`ARCHITECTURES.md`:** §5 names `vuln_bump.py`.
@@ -240,32 +243,58 @@ comes right after `listed`. `skip_detail` gives it no detail. Patch and minor ru
 - **C1 — `agentflow.vuln_bump`** (pure; imports only the stdlib):
   - `parse_version(text: str) -> tuple[int, ...] | None`
   - `@dataclass(frozen=True) class Assessment: major: bool; reason: str`
-  - `assess(facts: Mapping[str, object]) -> Assessment` (the rule in section 1)
-  - `from_events(events: list[dict]) -> Assessment | None`
+  - `assess(facts: Mapping[str, object]) -> Assessment` (the rule in section 1). It never raises: each value is read
+    through `str(... or "")`, so a missing key, `None` or a non-string counts as not given. `assess({})` is
+    `Assessment(True, "no usable bump label or versions")`.
+  - `from_events(events: list[dict]) -> Assessment | None`: the last event with `type == "triage_rendered"`. None
+    when there is none, or when that event's `facts` is not a dict (an earlier event is not used instead).
   - `plan_key(lane: str, module: str, slug: str) -> str`: `f"vuln-{slug}"` when `lane == "vuln"`, `module == ""`
-    and `slug` is non-empty, else `""`.
-- **C2 — the check `vuln_major_bump`**, in `config.BUILTIN_CHECKS` and `conditions.CHECKS`:
-  `(spec, ctx) -> (bool | None, str)`, unknown without a run or a triage event.
+    and `slug` is non-empty, else `""`. `make_ctx` passes its own `lane` (the pipeline), `module` and `slug` values,
+    so `slug` is the slugified `params["slug"]` that intake sets (Assumption 2). It is never re-slugified.
+- **C2 — the check `vuln_major_bump`**, in `config.BUILTIN_CHECKS` and `conditions.CHECKS` (each appended after
+  `refine_round`): `_vuln_major_bump(spec: dict, ctx: Ctx) -> tuple[bool | None, str]`. It returns
+  `(None, "no triage yet")` when `ctx.run` is None or `vuln_bump.from_events(ctx.run.events.read())` is None, and
+  otherwise `(assessment.major, assessment.reason)`. It ignores `spec`'s other keys and reads only the run's own
+  event log.
 - **C3 — the named condition `major_bump`** in `defaults/config.yaml`: `{check: vuln_major_bump, on_unknown: false}`.
 - **C4 — ctx values for a vuln run without a module:** `plan` = the found `YYYY-MM-DD-vuln-<slug>[-suffix].md` or
   `""`, and `plan_target` = `{docs.plans}/{date}-vuln-{slug}.md`. Every other run's values are unchanged.
 - **C5 — steps** `plan/vuln_plan`, `plan/vuln_plan_reconcile`, `plan/vuln_plan_review`, `build/vuln_build`,
   `build/advisory_green`, `review/vuln_branch_review` (all `lanes: [vuln]`, `when: major_bump`), and
   `build/patch` with `unless: major_bump`.
-- **C6 — a gate step with `expect: advisory_cleared`** runs the probe (`_run_cleared_step`) and stops with
-  `probe_failed`, `gate_failed` or a guard stop, as in section 5.
+- **C6 — a gate step with `expect: advisory_cleared`**: `bug_eval._run_gate_step` sends it, right after the
+  `ADVISORY_PRESENT` branch, to `_run_cleared_step(self, step: Step, key: str) -> str`. That method returns
+  `"stopped"` at once while the run is waiting (`current_wait()`, as `_run_probe_step` does). Otherwise it probes with
+  `self._probe(key, ADVISORY_CLEARED)` under a `GateStepRef(key, step)` and returns `"done"` (verdict `absent`, with
+  `step_finished` `done` and the summary `advisory cleared: <ids>`) or `"stopped"`: a guard stop (`self._fail`) when
+  the probe touched a forbidden path, `probe_failed` (`self._probe_failed`) when it didn't run cleanly, and
+  `gate_failed` (`self._stop`, with the probe's `_gate_report`) when the advisory is still named. It runs no agent
+  and no fix loop. The agent step `patch`'s `expect: advisory_cleared` keeps its path (`_check_cleared`).
 - **C7 — obligations** `vuln_plan_approved` and `vuln_branch_reviewed` (section 7). A pack can null them like any
   non-floor obligation.
-- **C8 — `auto_merge.eligibility`** returns `"vuln_major_bump"` for a listed vuln lane whose run is major or has no
-  triage event. Its signature is unchanged.
+- **C8 — `auto_merge`.** `eligibility`'s signature is unchanged (`auto_merge` imports `vuln_bump`, which is pure).
+  Right after the `listed` check it returns `"vuln_major_bump"` when `lane == "vuln"` and
+  `vuln_bump.from_events(events)` is None or has `major` true. So for a major vuln run this reason wins over
+  `findings_filed`, `conformance`, `excluded_path` and `vuln_code_change`. `SKIP_REASONS` gets `"vuln_major_bump"`
+  appended at the end, and the existing order doesn't change. `skip_detail` returns `""` for it.
+  **Compatibility:** for a pack that lists `vuln` in `ci.auto_merge`, a vuln run with no `triage_rendered` event,
+  which merged before this change, now stops at the ready PR. The existing `test_auto_merge.py` vuln cases (and the
+  tail assertion on `SKIP_REASONS`) change to match: they add a patch-label `triage_rendered` event wherever they
+  expect a later reason or `""`. A run already in flight is judged by its own triage event.
 
 ### Contracts this module needs
 
 - `flow_control._render_triage`'s `triage_rendered` event, with `facts` holding `bump`, `current_version` and
-  `target_version` as cleaned strings (unchanged).
+  `target_version` as cleaned strings (unchanged). A triage result with no `signals.triage` still emits the event,
+  with every fact `""`. An unreadable result emits none.
+- `Run.events.read() -> list[dict]` (the run's event log; `ci_lane._auto_merge` already passes it to `eligibility`).
+- `state.SLUG_PARAMS` and `slugify` as `make_ctx` uses them today (unchanged).
 - `sources.find_plan` and `sources.is_plan_name` (unchanged; the key `vuln-<slug>` goes in as the module argument).
-- `bug_eval._probe`, `_fail`, `_probe_failed` and `_stop`, and `vuln.run_probe` (unchanged).
-- `policy.applicable`'s `when` handling (unchanged).
+- `bug_eval._probe`, `_fail`, `_probe_failed`, `_stop`, `_gate_report`, `current_wait` and `GateStepRef`, and
+  `vuln.run_probe` (unchanged).
+- `policy.applicable`'s `when` handling and `conditions.evaluate`'s `on_unknown` for a named condition (unchanged).
+- `config_validate_steps.condition`, which accepts any name in `config.BUILTIN_CHECKS`, and
+  `config_validate_lanes.vuln_lane`, which needs at least one vuln step for each expectation (unchanged).
 
 ## Commands
 
@@ -385,6 +414,26 @@ well under the limit.
 ## Open Questions
 
 None open. The run's idea questions q1–q5 were answered before this draft (D1–D5).
+
+**Resolved (2026-12-13, API review)**
+
+1. The module has no routes or messages. Each interface in C1–C8 was checked against the code it extends:
+   `auto_merge.eligibility`/`SKIP_REASONS`/`skip_detail`, `ci_lane._auto_merge`, `bug_eval._run_gate_step`/
+   `_run_probe_step`/`_check_cleared`/`_probe`, `conditions.make_ctx`/`CHECKS`/`evaluate`, `config.BUILTIN_CHECKS`,
+   `config_validate_steps.condition`, `config_validate_lanes.vuln_lane`, `policy.applicable`,
+   `flow_control._render_triage`, `state.SLUG_PARAMS` and the defaults' obligations. Five items needed no decision
+   and were made exact in place:
+   - section 2: `validate` has no argument rule for `refine_round`, so the new check gets none either;
+   - C1: `from_events` uses the last `triage_rendered` event only, `assess` is total, and `plan_key` takes `make_ctx`'s
+     own `slug`;
+   - C2: the check's function, and that it reads `ctx.run.events.read()`;
+   - C6: `_run_cleared_step`'s signature, returns and wait handling;
+   - C8: `SKIP_REASONS` gets the reason appended at the end, it comes before every later door, and the behaviour change
+     for a listed vuln lane (a run with no triage event no longer merges) is written down along with the existing
+     tests it changes.
+   No other spec lists a contract it needs from `issue-191`, and no decision record covers this area, so no record
+   changes. The conventions reused are from the merge-doors spec: a new door is one more `SKIP_REASONS` entry, appended
+   so the existing order holds, and an `auto_merge_skipped` event, never a stop.
 
 ## Next step
 
