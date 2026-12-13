@@ -169,7 +169,7 @@ Expected: FAIL (ImportError on `GheConnection`).
 - Consumes: `integrations.HostOff("github_enterprise")`, `Switches.github_enterprise`.
 - Produces: `forge.GITHUB_ENTERPRISE = "github_enterprise"`; `forge.GHE_NOT_SHIPPED_LINE` (C2 text); `Remote.hostname: str = ""` (lower-cased, set only for GHE); `Remote.parse(url: object, enterprise_hosts: frozenset[str] = frozenset()) -> Remote | None`; `host_of(url: object, enterprise_hosts: frozenset[str] = frozenset()) -> str | None`.
 
-- [ ] **Step 1: Write the failing tests** (`E = frozenset({"github.contoso.com"})`):
+- [x] **Step 1: Write the failing tests** (`E = frozenset({"github.contoso.com"})`):
 - `test_ghe_forms` (parametrized): `https://github.contoso.com/fabrikam/app.git`, `https://GitHub.Contoso.com/fabrikam/app`, `ssh://git@github.contoso.com:2222/fabrikam/app` and `git@github.contoso.com:fabrikam/app.git` each give `Remote(host="github_enterprise", owner="fabrikam", name="app", hostname="github.contoso.com")`.
 - `test_ghe_hostile_forms_are_none` (parametrized, with `E`): `https://github.contoso.com.evil.test/f/a`, `https://evil.test/github.contoso.com/f/a`, `https://github.contoso.com:443/f/a`, `https://github.contoso.com/f/a/b`, `https://github.contoso.com/f%2fa/b`, `https://github.contoso.com/../a`, `ssh://root@github.contoso.com/f/a`, `git@github.contoso.com:f/a?x` and `"https://github.contoso.com/f/a\n"`.
 - `test_no_enterprise_hosts_is_today`: `Remote.parse("https://github.contoso.com/f/a") is None` and `host_of(...) is None`.
@@ -178,15 +178,15 @@ Expected: FAIL (ImportError on `GheConnection`).
 - `test_ghe_off_raises_host_off_and_imports_nothing`: runs in a subprocess, the way `test_forge.py:537` does. The cfg is `SimpleNamespace(switches=Switches(True, False, False), hosts=Hosts("github_enterprise", "github_enterprise"))`. `forge.for_repo` and `tracker.for_repo` raise `HostOff` with `.host == "github_enterprise"`. Afterwards `agentflow.forge_github`, `agentflow.tracker_github` and `agentflow.ghe_auth` are not in `sys.modules`.
 - `test_ghe_on_is_not_shipped`: with `Switches(False, False, True)`, both raise a `HostError` that is not a `HostOff`, with `str(exc) == forge.GHE_NOT_SHIPPED_LINE`. The same modules stay unimported.
 
-- [ ] **Step 2: Run and see them fail**
+- [x] **Step 2: Run and see them fail**
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_forge_ghe.py --import-mode=prepend -q`. Expected: FAIL.
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
 - In `parse`, the scp prefilter (`:323`) also admits a host in `enterprise_hosts`.
 - After the built-in branches, a host in `{h.lower() for h in enterprise_hosts}` gives `replace(_github(segments), host=GITHUB_ENTERPRISE, hostname=host)`. Over `https` this uses the `github.com` userinfo rule as written. Over ssh it needs `userinfo == "git" and at`.
 - `for_repo`: check `hosts.forge == "github_enterprise"` before the GitHub fallback. If the switch is off, raise `HostOff`. If it is on, raise `HostError(GHE_NOT_SHIPPED_LINE)`. `tracker.for_repo` checks `hosts.tracker` the same way.
 
-- [ ] **Step 4: Run** Task 2's file plus `agentflow/tests/test_forge.py agentflow/tests/test_tracker.py agentflow/tests/test_host_seams.py`. Expected: PASS.
+- [x] **Step 4: Run** Task 2's file plus `agentflow/tests/test_forge.py agentflow/tests/test_tracker.py agentflow/tests/test_host_seams.py`. Expected: PASS.
 
 ---
 
