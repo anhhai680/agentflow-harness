@@ -22,6 +22,8 @@ the latest `origin/<fork_from>` first, and never lets the merge break the system
    merge takes the blob back from the `sync_started` of the same target; with none, the file is refused as before.
 
 A stop leaves the merge in progress in the work tree and pushes nothing, so a human can finish it and resume.
+A resumed merge keeps the target it started on; to take a newer one, a person runs `git merge --abort` in the run's
+work tree and resumes.
 This module only brings the target branch into the run's branch: nothing is pushed to the target, and a human
 merges the pull request.
 """
