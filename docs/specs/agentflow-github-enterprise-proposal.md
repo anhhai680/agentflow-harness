@@ -246,6 +246,11 @@ subprocess only. `redact` and `explain` learn the GHE key, and a rejected token 
 - **User keys.** `github_enterprise.enabled` and `github_enterprise.connections` join `layers.USER_KEYS` and
   `config_edit.USER_FIELD_KEYS`. In a pack, `github_enterprise.connections` is a `validate` error (not a
   `personal_in_pack` warning), because it is a route to a token, as with issue-177 D7.
+- **Between E1 and E4 (D17).** Both keys are in `USER_FIELD_KEYS`, but the Settings catalog marks them hidden and
+  the page draws neither (E4 owns the GHE panel). A page save that sets `github_enterprise.enabled` to true is
+  refused ("Add a connection and pass Test connection first") until E4 replaces that refusal with C11's condition.
+  Connections saved from the page are checked with `parse_ghe_connections`, and GHE counts for the all-off rule.
+  In E1 a user turns GHE on only by editing the user file, which `validate` checks.
 - **Where "required" is enforced (D7):** in `validate`, offline, for the shape of each connection; in `doctor` and
   parking for the token itself; and in the dashboard's save, which needs a passing Test connection.
 - **`validate` rules while the switch is on:**
@@ -424,7 +429,8 @@ def switch_values(merged: dict) -> tuple[bool, bool, bool]: ...
     # LayerError at "github_enterprise" (not a mapping) or "github_enterprise.enabled" (not a bool). Every caller
     # moves to the 3-tuple in E1.
 # config_edit: both keys join USER_FIELD_KEYS (section 6); a pack that sets either one is a validate error at
-# the key's path (not a personal_in_pack warning).
+# the key's path (not a personal_in_pack warning). In E1 the catalog marks both hidden (the page draws no GHE
+# panel) and a page save of enabled=true is refused until E4's C11 condition replaces it (D17).
 
 # C6 (E1) — ghe_auth.py (actor; new). Imported only after a GHE switch check, by doctor.py (E1), git_auth.py and
 #      forge_github.py (E2) and integrations_view.py (E4); never by run_env, state, pipeline, integrations or
@@ -729,6 +735,7 @@ Each was put to the developer with a recommendation, and each recommendation was
 | D14 | A `github_enterprise` tracker is accepted only with a `github_enterprise` forge, and a `github_enterprise` forge only with a `github_enterprise` or `azure_boards` tracker; any other pair naming it is a `validate` error. No `ghe_issues.*` key is added. |
 | D15 | Until E2 ships, `forge.for_repo` and `tracker.for_repo` take the `github_enterprise` branch in E1: off raises `HostOff`, on raises a `HostError` with `GHE_NOT_SHIPPED_LINE` before any import of `forge_github`; `run` and `queue` refuse such a pair with that line. E2 removes both refusals. |
 | D16 | `/api/user-config/ghe/*` answer whether the switch is on or off. With GHE off, Test connection accepts only a pasted `pat` and reads no stored token source. This extends Azure D24 for GHE only; the Azure decision is unchanged. |
+| D17 | In E1 the two GHE keys are in `USER_FIELD_KEYS` but hidden in the Settings catalog and not drawn; a page save with `github_enterprise.enabled` true is refused until E4 swaps in C11's condition; page-saved connections go through `parse_ghe_connections`; GHE counts for the all-off rule. Users enable GHE in E1 by editing the user file. |
 
 ## Open Questions
 
@@ -746,6 +753,13 @@ None. The four questions of the first draft are D1, D2, D3 and D4; the three the
   pair; E2 removes both refusals (D15; section 2, C2, Rollout E1 and E2).
 - **Q7 — The `ghe/*` routes while GHE is off.** They answer on or off; with GHE off, Test connection takes only a
   pasted `pat` and reads no stored token source; Azure D24 is unchanged (D16; sections 1 and 6, C11).
+
+**Resolved (2026-12-13, plan phase, as recommended)**
+
+- **Q1 — Your settings for the GHE keys in E1.** Both keys join `USER_FIELD_KEYS` but are hidden in the catalog and
+  not drawn; a page save with `enabled` true is refused until E4 applies C11's condition; page-saved connections are
+  checked with `parse_ghe_connections`; GHE counts for the all-off rule; users enable GHE in E1 by editing the user
+  file (D17; section 6, C5, Rollout E1 and E4).
 
 ## Next step
 
