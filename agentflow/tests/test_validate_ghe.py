@@ -8,6 +8,7 @@ import pytest
 import yaml
 from conftest import user_config_file
 
+import agentflow
 from agentflow import integrations
 from agentflow.config_validate import validate
 
@@ -80,7 +81,10 @@ def test_a_complete_connection_is_clean(flow_repo):
     assert len([i for i in on if i[0] == "warning"]) == len([i for i in off if i[0] == "warning"])
 
 
-def test_off_checks_shape_only(flow_repo):
+def test_off_checks_shape_only(flow_repo, monkeypatch):
+    # another test of this worker may have imported `ghe_auth`: forget it, so only an import made here can bring it back
+    monkeypatch.delitem(sys.modules, "agentflow.ghe_auth", raising=False)
+    monkeypatch.delattr(agentflow, "ghe_auth", raising=False)
     user(enabled=False, connections=[{"organization": "fabrikam", "token": "keychain"}])
     assert ("error", "github_enterprise.connections[0].hostname", "is required and must be a string") in issues(flow_repo)
     user(enabled=False, connections=[])

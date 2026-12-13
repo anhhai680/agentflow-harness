@@ -275,11 +275,16 @@ def test_base_never_carries_git_config(main, make, monkeypatch):
     assert not [name for name in run_env.base(cfg, dict(os.environ)) if name.startswith("GIT_CONFIG_")]
 
 
-def test_ghe_token_names_are_always_dropped(main, make):
+def test_ghe_token_names_are_always_dropped(main, make, monkeypatch):
     # the entry is invalid (a bad hostname) and the GHE switch is off: its `env:NAME` is still dropped, and the
     # check never imports the connection parser's module
     import sys
 
+    import agentflow
+
+    # another test of this worker may have imported it: forget it, so only an import made here can bring it back
+    monkeypatch.delitem(sys.modules, "agentflow.ghe_auth", raising=False)
+    monkeypatch.delattr(agentflow, "ghe_auth", raising=False)
     write_user("github_enterprise:\n  enabled: false\n  connections:\n"
                "    - hostname: bad host\n      token: env:MY_GHE_PAT\n")
     environ = {"GH_ENTERPRISE_TOKEN": "x", "GITHUB_ENTERPRISE_TOKEN": "x", "MY_GHE_PAT": "x", "GH_TOKEN": "x"}
