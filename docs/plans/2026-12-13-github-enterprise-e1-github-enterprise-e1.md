@@ -409,7 +409,7 @@ Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/tes
   - private `_platform()` and `_tool_name()`, so the tests can choose the platform.
 - `store` and `forget` are E4's and are not built here.
 
-- [ ] **Step 1: Write the failing tests** (`SERVER` and `DOTCOM = GheConnection(0, "contoso.ghe.com", "fabrikam", ...)`; the sentinel is `"SENTINELghe0123456789"`):
+- [x] **Step 1: Write the failing tests** (`SERVER` and `DOTCOM = GheConnection(0, "contoso.ghe.com", "fabrikam", ...)`; the sentinel is `"SENTINELghe0123456789"`):
 - `test_token_variable`: `contoso.ghe.com` gives `GH_TOKEN`; `github.contoso.com` and `ghe.com.evil.test` give `GH_ENTERPRISE_TOKEN`.
 - `test_gh_env`:
   - `parent = {"GH_TOKEN": "a", "GITHUB_TOKEN": "b", "GH_ENTERPRISE_TOKEN": "c", "GITHUB_ENTERPRISE_TOKEN": "d", "GH_HOST": "github.com", "PATH": "/bin"}`;
@@ -442,15 +442,15 @@ Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/tes
 - `test_no_value_in_errors`: for every failure kind with the sentinel in the source, the sentinel is not in `str(err)` or `err.fix`.
 - `test_never_imported_with_ghe_off`: runs in a subprocess. Import `agentflow.flow`, call `run_env.floor_names(os.environ)`, and call `integrations_run.parked` on a GHE-off pair. Afterwards `"agentflow.ghe_auth" not in sys.modules`.
 
-- [ ] **Step 2: Run and see them fail**
+- [x] **Step 2: Run and see them fail**
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ghe_auth.py --import-mode=prepend -q`. Expected: FAIL.
 
-- [ ] **Step 3: Implement.** Copy `github_auth.py`'s `_keychain_get`, `_read_file`, `_checked`, `_decoded`, `_REASONS` and `_fix` shapes (`:42-254`), keyed by connection. Rules:
+- [x] **Step 3: Implement.** Copy `github_auth.py`'s `_keychain_get`, `_read_file`, `_checked`, `_decoded`, `_REASONS` and `_fix` shapes (`:42-254`), keyed by connection. Rules:
   - the cache is a dict under a `threading.Lock`, keyed by `(hostname, organization, conn.token, user file mtime_ns)`;
   - each `fix` is one line naming the source and `account(conn)`;
   - nothing writes `os.environ`, and nothing runs `gh`.
 
-- [ ] **Step 4: Run** the same command plus `agentflow/tests/test_host_seams.py agentflow/tests/test_invariants.py`. Expected: PASS. `ghe_auth.py` is reached from `flow.py` through `doctor.py` once Task 9 lands. Until then, if `test_invariants` complains, add the lazy import in Task 9 first.
+- [x] **Step 4: Run** the same command plus `agentflow/tests/test_host_seams.py agentflow/tests/test_invariants.py`. Expected: PASS. `ghe_auth.py` is reached from `flow.py` through `doctor.py` once Task 9 lands. Until then, if `test_invariants` complains, add the lazy import in Task 9 first.
 
 ---
 
