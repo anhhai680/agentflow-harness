@@ -2,8 +2,10 @@
 
 An actor module, the GitHub Enterprise copy of `github_auth.py` keyed by connection. A connection's `token` names one
 source (`keychain`, `file` or `env:NAME`) and there is no fallback from one to another, and no `gh auth token`. A token
-is read from a keychain tool's stdout or a file and handed to the caller: it is never written to a file or to
-`os.environ`, never put in argv, and never logged. Nothing here puts a token, its length or a prefix of it in an
+is read from a keychain tool's stdout or a file and handed to the caller: it is never written to `os.environ`, never
+put in argv, and never logged. Only `store` writes a token (the dashboard's panel): to the connection's `file` or its
+keychain item, through the tool's stdin, and never for an `env:NAME`; `forget` removes one and reads none. Nothing
+else here writes. Nothing here puts a token, its length or a prefix of it in an
 error: `GhEnterpriseAuthError` names the source and the connection only.
 
 It is imported only after a GitHub Enterprise switch check (doctor, and later the git and forge seams), never by
@@ -19,7 +21,7 @@ import stat
 import subprocess
 import sys
 import threading
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -36,6 +38,7 @@ SOURCE = re.compile(r"keychain|file|env:[A-Z_][A-Z0-9_]{0,63}")  # fullmatch; `v
 SOURCE_NAMES = ("keychain", "file", "env")  # every value `source_name` can return
 GH_TOKEN_VARIABLES = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
 _ENV_NAME = re.compile(r"[A-Z_][A-Z0-9_]{0,63}")
+_SAFE_NAME = re.compile(r"[A-Za-z0-9.-]{1,253}")  # a hostname or an organization: nothing that breaks a tool's input
 _MAC_MISSING = 44  # `security`'s exit status for an item that is not there
 _BUS = ("DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR")  # what `secret-tool` needs to reach the session's keyring
 _REASONS = {
@@ -45,13 +48,15 @@ _REASONS = {
     "refused_file": "the token file was refused",
     "no_tool": "no keychain tool is available",
     "tool_failed": "the keychain tool failed",
+    "env_source": "an environment variable is set outside agentflow",
 }
 _CACHE: dict[tuple[str, str, str, int | None], str] = {}
 _LOCK = threading.Lock()
 
 
 class GhEnterpriseAuthError(forge.HostError):
-    """A token could not be found. `kind` is one of missing, empty, malformed, refused_file, no_tool and tool_failed;
+    """A token could not be found or saved. `kind` is one of missing, empty, malformed, refused_file, no_tool,
+    tool_failed and env_source (a store for an `env:NAME` source);
     `fix` is one line that names the source and the connection, never a value."""
 
     def __init__(self, kind: str, fix: str, message: str) -> None:
@@ -137,6 +142,8 @@ def _fix(kind: str, conn: GheConnection) -> str:
         return f"Install `{tool}` so it is on PATH, or set the token of {who} to file or env:NAME."
     if kind == "refused_file":
         return f"Make {label} for {who} a regular file (not a symlink) that you own, mode 0600, at most {FILE_MAX_BYTES} bytes."
+    if kind == "env_source":
+        return f"{label} for {who} is read from the environment; set it there (agentflow stores nothing for it)."
     if kind == "tool_failed":
         return f"The keychain tool failed for {who}; check that the keychain is unlocked, then try again."
     if name == "unknown":
@@ -181,8 +188,8 @@ def _find(name: str, conn: GheConnection) -> str:
     return found
 
 
-def _keychain_get(conn: GheConnection) -> bytes | None:
-    """The stored value's bytes, or None when the keychain has none."""
+def _run(conn: GheConnection, args: Sequence[str], stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
+    """The platform's keychain tool with `args`: bounded, a minimal environment, stdin closed unless given."""
     name = _tool_name()
     if name is None:
         raise _error("no_tool", conn)
@@ -190,20 +197,25 @@ def _keychain_get(conn: GheConnection) -> bytes | None:
     env = {"PATH": os.environ.get("PATH", "")}
     if "HOME" in os.environ:
         env["HOME"] = os.environ["HOME"]
-    if name == "security":
-        args = ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account(conn), "-w"]
-    else:
-        args = ["lookup", "service", KEYCHAIN_SERVICE, "host", conn.hostname, "org", conn.organization]
+    if name == "secret-tool":
         env.update({key: os.environ[key] for key in _BUS if key in os.environ})
     try:
-        done = subprocess.run(
-            [exe, *args], capture_output=True, stdin=subprocess.DEVNULL, timeout=TOOL_TIMEOUT_S, env=env)
+        feed = {"stdin": subprocess.DEVNULL} if stdin is None else {"input": stdin}
+        return subprocess.run([exe, *args], capture_output=True, timeout=TOOL_TIMEOUT_S, env=env, **feed)
     except (subprocess.SubprocessError, OSError) as exc:
         raise _error("tool_failed", conn) from exc
-    if name == "security" and done.returncode == _MAC_MISSING:
-        return None
-    if name == "secret-tool" and done.returncode == 1 and not done.stdout:
-        return None
+
+
+def _keychain_get(conn: GheConnection) -> bytes | None:
+    """The stored value's bytes, or None when the keychain has none."""
+    if _tool_name() == "security":
+        done = _run(conn, ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account(conn), "-w"])
+        if done.returncode == _MAC_MISSING:
+            return None
+    else:
+        done = _run(conn, ["lookup", "service", KEYCHAIN_SERVICE, "host", conn.hostname, "org", conn.organization])
+        if done.returncode == 1 and not done.stdout:
+            return None
     if done.returncode != 0:
         raise _error("tool_failed", conn)
     return done.stdout
@@ -293,3 +305,70 @@ def drop_cached(conn: GheConnection) -> None:
     with _LOCK:
         for key in [key for key in _CACHE if key[:3] == identity]:
             _CACHE.pop(key, None)
+
+
+def store(conn: GheConnection, pat: str) -> None:
+    """Save `pat` in the connection's source (never an `env:NAME`). A PAT that is not a `TOKEN`, or that starts with
+    `-`, is refused before any process runs or file is made, so nothing in it can break out of a tool's input."""
+    if not isinstance(pat, str) or TOKEN.fullmatch(pat) is None or pat.startswith("-"):
+        raise _error("malformed", conn)
+    if conn.token.startswith("env:"):
+        raise _error("env_source", conn)
+    if conn.token == "file":
+        _store_file(conn, pat)
+    elif conn.token == "keychain" and _SAFE_NAME.fullmatch(conn.hostname) and _SAFE_NAME.fullmatch(conn.organization):
+        if _tool_name() == "security":
+            line = f"add-generic-password -U -s {KEYCHAIN_SERVICE} -a {account(conn)} -w {pat}\n"
+            done = _run(conn, ["-i"], line.encode("ascii"))
+        else:
+            label = f"agentflow GitHub Enterprise {account(conn)}"
+            args = ["store", "--label", label, "service", KEYCHAIN_SERVICE, "host", conn.hostname, "org", conn.organization]
+            done = _run(conn, args, pat.encode("ascii"))
+        if done.returncode != 0:
+            raise _error("tool_failed", conn)
+    else:
+        raise _error("malformed", conn)
+    drop_cached(conn)
+
+
+def _store_file(conn: GheConnection, pat: str) -> None:
+    path = token_file(conn)
+    try:
+        safeio.ensure_dir(path.parent)
+        os.chmod(path.parent, 0o700)
+        try:
+            safeio.write_new(path, pat + "\n", 0o600)
+        except FileExistsError:
+            safeio.replace_file(path, (pat + "\n").encode("ascii"))
+        os.chmod(path, 0o600)
+    except (OSError, ValueError):
+        raise _error("refused_file", conn) from None
+
+
+def forget(conn: GheConnection, remaining: Sequence[GheConnection]) -> bool:
+    """Remove the connection's stored token: True when the source was cleared, False when it was kept (a connection in
+    `remaining` has the same host, organization and source: the token is per connection) or there was none. An
+    `env:NAME` is never touched, and no token is read."""
+    drop_cached(conn)
+    if conn.token not in ("keychain", "file"):
+        return False
+    if any(_identity(other) == _identity(conn) for other in remaining):
+        return False
+    if conn.token == "file":
+        path = token_file(conn)
+        try:
+            if not os.path.lexists(path):
+                return False
+            safeio.remove(path)
+        except OSError:
+            raise _error("tool_failed", conn) from None
+        return True
+    if _tool_name() == "security":
+        done = _run(conn, ["delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", account(conn)])
+        if done.returncode == _MAC_MISSING:
+            return False
+    else:
+        done = _run(conn, ["clear", "service", KEYCHAIN_SERVICE, "host", conn.hostname, "org", conn.organization])
+    if done.returncode != 0:
+        raise _error("tool_failed", conn)
+    return True

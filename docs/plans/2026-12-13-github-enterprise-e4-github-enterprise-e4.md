@@ -78,7 +78,7 @@
 - Produces: `forget(conn: GheConnection, remaining: Sequence[GheConnection]) -> bool`. It raises `GhEnterpriseAuthError("tool_failed")` when the tool or the file removal fails.
 - New kind `env_source`: `_REASONS["env_source"] = "an environment variable is set outside agentflow"`. Its fix is `f"{label} for {who} is read from the environment; set it there (agentflow stores nothing for it)."`, where `label` is `_label(conn)`.
 
-- [ ] **Step 1: Write the failing tests** in `test_ghe_auth.py`, using the existing `recorder`, `fake_tool`, `only_path` and `write_token_file` helpers:
+- [x] **Step 1: Write the failing tests** in `test_ghe_auth.py`, using the existing `recorder`, `fake_tool`, `only_path` and `write_token_file` helpers:
   - `test_store_keychain_macos`: `_platform` is `"darwin"` and `recorder` is used. `store(KEYCHAIN_CONN, SENTINEL)` runs `[<abs security>, "-i"]` with `input == b"add-generic-password -U -s agentflow-ghe -a github.contoso.com/fabrikam -w " + SENTINEL.encode() + b"\n"`. `SENTINEL` is in no argv element.
   - `test_store_keychain_linux`: argv `[..., "store", "--label", "agentflow GitHub Enterprise github.contoso.com/fabrikam", "service", "agentflow-ghe", "host", "github.contoso.com", "org", "fabrikam"]`, `input == SENTINEL.encode()`, and `SENTINEL` is not in argv.
   - `test_store_file`: `store(FILE_CONN, SENTINEL)` writes `token_file(FILE_CONN)` with the contents `SENTINEL + "\n"`, mode `0o600`, in a `0o700` folder. A second store replaces the contents, and `token(FILE_CONN) == SENTINEL` afterwards.
@@ -88,16 +88,16 @@
   - `test_forget_file`: the file is deleted → `True`. No file → `False`. A connection in `remaining` with the same `(hostname, organization, token)` → `False`, and the file is kept.
   - `test_forget_never_reads`: macOS runs `["delete-generic-password", "-s", "agentflow-ghe", "-a", "github.contoso.com/fabrikam"]`, and exit 44 gives `False`. Linux runs `["clear", "service", "agentflow-ghe", "host", "github.contoso.com", "org", "fabrikam"]`, and exit 0 gives `True`. No call has `find-generic-password` or `lookup`. An `env:` connection runs nothing and returns `False`.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ghe_auth.py --import-mode=prepend -q`
 Expected: FAIL (`store` is not defined).
 
-- [ ] **Step 3: Implement `store`, `forget` and `_run(conn, args: Sequence[str], stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes]` in `ghe_auth.py`.** Copy the shape of `ado_auth.store`/`_store_file`/`forget`/`_run`. The tool comes from `_find` (an absolute path). The env holds only `PATH`, `HOME` and, on Linux, `_BUS`. Use `timeout=TOOL_TIMEOUT_S`, and an exception becomes `tool_failed`. The file goes through `safeio.ensure_dir` + `chmod 0o700` + `write_new(…, 0o600)`, or `replace_file` when the file exists. `store` and `forget` both call `drop_cached(conn)`. Update the module docstring: `store` writes a file or a keychain item, and nothing else here writes.
+- [x] **Step 3: Implement `store`, `forget` and `_run(conn, args: Sequence[str], stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes]` in `ghe_auth.py`.** Copy the shape of `ado_auth.store`/`_store_file`/`forget`/`_run`. The tool comes from `_find` (an absolute path). The env holds only `PATH`, `HOME` and, on Linux, `_BUS`. Use `timeout=TOOL_TIMEOUT_S`, and an exception becomes `tool_failed`. The file goes through `safeio.ensure_dir` + `chmod 0o700` + `write_new(…, 0o600)`, or `replace_file` when the file exists. `store` and `forget` both call `drop_cached(conn)`. Update the module docstring: `store` writes a file or a keychain item, and nothing else here writes.
 
-- [ ] **Step 4: Run the tests and see them pass** (same command). Expected: PASS.
+- [x] **Step 4: Run the tests and see them pass** (same command). Expected: PASS.
 
-- [ ] **Step 5: Commit** (the runner commits): "Add ghe_auth.store and forget for the dashboard's GitHub Enterprise panel".
+- [x] **Step 5: Commit** (the runner commits): "Add ghe_auth.store and forget for the dashboard's GitHub Enterprise panel".
 
 ### Task 2: `ghe_scope_rows` without a repository judges a classic token (C9)
 
