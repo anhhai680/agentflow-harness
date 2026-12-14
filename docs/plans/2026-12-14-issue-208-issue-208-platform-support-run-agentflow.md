@@ -84,7 +84,7 @@
 - Produces: the 26 names in `__all__` above, with C1's signatures plus the five q1 signatures under File Structure. Reason constants: `REASON_GONE = "it is not running (or not ours)"`, `REASON_OUR_GROUP = "it is in this process's or the runner's process group"`, `REASON_NOT_LEADER = "it is not the session leader the runner starts each agent as"`.
 - Source of each moved body: `run_control._ps` (`run_control.py:207-223`) → `process_info`; `run_control._why_not` lines 242–249 plus `_runner_group`'s `getpgid` → `tree_check`; `graph_parse.rss_mb` (`:88-97`) → `rss_mb(pid, group, *, env, timeout_s)`; `graph_links._fsync` with `O_RDONLY | getattr(os, "O_DIRECTORY", 0)` → `fsync_dir`; `safeio.py:48/:82/:88/:94` → `open_nofollow`, `open_dir_nofollow`, `create_new_in`, `unlink_in`.
 
-- [ ] **Step 1: Write the failing tests in `agentflow/tests/test_platform_compat.py`.** Each test name below pins an assertion. Spawned children are always reaped in `finally`.
+- [x] **Step 1: Write the failing tests in `agentflow/tests/test_platform_compat.py`.** Each test name below pins an assertion. Spawned children are always reaped in `finally`.
   - `test_export_lists_match`: `platform_compat.__all__ == platform_posix.__all__ == EXPECTED` (the 26-name list above, in order), and every name resolves on the facade.
   - `test_platform_unsupported_is_not_an_oserror`: `issubclass(platform_compat.PlatformUnsupported, Exception) and not issubclass(…, OSError)`.
   - `test_lock_excludes_a_second_holder_until_unlock` (parametrized over fd and file-object targets): a child process (`sys.executable -c` with `fcntl.flock(..., LOCK_EX | LOCK_NB)`) exits non-zero while held, and zero after `unlock`.
@@ -114,14 +114,14 @@
   - `test_backend_reads_stdlib_names_at_call_time`: monkeypatch `os.killpg` with a recorder; `terminate_tree(12345)` records `(12345, signal.SIGTERM)` and `kill_tree(12345)` records `(12345, signal.SIGKILL)`. Monkeypatch `os.getuid` to `lambda: -1`; `owner_only` of a `0o600` file is False.
   - `test_win32_stub` (in a subprocess, `sys.executable -I -c`, with `cwd` = the repo root on `sys.path`): the child pre-imports `subprocess` and any other stdlib module that refuses a faked platform at import (add only stdlib modules, each with a comment), then sets `sys.modules["fcntl"] = None` and `sys.platform = "win32"`, then imports `agentflow.events` and `agentflow.flow`. It checks that `platform_compat.__all__` equals `EXPECTED`, and that every callable name other than `PlatformUnsupported` raises `PlatformUnsupported` with the exact message when called with dummy arguments. It prints `"ok"`; the parent asserts that output and return code 0.
 
-- [ ] **Step 2: Run them and see them fail.** Run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_platform_compat.py --import-mode=prepend -q`. Expected: errors, `No module named 'agentflow.platform_compat'`.
-- [ ] **Step 3: Implement `agentflow/platform_posix.py`** with the 26 names, each body moved from the source given under Interfaces, using call-time module lookups. `rss_mb` passes `env` and `timeout_s` to `subprocess.run` where the old code used `worker_env()` and `PS_TIMEOUT_S`. `process_info` keeps `ps -ww`, the `COLUMNS` drop, `LC_ALL=C`, `timeout=5` and the `strptime` format.
-- [ ] **Step 4: Implement `agentflow/platform_compat.py`**, the facade and `win32` stub as described under File Structure, with a module docstring that names W2's `platform_windows`. Imports: `sys` and `typing.NoReturn` only, plus the backend.
-- [ ] **Step 5: Route `events.py` through the seam** (the mapping under File Structure). The `win32` test needs it.
-- [ ] **Step 6: Run the tests and see them pass.** Run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_platform_compat.py agentflow/tests/test_state.py agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q`, then `uvx ruff@0.17.4 check .`. Expected: PASS, `All checks passed!`.
-- [ ] **Step 7: Security review.** Run the `security-auditor` agent on `platform_posix.py`. It must confirm that every flag set matches its source line: `O_NOFOLLOW` everywhere it was, `O_NONBLOCK` only where it was, and `O_EXCL` on `create_new_in`.
-- [ ] **Step 8: Update the spec** (the edits listed under Files).
-- [ ] **Step 9: Commit.** `Add the platform_compat seam with its POSIX backend`.
+- [x] **Step 2: Run them and see them fail.** Run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_platform_compat.py --import-mode=prepend -q`. Expected: errors, `No module named 'agentflow.platform_compat'`.
+- [x] **Step 3: Implement `agentflow/platform_posix.py`** with the 26 names, each body moved from the source given under Interfaces, using call-time module lookups. `rss_mb` passes `env` and `timeout_s` to `subprocess.run` where the old code used `worker_env()` and `PS_TIMEOUT_S`. `process_info` keeps `ps -ww`, the `COLUMNS` drop, `LC_ALL=C`, `timeout=5` and the `strptime` format.
+- [x] **Step 4: Implement `agentflow/platform_compat.py`**, the facade and `win32` stub as described under File Structure, with a module docstring that names W2's `platform_windows`. Imports: `sys` and `typing.NoReturn` only, plus the backend.
+- [x] **Step 5: Route `events.py` through the seam** (the mapping under File Structure). The `win32` test needs it.
+- [x] **Step 6: Run the tests and see them pass.** Run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_platform_compat.py agentflow/tests/test_state.py agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q`, then `uvx ruff@0.17.4 check .`. Expected: PASS, `All checks passed!`.
+- [x] **Step 7: Security review.** Run the `security-auditor` agent on `platform_posix.py`. It must confirm that every flag set matches its source line: `O_NOFOLLOW` everywhere it was, `O_NONBLOCK` only where it was, and `O_EXCL` on `create_new_in`.
+- [x] **Step 8: Update the spec** (the edits listed under Files).
+- [x] **Step 9: Commit.** `Add the platform_compat seam with its POSIX backend`.
 
 ### Task 2: Rule 5 in `test_invariants.py` (synthetic tests)
 

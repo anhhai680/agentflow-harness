@@ -8,7 +8,6 @@ CLI, the dashboard and the runner can append at the same time without interleavi
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import tempfile
@@ -20,6 +19,8 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
+
+from agentflow import platform_compat
 
 LOCK_NAME = "runner.lock"
 RESERVED_KEYS = ("seq", "ts", "type", "by")
@@ -91,14 +92,14 @@ class EventLog:
             if self._depth == 0:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
                 self._fd = os.open(self._lock_path, os.O_CREAT | os.O_RDWR, 0o644)
-                fcntl.flock(self._fd, fcntl.LOCK_EX)
+                platform_compat.lock(self._fd)
             self._depth += 1
             try:
                 yield
             finally:
                 self._depth -= 1
                 if self._depth == 0 and self._fd is not None:
-                    fcntl.flock(self._fd, fcntl.LOCK_UN)
+                    platform_compat.unlock(self._fd)
                     os.close(self._fd)
                     self._fd = None
 
@@ -192,13 +193,7 @@ class EventLog:
 
 
 def _pid_alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
+    return platform_compat.pid_alive(pid)
 
 
 def _read_pid(path: Path) -> int | None:
@@ -249,14 +244,14 @@ class RunLock:
             return True
         guard = os.open(self.run_dir / (LOCK_NAME + ".reclaim"), os.O_CREAT | os.O_RDWR, 0o644)
         try:
-            fcntl.flock(guard, fcntl.LOCK_EX)  # two reclaimers must not delete each other's new lock
+            platform_compat.lock(guard)  # two reclaimers must not delete each other's new lock
             if _holder_alive(self.path):
                 return False
             self.path.unlink(missing_ok=True)
             self._held = self._create()
             return self._held
         finally:
-            fcntl.flock(guard, fcntl.LOCK_UN)
+            platform_compat.unlock(guard)
             os.close(guard)
 
     def release(self) -> None:
