@@ -275,11 +275,11 @@
 **Interfaces:**
 - Consumes: `owner_only(info: os.stat_result, path: Path) -> bool`, `make_owner_only(path: Path, *, directory: bool) -> None` (Task 1). The `S_ISREG`, size and identity-tuple checks stay in each `_read_file`.
 
-- [ ] **Step 1: Retarget `test_github_auth.py:277`.** Run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_github_auth.py agentflow/tests/test_ghe_auth.py agentflow/tests/test_ado_auth.py --import-mode=prepend -q`. Expected: PASS (the stdlib patch already reaches today's code).
-- [ ] **Step 2: Route the six sites through the seam.**
-- [ ] **Step 3: Check that no rule-5 form is left.** Run `grep -nE 'os\.(getuid|geteuid)|os\.chmod\(path' agentflow/github_auth.py agentflow/ghe_auth.py agentflow/ado_auth.py`. Expected: no output.
-- [ ] **Step 4: Run the Step 1 command again, then lint.** Expected: PASS, `All checks passed!`.
-- [ ] **Step 5: Commit.** `Route the owner-only credential checks through the platform seam`.
+- [x] **Step 1: Retarget `test_github_auth.py:277`.** Run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_github_auth.py agentflow/tests/test_ghe_auth.py agentflow/tests/test_ado_auth.py --import-mode=prepend -q`. Expected: PASS (the stdlib patch already reaches today's code).
+- [x] **Step 2: Route the six sites through the seam.**
+- [x] **Step 3: Check that no rule-5 form is left.** Run `grep -nE 'os\.(getuid|geteuid)|os\.chmod\(path' agentflow/github_auth.py agentflow/ghe_auth.py agentflow/ado_auth.py`. Expected: no output.
+- [x] **Step 4: Run the Step 1 command again, then lint.** Expected: PASS, `All checks passed!`.
+- [x] **Step 5: Commit.** `Route the owner-only credential checks through the platform seam`.
 
 ### Task 8: Enforce the seam on the real tree, and catch stale patches
 

@@ -25,7 +25,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import forge, layers, pack, safeio
+from agentflow import forge, layers, pack, platform_compat, safeio
 
 if TYPE_CHECKING:
     from agentflow.integrations import GheConnection
@@ -238,8 +238,7 @@ def _read_file(conn: GheConnection) -> str:
         raise _error("refused_file", conn) from None
     if (
         not stat.S_ISREG(before.st_mode)
-        or before.st_uid != os.getuid()
-        or stat.S_IMODE(before.st_mode) != 0o600
+        or not platform_compat.owner_only(before, path)
         or before.st_size > FILE_MAX_BYTES
     ):
         raise _error("refused_file", conn)
@@ -335,12 +334,12 @@ def _store_file(conn: GheConnection, pat: str) -> None:
     path = token_file(conn)
     try:
         safeio.ensure_dir(path.parent)
-        os.chmod(path.parent, 0o700)
+        platform_compat.make_owner_only(path.parent, directory=True)
         try:
             safeio.write_new(path, pat + "\n", 0o600)
         except FileExistsError:
             safeio.replace_file(path, (pat + "\n").encode("ascii"))
-        os.chmod(path, 0o600)
+        platform_compat.make_owner_only(path, directory=False)
     except (OSError, ValueError):
         raise _error("refused_file", conn) from None
 
