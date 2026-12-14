@@ -430,7 +430,7 @@ items:
   - id: github-enterprise
     title: "Proposal: GitHub Enterprise as a third host — a switch, required connections (hostname, organization, token), PRs and issues through gh"
     lane: feature
-    status: backlog
+    status: done
     spec: docs/specs/agentflow-github-enterprise-proposal.md
     depends_on: [issue-156, issue-177]
     notes: "Spec approved 2026-12-13. Built through one item per slice, github-enterprise-e1 to -e5 (spec Rollout); each is one PR on the feature lane and bumps the version. Don't start this item itself."
