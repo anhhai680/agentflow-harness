@@ -2560,6 +2560,146 @@ def _call_targets(path: str, facts: Facts, index: Index) -> list[tuple[str, str]
     return found
 
 
+def _contains_edges(b: _FileEdges, facts: Facts, conventional: Sequence[tuple[Route, str]]) -> None:
+    """`contains` from the file to its definitions, sections and routes (a conventional route gets its node here too)."""
+    for d in b.own.values():
+        b.add(b.me, b.symbol(b.path, d.name), "contains", "exact")
+    for section, name in zip(facts.sections, _section_names(facts)):
+        b.add(b.me, node_id(b.repo_id, section.kind, b.path, name), "contains", "exact")
+    for route in facts.routes:
+        b.add(b.me, node_id(b.repo_id, "route", b.path, route_key(route)), "contains", "exact")
+    for route, _ in conventional:
+        key = route_key(route)
+        route_id = node_id(b.repo_id, "route", b.path, key)
+        b.nodes.setdefault(route_id, Node(route_id, "route", key, b.path, route.line, route.line, "code", route.signature, ""))
+        b.add(b.me, route_id, "contains", "exact")
+
+
+def _manifest_depends_on_edges(b: _FileEdges, facts: Facts) -> None:
+    """`depends_on` from a manifest's package to each dependency it declares."""
+    gradle = _basename(b.path).startswith("build.gradle")  # Gradle is code matched by line: every edge from it is a guess
+    if facts.lang == "manifest":
+        owner = node_id(b.repo_id, "package", b.path, facts.package) if facts.package else b.me
+        for dep in facts.deps:
+            b.add(owner, node_id(b.repo_id, "needs", b.path, _package_key(facts.ecosystem, dep.name)), "depends_on",
+                  "heuristic" if gradle else "exact")
+
+
+def _mentions_edges(b: _FileEdges, facts: Facts, index: Index) -> None:
+    """`mentions` from a markdown file to each file its links name."""
+    for link in facts.links if facts.lang == "markdown" else ():
+        key = _link_key(b.path, link.target)
+        matched, file = _provider(b.path, (key,), index) if key else (False, None)
+        if matched and file is not None:
+            b.add(b.me, b.target(file), "mentions", "exact")
+
+
+def _manifest_link_depends_on_edges(b: _FileEdges, facts: Facts, index: Index) -> None:
+    """`depends_on` from a manifest's package to each file its links name."""
+    gradle = _basename(b.path).startswith("build.gradle")
+    if facts.lang == "manifest" and facts.links:
+        owner = node_id(b.repo_id, "package", b.path, facts.package) if facts.package else b.me
+        confidence = "heuristic" if gradle else "exact"
+        for link in facts.links:
+            key = _link_key(b.path, link.target)
+            matched, file = _provider(b.path, (key,), index) if key else (False, None)
+            if matched and file is not None:
+                b.add(owner, b.target(file), "depends_on", confidence)
+
+
+def _call_references_edges(b: _FileEdges, facts: Facts, index: Index, resolved: Resolved | None) -> None:
+    """`references` from the file to each route its calls (and the calls its call sites resolve to) reach."""
+    with_sites = facts
+    if facts.sites and not b.coarse:
+        if resolved is None:
+            resolved = resolved_calls(b.path, facts, index)
+        with_sites = replace(facts, calls=(*facts.calls, *resolved.calls))
+    for file, key in _call_targets(b.path, with_sites, index) if with_sites.calls and not b.coarse else ():  # every language, Go too
+        b.add(b.me, node_id(b.repo_id, "route", file, key), "references", "heuristic")
+
+
+def _keyed_call_edges(b: _FileEdges, facts: Facts, routes: _Routes) -> None:
+    """A `heuristic` `calls` edge from the method around each message or gRPC call (else a `references` edge from the
+    file) to each route it reaches in the repository."""
+    try:
+        for call in _msg_calls(facts):
+            inner = _innermost(b.own, call.line, _METHODS)
+            found = routes.messages(call.path) if call.kind == "msg" else routes.rpc(call.path, proto_only=False)
+            for file, key in found:
+                dst = node_id(b.repo_id, "route", file, key)
+                if inner is not None:
+                    b.add(b.symbol(b.path, inner.name), dst, "calls", "heuristic")
+                else:
+                    b.add(b.me, dst, "references", "heuristic")
+    except _Spent:
+        pass  # the calls so far keep their edges
+
+
+def _table_edges(b: _FileEdges, facts: Facts, index: Index, notes: list[str] | None) -> None:
+    """`table` nodes (the file's own, when it is the first to define the name), `has` between tables from foreign keys,
+    `maps` from entity classes to tables, and `stores` from Prisma client calls to the tables of the model they name."""
+    path = b.path
+    tabled, plain = _entity_wires(facts)
+    if not (facts.tables or facts.fks or tabled or plain or any(w.how == "query" for w in facts.wires)):
+        return
+    reads = _Lookups(index)
+    reads.charged = True
+    tables = _Tables(b.repo_id, path, facts, reads)
+    unmatched = 0
+    try:
+        written = _own_tables(facts)
+        for name, line, model in written:
+            if tables.owner(name) in (None, path):
+                table_id = node_id(b.repo_id, "table", path, name)
+                b.nodes.setdefault(table_id, Node(table_id, "table", f"table:{name}", path, line, line, "code",
+                                                  f"model {model}" if model else "", ""))
+                b.add(b.me, table_id, "contains", "exact")
+        for fk in facts.fks:
+            src, dst = tables.end(fk.src), tables.end(fk.dst)
+            if src is None or dst is None:
+                unmatched += 1
+            else:
+                b.add(src[0], dst[0], "has", "exact" if src[1] and dst[1] else "heuristic")
+        for cls, table in tabled.items():  # a written mapping: the class's `table` wire
+            table_id = tables.named(table)
+            if table_id is not None:
+                b.add(b.symbol(path, cls), table_id, "maps", "exact")
+        for name, _, model in written:  # a written mapping: the model name a table writes, when one class has it
+            table_id = tables.named(name) if model else None
+            files = reads.providers(entity_key(model)) if table_id is not None else ()
+            other = (facts if files[0] == path else reads.facts(files[0])) if len(files) == 1 else None
+            if table_id is None or other is None:
+                continue
+            other_tabled, other_plain = _entity_wires(other)
+            wired = {*other_tabled, *other_plain}
+            classes = list(dict.fromkeys(d.name for d in other.defs
+                                         if _short(d.name) == model and (d.kind == "class" or d.name in wired)))
+            if len(classes) == 1 and classes[0] not in other_tabled:
+                b.add(b.symbol(files[0], classes[0]), table_id, "maps", "exact")
+        for cls in plain:  # the convention, for an entity class nothing writes a mapping for
+            if not reads.providers(model_key(_short(cls))):
+                table_id = tables.by_convention(_short(cls))
+                if table_id is not None:
+                    b.add(b.symbol(path, cls), table_id, "maps", "heuristic")
+        for wire in facts.wires:
+            if wire.how == "query" and wire.dst.startswith(PRISMA_PREFIX) and wire.src in b.own:
+                client = wire.dst[len(PRISMA_PREFIX):]
+                hits = tables.of_model(client, lambda model, client=client: model[:1].lower() + model[1:] == client) or []
+                for table_id in hits if len(hits) <= MAX_SAME_NAME else ():
+                    b.add(b.symbol(path, wire.src), table_id, "stores", "exact" if len(hits) == 1 else "heuristic")
+    except _Spent:
+        pass  # the edges so far stay; the rest of this file's tables are not resolved
+    if unmatched and notes is not None:
+        notes.append(f"schema: {unmatched} foreign keys matched no table")
+
+
+def _state_contains_edges(b: _FileEdges, facts: Facts) -> None:
+    """A client store is a node of its own beside its `symbol`: `contains` from the file to each."""
+    for state in facts.states:
+        b.nodes.setdefault(b.state(state.name), Node(b.state(state.name), "state", state.name, b.path, state.line, state.line, "code", "", ""))
+        b.add(b.me, b.state(state.name), "contains", "exact")
+
+
 def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
             coarse: bool = False, notes: list[str] | None = None,
             resolved: Resolved | None = None) -> tuple[list[Node], list[Edge]]:
@@ -2582,44 +2722,12 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
     me = node_id(repo_id, _kind_of(path, facts.lang), path)
     eb = _FileEdges(repo_id, path, own, coarse, me, nodes)
 
-    for d in own.values():
-        eb.add(me, node_id(repo_id, "symbol", path, d.name), "contains", "exact")
-    for section, name in zip(facts.sections, _section_names(facts)):
-        eb.add(me, node_id(repo_id, section.kind, path, name), "contains", "exact")
-    for route in facts.routes:
-        eb.add(me, node_id(repo_id, "route", path, route_key(route)), "contains", "exact")
     conventional = convention_routes(path, facts, index)
-    for route, _ in conventional:
-        key = route_key(route)
-        route_id = node_id(repo_id, "route", path, key)
-        nodes.setdefault(route_id, Node(route_id, "route", key, path, route.line, route.line, "code", route.signature, ""))
-        eb.add(me, route_id, "contains", "exact")
-    gradle = _basename(path).startswith("build.gradle")  # Gradle is code matched by line: every edge from it is a guess
-    if facts.lang == "manifest":
-        owner = node_id(repo_id, "package", path, facts.package) if facts.package else me
-        for dep in facts.deps:
-            eb.add(owner, node_id(repo_id, "needs", path, _package_key(facts.ecosystem, dep.name)), "depends_on",
-                "heuristic" if gradle else "exact")
-    for link in facts.links if facts.lang == "markdown" else ():
-        key = _link_key(path, link.target)
-        matched, file = _provider(path, (key,), index) if key else (False, None)
-        if matched and file is not None:
-            eb.add(me, eb.target(file), "mentions", "exact")
-    if facts.lang == "manifest" and facts.links:
-        owner = node_id(repo_id, "package", path, facts.package) if facts.package else me
-        confidence = "heuristic" if gradle else "exact"
-        for link in facts.links:
-            key = _link_key(path, link.target)
-            matched, file = _provider(path, (key,), index) if key else (False, None)
-            if matched and file is not None:
-                eb.add(owner, eb.target(file), "depends_on", confidence)
-    with_sites = facts
-    if facts.sites and not coarse:
-        if resolved is None:
-            resolved = resolved_calls(path, facts, index)
-        with_sites = replace(facts, calls=(*facts.calls, *resolved.calls))
-    for file, key in _call_targets(path, with_sites, index) if with_sites.calls and not coarse else ():  # every language, Go too
-        eb.add(me, node_id(repo_id, "route", file, key), "references", "heuristic")
+    _contains_edges(eb, facts, conventional)
+    _manifest_depends_on_edges(eb, facts)
+    _mentions_edges(eb, facts, index)
+    _manifest_link_depends_on_edges(eb, facts, index)
+    _call_references_edges(eb, facts, index, resolved)
 
     def handled(pick: Callable[[Route], tuple[list[tuple[str, str]], str]]) -> None:
         for route in facts.routes:
@@ -2641,87 +2749,10 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
                 eb.link(node_id(repo_id, "route", file, key), "handled_by", hits,
                      "exact" if len(protos) == 1 and confidence == "exact" else "heuristic")
 
-    def keyed_calls() -> None:
-        """A `heuristic` `calls` edge from the method around each message or gRPC call (else a `references` edge from the
-        file) to each route it reaches in the repository."""
-        try:
-            for call in _msg_calls(facts):
-                inner = _innermost(own, call.line, _METHODS)
-                found = routes.messages(call.path) if call.kind == "msg" else routes.rpc(call.path, proto_only=False)
-                for file, key in found:
-                    dst = node_id(repo_id, "route", file, key)
-                    if inner is not None:
-                        eb.add(eb.symbol(path, inner.name), dst, "calls", "heuristic")
-                    else:
-                        eb.add(me, dst, "references", "heuristic")
-        except _Spent:
-            pass  # the calls so far keep their edges
-
     if not coarse:
-        keyed_calls()
-
-    def domain() -> None:
-        """`table` nodes (the file's own, when it is the first to define the name), `has` between tables from foreign keys,
-        `maps` from entity classes to tables, and `stores` from Prisma client calls to the tables of the model they name."""
-        tabled, plain = _entity_wires(facts)
-        if not (facts.tables or facts.fks or tabled or plain or any(w.how == "query" for w in facts.wires)):
-            return
-        reads = _Lookups(index)
-        reads.charged = True
-        tables = _Tables(repo_id, path, facts, reads)
-        unmatched = 0
-        try:
-            written = _own_tables(facts)
-            for name, line, model in written:
-                if tables.owner(name) in (None, path):
-                    table_id = node_id(repo_id, "table", path, name)
-                    nodes.setdefault(table_id, Node(table_id, "table", f"table:{name}", path, line, line, "code",
-                                                    f"model {model}" if model else "", ""))
-                    eb.add(me, table_id, "contains", "exact")
-            for fk in facts.fks:
-                src, dst = tables.end(fk.src), tables.end(fk.dst)
-                if src is None or dst is None:
-                    unmatched += 1
-                else:
-                    eb.add(src[0], dst[0], "has", "exact" if src[1] and dst[1] else "heuristic")
-            for cls, table in tabled.items():  # a written mapping: the class's `table` wire
-                table_id = tables.named(table)
-                if table_id is not None:
-                    eb.add(eb.symbol(path, cls), table_id, "maps", "exact")
-            for name, _, model in written:  # a written mapping: the model name a table writes, when one class has it
-                table_id = tables.named(name) if model else None
-                files = reads.providers(entity_key(model)) if table_id is not None else ()
-                other = (facts if files[0] == path else reads.facts(files[0])) if len(files) == 1 else None
-                if table_id is None or other is None:
-                    continue
-                other_tabled, other_plain = _entity_wires(other)
-                wired = {*other_tabled, *other_plain}
-                classes = list(dict.fromkeys(d.name for d in other.defs
-                                             if _short(d.name) == model and (d.kind == "class" or d.name in wired)))
-                if len(classes) == 1 and classes[0] not in other_tabled:
-                    eb.add(eb.symbol(files[0], classes[0]), table_id, "maps", "exact")
-            for cls in plain:  # the convention, for an entity class nothing writes a mapping for
-                if not reads.providers(model_key(_short(cls))):
-                    table_id = tables.by_convention(_short(cls))
-                    if table_id is not None:
-                        eb.add(eb.symbol(path, cls), table_id, "maps", "heuristic")
-            for wire in facts.wires:
-                if wire.how == "query" and wire.dst.startswith(PRISMA_PREFIX) and wire.src in own:
-                    client = wire.dst[len(PRISMA_PREFIX):]
-                    hits = tables.of_model(client, lambda model, client=client: model[:1].lower() + model[1:] == client) or []
-                    for table_id in hits if len(hits) <= MAX_SAME_NAME else ():
-                        eb.add(eb.symbol(path, wire.src), table_id, "stores", "exact" if len(hits) == 1 else "heuristic")
-        except _Spent:
-            pass  # the edges so far stay; the rest of this file's tables are not resolved
-        if unmatched and notes is not None:
-            notes.append(f"schema: {unmatched} foreign keys matched no table")
-
-    if not coarse:
-        domain()
-
-    for state in facts.states if not coarse else ():  # a client store is a node of its own beside its `symbol`
-        nodes.setdefault(eb.state(state.name), Node(eb.state(state.name), "state", state.name, path, state.line, state.line, "code", "", ""))
-        eb.add(me, eb.state(state.name), "contains", "exact")
+        _keyed_call_edges(eb, facts, routes)
+        _table_edges(eb, facts, index, notes)
+        _state_contains_edges(eb, facts)
 
     def entity_has(types: Callable[[str], list[tuple[str, str]]], reads: _Lookups) -> None:
         """`has` from each entity class of the file to the entity classes its fields are typed with (or, for a collection,

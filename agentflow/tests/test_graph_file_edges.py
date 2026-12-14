@@ -17,6 +17,19 @@ LIFTED = {
     "scope": "scope",
     "state_id": "state",
 }
+# resolve's former closures and the module-level pass each became
+LIFTED_PASSES = {
+    "keyed_calls": "_keyed_call_edges",
+    "domain": "_table_edges",
+}
+INLINE_PASSES = (
+    "_contains_edges",
+    "_manifest_depends_on_edges",
+    "_mentions_edges",
+    "_manifest_link_depends_on_edges",
+    "_call_references_edges",
+    "_state_contains_edges",
+)
 
 
 def _b(coarse: bool = False) -> _FileEdges:
@@ -135,3 +148,13 @@ def test_closure_is_lifted():
     for closure, member in LIFTED.items():
         assert closure not in nested, f"{closure} is still a closure of resolve"
         assert callable(getattr(_FileEdges, member))
+    for closure, name in LIFTED_PASSES.items():
+        assert closure not in nested, f"{closure} is still a closure of resolve"
+        assert callable(getattr(graph_resolve, name))
+
+
+def test_inline_passes_exist():
+    for name in INLINE_PASSES:
+        fn = getattr(graph_resolve, name)
+        assert inspect.isfunction(fn)
+        assert next(iter(inspect.signature(fn).parameters)) == "b"
