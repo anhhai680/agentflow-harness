@@ -622,3 +622,19 @@ def test_config_show_takes_config_like_the_other_commands(sparse_repo, monkeypat
     capsys.readouterr()
     assert main(["config", "show", "--config", str(tmp_path / "missing.yaml")]) == 1
     assert capsys.readouterr().out.startswith("error")
+
+
+def test_a_foreground_runner_survives_the_hangup_signals_the_seam_names(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from agentflow import flow, platform_compat
+
+    before = {s: signal.getsignal(s) for s in (signal.SIGHUP, signal.SIGUSR1)}
+    monkeypatch.setattr(platform_compat, "hangup_signals", lambda: (signal.SIGUSR1,))
+    try:
+        flow._survive_hangup(SimpleNamespace(dir=tmp_path))
+        assert callable(signal.getsignal(signal.SIGUSR1)) and signal.getsignal(signal.SIGUSR1) != before[signal.SIGUSR1]
+        assert signal.getsignal(signal.SIGHUP) == before[signal.SIGHUP]  # only what the seam lists is handled
+    finally:
+        for signum, handler in before.items():
+            signal.signal(signum, handler)

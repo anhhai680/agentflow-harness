@@ -403,3 +403,64 @@ def test_a_queue_tick_settles_the_owed_writes_and_says_so(cflow, gh):
     assert claims.read(cfg, root, "b") is None
     module_queue._settle_owed(cfg, root, said.append)  # nothing owed: nothing said
     assert len(said) == 1
+
+
+def test_sweep_asks_the_seam_for_a_lock_that_does_not_wait_and_releases_it(cflow, gh, monkeypatch):
+    from agentflow import platform_compat
+
+    cfg, root, run = owing(cflow)
+    github(True)
+    seen: list[str] = []
+    real_lock, real_unlock = platform_compat.lock, platform_compat.unlock
+
+    def lock(target, *, blocking=True):
+        real_lock(target, blocking=blocking)
+        if str(getattr(target, "name", "")).endswith(integrations_run.LOCK_NAME):  # the run's own locks are not the sweep's
+            seen.append(f"lock {blocking}")
+
+    def unlock(target):
+        real_unlock(target)
+        if str(getattr(target, "name", "")).endswith(integrations_run.LOCK_NAME):
+            seen.append("unlock")
+
+    monkeypatch.setattr(platform_compat, "lock", lock)
+    monkeypatch.setattr(platform_compat, "unlock", unlock)
+    integrations_run.settle_pending(cfg, root)
+    assert seen == ["lock False", "unlock"]
+
+
+def test_a_busy_seam_lock_ends_the_sweep_quietly(cflow, gh, monkeypatch):
+    from agentflow import platform_compat
+
+    cfg, root, run = owing(cflow)
+    github(True)
+
+    real_lock = platform_compat.lock
+
+    def busy(target, *, blocking=True):
+        if not str(getattr(target, "name", "")).endswith(integrations_run.LOCK_NAME):  # the run's own locks stay real
+            return real_lock(target, blocking=blocking)
+        raise BlockingIOError
+
+    monkeypatch.setattr(platform_compat, "lock", busy)
+    assert integrations_run.settle_pending(cfg, root) == 0
+    assert not kinds(run, "host_write_done", "host_write_failed") and calls(gh) == []
+
+
+def test_the_pending_mark_is_made_through_the_seams_open(cflow, monkeypatch):
+    import os
+
+    from agentflow import platform_compat
+
+    cfg, root, run = owing(cflow)
+    opened: list[tuple] = []
+    real = platform_compat.open_nofollow
+
+    def spy(path, flags, mode=0o600, *, nonblock):
+        opened.append((flags & (os.O_WRONLY | os.O_CREAT), mode, nonblock))
+        return real(path, flags, mode, nonblock=nonblock)
+
+    monkeypatch.setattr(platform_compat, "open_nofollow", spy)
+    integrations_run._touch_mark(root)
+    assert opened == [(os.O_WRONLY | os.O_CREAT, 0o600, False)]
+    assert integrations_run._mark_path(root).exists()

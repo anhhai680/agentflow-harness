@@ -18,7 +18,6 @@ baseline runs), and an interrupted baseline writes no pack. Cleanup touches only
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import re
@@ -36,7 +35,8 @@ from typing import Any, Literal, TextIO
 
 import yaml
 
-from agentflow import backlog_file, detect, doctor, integrations, integrations_run, layers, pack, repo_set, safeio
+from agentflow import (
+    backlog_file, detect, doctor, integrations, integrations_run, layers, pack, platform_compat, repo_set, safeio)
 from agentflow.config import Config, ConfigError, Gate
 from agentflow.detect import Detected
 from agentflow.gates import GateResult, resolve, run_gates
@@ -385,7 +385,7 @@ class _Interrupts:
             signal.signal(signum, handler if handler is not None else signal.SIG_DFL)
 
     def __enter__(self) -> _Interrupts:
-        self.previous = self._install((signal.SIGTERM, signal.SIGHUP))
+        self.previous = self._install((signal.SIGTERM, *platform_compat.hangup_signals()))
         return self
 
     def __exit__(self, *_exc: Any) -> None:
@@ -411,9 +411,9 @@ class BaselineBusy(RuntimeError):
 def _lock(state: Path) -> int:
     """`<state>/init.lock`, opened and locked (exclusive, without waiting); `BaselineBusy` when another holds it."""
     path = state / "init.lock"
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    fd = platform_compat.open_nofollow(path, os.O_RDWR | os.O_CREAT, 0o600, nonblock=False)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        platform_compat.lock(fd, blocking=False)
     except BlockingIOError:
         os.close(fd)
         raise BaselineBusy(f"another `agentflow init --baseline` is running on this repository (it holds {path}): "

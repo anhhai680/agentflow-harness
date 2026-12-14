@@ -37,7 +37,6 @@ retro run is never resumed (`pipeline.advance` refuses it): a human cancels it a
 from __future__ import annotations
 
 import dataclasses
-import fcntl
 import json
 import os
 import re
@@ -53,7 +52,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any, TextIO
 
-from . import backlog_file, forge, pack, safeio, views, workspace
+from . import backlog_file, forge, pack, platform_compat, safeio, views, workspace
 from .agents import ADAPTERS, make_agents
 from .conditions import fmt, make_ctx
 from .config import (ASK_PIPELINE, PR_SYNC_PIPELINE, RETRO_PIPELINE, Config, Phase, Step, backlog_path,
@@ -1099,11 +1098,11 @@ def _creating(repo: Path) -> Iterator[None]:
     path = runs_root(repo) / "retro.lock"
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a", encoding="utf-8") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
+        platform_compat.lock(handle)
         try:
             yield
         finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+            platform_compat.unlock(handle)
 
 
 @contextmanager
@@ -1116,7 +1115,7 @@ def _signals_interrupt() -> Iterator[None]:
 
     previous: dict[int, Any] = {}
     try:
-        for signum in (signal.SIGTERM, signal.SIGHUP):
+        for signum in (signal.SIGTERM, *platform_compat.hangup_signals()):
             previous[signum] = signal.signal(signum, raise_interrupt)
     except ValueError:
         pass

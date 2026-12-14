@@ -1864,3 +1864,49 @@ def test_spawn_pr_sync_detaches_one_sync_prs_child(qrepo, monkeypatch):
     assert seen["kwargs"]["start_new_session"] is True
     assert seen["kwargs"]["stdin"] == module_queue.subprocess.DEVNULL
     assert seen["kwargs"]["cwd"] == qrepo.root
+
+
+def test_queue_lock_asks_the_seam_for_a_lock_that_does_not_wait(qrepo, monkeypatch):
+    from agentflow import platform_compat
+
+    asked: list[bool] = []
+
+    def busy(_target, *, blocking=True):
+        asked.append(blocking)
+        raise BlockingIOError
+
+    monkeypatch.setattr(platform_compat, "lock", busy)
+    with pytest.raises(QueueBusy, match="another `agentflow queue` is running"):
+        with module_queue.queue_lock(qrepo.root):
+            pytest.fail("the lock was refused, so the block must not run")
+    assert asked == [False]
+
+
+def test_background_spawns_start_their_child_with_the_seams_detach_options(qrepo, monkeypatch):
+    from agentflow import platform_compat
+
+    monkeypatch.setattr(platform_compat, "detach_options", lambda: {"close_fds": False})
+    seen: list[dict] = []
+    real = module_queue.subprocess.Popen
+
+    def fake_popen(argv, **kwargs):
+        if "sync-prs" not in argv:
+            return real(argv, **kwargs)
+        seen.append(kwargs)
+        return object()
+
+    real_run = subprocess.run
+
+    def fake_run(argv, **kwargs):
+        if "--detach" not in argv:  # other callers share the module, so they stay real
+            return real_run(argv, **kwargs)
+        seen.append(kwargs)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(module_queue.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(module_queue.subprocess, "run", fake_run)
+    module_queue.spawn_pr_sync(qrepo.root)
+    with pytest.raises(StartFailed):  # the fake prints no run id; only the spawn keywords matter here
+        module_queue.spawn_feature_run(qrepo.root, "crm", lane="feature", command=["x"])
+    assert [kw["close_fds"] for kw in seen] == [False, False]
+    assert all("start_new_session" not in kw for kw in seen)

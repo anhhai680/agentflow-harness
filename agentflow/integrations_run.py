@@ -9,14 +9,13 @@ reads a token.
 from __future__ import annotations
 
 import copy
-import fcntl
 import os
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import forge, integrations, layers
+from agentflow import forge, integrations, layers, platform_compat
 from agentflow.events import parse_iso
 from agentflow.integrations import Connection, GheConnection, Hosts, Parked, Switches
 
@@ -216,7 +215,7 @@ def _touch_mark(repo: Path) -> None:
     try:
         path = _mark_path(repo)
         path.parent.mkdir(parents=True, exist_ok=True)
-        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600))
+        os.close(platform_compat.open_nofollow(path, os.O_WRONLY | os.O_CREAT, 0o600, nonblock=False))
     except OSError:
         pass
 
@@ -326,7 +325,7 @@ def settle_pending(cfg: Config, repo: Path) -> int:
         path = mark.parent / LOCK_NAME
         with open(path, "a", encoding="utf-8") as handle:
             try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                platform_compat.lock(handle, blocking=False)
             except OSError:
                 return 0
             try:
@@ -336,6 +335,6 @@ def settle_pending(cfg: Config, repo: Path) -> int:
                     _touch_mark(Path(repo))
                 return done
             finally:
-                fcntl.flock(handle, fcntl.LOCK_UN)
+                platform_compat.unlock(handle)
     except Exception:  # a sweep that cannot run is tried again by the next one
         return 0

@@ -16,7 +16,6 @@ any process with this folder on `sys.path`.
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import re
@@ -30,7 +29,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import claims, finished, gitops, governor, pack, safeio, slots, sources, tracker, work_source
+from agentflow import claims, finished, gitops, governor, pack, platform_compat, safeio, slots, sources, tracker, work_source
 from agentflow.backlog_file import BacklogItem
 from agentflow.conditions import Ctx, evaluate, make_ctx
 from agentflow.forge import HostError
@@ -1051,13 +1050,13 @@ def queue_lock(repo: Path) -> Iterator[None]:
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a", encoding="utf-8") as handle:
         try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            platform_compat.lock(handle, blocking=False)
         except OSError as exc:
             raise QueueBusy(f"another `agentflow queue` is running (lock: {path})") from exc
         try:
             yield
         finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+            platform_compat.unlock(handle)
 
 
 def _once(say: Callable[[str], None]) -> Callable[[str], None]:
@@ -1121,7 +1120,7 @@ def spawn_pr_sync(repo: Path) -> None:
     argv = [sys.executable, str(Path(__file__).resolve().parent / "flow.py"), "sync-prs"]
     with safeio.open_append(runs_root(repo) / "pr_sync.log") as log:
         subprocess.Popen(argv, cwd=repo, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                         start_new_session=True)
+                         **platform_compat.detach_options())
 
 
 def _pr_sync_if_due(cfg: Config, repo: Path, say: Callable[[str], None]) -> None:
@@ -1282,7 +1281,7 @@ def spawn_run(
         offset = log.seek(0, os.SEEK_END)
         try:
             proc = subprocess.run(argv, cwd=repo, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                  start_new_session=True, timeout=SPAWN_TIMEOUT_S, check=False)
+                                  **platform_compat.detach_options(), timeout=SPAWN_TIMEOUT_S, check=False)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise StartFailed(f"could not run flow.py for {label}: {exc}") from exc
         log.seek(offset)

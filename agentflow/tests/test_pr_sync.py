@@ -902,3 +902,29 @@ def test_dashboard_reject_of_a_pr_sync_record_goes_on_with_nothing(flow_repo, gh
     body, go_on = dashboard._reject(record, {"note": "leave this one"})
     assert body == {} and go_on is False
     assert record.refresh()["status"] == "cancelled"
+
+
+@pytest.mark.parametrize("blocking", [True, False])
+def test_the_pass_lock_passes_its_waiting_choice_to_the_seam(flow_repo, monkeypatch, blocking):
+    from agentflow import platform_compat
+
+    asked: list[bool] = []
+    released: list[object] = []
+    monkeypatch.setattr(platform_compat, "lock", lambda _t, *, blocking=True: asked.append(blocking))
+    monkeypatch.setattr(platform_compat, "unlock", released.append)
+    with pr_sync_run._pass_lock(flow_repo.root, blocking=blocking) as held:
+        assert held is True and released == []
+    assert asked == [blocking] and len(released) == 1
+
+
+def test_a_busy_pass_lock_from_the_seam_means_not_held(flow_repo, monkeypatch):
+    from agentflow import platform_compat
+
+    def busy(_target, *, blocking=True):
+        raise BlockingIOError
+
+    released: list[object] = []
+    monkeypatch.setattr(platform_compat, "lock", busy)
+    monkeypatch.setattr(platform_compat, "unlock", released.append)
+    assert pr_sync_run.pass_running(flow_repo.root) is True
+    assert released == []  # a lock never taken is never released

@@ -218,12 +218,12 @@
 **Interfaces:**
 - Consumes: `lock`, `unlock`, `detach_options`, `open_nofollow`, `hangup_signals` (Task 1).
 
-- [ ] **Step 1: Confirm the listed tests pass before any change.** Run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_next_queue.py agentflow/tests/test_graph_refresh_run.py agentflow/tests/test_pr_sync.py agentflow/tests/test_worktree_cleanup.py agentflow/tests/test_integrations_run.py agentflow/tests/test_keepawake.py agentflow/tests/test_init.py agentflow/tests/test_retro.py agentflow/tests/test_control_cmds.py --import-mode=prepend -q`. Expected: PASS. The tests that read `start_new_session=True` from a faked `Popen` keep passing, because `detach_options()` spreads that key.
-- [ ] **Step 2: Route every listed site through the seam.** The `except OSError`, `except BlockingIOError` and best-effort `except Exception` blocks stay exactly where they are.
-- [ ] **Step 3: Check that no rule-5 form is left.** Run `grep -nE 'fcntl|os\.(O_NOFOLLOW|O_NONBLOCK)\b|"O_NOFOLLOW"|start_new_session|signal\.SIGHUP' agentflow/module_queue.py agentflow/graph_refresh_run.py agentflow/pr_sync_run.py agentflow/worktree_cleanup_run.py agentflow/integrations_run.py agentflow/keepawake.py agentflow/flow.py agentflow/init.py agentflow/retro.py`. Expected: no output.
-- [ ] **Step 4: Run the Step 1 command again, then lint.** Expected: PASS, `All checks passed!`.
-- [ ] **Step 5: Security review** (`init.py` is on the overlay). The `security-auditor` agent checks that the init lock still uses `LOCK_NB` semantics (`blocking=False`) and that the signal sets are unchanged on POSIX.
-- [ ] **Step 6: Commit.** `Route background spawns, sweep locks and hangup handlers through the platform seam`.
+- [x] **Step 1: Confirm the listed tests pass before any change.** Run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_next_queue.py agentflow/tests/test_graph_refresh_run.py agentflow/tests/test_pr_sync.py agentflow/tests/test_worktree_cleanup.py agentflow/tests/test_integrations_run.py agentflow/tests/test_keepawake.py agentflow/tests/test_init.py agentflow/tests/test_retro.py agentflow/tests/test_control_cmds.py --import-mode=prepend -q`. Expected: PASS. The tests that read `start_new_session=True` from a faked `Popen` keep passing, because `detach_options()` spreads that key.
+- [x] **Step 2: Route every listed site through the seam.** The `except OSError`, `except BlockingIOError` and best-effort `except Exception` blocks stay exactly where they are.
+- [x] **Step 3: Check that no rule-5 form is left.** Run `grep -nE 'fcntl|os\.(O_NOFOLLOW|O_NONBLOCK)\b|"O_NOFOLLOW"|start_new_session|signal\.SIGHUP' agentflow/module_queue.py agentflow/graph_refresh_run.py agentflow/pr_sync_run.py agentflow/worktree_cleanup_run.py agentflow/integrations_run.py agentflow/keepawake.py agentflow/flow.py agentflow/init.py agentflow/retro.py`. Expected: no output.
+- [x] **Step 4: Run the Step 1 command again, then lint.** Expected: PASS, `All checks passed!`.
+- [x] **Step 5: Security review** (`init.py` is on the overlay). The `security-auditor` agent checks that the init lock still uses `LOCK_NB` semantics (`blocking=False`) and that the signal sets are unchanged on POSIX.
+- [x] **Step 6: Commit.** `Route background spawns, sweep locks and hangup handlers through the platform seam`.
 
 ### Task 6: Safe opens, folder-relative writes and the hardened git argv
 
