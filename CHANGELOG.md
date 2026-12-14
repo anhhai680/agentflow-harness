@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.84] - 2026-12-14
+
+### Changed
+
+- `graph_resolve.resolve` runs top-level edge passes over a per-file edge builder that holds the edge rules; no change to the graph (#209).
+
 ### Fixed
 
 - Ship no longer waits forever on a pull request whose head GitHub moved ahead by merging the target in ("Update branch"): a head that descends from the pushed sha and adds no commit but a merge of the target is adopted (`head_adopted`) and its checks count; a head with anyone else's commit stays stale (#205).

@@ -204,8 +204,8 @@ Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 
 **Interfaces:** none.
 
-- [ ] **Step 1:** `ARCHITECTURES.md` `graph_resolve.py` row: add one sentence — `resolve` runs per-language edge passes over a per-file edge builder (`_FileEdges`) that holds the edge rules (D5).
-- [ ] **Step 2:** `CHANGELOG.md` under `## [Unreleased]` → `### Changed`: one line, e.g. "`graph_resolve.resolve` runs top-level edge passes over a per-file edge builder that holds the edge rules; no change to the graph."
-- [ ] **Step 3:** Version 3.83 → 3.84 in `pyproject.toml` and `ENGINE_VERSION` (if `main` already has 3.84 or later, the next unused minor); rename `## [Unreleased]` to `## [3.84] - 2026-12-14` and add an empty `## [Unreleased]` above it. Do not touch `.agentflow/config.yaml`'s `version:`.
-- [ ] **Step 4: Run** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py --import-mode=prepend -q` → pass; `uvx ruff@0.17.4 check .` → `All checks passed!`
-- [ ] **Step 5: Commit**: "Document the edge builder and bump the version to 3.84"
+- [x] **Step 1:** `ARCHITECTURES.md` `graph_resolve.py` row: add one sentence — `resolve` runs per-language edge passes over a per-file edge builder (`_FileEdges`) that holds the edge rules (D5).
+- [x] **Step 2:** `CHANGELOG.md` under `## [Unreleased]` → `### Changed`: one line, e.g. "`graph_resolve.resolve` runs top-level edge passes over a per-file edge builder that holds the edge rules; no change to the graph."
+- [x] **Step 3:** Version 3.83 → 3.84 in `pyproject.toml` and `ENGINE_VERSION` (if `main` already has 3.84 or later, the next unused minor); rename `## [Unreleased]` to `## [3.84] - 2026-12-14` and add an empty `## [Unreleased]` above it. Do not touch `.agentflow/config.yaml`'s `version:`.
+- [x] **Step 4: Run** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py --import-mode=prepend -q` → pass; `uvx ruff@0.17.4 check .` → `All checks passed!`
+- [x] **Step 5: Commit**: "Document the edge builder and bump the version to 3.84"
