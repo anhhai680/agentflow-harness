@@ -101,8 +101,8 @@ What the code has today (checked at `0f90949c`):
 `agentflow/platform_compat.py` chooses a backend once, at import:
 
 - `sys.platform != "win32"`: `from agentflow.platform_posix import *` (the names in C1).
-- `sys.platform == "win32"`: in **W1**, an in-file stub. Every C1 function raises `PlatformUnsupported`, an `OSError` (Open Question 4)
-  whose message is "native Windows is not supported yet (issue #208); run agentflow under WSL". Importing the facade
+- `sys.platform == "win32"`: in **W1**, an in-file stub. Every C1 function raises `PlatformUnsupported`, an `Exception` outside the
+  `OSError` family (D13), whose message is "native Windows is not supported yet (issue #208); run agentflow under WSL". Importing the facade
   never raises, so `flow.py --help` and importing `events` both work on Windows. In **W2**, the stub is replaced by
   `from agentflow.platform_windows import *`.
 
@@ -170,12 +170,12 @@ Recorded here so W1's contract fits it. W2's plan settles the details.
 | Seam | Windows mechanism | Guarantee level |
 |---|---|---|
 | `lock` / `unlock` | `msvcrt.locking` on byte 0 after `seek(0)`. A blocking lock loops on `LK_NBLCK` with a short sleep (`LK_LOCK` gives up after 10 s). | full |
-| `spawn_options` / `track` / `terminate_tree` / `kill_tree` | Each agent, gate or worker goes in a Job Object (`ctypes`, `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`). `kill_tree` is `TerminateJobObject`. `terminate_tree` first sends `CTRL_BREAK_EVENT` to the new process group (`CREATE_NEW_PROCESS_GROUP`). W2 closes the window between spawn and job assignment (D4). | full |
+| `spawn_options` / `track` / `terminate_tree` / `kill_tree` | Each agent, gate or worker goes in a Job Object (`ctypes`, `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`). `kill_tree` is `TerminateJobObject`. `terminate_tree` first sends `CTRL_BREAK_EVENT` to the new process group (`CREATE_NEW_PROCESS_GROUP`). The job is named `Local\agentflow-<run>-<pid>` so `cancel`, a separate process, can open it by name (D14). The child starts `CREATE_SUSPENDED`, is assigned to the job, then its main thread is resumed, so no grandchild exists before assignment (D15). | full |
 | `open_nofollow` / `open_dir_nofollow` | `CreateFileW` with `FILE_FLAG_OPEN_REPARSE_POINT` on every path component. Any reparse point (symlink or junction) is refused from the open handle's attributes, and anything but `FILE_TYPE_DISK` is refused (no pipes or devices). The handle becomes an fd through `msvcrt.open_osfhandle`. | full (D2) |
 | `create_new_in` / `unlink_in` (today's `dir_fd`) | Windows has no `dir_fd`. The folder is opened as above and held open (so it can't be removed), then the file is created exclusively by full path, again refusing reparse points. **Residual risk:** a parent component swapped for a junction between the folder check and the create. | degraded (D2, D11) |
 | `fsync_dir` | No directory fsync on Windows. It is a no-op (NTFS journals metadata). | degraded |
 | `owner_only` / `make_owner_only` | The file's owner SID must equal the current user's SID. The DACL must grant read only to the owner, SYSTEM (`S-1-5-18`) and Administrators (`S-1-5-32-544`). Applying sets a protected DACL with only the owner. | full (D5) |
-| `tree_check` / `process_info` | Job membership (`IsProcessInJob` on a job the runner created) replaces the session and group checks. `GetProcessTimes` gives the start time and `QueryFullProcessImageNameW` the image. The command line isn't read. | degraded |
+| `tree_check` / `process_info` | Job membership (`IsProcessInJob` on the run's named job, D14) replaces the session and group checks. `GetProcessTimes` gives the start time and `QueryFullProcessImageNameW` the image. The command line isn't read, so `cancel`'s marker test is replaced by job membership plus the start time (D16). | degraded |
 | `rss_mb` | `GetProcessMemoryInfo` via `ctypes`, with the group test replaced by job membership. | full |
 | `detach_options` | `creationflags` with `CREATE_NEW_PROCESS_GROUP \| DETACHED_PROCESS`, and no Job Object, so the child outlives its parent. | full |
 | `pid_alive` | `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` and `GetExitCodeProcess` (`STILL_ACTIVE`); an access-denied open counts as alive. Never `os.kill`. | full |
@@ -230,15 +230,20 @@ Rules for every name:
   place, `agentflow.platform_compat.<name>`, and the stale-patch test can find a patch of the old location.
 - **Errors.** A function raises what the POSIX call it replaces raises today (`OSError` and its subclasses), with the
   same `errno`. It never catches an error the call site catches today: each call site keeps its own `except`. The W1
-  `win32` stub raises `PlatformUnsupported` from every function, and from nothing at import.
+  `win32` stub raises `PlatformUnsupported` (not an `OSError`, D13) from every function, and from nothing at import.
 - **No validation in the seam.** Arguments come from engine code, not from a user or a repository, so the seam
   checks no types or ranges. Each caller keeps the guard it has today (for example `views._alive`'s `pid <= 0` and
   `run_control._why_not`'s `pid <= 1`).
 
 Names (W1):
 
-- `class PlatformUnsupported(OSError)`: its message is "native Windows is not supported yet (issue #208); run
-  agentflow under WSL". It carries no `errno`. (Its base class is Open Question 4.)
+- `class PlatformUnsupported(Exception)`: its message is "native Windows is not supported yet (issue #208); run
+  agentflow under WSL". It carries no `errno`. It is deliberately **not** an `OSError` (D13): five non-blocking lock
+  sites (`worktree_cleanup_run.py:225`, `integrations_run.py:330`, `pr_sync_run.py:62`, `module_queue.py:1055`,
+  `graph_links.py:450`) catch every `OSError` as "someone else holds the lock", so an `OSError` stub would be
+  swallowed there. `worktree_cleanup_run.py:231` and `integrations_run.py:340` also wrap their lock in a best-effort
+  `except Exception`, so those two background sweeps stay quiet on Windows under any choice; the foreground command
+  reaches the stub first and shows the message.
 - `lock(target: int | IO, *, blocking: bool = True) -> None`: an exclusive, advisory lock on the whole file.
   `target` is an fd or any object with `fileno()` (both forms are in use today, and `governor.py:473` passes
   `handle.fileno()`). With `blocking=True` it waits without a time limit. With `blocking=False`, a lock that another
@@ -455,39 +460,29 @@ in W1. Where a change would add a line, the plan finds a matching line to remove
 | D10 | The spec lives at `docs/specs/agentflow-issue-208.md`, the path the run's define step names for module `issue-208` (where the run's approval check finds it), not at the `docs/specs/agentflow-windows-proposal.md` the issue names. W3's docs point here. Derived from the run's module naming. |
 | D11 | On Windows, folder-relative creation (`create_new_in`) counts as **degraded**, not full. A substitute exists, so the run isn't refused (D1). But it is weaker than `dir_fd`, so D1's "never silently" means it is reported. Derived from D1 and D2. |
 | D12 | In W1, the facade on `win32` is a stub that raises `PlatformUnsupported` on use, never on import. So `--help`, `validate`'s imports and the invariant test's reachability hold on every platform, and the failure names WSL as the way to run today. Derived from D6. |
+| D13 | `PlatformUnsupported` subclasses `Exception`, not `OSError`. Five non-blocking lock sites catch every `OSError` as "someone else holds the lock", so an `OSError` stub would be swallowed there on Windows. Nothing changes on POSIX, and D12's message propagates. Refines D12 (section 1, C1). (API review q4, answer A) |
+| D14 | W2: `agentflow cancel` ends a run's process tree on Windows through a named job `Local\agentflow-<run>-<pid>` that it opens by name. Before ending it, `cancel` checks it against the run's recorded PIDs with `IsProcessInJob`. It works when the runner is hung or dead, which is when cancel matters most. (grill q1, answer A) |
+| D15 | W2: close the spawn-to-assignment window by creating the child suspended (`CREATE_SUSPENDED`), assigning it to the job, then resuming its main thread. No launcher shim and no extra binary. Refines D4. (grill q2, answer A) |
+| D16 | W2: on Windows, `cancel`'s identity check is job membership plus the process start time, since `process_info` gives the image path and not the command line. The command check is reported as degraded in `doctor` and in a `platform_degraded` event (D1, D11 style). No WMI/CIM and no PEB read. (grill q3, answer A) |
 
 ## Open Questions
 
-These are for W2's plan, not W1. None of them blocks this module:
+None open. Nothing here blocks W1 or W2's plan.
 
-1. **Cancelling from another process.** `agentflow cancel` runs in a different process from the runner, so it can't
-   hold the runner's Job Object handle. W2 must choose: a named job (`Local\agentflow-<run>-<pid>`) opened by name,
-   or `cancel` asking the runner to end its jobs (through the event log or a control file). The recommendation is a
-   named job, checked against the run's recorded PIDs with `IsProcessInJob`.
-2. **The spawn-to-assignment window.** A child can start grandchildren before `track(proc)` puts it in the job. W2
-   must choose: create the process suspended and resume it after assignment, or have every spawn go through a small
-   launcher that joins the job first. The recommendation is the suspended start.
-3. **`cancel`'s command check without a command line.** On Windows, `process_info` gives the image path, not the
-   command line, so `_why_not`'s marker test (`Path(command[-1]).name in command line`) may see `node.exe` instead of
-   the agent's name. W2 must choose: rely on job membership plus the start time (degraded, and reported), or read
-   the command line through WMI/CIM. The recommendation is job membership plus the start time, reported as
-   degraded.
+**Resolved (2026-12-14, grill, each as recommended)**
 
-From the API review (2026-12-14). This one is for W1 and blocks its plan:
+- **Q1 — Cancelling from another process.** A named job `Local\agentflow-<run>-<pid>`, opened by name by `cancel` and
+  checked against the run's recorded PIDs with `IsProcessInJob` (D14; section 5, `spawn_options` / `track` row).
+- **Q2 — The spawn-to-assignment window.** Start the child suspended, assign it to the job, then resume it (D15;
+  section 5, same row).
+- **Q3 — `cancel`'s command check without a command line.** Job membership plus the start time, reported as degraded
+  (D16; section 5, `tree_check` / `process_info` row).
 
-4. **`PlatformUnsupported`'s base class.** C1 makes it an `OSError` (section 1, C1). But five non-blocking lock sites
-   catch every `OSError` as "someone else holds it" and go quiet: `worktree_cleanup_run.py:225` (returns `[]`),
-   `integrations_run.py:330` (returns 0), `pr_sync_run.py:62` (not held), `module_queue.py:1055` (`QueueBusy`,
-   "another `agentflow queue` is running") and `graph_links.py:450` (`LinksBusy`). On Windows in W1, those paths
-   would skip their work forever or name the wrong cause, instead of the one clear message D12 promises. The options:
-   - A (recommended): `class PlatformUnsupported(Exception)`, outside the `OSError` family, so no existing
-     `except OSError` swallows it, and nothing changes on POSIX. The stub's failure propagates past those handlers.
-   - B: keep `OSError` and narrow those five `except OSError` to `BlockingIOError`. That changes POSIX behaviour: a
-     filesystem without locks (`ENOLCK`) would then raise where it skips today, against "moved as is" (section 2).
-   - C: keep `OSError` and accept the quiet skips on Windows until W2 replaces the stub.
+**Resolved (2026-12-14, API review, each as recommended)**
 
-   This changes no decision record (none exists for this pack). It refines D12, which names the exception but not
-   its base class.
+- **Q4 — `PlatformUnsupported`'s base class.** `class PlatformUnsupported(Exception)`, outside the `OSError` family
+  (D13; section 1 and C1 in "Contracts this module provides", Errors and Names). It refines D12 and changes no
+  decision record (none exists for this pack).
 
 ## Next step
 
