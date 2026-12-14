@@ -141,14 +141,14 @@
   - a call keyword `start_new_session` or `dir_fd` (any value), or `shell` whose value is `Constant(True)`;
   - a `List` or `Tuple` whose first element is `Constant("ps")`.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_rule5_fires_on_each_form` (parametrized, one source per form above, including `import fcntl` inside a function and `from fcntl import flock`): `len(_rule5_hits({"m.py": src})) == 1`.
   - `test_rule5_ignores_lookalikes`: `# "/dev/null"` in a comment, `x.killpg(1, 9)`, `os.kill_all`, `getattr(os, "O_CLOEXEC", 0)`, `run(cmd, shell=False)`, `["git", "ps"]`, `self.dir_fd = 3`, `start_new_session = True`. Expected: `[]`.
   - `test_rule5_skips_the_backend_and_the_worker`: the same `import fcntl` source under `platform_posix.py` and `graph_worker.py` → `[]`; under `platform_compat.py` → one hit.
-- [ ] **Step 2: Run them and see them fail.** Run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_invariants.py -k rule5 --import-mode=prepend -q`. Expected: `NameError: _rule5_hits`.
-- [ ] **Step 3: Implement `_rule5_hits`** and the constants.
-- [ ] **Step 4: Run them and see them pass.** Use the Step 2 command, then `uvx ruff@0.17.4 check .`.
-- [ ] **Step 5: Commit.** `Add rule 5, the platform seam rule, to the invariant tests`.
+- [x] **Step 2: Run them and see them fail.** Run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_invariants.py -k rule5 --import-mode=prepend -q`. Expected: `NameError: _rule5_hits`.
+- [x] **Step 3: Implement `_rule5_hits`** and the constants.
+- [x] **Step 4: Run them and see them pass.** Use the Step 2 command, then `uvx ruff@0.17.4 check .`.
+- [x] **Step 5: Commit.** `Add rule 5, the platform seam rule, to the invariant tests`.
 
 ### Task 3: Locks and liveness: slots, caps, claims, governor, views
 
