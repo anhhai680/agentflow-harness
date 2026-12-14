@@ -30,6 +30,15 @@ LIFTED_PASSES = {
     "implementations": "_namespace_implementation_binds_edges",
     "views": "_view_renders_edges",
     "razor": "_razor_edges",
+    "script_states": "_state_has_edges",
+    "script_code": "_script_inherits_renders_calls_edges",
+    "script_stores": "_script_stores_edges",
+    "script_wiring": "_script_binds_edges",
+    "script_implementations": "_script_implementation_binds_edges",
+    "py_handled": "_py_handled_by_edges",
+    "py_code": "_py_inherits_calls_edges",
+    "py_wiring": "_py_binds_edges",
+    "py_stores": "_py_stores_edges",
 }
 INLINE_PASSES = (
     "_contains_edges",
@@ -39,6 +48,8 @@ INLINE_PASSES = (
     "_call_references_edges",
     "_state_contains_edges",
     "_reach_edges",
+    "_script_import_edges",
+    "_reference_edges",
 )
 
 
@@ -161,6 +172,15 @@ def test_closure_is_lifted():
     for closure, name in LIFTED_PASSES.items():
         assert closure not in nested, f"{closure} is still a closure of resolve"
         assert callable(getattr(graph_resolve, name))
+
+
+def test_resolve_shape():
+    tree = ast.parse(inspect.getsource(graph_resolve.resolve))
+    fn = tree.body[0]
+    nested = [n for n in ast.walk(fn)
+              if n is not fn and isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda))]
+    assert nested == []
+    assert fn.end_lineno - fn.lineno + 1 <= 120
 
 
 def test_inline_passes_exist():

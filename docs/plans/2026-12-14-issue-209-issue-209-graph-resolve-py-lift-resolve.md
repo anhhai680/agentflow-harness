@@ -177,21 +177,21 @@ Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
   - `_py_handled_by_edges(b, facts, names)`, `_py_inherits_calls_edges(b, facts, names, lookups)`, `_py_binds_edges(b, facts, names)`, `_py_stores_edges(b, facts, names)`.
   - `_reference_edges(b, facts, names, lookups)` — :3023–3030, keeps the `proto` skip and reads `names.bound`, `names._cache`.
 
-- [ ] **Step 1: Write the failing tests**: `LIFTED` rows for `script_states`, `script_code`, `script_stores`, `script_wiring`, `script_implementations`, `py_handled`, `py_code`, `py_wiring`, `py_stores`; `_script_import_edges`, `_reference_edges` in `test_inline_passes_exist`; and `test_resolve_shape`: the `resolve` `FunctionDef` from the module AST has no descendant `FunctionDef`, `AsyncFunctionDef` or `Lambda` (`ast.walk` over its body), and `end_lineno - lineno + 1 <= 120`.
-- [ ] **Step 2: Run** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_file_edges.py --import-mode=prepend -q` — Expected: new cases FAIL (`test_resolve_shape` reports the lambdas and closures left).
-- [ ] **Step 3: Lift the passes and rewrite the tail of `resolve`**: build `lookups`, `names` as today; `_script_import_edges(b, names)`; then
+- [x] **Step 1: Write the failing tests**: `LIFTED` rows for `script_states`, `script_code`, `script_stores`, `script_wiring`, `script_implementations`, `py_handled`, `py_code`, `py_wiring`, `py_stores`; `_script_import_edges`, `_reference_edges` in `test_inline_passes_exist`; and `test_resolve_shape`: the `resolve` `FunctionDef` from the module AST has no descendant `FunctionDef`, `AsyncFunctionDef` or `Lambda` (`ast.walk` over its body), and `end_lineno - lineno + 1 <= 120`.
+- [x] **Step 2: Run** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_file_edges.py --import-mode=prepend -q` — Expected: new cases FAIL (`test_resolve_shape` reports the lambdas and closures left).
+- [x] **Step 3: Lift the passes and rewrite the tail of `resolve`**: build `lookups`, `names` as today; `_script_import_edges(b, names)`; then
   - Python: `lookups.charged = True` (keep its comment), `_run_passes([partial(_py_handled_by_edges, b, facts, names), partial(_py_inherits_calls_edges, b, facts, names, lookups), partial(_py_binds_edges, b, facts, names), partial(_script_implementation_binds_edges, b, facts, lookups, "py"), partial(_py_stores_edges, b, facts, names), partial(_entity_has_edges, b, facts, names.types, lookups)])`.
   - JS: `lookups.charged = True`, `_run_passes([partial(_handled_by_edges, b, facts, partial(_script_handlers, path=path, own=own, names=names), conventional, declared, shadows), partial(_script_inherits_renders_calls_edges, b, facts, names, lookups), partial(_script_stores_edges, b, facts, names), partial(_script_binds_edges, b, facts, names), partial(_script_implementation_binds_edges, b, facts, lookups), partial(_state_has_edges, b, facts, names), partial(_entity_has_edges, b, facts, names.types, lookups)])`.
   - `_reference_edges(b, facts, names, lookups)`; `return b.result()`.
   The order in both lists is exactly `:3007-3008` and `:3016-3017`.
-- [ ] **Step 4: Run** all spec commands:
+- [x] **Step 4: Run** all spec commands:
   - `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_file_edges.py agentflow/tests/test_graph_resolve.py agentflow/tests/test_graph_resolve_k9.py agentflow/tests/test_graph_resolve_k9c.py agentflow/tests/test_graph_resolve_node.py agentflow/tests/test_graph_resolve_jvm.py agentflow/tests/test_graph_resolve_go.py agentflow/tests/test_graph_resolve_consts.py --import-mode=prepend -q`
   - `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_domain_k9e.py agentflow/tests/test_graph_build.py agentflow/tests/test_graph_model.py --import-mode=prepend -q`
   - `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q`
   - `git diff --exit-code -- agentflow/tests/fixtures/explain/` (no output, exit 0)
   - `uvx ruff@0.17.4 check .` → `All checks passed!`
   Expected: all pass.
-- [ ] **Step 5: Commit**: "Lift resolve's script and Python passes so resolve only runs passes"
+- [x] **Step 5: Commit**: "Lift resolve's script and Python passes so resolve only runs passes"
 
 ---
 
