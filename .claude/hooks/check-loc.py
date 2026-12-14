@@ -2,11 +2,10 @@
 """PreToolUse hook: stop source files from crossing MAX_LINES.
 
 - Blocks (exit 2, stderr goes to Claude) a Write/Edit whose result is over
-  MAX_LINES when the file was not over it before: a new file, or one that
-  would cross the limit.
-- Only warns (exit 0, JSON output) when a file that is already over the limit
-  grows, so existing large files stay editable while they wait for a split.
-- Shrinking or same-size edits are silent. Any other problem fails open.
+  MAX_LINES and longer than the file was before: a new file, one that would
+  cross the limit, or one already over it (docs/large-files.md) that would grow.
+- Shrinking or same-size edits are allowed, so large files stay editable
+  while they are split. Any other problem fails open.
 """
 import json
 import os
@@ -58,23 +57,19 @@ else:
 new_n = count_lines(updated)
 old_n = count_lines(current)
 
-if new_n > MAX_LINES:
+if new_n > MAX_LINES and new_n > old_n:
     if old_n <= MAX_LINES:
         print(
             f"BLOCKED: '{file_path}' would have {new_n} lines, exceeding the "
             f"{MAX_LINES}-line limit. Refactor and split this logic into smaller, modular files.",
             file=sys.stderr,
         )
-        sys.exit(2)
-    if new_n > old_n:
-        msg = (
-            f"WARNING: '{file_path}' is already over the {MAX_LINES}-line limit "
-            f"({old_n} -> {new_n} lines). Prefer putting new logic in a separate module."
+    else:
+        print(
+            f"BLOCKED: '{file_path}' is already over the {MAX_LINES}-line limit "
+            f"({old_n} -> {new_n} lines) and may not grow (see docs/large-files.md). "
+            "Put the new code in a new module (or an existing small one) and import it. "
+            "To make room, move existing code out first so that this edit does not add lines.",
+            file=sys.stderr,
         )
-        print(json.dumps({
-            "systemMessage": msg,
-            "hookSpecificOutput": {
-                "hookEventName": "PreToolUse",
-                "additionalContext": msg,
-            },
-        }))
+    sys.exit(2)
