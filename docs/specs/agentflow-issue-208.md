@@ -70,6 +70,11 @@ What the code has today (checked at `0f90949c`):
   `backlog_import.py:321`, `init.py:414`, `integrations_run.py:219`, `gitops.py:425`/`:1662`, `sources.py:421`,
   `route_lane.py:257`, `run_env.py:191`, `config_edit.py:1265`, `run_files.py:40` and `views.py:870`. The `O_DIRECTORY`
   uses in `graph_links.py:575` and `graph_store.py:407` fsync a directory.
+- **Folder-relative rewrite in `pack_fix.py`** (`validate --fix`): `os.open(..., dir_fd=)` at `:475`/`:480`,
+  `os.stat(dir_fd=)` at `:496`, `os.unlink(dir_fd=)` at `:502`/`:517`/`:522`, a temp file created with `dir_fd` at
+  `:505`, `os.replace(src_dir_fd=, dst_dir_fd=)` at `:519`, `_read` (`:315`) with `O_NONBLOCK` and `O_NOFOLLOW`, and the
+  module-level `_DIR = O_RDONLY | O_DIRECTORY | O_NOFOLLOW` (`:464`), which raises `AttributeError` on import on
+  Windows. `config_validate_steps.py:12` imports it, so `validate` reaches it. D17 routes all of it through the seam.
 - **Owner-only credential files:** `st_uid != os.getuid()` and `S_IMODE != 0o600` at `github_auth.py:234`,
   `ghe_auth.py:241` and `ado_auth.py:251`. Writes use `chmod(0o700)` on the folder and `0o600` on the file
   (`ghe_auth.py:338`, `ado_auth.py:444`).
@@ -304,6 +309,18 @@ Names (W1):
   for writing. `FileExistsError` when anything is already at `name`, a dangling symlink included. POSIX:
   `os.open(name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode, dir_fd=folder_fd)`.
 - `unlink_in(folder_fd: int, name: str) -> None`: POSIX: `os.unlink(name, dir_fd=folder_fd)`.
+- `open_dir_in(folder_fd: int, name: str) -> int`: an fd for the sub-folder `name` of the open folder, refusing a
+  symlink (D17). POSIX: `os.open(name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW, dir_fd=folder_fd)`.
+- `open_in(folder_fd: int, name: str, flags: int, *, nonblock: bool) -> int`: `open_nofollow` relative to an open
+  folder (D17). `flags` is built from the same set as `open_nofollow`'s. POSIX: `os.open(name, flags | O_NOFOLLOW[ |
+  O_NONBLOCK], dir_fd=folder_fd)`.
+- `stat_in(folder_fd: int, name: str) -> os.stat_result`: stat that doesn't follow a symlink (D17). POSIX:
+  `os.stat(name, dir_fd=folder_fd, follow_symlinks=False)`.
+- `replace_in(folder_fd: int, src: str, dst: str) -> None`: rename within one open folder, replacing `dst` (D17).
+  POSIX: `os.replace(src, dst, src_dir_fd=folder_fd, dst_dir_fd=folder_fd)`.
+- `open_nofollow` takes a keyword `follow: bool = False` (D17). With `follow=True` it adds neither `O_NOFOLLOW` nor
+  fails on a symlink, and still adds `O_NONBLOCK` when `nonblock`. It exists for `pack_fix._read`, which follows a
+  symlink only when its caller asks to.
 - `fsync_dir(path: str | Path) -> None`: flush a folder's entries to disk. Errors propagate. POSIX: what
   `graph_links._fsync` and `graph_store._fsync` do today with `O_RDONLY | O_DIRECTORY`. Their `_fsync` of a file stays
   as it is.
@@ -464,6 +481,7 @@ in W1. Where a change would add a line, the plan finds a matching line to remove
 | D14 | W2: `agentflow cancel` ends a run's process tree on Windows through a named job `Local\agentflow-<run>-<pid>` that it opens by name. Before ending it, `cancel` checks it against the run's recorded PIDs with `IsProcessInJob`. It works when the runner is hung or dead, which is when cancel matters most. (grill q1, answer A) |
 | D15 | W2: close the spawn-to-assignment window by creating the child suspended (`CREATE_SUSPENDED`), assigning it to the job, then resuming its main thread. No launcher shim and no extra binary. Refines D4. (grill q2, answer A) |
 | D16 | W2: on Windows, `cancel`'s identity check is job membership plus the process start time, since `process_info` gives the image path and not the command line. The command check is reported as degraded in `doctor` and in a `platform_degraded` event (D1, D11 style). No WMI/CIM and no PEB read. (grill q3, answer A) |
+| D17 | `pack_fix.py` (`validate --fix`) is in W1's scope. C1 gains `open_dir_in`, `open_in`, `stat_in`, `replace_in` and a `follow` keyword on `open_nofollow`, each with its POSIX behaviour moved as is, in every backend and the W1 `win32` stub. `pack_fix.py` then calls the seam, its module-level `_DIR` goes, and rule 5 holds with no exemption. W2 rates these folder-relative names degraded, like `create_new_in` (D11). `pack_fix.py` is on the security overlay list, so its plan and review use `security-and-hardening` and `security-auditor`. (plan q1, answer A) |
 
 ## Open Questions
 
@@ -483,6 +501,12 @@ None open. Nothing here blocks W1 or W2's plan.
 - **Q4 — `PlatformUnsupported`'s base class.** `class PlatformUnsupported(Exception)`, outside the `OSError` family
   (D13; section 1 and C1 in "Contracts this module provides", Errors and Names). It refines D12 and changes no
   decision record (none exists for this pack).
+
+**Resolved (2026-12-14, W1 plan, as recommended)**
+
+- **Q5 — `pack_fix.py` is missing from the call-site list.** Add it to scope and to C1: `open_dir_in`, `open_in`,
+  `stat_in`, `replace_in` and `open_nofollow(follow=)`, POSIX moved as is, so rule 5 holds with no exemption and
+  `validate` imports on Windows (D17; Objective, C1 "Names (W1)").
 
 ## Next step
 
