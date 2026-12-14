@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from agentflow import governor, pack
+from agentflow import governor, pack, platform_compat
 from agentflow.config import Usage, load_config
 from agentflow.governor import (
     SLACK_S,
@@ -667,3 +667,15 @@ def test_state_dir_default_is_under_user_state_root(monkeypatch, tmp_path, tmp_g
     (tmp_path / "link").symlink_to(tmp_path / "real", target_is_directory=True)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "link"))
     assert pack.state_dir(tmp_git).parent == pack.user_state_root().resolve()
+
+
+def test_the_window_lock_polls_through_the_platform_seam_and_gives_up(tmp_path, monkeypatch):
+    asked = []
+
+    def held_elsewhere(target, *, blocking=True):
+        asked.append(blocking)
+        raise BlockingIOError
+
+    monkeypatch.setattr(platform_compat, "lock", held_elsewhere)
+    assert WindowFile(tmp_path / "f.json")._acquire(0.1) is None
+    assert len(asked) >= 2 and set(asked) == {False}  # never blocks: it polls until the wait is spent

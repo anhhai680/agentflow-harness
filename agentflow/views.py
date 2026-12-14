@@ -39,7 +39,7 @@ from agentflow.azure_checks import waiting_line
 from agentflow.config import ASK_PIPELINE, PR_SYNC_PIPELINE, RETRO_PIPELINE, Config, Phase, Step, check_lane, for_lane, resolve_model
 from agentflow import forge, safeio
 from agentflow.events import lock_state, parse_iso
-from agentflow import governor
+from agentflow import governor, platform_compat
 from agentflow import lessons as lessons_mod
 from agentflow.hitl import inbox_items
 from agentflow.metrics import BUCKETS, aggregate, run_metrics, slow_gate_text, slow_gates_of
@@ -74,13 +74,7 @@ __all__ = ["agents_table", "agents_view", "board", "board_table", "gate_line", "
 def _alive(pid: object) -> bool:
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
         return pid is None  # a row without a PID cannot be checked; it stays live until it exits
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
+    return platform_compat.pid_alive(pid)
 
 
 def _age(now: datetime, ts: object) -> float | None:
@@ -867,7 +861,7 @@ def _tail(root: Path, path: Path, limit: int = TAIL_BYTES) -> str:
         resolved = path.resolve(strict=True)
         if not resolved.is_relative_to(root.resolve()) or not resolved.is_file():
             return ""
-        fd = os.open(resolved, os.O_RDONLY | os.O_NOFOLLOW)
+        fd = platform_compat.open_nofollow(resolved, os.O_RDONLY, nonblock=False)
     except (OSError, RuntimeError):
         return ""
     with os.fdopen(fd, "rb") as handle:

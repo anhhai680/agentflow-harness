@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from agentflow import pack, safeio
+from agentflow import pack, platform_compat, safeio
 
 REGISTRY_DIR = "gates_running"
 ENTRY_MAX_BYTES = 4096
@@ -81,12 +81,9 @@ def leave(path: Path | None) -> None:
 def _alive(pid: int) -> bool:
     """False only when no process has `pid`; a process we may not signal is alive."""
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
+        return platform_compat.pid_alive(pid)
     except OSError:
         return True
-    return True
 
 
 def _read(path: Path) -> Entry | None:

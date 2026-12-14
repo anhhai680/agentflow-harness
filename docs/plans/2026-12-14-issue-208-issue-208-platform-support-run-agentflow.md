@@ -162,11 +162,11 @@
 **Interfaces:**
 - Consumes: `lock`, `unlock`, `open_nofollow`, `pid_alive` (Task 1). `views._alive` and `gate_registry._alive` keep their names; the body delegates to `pid_alive`.
 
-- [ ] **Step 1: Confirm the existing tests pass before any change** (characterisation). Run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_slots.py agentflow/tests/test_run_cap.py agentflow/tests/test_claims.py agentflow/tests/test_claim_runs.py agentflow/tests/test_finished.py agentflow/tests/test_backlog_import.py agentflow/tests/test_governor.py agentflow/tests/test_gate_registry.py agentflow/tests/test_views.py agentflow/tests/test_dashboard.py agentflow/tests/test_ask_cli.py --import-mode=prepend -q`. Expected: PASS.
-- [ ] **Step 2: Route every listed site through the seam** using the File Structure mapping. Drop each `import fcntl`. `views.py` must not grow (`wc -l` ≤ 1367).
-- [ ] **Step 3: Check that no rule-5 form is left.** Run `grep -nE 'fcntl|os\.(kill|killpg|getsid|getpgid|getpgrp|getuid|O_NOFOLLOW|O_NONBLOCK|O_DIRECTORY)\b|"O_(NOFOLLOW|NONBLOCK|DIRECTORY)"' agentflow/slots.py agentflow/run_cap.py agentflow/claim_sync.py agentflow/finished.py agentflow/backlog_import.py agentflow/governor.py agentflow/gate_registry.py agentflow/views.py agentflow/ask_run.py`. Expected: no output.
-- [ ] **Step 4: Run the Step 1 command again, then lint.** Expected: PASS, `All checks passed!`.
-- [ ] **Step 5: Commit.** `Route the slot, cap, claim and liveness locks through the platform seam`.
+- [x] **Step 1: Confirm the existing tests pass before any change** (characterisation). Run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_slots.py agentflow/tests/test_run_cap.py agentflow/tests/test_claims.py agentflow/tests/test_claim_runs.py agentflow/tests/test_finished.py agentflow/tests/test_backlog_import.py agentflow/tests/test_governor.py agentflow/tests/test_gate_registry.py agentflow/tests/test_views.py agentflow/tests/test_dashboard.py agentflow/tests/test_ask_cli.py --import-mode=prepend -q`. Expected: PASS.
+- [x] **Step 2: Route every listed site through the seam** using the File Structure mapping. Drop each `import fcntl`. `views.py` must not grow (`wc -l` ≤ 1367).
+- [x] **Step 3: Check that no rule-5 form is left.** Run `grep -nE 'fcntl|os\.(kill|killpg|getsid|getpgid|getpgrp|getuid|O_NOFOLLOW|O_NONBLOCK|O_DIRECTORY)\b|"O_(NOFOLLOW|NONBLOCK|DIRECTORY)"' agentflow/slots.py agentflow/run_cap.py agentflow/claim_sync.py agentflow/finished.py agentflow/backlog_import.py agentflow/governor.py agentflow/gate_registry.py agentflow/views.py agentflow/ask_run.py`. Expected: no output.
+- [x] **Step 4: Run the Step 1 command again, then lint.** Expected: PASS, `All checks passed!`.
+- [x] **Step 5: Commit.** `Route the slot, cap, claim and liveness locks through the platform seam`.
 
 ### Task 4: Process trees and cancel: agents, gates, bug evaluation, doctor, graph worker, run control, conditions
 

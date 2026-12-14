@@ -23,7 +23,6 @@ Text that came from `origin` (a claimant's `by`, git's messages) is validated by
 """
 from __future__ import annotations
 
-import fcntl
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -31,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import backlog_writes, claims, claims_boards, gitops, integrations_run, pack, work_source
+from agentflow import backlog_writes, claims, claims_boards, gitops, integrations_run, pack, platform_compat, work_source
 from agentflow.backlog_file import BacklogItem
 from agentflow.config import CLAIM_STEP_ID, Config, backlog_path
 from agentflow.forge import HostError
@@ -227,9 +226,9 @@ def _error(exc: BaseException) -> str:
 def _serial(run: Run) -> Iterator[None]:
     """Hold the run's claim lock: one `sync` of the run at a time, across its processes, so the claim's pushes and
     their events stay in order. It is never held while the run's log lock is."""
-    fd = os.open(run.dir / LOCK_FILE, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o644)
+    fd = platform_compat.open_nofollow(run.dir / LOCK_FILE, os.O_CREAT | os.O_RDWR, 0o644, nonblock=False)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        platform_compat.lock(fd)
         yield
     finally:
         os.close(fd)  # closing it releases the lock

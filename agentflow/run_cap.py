@@ -38,7 +38,6 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import errno
-import fcntl
 import os
 import stat
 import sys
@@ -49,7 +48,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import layers, pack, safeio, state
+from agentflow import layers, pack, platform_compat, safeio, state
 
 if TYPE_CHECKING:
     from agentflow.config import Config
@@ -59,7 +58,7 @@ CAP_DIR, MUTEX = "run_cap", "cap.lock"
 CAP_STEP = "run_cap"  # the hold key's step: `<phase>/run_cap`
 HOLD_REASON = state.OPEN_HOLDS[0]
 POLL_S, MUTEX_WAIT_S = 10.0, 2.0
-_FLAGS = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
+_FLAGS = os.O_RDWR
 _MODE = 0o600
 _warned = False  # the first fail-open of the process says so on stderr; later ones stay silent
 
@@ -101,7 +100,7 @@ def _open(path: Path, create: bool) -> int | None:
     """A descriptor on the lock file `path`, never through a symlink and never blocking on a FIFO; None when it does not
     exist and `create` is False. `_Unusable` for a symlink, a hardlink or anything but a regular file."""
     try:
-        fd = os.open(path, _FLAGS | (os.O_CREAT if create else 0), _MODE)
+        fd = platform_compat.open_nofollow(path, _FLAGS | (os.O_CREAT if create else 0), _MODE, nonblock=True)
     except FileNotFoundError:
         if create:
             raise
@@ -124,7 +123,7 @@ def _open(path: Path, create: bool) -> int | None:
 
 def _try_lock(fd: int) -> bool:
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        platform_compat.lock(fd, blocking=False)
     except BlockingIOError:
         return False
     return True
