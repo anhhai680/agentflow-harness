@@ -449,18 +449,18 @@ def test_a_gate_waiting_on_a_resource_stops_when_the_run_leaves(tmp_git, tmp_pat
     import threading
     import time
 
-    from agentflow import gates
+    from agentflow import gates, platform_compat
 
     monkeypatch.setattr(gates, "RESOURCE_POLL_S", 0.05)
     polls: list[str] = []
-    real_flock = gates.fcntl.flock
+    real_lock = platform_compat.lock
 
-    def counting(fd, op):
+    def counting(target, *, blocking=True):
         if threading.current_thread().name.startswith("gates"):
             polls.append(threading.current_thread().name)
-        return real_flock(fd, op)
+        return real_lock(target, blocking=blocking)
 
-    monkeypatch.setattr(gates.fcntl, "flock", counting)
+    monkeypatch.setattr(platform_compat, "lock", counting)
     cfg = cfg_with({"a": Gate("a", "touch a.ran", group="x", resource="db"), "b": Gate("b", "true", group="y")})
     left: list[float] = []
 
@@ -498,18 +498,18 @@ def test_a_gate_that_gets_its_resource_after_the_run_left_never_starts(tmp_git, 
     import threading
     import time
 
-    from agentflow import gates
+    from agentflow import gates, platform_compat
 
     monkeypatch.setattr(gates, "RESOURCE_POLL_S", 0.3)
     held, release, polled = threading.Event(), threading.Event(), threading.Event()
-    real_flock = gates.fcntl.flock
+    real_lock = platform_compat.lock
 
-    def noticing(fd, op):
+    def noticing(target, *, blocking=True):
         if threading.current_thread().name.startswith("gates"):
             polled.set()
-        return real_flock(fd, op)
+        return real_lock(target, blocking=blocking)
 
-    monkeypatch.setattr(gates.fcntl, "flock", noticing)
+    monkeypatch.setattr(platform_compat, "lock", noticing)
     real_kill_all = gates._Live.kill_all
 
     def kill_all_then_release(self):

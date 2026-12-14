@@ -49,17 +49,15 @@ Inputs from outside the run (issue, log, task text) never reach this command.
 from __future__ import annotations
 
 import contextlib
-import os
 import re
 import shlex
-import signal
 import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from agentflow import run_env, safeio, vuln
+from agentflow import platform_compat, run_env, safeio, vuln
 from agentflow.config import ADVISORY_CLEARED, ADVISORY_PRESENT
 from agentflow.gates import GateResult, gates_ok, record_results, run_gates, summarize
 from agentflow.guards import Violation, changed_paths, command_allowed, path_matches, snapshot
@@ -117,7 +115,7 @@ def command_argv(command: str) -> tuple[list[str], str]:
 
 def _kill_group(proc: subprocess.Popen) -> None:
     with contextlib.suppress(ProcessLookupError, PermissionError):  # it may have ended on its own meanwhile
-        os.killpg(proc.pid, signal.SIGKILL)
+        platform_compat.kill_tree(proc.pid)
 
 
 def run_test_command(argv: list[str], cwd: Path, log_path: Path, timeout_s: int, tail_lines: int,
@@ -129,8 +127,9 @@ def run_test_command(argv: list[str], cwd: Path, log_path: Path, timeout_s: int,
     safeio.write_text(log_path, f"$ {shown}\n")
     proc = subprocess.Popen(
         argv, cwd=cwd, env=None if env is None else dict(env), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        text=True, encoding="utf-8", errors="replace", start_new_session=True,
+        text=True, encoding="utf-8", errors="replace", **platform_compat.spawn_options(),
     )
+    platform_compat.track(proc)
     code: int | None = None
     try:
         try:

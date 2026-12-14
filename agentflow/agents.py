@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import layers, pack, safeio
+from . import layers, pack, platform_compat, safeio
 from .config import AgentSpec, Config, ContextPolicy
 
 KILL_GRACE_S = 10
@@ -810,7 +810,7 @@ def refused_flag(stderr_tail: str) -> str | None:
 
 def _signal_group(proc: subprocess.Popen, sig: int) -> None:
     try:
-        os.killpg(proc.pid, sig)
+        (platform_compat.kill_tree if sig == signal.SIGKILL else platform_compat.terminate_tree)(proc.pid)
     except ProcessLookupError:
         return
     except PermissionError as refused:
@@ -937,10 +937,10 @@ class _CliAgent(abc.ABC):
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=stderr,
-                text=True,
-                encoding="utf-8",
-                start_new_session=True,
+                text=True, encoding="utf-8",
+                **platform_compat.spawn_options(),
             )
+            platform_compat.track(proc)
 
             def on_timeout() -> None:
                 if claim("timed_out"):

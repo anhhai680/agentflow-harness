@@ -48,7 +48,6 @@ from __future__ import annotations
 
 import codecs
 import contextlib
-import fcntl
 import fnmatch
 import hashlib
 import json
@@ -57,7 +56,6 @@ import os
 import posixpath
 import re
 import shlex
-import signal
 import subprocess
 import threading
 import time
@@ -67,7 +65,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, TextIO
 
-from agentflow import gate_registry, gate_report, pack, run_cap, run_env, safeio
+from agentflow import gate_registry, gate_report, pack, platform_compat, run_cap, run_env, safeio
 from agentflow.config import GATE_LABEL, Config, Gate, gate_timeout_s, unquoted_paths_word
 from agentflow.guards import HARDENED, path_matches, snapshot
 
@@ -154,7 +152,7 @@ def agent_checks(cfg: Config, names: str | list[str] | None, worktree: Path) -> 
 
 def _kill_group(proc: subprocess.Popen) -> None:
     with contextlib.suppress(ProcessLookupError, PermissionError):  # it may have ended on its own meanwhile
-        os.killpg(proc.pid, signal.SIGKILL)
+        platform_compat.kill_tree(proc.pid)
 
 
 class _Live:
@@ -243,8 +241,10 @@ def _shell(command: str, cwd: Path, timeout_s: float, env: dict[str, str] | None
     this is left with it still running. The environment is `env_base` (default: this process's) with `env` on top.
     A `live` registry holds the process while it runs."""
     base = os.environ if env_base is None else env_base
-    proc = subprocess.Popen(command, shell=True, cwd=cwd, env={**base, **(env or {})}, stdin=subprocess.DEVNULL,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    args, shell = platform_compat.shell_command(command)
+    proc = subprocess.Popen(args, shell=shell, cwd=cwd, env={**base, **(env or {})}, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **platform_compat.spawn_options())
+    platform_compat.track(proc)
     if live is not None:
         live.add(proc)
     stream = _Stream(proc.stdout, log)
@@ -514,12 +514,12 @@ def resource_lock(cwd: Path, name: str, live: _Live | None = None) -> Iterator[f
     safeio.ensure_dir(locks)
     # O_NONBLOCK: a FIFO planted at the path must not hang the open (it means nothing for a regular file, and the
     # flock below still polls)
-    fd = os.open(locks / f"{name}.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    fd = platform_compat.open_nofollow(locks / f"{name}.lock", os.O_RDWR | os.O_CREAT, 0o600, nonblock=True)
     try:
         waited_from: float | None = None
         while True:
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                platform_compat.lock(fd, blocking=False)
                 break
             except BlockingIOError:
                 if live is not None and live.closed:

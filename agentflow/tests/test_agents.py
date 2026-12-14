@@ -915,22 +915,24 @@ class _ExitingProc:
 def test_a_group_that_exited_while_being_ended_is_not_an_error(monkeypatch):
     # macOS answers killpg with EPERM, not ESRCH, when every process of the group has exited but is not yet reaped:
     # the session ended on its own between the runner's poll and its signal, which is no failure.
-    from agentflow import agents
+    from agentflow import agents, platform_compat
 
-    def refuse(pid, sig):
+    def refuse(pid):
         raise PermissionError(1, "Operation not permitted")
 
-    monkeypatch.setattr(agents.os, "killpg", refuse)
+    monkeypatch.setattr(platform_compat, "terminate_tree", refuse)
+    monkeypatch.setattr(platform_compat, "kill_tree", refuse)
     agents._terminate(_ExitingProc(exits=True))
 
 
 def test_a_refused_signal_to_a_group_still_running_is_raised(monkeypatch):
-    from agentflow import agents
+    from agentflow import agents, platform_compat
 
-    def refuse(pid, sig):
+    def refuse(pid):
         raise PermissionError(1, "Operation not permitted")
 
-    monkeypatch.setattr(agents.os, "killpg", refuse)
+    monkeypatch.setattr(platform_compat, "terminate_tree", refuse)
+    monkeypatch.setattr(platform_compat, "kill_tree", refuse)
     with pytest.raises(PermissionError):
         agents._terminate(_ExitingProc(exits=False))
 
@@ -2052,24 +2054,26 @@ class _ExitedProc:
         return self.code
 
 
-def _eperm(pid, sig):
+def _eperm(pid):
     raise PermissionError(1, "Operation not permitted")
 
 
 def test_signal_group_ignores_eperm_from_an_exiting_agent(monkeypatch):
     # Darwin's killpg answers EPERM for a group whose only member is exiting or a zombie, and `poll()` can still say
     # None then: the wait for its exit is what tells it from a live process, and gone is the same as signalled.
-    from agentflow import agents
+    from agentflow import agents, platform_compat
 
-    monkeypatch.setattr(agents.os, "killpg", _eperm)
+    monkeypatch.setattr(platform_compat, "terminate_tree", _eperm)
+    monkeypatch.setattr(platform_compat, "kill_tree", _eperm)
     proc = _ExitedProc(0)
     agents._signal_group(proc, 15)  # does not raise
     assert proc.waits == [agents.EPERM_SETTLE_S]
 
 
 def test_signal_group_still_raises_eperm_for_a_live_agent(monkeypatch):
-    from agentflow import agents
+    from agentflow import agents, platform_compat
 
-    monkeypatch.setattr(agents.os, "killpg", _eperm)
+    monkeypatch.setattr(platform_compat, "terminate_tree", _eperm)
+    monkeypatch.setattr(platform_compat, "kill_tree", _eperm)
     with pytest.raises(PermissionError):
         agents._signal_group(_ExitedProc(None), 15)
