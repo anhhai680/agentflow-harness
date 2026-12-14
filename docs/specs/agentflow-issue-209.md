@@ -152,8 +152,8 @@ with `_`.
 
 Its signature, docstring and return type stay as they are. Its body:
 
-1. Today's setup: `own`, `routes`, `declared`, `shadows`, `code_rpc`, the `facts` filter, then the builder (with the own
-   nodes and `me`).
+1. Today's setup: `own`, `routes`, `declared`, `shadows`, `code_rpc`, the `facts` filter, `conventional` (C5), then the
+   builder (with the own nodes and `me`).
 2. The passes every file runs, in today's order: contains, the manifest and markdown edges, the call references, then
    `_keyed_call_edges` and `_table_edges` when not `coarse`, then `_state_contains_edges` when not `coarse`.
 3. The language branch, as today:
@@ -191,12 +191,62 @@ runs through one module-level helper, `_run_passes(passes)`, which calls each on
 - **C1 — `resolve`** (unchanged): `resolve(repo_id, path, facts, index, *, coarse=False, notes=None, resolved=None) ->
   tuple[list[Node], list[Edge]]`. Same output, same appends to `notes`, same lookups and budget use for every input.
 - **C2 — `_FileEdges`** (private, section 1). `#210` moves it to the shared module and chooses any public name then.
-  Constructor: `_FileEdges(repo_id: str, path: str, own: Mapping[str, Def], coarse: bool, me: str, nodes: dict[str,
-  Node])`. `edges` starts empty. The plan may fix the exact parameter order, but the builder takes nothing beyond these.
-- **C3 — the passes** (private, section 2): `_<name>_edges(b: _FileEdges, ...) -> None`. Each one changes only `b.nodes`
-  and `b.edges` (and `notes`, for `_table_edges`) and returns nothing.
+  Constructor, in this order: `_FileEdges(repo_id: str, path: str, own: Mapping[str, Def], coarse: bool, me: str,
+  nodes: dict[str, Node])`. The builder keeps the `nodes` dict it is given (it doesn't copy it) and starts `edges`
+  empty. It takes nothing beyond these. Members, with their exact signatures:
+  - `add(self, src: str, dst: str, kind: str, confidence: str) -> None`
+  - `link(self, src: str, kind: str, hits: Sequence[tuple[str, str]], confidence: str = "exact") -> None`
+  - `symbol(self, file: str, name: str) -> str`, `target(self, file: str) -> str`, `scope(self, ref: Ref) -> str`,
+    `state(self, name: str) -> str`
+  - `result(self) -> tuple[list[Node], list[Edge]]`
+  - the attributes `repo_id`, `path`, `own`, `coarse`, `me`, `nodes`, `edges`, which a pass may read. A pass writes
+    `nodes` only with `nodes.setdefault` and never writes `edges` except through `add` (or `link`).
+- **C3 — the passes** (private, section 2). Each one returns `None` and changes only `b.nodes` and `b.edges` (and
+  `notes`, for `_table_edges`). The builder is the first positional parameter; the others follow in the order below, so
+  `resolve` can bind them with `functools.partial`. Names are the proposals of section 2 (the plan may shorten them,
+  section 2). The types used: `Pick = Callable[[Route], tuple[list[tuple[str, str]], str]]` (what `_handlers`,
+  `_script_handlers` and `_python_handlers` return, once `path`, `own` and the scope are bound), `Reach =
+  Sequence[tuple[Ref, str, str]]` (what `_namespace_reach` and `_go_reach` return second).
+
+  | Pass | Signature after `b: _FileEdges` |
+  |---|---|
+  | `_contains_edges` | `facts: Facts, conventional: Sequence[tuple[Route, str]]` |
+  | `_manifest_depends_on_edges` | `facts: Facts` |
+  | `_mentions_edges` | `facts: Facts, index: Index` |
+  | `_manifest_link_depends_on_edges` | `facts: Facts, index: Index` |
+  | `_call_references_edges` | `facts: Facts, index: Index, resolved: Resolved \| None` (computes `resolved_calls` when `None`, as today) |
+  | `_keyed_call_edges` | `facts: Facts, routes: _Routes` |
+  | `_table_edges` | `facts: Facts, index: Index, notes: list[str] \| None` |
+  | `_state_contains_edges` | `facts: Facts` |
+  | `_handled_by_edges` | `facts: Facts, pick: Pick, conventional: Sequence[tuple[Route, str]], declared: Sequence[Route], shadows: Mapping[str, list[tuple[str, str]]]` |
+  | `_namespace_inherits_calls_edges` | `facts: Facts, flow: _Flow, reached: Reach` |
+  | `_namespace_binds_edges`, `_namespace_implementation_binds_edges`, `_view_renders_edges` | `facts: Facts, flow: _Flow` |
+  | `_entity_has_edges` | `facts: Facts, types: Callable[[str], list[tuple[str, str]]], reads: _Lookups` |
+  | `_razor_edges` | `facts: Facts, index: Index` |
+  | `_reach_edges` | `imported: Sequence[str], reached: Reach` |
+  | `_script_import_edges` | `names: ScriptScope` |
+  | `_script_inherits_renders_calls_edges` | `facts: Facts, names: ScriptScope, lookups: _Lookups` |
+  | `_script_stores_edges`, `_script_binds_edges`, `_state_has_edges` | `facts: Facts, names: ScriptScope` |
+  | `_script_implementation_binds_edges` | `facts: Facts, lookups: _Lookups, family: str = "js"` |
+  | `_py_handled_by_edges`, `_py_binds_edges`, `_py_stores_edges` | `facts: Facts, names: ScriptScope` |
+  | `_py_inherits_calls_edges` | `facts: Facts, names: ScriptScope, lookups: _Lookups` |
+  | `_reference_edges` | `facts: Facts, names: ScriptScope, lookups: _Lookups` |
+
+  `facts` is always the facts after the setup's `code_rpc` filter, as every closure sees today. `_reach_edges` and
+  `_script_import_edges` read `is_test(b.path)` themselves. `entity` and `entities` become two module-level helpers
+  of `_entity_has_edges`: `_is_entity(classes: dict[str, set[str]], reads: _Lookups, file: str, name: str) -> bool` and
+  `_entity_targets(classes: dict[str, set[str]], reads: _Lookups, types: Callable[[str], list[tuple[str, str]]],
+  path: str, type_name: str, owner: str) -> list[tuple[str, str]]`, where `classes` is the per-call cache
+  `_entity_has_edges` makes (`{path: mine}`) and passes down.
 - **C4 — `_run_passes(passes: Iterable[Callable[[], None]]) -> None`**: calls each one in order and swallows `_Spent`
-  per pass. Any other exception goes up.
+  per pass. Any other exception goes up. `resolve` uses it for the three loops that have a per-pass `except _Spent`
+  today (namespace, Python, JS) and for nothing else; a pass that has its own `except _Spent` inside (`_keyed_call_edges`,
+  `_table_edges`, `_razor_edges`) is called directly.
+- **C5 — `resolve`'s setup values** (section 3, step 1). Besides today's `own`, `routes`, `declared`, `shadows` and
+  `code_rpc`, the setup computes `conventional = convention_routes(path, facts, index)` on the filtered `facts`, before
+  any pass, and passes it to both `_contains_edges` and `_handled_by_edges`. Today it is computed between the `contains`
+  loops, but it writes no node or edge and spends no `_Lookups` budget, so moving it up keeps the sequence of writes
+  (D6). `me` and the own nodes are computed as today and handed to the builder.
 
 ### Contracts this module needs
 
@@ -322,6 +372,15 @@ length.
 
 None open. The run's idea questions q1–q5 were answered before this draft (D1–D5). The pass names in section 2 are
 proposals within D3's rule (private, named after the edges). The plan may shorten them without asking.
+
+**Resolved (2026-12-14, API review)**
+
+1. The module has no route, message or data model, and no other spec names `issue-209` in its "Contracts this module
+   needs" (checked over `docs/specs/`). Checked C1–C4 against `resolve` at `2c6196d8` (`graph_resolve.py:2511`–`3032`)
+   and made them exact without a new decision: the builder's constructor order and member signatures (C2), one
+   signature per pass with the types each closure reads today (C3), the `entity`/`entities` helpers' signatures, which
+   passes go through `_run_passes` (C4), and where `conventional` is computed (C5, with section 3 step 1). No decision
+   record is affected.
 
 ## Next step
 
