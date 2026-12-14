@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 from pathlib import Path
 
 import pytest
@@ -334,6 +335,21 @@ def test_crlf_and_repeated_text(pack_repo_python):
     assert b"effort_change" not in after
     assert b"\r\n" in after
     assert b"\n" not in after.replace(b"\r\n", b"")
+
+
+def test_a_fifo_prompt_is_skipped_without_hanging(pack_repo_python):
+    fifo = prompts(pack_repo_python) / "pipe.md"
+    os.mkfifo(fifo)
+    out: list[pack_fix.Findings] = []
+    worker = threading.Thread(target=lambda: out.append(found(pack_repo_python)), daemon=True)
+    worker.start()
+    worker.join(5)
+    if worker.is_alive():  # free the stuck open so the thread ends
+        fd = os.open(fifo, os.O_RDWR)
+        worker.join(5)
+        os.close(fd)
+    assert not worker.is_alive(), "reading a FIFO prompt hung"
+    assert [(s.path.name, s.reason) for s in out[0].skipped] == [("pipe.md", "not a regular file")]
 
 
 def test_unreadable_prompts_are_skipped(pack_repo_python):

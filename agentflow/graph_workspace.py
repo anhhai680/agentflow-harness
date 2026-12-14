@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from agentflow import (graph_build, graph_git, graph_impact, graph_link, graph_links, graph_store, graph_topology, layers, pack,
-                       repo_set)
+                       platform_compat, repo_set)
 from agentflow.config import GRAPH_SHARES, load_config
 from agentflow.graph_http import CALL
 
@@ -100,8 +100,7 @@ def enabled() -> bool:
 def _read_text(path: Path) -> str | None:
     """The text of `path`, opened with no symlink followed and never blocking, at most `layers.MAX_CONFIG_BYTES`;
     None when it is longer or not a regular file. Raises `OSError` and `UnicodeDecodeError`."""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
-    fd = os.open(path, flags)
+    fd = platform_compat.open_nofollow(path, os.O_RDONLY | getattr(os, "O_CLOEXEC", 0), nonblock=True)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             return None

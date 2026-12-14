@@ -42,7 +42,7 @@ import stat
 from pathlib import Path
 from typing import Literal
 
-from agentflow import hitl, overlays, route, sizing, sources, workspace
+from agentflow import hitl, overlays, platform_compat, route, sizing, sources, workspace
 from agentflow.conditions import fmt
 from agentflow.config import ROUTE_PROFILES, ROUTE_STEP_ID, Step, resolve_model
 from agentflow.flow_control import halted
@@ -254,7 +254,7 @@ class RouteLane:
     def _inline_input(self, name: str) -> str:
         """One run input (the runner's own copy, in the run directory) as a block of the card, cut to `INLINE_MAX`."""
         try:  # never through a symlink, never a FIFO or device, and only its start
-            fd = os.open(self.run.dir / name, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
+            fd = platform_compat.open_nofollow(self.run.dir / name, os.O_RDONLY, nonblock=True)
             try:
                 data = os.read(fd, INLINE_MAX_BYTES + 1) if stat.S_ISREG(os.fstat(fd).st_mode) else None
             finally:

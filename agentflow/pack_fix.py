@@ -18,7 +18,7 @@ import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from agentflow import pack
+from agentflow import pack, platform_compat
 from agentflow.config import Issue
 
 MAX_PROMPT_BYTES = 1_000_000  # a prompt larger than this is skipped, never read whole
@@ -312,9 +312,9 @@ def shown(text: str) -> str:
 
 def _read(path: Path, follow: bool) -> tuple[bytes, str] | Skipped:
     """The bytes and text of a prompt, read with one bounded open (following a symlink only when `follow`)."""
-    flags = os.O_RDONLY | os.O_NONBLOCK | (0 if follow else os.O_NOFOLLOW)
     try:
-        fd = os.open(path, flags)
+        fd = (platform_compat.open_nonblock(path, os.O_RDONLY) if follow
+              else platform_compat.open_nofollow(path, os.O_RDONLY, nonblock=True))
     except OSError as exc:
         return Skipped(path, "a symlink" if exc.errno == errno.ELOOP or path.is_symlink() else "not readable")
     try:
@@ -461,23 +461,20 @@ def _inside_prompts(path: Path) -> bool:
             and not folder.is_symlink() and not folder.parent.is_symlink())
 
 
-_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-
-
 def _apply_one(fix: Fix) -> str | None:
     """Apply one fix through directory handles opened without following a symlink, so no folder on the way can be
     swapped for a link once checked. The file must still be the one regular, singly linked file `findings` read,
     holding the same bytes; a rewrite goes to a new file renamed over it, so nothing is written through a link and
     an interrupted write leaves the old prompt. Returns why it was skipped, or None once applied."""
     name = fix.path.name
-    pack_dir = os.open(fix.path.parent.parent, _DIR)
+    pack_dir = platform_compat.open_dir_nofollow(fix.path.parent.parent)
     try:
-        folder = os.open("prompts", _DIR, dir_fd=pack_dir)
+        folder = platform_compat.open_dir_in(pack_dir, "prompts")
     finally:
         os.close(pack_dir)
     try:
         try:
-            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+            fd = platform_compat.open_in(folder, name, os.O_RDONLY, nonblock=True)
         except OSError:
             return "changed since it was read"
         try:
@@ -493,17 +490,16 @@ def _apply_one(fix: Fix) -> str | None:
             return "changed since it was read"
 
         def same() -> bool:
-            current = os.stat(name, dir_fd=folder, follow_symlinks=False)
+            current = platform_compat.stat_in(folder, name)
             return (current.st_dev, current.st_ino) == (info.st_dev, info.st_ino)
 
         if fix.after is None:
             if not same():
                 return "changed since it was read"
-            os.unlink(name, dir_fd=folder)
+            platform_compat.unlink_in(folder, name)
             return None
         temp = f".{name}.fix-{os.getpid()}"
-        out = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, stat.S_IMODE(info.st_mode),
-                      dir_fd=folder)
+        out = platform_compat.create_new_in(folder, temp, stat.S_IMODE(info.st_mode))
         try:
             try:
                 os.fchmod(out, stat.S_IMODE(info.st_mode))
@@ -514,12 +510,12 @@ def _apply_one(fix: Fix) -> str | None:
             finally:
                 os.close(out)
             if not same():
-                os.unlink(temp, dir_fd=folder)
+                platform_compat.unlink_in(folder, temp)
                 return "changed since it was read"
-            os.replace(temp, name, src_dir_fd=folder, dst_dir_fd=folder)
+            platform_compat.replace_in(folder, temp, name)
         except BaseException:
             try:
-                os.unlink(temp, dir_fd=folder)
+                platform_compat.unlink_in(folder, temp)
             except OSError:
                 pass
             raise
