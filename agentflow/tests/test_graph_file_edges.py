@@ -1,0 +1,137 @@
+"""`_FileEdges` (the edge rules of one file's resolution) and `_run_passes` (the per-pass lookup budget)."""
+import ast
+import inspect
+
+import pytest
+
+from agentflow import graph_resolve
+from agentflow.graph_model import Def, Edge, Node, Ref, node_id
+from agentflow.graph_resolve import MAX_SAME_NAME, _FileEdges, _kind_of, _run_passes, _Spent
+
+# resolve's former closures and the `_FileEdges` member each became
+LIFTED = {
+    "add": "add",
+    "link": "link",
+    "symbol": "symbol",
+    "target": "target",
+    "scope": "scope",
+    "state_id": "state",
+}
+
+
+def _b(coarse: bool = False) -> _FileEdges:
+    own = {"f": Def("f", "function", 1, 2, "", "", True)}
+    return _FileEdges("r", "a.py", own, coarse, node_id("r", _kind_of("a.py"), "a.py"), {})
+
+
+def test_add_keeps_first_confidence():
+    b = _b()
+    b.add("s", "d", "calls", "exact")
+    b.add("s", "d", "calls", "heuristic")
+    assert list(b.edges.values()) == [Edge("s", "d", "calls", "exact", "a.py")]
+
+
+def test_add_makes_no_self_edge():
+    b = _b()
+    b.add("x", "x", "calls", "exact")
+    assert b.edges == {}
+
+
+def test_coarse_makes_every_edge_heuristic():
+    b = _b(coarse=True)
+    b.add("s", "d", "calls", "exact")
+    b.link("s", "inherits", [("b.py", "B")])
+    assert len(b.edges) == 2
+    assert {e.confidence for e in b.edges.values()} == {"heuristic"}
+
+
+def test_link_caps_at_max_same_name():
+    b = _b()
+    b.link("s", "calls", [(f"f{i}.py", "N") for i in range(MAX_SAME_NAME + 1)])
+    assert b.edges == {}
+    b.link("s", "calls", [(f"f{i}.py", "N") for i in range(MAX_SAME_NAME)])
+    assert len(b.edges) == MAX_SAME_NAME
+    b2 = _b()
+    b2.link("s", "calls", [])
+    assert b2.edges == {}
+    b3 = _b()
+    b3.link("s", "calls", [("b.py", "B"), ("b.py", "B")])
+    assert [e.confidence for e in b3.edges.values()] == ["exact"]
+
+
+def test_link_confidence_by_target_count():
+    b = _b()
+    b.link("s", "calls", [("b.py", "B")], "heuristic")
+    assert [e.confidence for e in b.edges.values()] == ["heuristic"]
+    b = _b()
+    b.link("s", "calls", [("b.py", "B")])
+    (edge,) = b.edges.values()
+    assert edge.confidence == "exact"
+    assert edge.dst == node_id("r", "symbol", "b.py", "B")
+    b = _b()
+    b.link("s", "calls", [("b.py", "B"), ("c.py", "C")])
+    assert [e.confidence for e in b.edges.values()] == ["heuristic", "heuristic"]
+
+
+def test_scope_target_state():
+    b = _b()
+    assert b.scope(Ref("x", 1, "f")) == node_id("r", "symbol", "a.py", "f")
+    assert b.scope(Ref("x", 1, "g")) == b.me
+    assert b.target("b.py") == node_id("r", _kind_of("b.py"), "b.py")
+    assert b.state("S") == node_id("r", "state", "a.py", "S")
+    assert b.symbol("b.py", "B") == node_id("r", "symbol", "b.py", "B")
+
+
+def test_builder_keeps_the_nodes_dict():
+    nodes: dict[str, Node] = {}
+    b = _FileEdges("r", "a.py", {}, False, "me", nodes)
+    assert b.nodes is nodes
+
+
+def test_result_is_sorted():
+    b = _b()
+    b.nodes["z"] = Node("z", "symbol", "z", "a.py", 1, 1, "code", "", "")
+    b.nodes["a"] = Node("a", "symbol", "a", "a.py", 1, 1, "code", "", "")
+    b.add("s", "z", "calls", "exact")
+    b.add("s", "b", "calls", "exact")
+    b.add("a", "q", "calls", "exact")
+    nodes, edges = b.result()
+    assert [n.id for n in nodes] == ["a", "z"]
+    assert [(e.src, e.dst, e.kind) for e in edges] == [("a", "q", "calls"), ("s", "b", "calls"), ("s", "z", "calls")]
+
+
+def test_run_passes_swallows_spent_per_pass():
+    b = _b()
+
+    def first() -> None:
+        b.add("s", "d1", "calls", "exact")
+        raise _Spent
+
+    def second() -> None:
+        b.add("s", "d2", "calls", "exact")
+
+    _run_passes([first, second])
+    assert sorted(e.dst for e in b.edges.values()) == ["d1", "d2"]
+
+
+def test_run_passes_lets_other_errors_out():
+    ran: list[str] = []
+
+    def bad() -> None:
+        raise ValueError("boom")
+
+    def later() -> None:
+        ran.append("later")
+
+    with pytest.raises(ValueError):
+        _run_passes([bad, later])
+    assert ran == []
+
+
+def test_closure_is_lifted():
+    tree = ast.parse(inspect.getsource(graph_resolve.resolve).replace("\n    ", "\n", 0))
+    fn = tree.body[0]
+    nested = {n.name for n in ast.walk(fn) if isinstance(n, ast.FunctionDef) and n is not fn}
+    for closure, member in LIFTED.items():
+        assert closure not in nested, f"{closure} is still a closure of resolve"
+        assert callable(getattr(_FileEdges, member))

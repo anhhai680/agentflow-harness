@@ -70,7 +70,7 @@ which asserts, by `ast.parse(Path(graph_resolve.__file__).read_text())`, that no
 - Produces (C2): `_FileEdges(repo_id: str, path: str, own: Mapping[str, Def], coarse: bool, me: str, nodes: dict[str, Node])` — keeps the given `nodes` dict (no copy), `edges: dict[tuple[str, str, str], Edge] = {}`. Members: `add(src, dst, kind, confidence) -> None`, `link(src, kind, hits: Sequence[tuple[str, str]], confidence="exact") -> None`, `symbol(file, name) -> str`, `target(file) -> str`, `scope(ref: Ref) -> str`, `state(name) -> str`, `result() -> tuple[list[Node], list[Edge]]`.
 - Produces (C4): `_run_passes(passes: Iterable[Callable[[], None]]) -> None`.
 
-- [ ] **Step 1: Write the failing tests** in `agentflow/tests/test_graph_file_edges.py` (import `_FileEdges`, `_run_passes`, `_Spent`, `_kind_of`, `MAX_SAME_NAME`, `resolve` from `agentflow.graph_resolve`; `Def`, `Ref`, `Node`, `Edge`, `node_id` from `agentflow.graph_model`). A fixture builder `_b(coarse=False)` returns `_FileEdges("r", "a.py", {"f": Def("f", "function", 1, 2, "", "", True)}, coarse, "r:file:a.py#", {})` (use `node_id("r", _kind_of("a.py"), "a.py")` for `me`).
+- [x] **Step 1: Write the failing tests** in `agentflow/tests/test_graph_file_edges.py` (import `_FileEdges`, `_run_passes`, `_Spent`, `_kind_of`, `MAX_SAME_NAME`, `resolve` from `agentflow.graph_resolve`; `Def`, `Ref`, `Node`, `Edge`, `node_id` from `agentflow.graph_model`). A fixture builder `_b(coarse=False)` returns `_FileEdges("r", "a.py", {"f": Def("f", "function", 1, 2, "", "", True)}, coarse, "r:file:a.py#", {})` (use `node_id("r", _kind_of("a.py"), "a.py")` for `me`).
   - `test_add_keeps_first_confidence`: `add("s","d","calls","exact")`, then `add("s","d","calls","heuristic")` → `list(b.edges.values()) == [Edge("s","d","calls","exact","a.py")]`.
   - `test_add_makes_no_self_edge`: `add("x","x","calls","exact")` → `b.edges == {}`.
   - `test_coarse_makes_every_edge_heuristic`: with `coarse=True`, `add("s","d","calls","exact")` and `link("s","inherits",[("b.py","B")])` → both edges have `confidence == "heuristic"`.
@@ -83,22 +83,22 @@ which asserts, by `ast.parse(Path(graph_resolve.__file__).read_text())`, that no
   - `test_run_passes_lets_other_errors_out`: a pass raising `ValueError` → `pytest.raises(ValueError)`; a later pass did not run.
   - The `LIFTED` table and `test_closure_is_lifted` (File Structure above) with rows `add`, `link`, `symbol`, `target`, `scope`, `state_id` → `_FileEdges.add`, `.link`, `.symbol`, `.target`, `.scope`, `.state`.
 
-- [ ] **Step 2: Run to verify they fail**
+- [x] **Step 2: Run to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_file_edges.py --import-mode=prepend -q`
 Expected: FAIL with `ImportError: cannot import name '_FileEdges'`.
 
-- [ ] **Step 3: Implement `_FileEdges` and `_run_passes`**, bodies copied from `add` (:2533), `target` (:2537), `scope` (:2579), `symbol` (:2582), `link` (:2585), `state_id` (:2689) and the closing `return sorted(...)` line. `_run_passes` is `for p in passes: try: p() except _Spent: pass` with the existing comment `# the edges so far stay; the rest of this file's code edges are not resolved`.
+- [x] **Step 3: Implement `_FileEdges` and `_run_passes`**, bodies copied from `add` (:2533), `target` (:2537), `scope` (:2579), `symbol` (:2582), `link` (:2585), `state_id` (:2689) and the closing `return sorted(...)` line. `_run_passes` is `for p in passes: try: p() except _Spent: pass` with the existing comment `# the edges so far stay; the rest of this file's code edges are not resolved`.
 
-- [ ] **Step 4: Make `resolve` use it.** After `me` is computed, `b = _FileEdges(repo_id, path, own, coarse, me, nodes)`; delete the six closures; replace every `add(`/`link(`/`symbol(`/`target(`/`scope(`/`state_id(` call in `resolve` and its remaining closures with `b.add(` etc.; the three `return sorted(...)` lines become `return b.result()`. `nodes.setdefault` calls may keep the local `nodes` (same dict). Nothing else moves.
+- [x] **Step 4: Make `resolve` use it.** After `me` is computed, `b = _FileEdges(repo_id, path, own, coarse, me, nodes)`; delete the six closures; replace every `add(`/`link(`/`symbol(`/`target(`/`scope(`/`state_id(` call in `resolve` and its remaining closures with `b.add(` etc.; the three `return sorted(...)` lines become `return b.result()`. `nodes.setdefault` calls may keep the local `nodes` (same dict). Nothing else moves.
 
-- [ ] **Step 5: Run the new tests and the behaviour proof**
+- [x] **Step 5: Run the new tests and the behaviour proof**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_file_edges.py agentflow/tests/test_graph_resolve.py agentflow/tests/test_graph_resolve_k9.py agentflow/tests/test_graph_resolve_k9c.py agentflow/tests/test_graph_resolve_node.py agentflow/tests/test_graph_resolve_jvm.py agentflow/tests/test_graph_resolve_go.py agentflow/tests/test_graph_resolve_consts.py --import-mode=prepend -q`
 Expected: all pass.
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 6: Commit** (the runner commits): "Add the per-file edge builder that holds resolve's edge rules"
+- [x] **Step 6: Commit** (the runner commits): "Add the per-file edge builder that holds resolve's edge rules"
 
 ---
 
