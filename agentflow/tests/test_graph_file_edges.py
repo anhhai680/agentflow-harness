@@ -21,6 +21,15 @@ LIFTED = {
 LIFTED_PASSES = {
     "keyed_calls": "_keyed_call_edges",
     "domain": "_table_edges",
+    "handled": "_handled_by_edges",
+    "entity_has": "_entity_has_edges",
+    "entity": "_is_entity",
+    "entities": "_entity_targets",
+    "code": "_namespace_inherits_calls_edges",
+    "wiring": "_namespace_binds_edges",
+    "implementations": "_namespace_implementation_binds_edges",
+    "views": "_view_renders_edges",
+    "razor": "_razor_edges",
 }
 INLINE_PASSES = (
     "_contains_edges",
@@ -29,6 +38,7 @@ INLINE_PASSES = (
     "_manifest_link_depends_on_edges",
     "_call_references_edges",
     "_state_contains_edges",
+    "_reach_edges",
 )
 
 
@@ -158,3 +168,25 @@ def test_inline_passes_exist():
         fn = getattr(graph_resolve, name)
         assert inspect.isfunction(fn)
         assert next(iter(inspect.signature(fn).parameters)) == "b"
+
+
+class _CountingReads:
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def facts(self, file: str) -> None:
+        self.calls += 1
+        return None
+
+
+def test_is_entity_caches_in_the_given_dict():
+    reads = _CountingReads()
+    classes: dict[str, set[str]] = {"a.py": {"A"}}
+    assert graph_resolve._is_entity(classes, reads, "a.py", "A") is True
+    assert reads.calls == 0
+    assert graph_resolve._is_entity(classes, reads, "b.py", "B") is False
+    assert graph_resolve._is_entity(classes, reads, "b.py", "B") is False
+    assert reads.calls == 1
+    assert classes["b.py"] == set()
+    assert graph_resolve._is_entity({}, reads, "b.py", "B") is False
+    assert reads.calls == 2

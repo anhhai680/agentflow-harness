@@ -148,16 +148,16 @@ Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
   - `_razor_edges(b, facts, index: Index)` — own `_Lookups`, `charged` and `_Spent` exactly as the closure.
   - `_reach_edges(b, imported: Sequence[str], reached: Sequence[tuple[Ref, str, str]])` — :2867–2874, reads `is_test(b.path)`.
 
-- [ ] **Step 1: Add the failing rows** to `LIFTED`: `handled`, `entity_has`, `entity`, `entities`, `code`, `wiring`, `implementations`, `views`, `razor` → their passes/helpers above; add `_reach_edges` to `test_inline_passes_exist`. Add `test_is_entity_caches_in_the_given_dict`: a stub class with a `facts(self, file)` method that counts calls and returns `None`; `classes = {"a.py": {"A"}}`; `_is_entity(classes, stub, "a.py", "A") is True` with 0 stub calls; `_is_entity(classes, stub, "b.py", "B") is False` twice → 1 stub call and `classes["b.py"] == set()`; a fresh `{}` dict passed to a new call reads `b.py` again (2 calls) — the cache is the caller's, not module state.
-- [ ] **Step 2: Run** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_file_edges.py --import-mode=prepend -q` — Expected: new cases FAIL.
-- [ ] **Step 3: Lift the passes and rewrite the branch** so it reads:
+- [x] **Step 1: Add the failing rows** to `LIFTED`: `handled`, `entity_has`, `entity`, `entities`, `code`, `wiring`, `implementations`, `views`, `razor` → their passes/helpers above; add `_reach_edges` to `test_inline_passes_exist`. Add `test_is_entity_caches_in_the_given_dict`: a stub class with a `facts(self, file)` method that counts calls and returns `None`; `classes = {"a.py": {"A"}}`; `_is_entity(classes, stub, "a.py", "A") is True` with 0 stub calls; `_is_entity(classes, stub, "b.py", "B") is False` twice → 1 stub call and `classes["b.py"] == set()`; a fresh `{}` dict passed to a new call reads `b.py` again (2 calls) — the cache is the caller's, not module state.
+- [x] **Step 2: Run** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_file_edges.py --import-mode=prepend -q` — Expected: new cases FAIL.
+- [x] **Step 3: Lift the passes and rewrite the branch** so it reads:
   - `NAMESPACE_LANGS`: build `flow` and `imported, reached` as today, then `_run_passes([...])` with, in this order, `partial(_namespace_inherits_calls_edges, b, facts, flow, reached)`, `partial(_handled_by_edges, b, facts, partial(_handlers, path=path, own=own, flow=flow), conventional, declared, shadows)`, `partial(_namespace_binds_edges, b, facts, flow)`, `partial(_namespace_implementation_binds_edges, b, facts, flow)`, `partial(_view_renders_edges, b, facts, flow)`, and `partial(_entity_has_edges, b, facts, flow.scope.types, flow.lookups)` appended only when `facts.lang in ENTITY_LANGS`.
   - `razor`: `_razor_edges(b, facts, index)`; `return b.result()`.
   - other non-JS/Python: `_handled_by_edges(b, facts, partial(_handlers, path=path, own=own, flow=None), conventional, declared, shadows)` (direct call, no `_Spent` catch, as today).
   - `NAMESPACE_LANGS` or Go: Go computes `_go_reach(path, facts, own, index)`; `_reach_edges(b, imported, reached)`; `return b.result()`.
   The JS branch still calls `handled` and `entity_has` until Task 4 — point those calls at the new passes now (`_handled_by_edges(b, facts, partial(_script_handlers, path=path, own=own, names=names), conventional, declared, shadows)`, `_entity_has_edges(b, facts, names.types, lookups)`) inside the existing lambdas, so no closure refers to a deleted one.
-- [ ] **Step 4: Run** the Task 2 Step 4 commands — Expected: all pass; ruff `All checks passed!`
-- [ ] **Step 5: Commit**: "Lift resolve's namespace, Razor and reach passes to top-level functions"
+- [x] **Step 4: Run** the Task 2 Step 4 commands — Expected: all pass; ruff `All checks passed!`
+- [x] **Step 5: Commit**: "Lift resolve's namespace, Razor and reach passes to top-level functions"
 
 ---
 
