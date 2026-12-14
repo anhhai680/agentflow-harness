@@ -310,7 +310,7 @@
 - Modify: `ARCHITECTURES.md` (§5 module map: a row for `platform_compat` and `platform_posix`; §5.1: one entry each; §9: "Platform calls (locks, process trees, safe opens, owner-only files) go through `platform_compat` only; `test_invariants.py` rule 5 enforces it."), `CHANGELOG.md` (`### Changed` under `## [Unreleased]`: "POSIX calls go through one platform seam; no behaviour change"), `pyproject.toml` and `agentflow/pack.py` (`3.83` → `3.84`, or the next minor past `main`'s version if `main` has moved on).
 - No feature-map entry and no §14 line (spec §8).
 
-- [ ] **Step 1: Edit the docs and the changelog line.**
-- [ ] **Step 2: Bump the version.** Raise the version in both files, rename `## [Unreleased]` to `## [3.84] - <date>`, and add a fresh empty `## [Unreleased]` above it.
-- [ ] **Step 3: Verify.** Run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_feature_map.py --import-mode=prepend -q`, `bin/agentflow validate` (expect `0 warnings`), `bin/agentflow explain feature --module x` (output unchanged against `main`) and `uvx ruff@0.17.4 check .`. Expected: PASS, `0 warnings`, `All checks passed!`.
-- [ ] **Step 4: Commit.** `Document the platform seam and release 3.84`.
+- [x] **Step 1: Edit the docs and the changelog line.**
+- [x] **Step 2: Bump the version.** Raise the version in both files, rename `## [Unreleased]` to `## [3.84] - <date>`, and add a fresh empty `## [Unreleased]` above it.
+- [x] **Step 3: Verify.** Run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_feature_map.py --import-mode=prepend -q`, `bin/agentflow validate` (expect `0 warnings`), `bin/agentflow explain feature --module x` (output unchanged against `main`) and `uvx ruff@0.17.4 check .`. Expected: PASS, `0 warnings`, `All checks passed!`.
+- [x] **Step 4: Commit.** `Document the platform seam and release 3.84`.
