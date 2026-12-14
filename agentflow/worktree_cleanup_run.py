@@ -10,12 +10,11 @@ merged, pushed and clean is kept, and each look records one event the board and 
 
 from __future__ import annotations
 
-import fcntl
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
-from agentflow import auto_merge, forge
+from agentflow import auto_merge, forge, platform_compat
 from agentflow import worktree_cleanup as wc
 from agentflow.claims import one_line
 from agentflow.forge import HostError
@@ -221,13 +220,13 @@ def sweep(cfg: Config, repo: Path, now: datetime | None = None) -> list[str]:
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "a", encoding="utf-8") as handle:
             try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                platform_compat.lock(handle, blocking=False)
             except OSError:
                 return []
             try:
                 return _sweep(cfg, Path(repo), now or datetime.now(UTC))
             finally:
-                fcntl.flock(handle, fcntl.LOCK_UN)
+                platform_compat.unlock(handle)
     except Exception:  # a sweep that cannot run is tried again at the next tick
         return []
 

@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.85] - 2026-12-14
+
+### Changed
+
+- POSIX calls go through one platform seam; no behaviour change (#208).
+
 ## [3.84] - 2026-12-14
 
 ### Changed

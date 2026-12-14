@@ -274,7 +274,7 @@ def test_token_file_identity_swapped_between_the_checks(monkeypatch):
 def test_token_file_owned_by_someone_else_is_refused(monkeypatch):
     write_token_file(SENTINEL + "\n")
     other = os.getuid() + 1
-    monkeypatch.setattr(github_auth.os, "getuid", lambda: other)
+    monkeypatch.setattr(os, "getuid", lambda: other)
     with pytest.raises(GitHubAuthError) as err:
         github_auth.token("file")
     assert err.value.kind == "refused_file"

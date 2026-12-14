@@ -16,14 +16,13 @@ import os
 import re
 import shlex
 import shutil
-import signal
 import subprocess
 import urllib.parse
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal, Sequence
 
-from agentflow import claims, forge, ghe_checks, integrations, integrations_run, keepawake, layers, metrics, pack, repo_set, run_env, safeio
+from agentflow import claims, forge, ghe_checks, integrations, integrations_run, keepawake, layers, metrics, pack, platform_compat, repo_set, run_env, safeio
 from agentflow.config import AzureBoardsPolicy, Config, ConfigError, load_config
 from agentflow.integrations import Connection, Hosts
 from agentflow.state import runs_root
@@ -91,14 +90,15 @@ def run_bounded(argv: list[str], cwd: Path, env: dict[str, str] | None = None) -
     `env` is the process environment of the command; None keeps this process's."""
     try:
         proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True)
+                                stderr=subprocess.STDOUT, text=True, errors="replace", **platform_compat.spawn_options())
     except OSError as exc:
         return None, str(exc)
+    platform_compat.track(proc)
     try:
         output, _ = proc.communicate(timeout=TIMEOUT_S)
     except subprocess.TimeoutExpired:
         try:
-            os.killpg(proc.pid, signal.SIGKILL)
+            platform_compat.kill_tree(proc.pid)
         except OSError:
             proc.kill()
         proc.communicate()

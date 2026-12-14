@@ -40,7 +40,7 @@ from pathlib import Path
 
 from agentflow.config import CONFORMANCE_FAILED, PR_SYNC_PIPELINE, Config, ConfigError, load_config
 from agentflow.config_trust import pin_hosts, run_config_path
-from agentflow import graph_pin, hitl, pack, safeio, sizing
+from agentflow import graph_pin, hitl, pack, platform_compat, safeio, sizing
 from agentflow.events import lock_state, parse_iso
 from agentflow.gitops import GitError, commits_between, dirty_paths, drop_shelves
 from agentflow.issue_status import link, release
@@ -195,37 +195,18 @@ def _drop_record_tree(run: Run, cfg: Config | None) -> None:
 
 
 def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
+    return platform_compat.pid_alive(pid)
 
 
 def _ps(pid: int) -> tuple[float, str] | None:
-    """`(start time as epoch seconds, command line)` of `pid`, or None when `ps` cannot say. `-ww` and no `COLUMNS`:
-    procps `ps` cuts its last column to `$COLUMNS` even into a pipe, which would hide the agent's command."""
-    env = {key: value for key, value in os.environ.items() if key != "COLUMNS"}
-    try:
-        done = subprocess.run(["ps", "-ww", "-p", str(pid), "-o", "lstart=", "-o", "command="], capture_output=True,
-                              text=True, env={**env, "LC_ALL": "C"}, timeout=5, check=False)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    parts = done.stdout.strip().split(None, 5)
-    if done.returncode != 0 or len(parts) < 6:
-        return None
-    try:
-        started = time.mktime(time.strptime(" ".join(parts[:5]), "%a %b %d %H:%M:%S %Y"))
-    except (ValueError, OverflowError):
-        return None
-    return started, parts[5]
+    """`(start time as epoch seconds, command line)` of `pid`, or None when the platform cannot say."""
+    return platform_compat.process_info(pid)
 
 
-def _runner_group(run: Run) -> int | None:
+def _runner_pid(run: Run) -> int | None:
+    """The PID in the run's `runner.lock`, or None when there is none."""
     try:
-        return os.getpgid(int((run.dir / "runner.lock").read_text(encoding="utf-8").strip()))
+        return int((run.dir / "runner.lock").read_text(encoding="utf-8").strip())
     except (OSError, ValueError):
         return None
 
@@ -239,14 +220,9 @@ def _why_not(run: Run, row: dict, commands: dict[str, list[str]]) -> str | None:
         return "it is this process"
     if not _alive(pid):
         return "it is not running"
-    try:
-        sid, group = os.getsid(pid), os.getpgid(pid)
-    except (ProcessLookupError, PermissionError):
-        return "it is not running (or not ours)"
-    if group in (os.getpgrp(), _runner_group(run)):
-        return "it is in this process's or the runner's process group"
-    if sid != pid or group != pid:
-        return "it is not the session leader the runner starts each agent as"
+    why = platform_compat.tree_check(pid, _runner_pid(run))
+    if why is not None:
+        return why
     command = commands.get(str(row.get("agent")))
     if not command:
         return f"agent {row.get('agent')!r} has no configured command"
@@ -314,7 +290,7 @@ def _own_cfg(run: Run, cfg: Config | None) -> Config | None:
 
 def _signal(pid: int, sig: int) -> bool:
     try:
-        os.killpg(pid, sig)
+        (platform_compat.kill_tree if sig == signal.SIGKILL else platform_compat.terminate_tree)(pid)
     except ProcessLookupError:
         return False
     return True
@@ -506,5 +482,5 @@ def spawn_resume(run: Run, config: str | Path | None = None) -> Path:
         raise ControlError(f"{exc}: remove it, then resume {run.id}") from exc
     with log:
         subprocess.Popen(command, cwd=run.repo, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                         start_new_session=True)
+                         **platform_compat.detach_options())
     return log_path

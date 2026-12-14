@@ -393,3 +393,39 @@ def test_main_refuses_in_a_run(repos, monkeypatch, capsys):
 
     assert refresh.main([]) == 2
     assert "not run" in capsys.readouterr().out
+
+
+def test_the_pass_lock_is_taken_without_waiting_through_the_seam(repos, monkeypatch):
+    from agentflow import platform_compat
+
+    asked: list[bool] = []
+
+    def busy(_target, *, blocking=True):
+        asked.append(blocking)
+        raise BlockingIOError
+
+    monkeypatch.setattr(platform_compat, "lock", busy)
+    refresh.graph_dir().mkdir(parents=True, exist_ok=True)
+    (refresh.graph_dir() / refresh.LOCK).write_text("", encoding="utf-8")
+    assert refresh.pass_running() is True
+    assert asked == [False]
+
+
+def test_the_pass_lock_refuses_a_symlink_through_the_seam(repos):
+    refresh.graph_dir().mkdir(parents=True, exist_ok=True)
+    target = refresh.graph_dir() / "elsewhere"
+    target.write_text("", encoding="utf-8")
+    (refresh.graph_dir() / refresh.LOCK).symlink_to(target)
+    with pytest.raises(OSError), refresh._lock(create=False):
+        pytest.fail("a symlink must never be opened as the lock")
+    assert refresh.pass_running() is False
+
+
+def test_start_spawns_with_the_seams_detach_options(repos, monkeypatch):
+    from agentflow import platform_compat
+
+    monkeypatch.setattr(platform_compat, "detach_options", lambda: {"close_fds": False})
+    calls: list = []
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: calls.append((a, k)))
+    assert refresh.start([repos.lib]) is True
+    assert calls[0][1]["close_fds"] is False and "start_new_session" not in calls[0][1]

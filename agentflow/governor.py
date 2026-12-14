@@ -39,7 +39,6 @@ everything read from it is checked and a bad entry governs nothing.
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import math
@@ -54,7 +53,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, TextIO
 
-from agentflow import config, events, pack, run_env, safeio
+from agentflow import config, events, pack, platform_compat, run_env, safeio
 from agentflow.config import Config, Usage
 from agentflow.config_trust import layers_sha256
 
@@ -470,7 +469,7 @@ class WindowFile:
             deadline = time.monotonic() + wait
             while True:
                 try:
-                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    platform_compat.lock(handle.fileno(), blocking=False)
                     return handle
                 except BlockingIOError:
                     pass

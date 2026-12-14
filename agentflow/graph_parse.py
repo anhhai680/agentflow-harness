@@ -33,7 +33,6 @@ import os
 import queue
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -41,6 +40,7 @@ import threading
 import time
 from pathlib import Path
 
+from agentflow import platform_compat
 from agentflow.graph_model import LANGUAGES, SYNTAX_LANGS, Facts, check_facts, empty, is_coarse
 
 PARSE_TIMEOUT_S, MAX_RESTARTS, RSS_MAX_MB, REPLY_MAX_BYTES = 10, 20, 1024, 4 * 1024 * 1024
@@ -56,7 +56,6 @@ THREAD_JOIN_S = 2.0
 _HELLO_KEYS = frozenset(("ready", "pid", "languages"))
 _REPLY_KEYS = frozenset(("id", "facts"))
 _VERSION = re.compile(r"[A-Za-z0-9.+_-]{1,40}")
-_DIGITS = re.compile(r"[0-9]{1,15}")
 _EOF, _LONG = "eof", "long"  # what the reader thread puts after the last line: end of output, or a line over the cap
 
 
@@ -87,15 +86,7 @@ def worker_env() -> dict[str, str]:
 
 def rss_mb(pid: int, group: int) -> float | None:
     """The resident size of `pid` in MiB, or None when `ps` gives no number or `pid` is not in process group `group`."""
-    try:
-        out = subprocess.run(["ps", "-o", "rss=,pgid=", "-p", str(pid)], stdin=subprocess.DEVNULL,
-                             capture_output=True, text=True, errors="replace", timeout=PS_TIMEOUT_S, env=worker_env())
-    except (OSError, subprocess.SubprocessError):
-        return None
-    fields = out.stdout.split()
-    if len(fields) != 2 or not all(_DIGITS.fullmatch(f) for f in fields) or int(fields[1]) != group:
-        return None
-    return int(fields[0]) / 1024
+    return platform_compat.rss_mb(pid, group, env=worker_env(), timeout_s=PS_TIMEOUT_S)
 
 
 def _int(value: object) -> bool:
@@ -191,10 +182,11 @@ class _Worker:
         self.reader: threading.Thread | None = None
         try:
             self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                         cwd=self.cwd, env=worker_env(), start_new_session=True)
+                                         cwd=self.cwd, env=worker_env(), **platform_compat.spawn_options())
         except BaseException:
             shutil.rmtree(self.cwd, ignore_errors=True)
             raise
+        platform_compat.track(self.proc)
         try:
             reader = threading.Thread(target=_read_lines, args=(self.proc.stdout, self.lines, self.stop), daemon=True)
             reader.start()
@@ -215,7 +207,7 @@ class _Worker:
     def kill(self) -> None:
         self.stop.set()
         with contextlib.suppress(ProcessLookupError, PermissionError):  # it may have ended on its own meanwhile
-            os.killpg(self.proc.pid, signal.SIGKILL)
+            platform_compat.kill_tree(self.proc.pid)
         self.proc.wait()
         if self.writer is not None:
             self.writer.join(THREAD_JOIN_S)

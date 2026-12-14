@@ -11,7 +11,6 @@ hand-marked entries, and a change is refused until the file is repaired or delet
 
 from __future__ import annotations
 
-import fcntl
 import json
 import os
 import threading
@@ -20,6 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from agentflow import platform_compat
 from agentflow.state import runs_root
 
 QUEUE_FILE = "queue.json"  # written by `module_queue.QueueState`
@@ -88,7 +88,7 @@ def _change(repo: Path, edit: Callable[[dict[str, dict]], Any]) -> Any:
     root.mkdir(parents=True, exist_ok=True)
     fd = os.open(root / LOCK, os.O_RDWR | os.O_CREAT, 0o644)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        platform_compat.lock(fd)
         marks, error = read_marks(repo)
         if error:
             raise ValueError(error)

@@ -69,3 +69,28 @@ def test_the_switch_turns_it_off(monkeypatch):
     monkeypatch.setattr(keepawake, "inhibitor_argv", lambda pid, platform=None: pytest.fail("must not start"))
     with keepawake.holding():
         pass
+
+
+def test_the_inhibitor_starts_with_the_seams_detach_options(which, monkeypatch):
+    from agentflow import platform_compat
+
+    monkeypatch.delenv(keepawake.OFF_ENV, raising=False)
+    monkeypatch.setattr(platform_compat, "detach_options", lambda: {"close_fds": False})
+    seen: dict = {}
+
+    class Child:
+        def terminate(self):
+            pass
+
+        def wait(self, timeout=None):
+            pass
+
+    def popen(argv, **kw):
+        seen.update(kw)
+        return Child()
+
+    monkeypatch.setattr(keepawake, "inhibitor_argv", lambda pid, platform=None: ["inhibit", str(pid)])
+    monkeypatch.setattr(keepawake.subprocess, "Popen", popen)
+    with keepawake.holding():
+        pass
+    assert seen["close_fds"] is False and "start_new_session" not in seen

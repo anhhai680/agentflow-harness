@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from agentflow import platform_compat
+
 MAX_TASK_STEPS = 8
 MAX_TASK_FILES = 8
 
@@ -418,7 +420,7 @@ def is_module_id(module: str, spec_file: str) -> bool:
 def read_header(path: Path, limit: int = HEADER_MAX) -> str:
     """At most `limit` bytes of the regular file at `path`, decoded as UTF-8 with bad bytes replaced. It never
     follows a symlink or waits on a pipe: either raises `OSError`, as an unreadable file does."""
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
+    fd = platform_compat.open_nofollow(path, os.O_RDONLY, nonblock=True)
     with os.fdopen(fd, "rb") as handle:
         if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
             raise OSError(f"{path} is not a regular file")

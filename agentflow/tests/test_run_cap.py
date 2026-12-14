@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from agentflow import flow, flow_control, gates, inbox_view, layers, lanes, pack, pipeline, run_cap, views
+from agentflow import flow, flow_control, gates, inbox_view, layers, lanes, pack, pipeline, platform_compat, run_cap, views
 from agentflow.sizing_lane import SizingLane
 from agentflow.state import Run
 from agentflow.tests.conftest import user_config_file
@@ -460,3 +460,15 @@ def test_the_cap_lives_in_the_user_state_root(flow_repo):
 
     finished(in_turn(flow_repo, work))
     assert seen == [sorted(["0.lock", run_cap.MUTEX])]
+
+
+def test_the_cap_mutex_is_tried_through_the_platform_seam(monkeypatch):
+    asked = []
+
+    def busy(target, *, blocking=True):
+        asked.append(blocking)
+        raise BlockingIOError
+
+    monkeypatch.setattr(platform_compat, "lock", busy)
+    assert run_cap._try_lock(0) is False
+    assert asked == [False]

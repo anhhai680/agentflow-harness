@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import fcntl
 import functools
 import json
 import math
@@ -42,6 +41,7 @@ try:
         graph_workspace,
         layers,
         pack,
+        platform_compat,
         safeio,
     )
     from agentflow.config import load_config
@@ -56,6 +56,7 @@ except ImportError:  # run as a script: the repo root goes on sys.path, as in fl
         graph_workspace,
         layers,
         pack,
+        platform_compat,
         safeio,
     )
     from agentflow.config import load_config
@@ -84,9 +85,9 @@ def _lock(*, create: bool) -> Iterator[str]:
         safeio.ensure_dir(directory)
     elif directory.is_symlink():
         raise safeio.SymlinkRefused(f"refusing to use a symlink at {directory}")
-    flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK | (os.O_CREAT if create else 0)
+    flags = os.O_RDWR | (os.O_CREAT if create else 0)
     try:
-        fd: int | None = os.open(directory / LOCK, flags, 0o600)
+        fd: int | None = platform_compat.open_nofollow(directory / LOCK, flags, 0o600, nonblock=True)
     except FileNotFoundError:
         fd = None
     if fd is None:
@@ -96,14 +97,14 @@ def _lock(*, create: bool) -> Iterator[str]:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError(f"{directory / LOCK} is not a regular file")
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            platform_compat.lock(fd, blocking=False)
         except BlockingIOError:
             yield _BUSY
             return
         try:
             yield _HELD
         finally:
-            fcntl.flock(fd, fcntl.LOCK_UN)
+            platform_compat.unlock(fd)
     finally:
         os.close(fd)
 
@@ -387,7 +388,7 @@ def start(repos: Sequence[Path]) -> bool:
             subprocess.Popen(
                 [sys.executable, str(Path(__file__).resolve()), *(f"--repo={p}" for p in repos)],
                 cwd=graph_dir(), stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                start_new_session=True)
+                **platform_compat.detach_options())
         finally:
             log.close()  # the child has its own copy
         return True

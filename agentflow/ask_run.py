@@ -8,7 +8,6 @@ citations resolve in that copy. See docs/agentflow-agentflow-knowledge-graph-k7-
 from __future__ import annotations
 
 import dataclasses
-import fcntl
 import json
 import sys
 from collections.abc import Iterator
@@ -16,7 +15,20 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-from agentflow import ask, doctor, gitops, governor, graph_pin, graph_store, pack, pipeline, retro, safeio, workspace
+from agentflow import (
+    ask,
+    doctor,
+    gitops,
+    governor,
+    graph_pin,
+    graph_store,
+    pack,
+    pipeline,
+    platform_compat,
+    retro,
+    safeio,
+    workspace,
+)
 from agentflow.agents import make_agents
 from agentflow.config import ASK_PIPELINE, Config, Phase, Step, worktrees_root
 from agentflow.lanes import Executor
@@ -42,14 +54,14 @@ def _lock(repo: Path) -> Iterator[bool]:
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a", encoding="utf-8") as handle:
         try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            platform_compat.lock(handle, blocking=False)
         except BlockingIOError:
             yield False
             return
         try:
             yield True
         finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+            platform_compat.unlock(handle)
 
 
 def _index_missing(cfg: Config, repo: Path) -> bool:

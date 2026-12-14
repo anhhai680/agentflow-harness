@@ -72,7 +72,6 @@ defaults, writing nothing in its checkout.
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import os
 import itertools
@@ -86,7 +85,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import detect, graph_backlog, graph_git, graph_parse, graph_runs, graph_store, layers, lessons, pack, safeio
+from agentflow import (detect, graph_backlog, graph_git, graph_parse, graph_runs, graph_store, layers, lessons, pack,
+                       platform_compat, safeio)
 from agentflow.graph_git import Entry
 from agentflow.graph_ignore import MAX_FILE_BYTES as IGNORE_MAX_BYTES
 from agentflow.graph_ignore import OVER_CAP, Ignore
@@ -180,14 +180,14 @@ def _locked(directory: Path) -> Iterator[None]:
             os.mkdir(directory, 0o700)
         if directory.is_symlink() or not directory.is_dir():
             raise safeio.SymlinkRefused(f"{directory} is not a directory")
-        fd = os.open(directory / LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        fd = platform_compat.open_nofollow(directory / LOCK, os.O_RDWR | os.O_CREAT, 0o600, nonblock=True)
     except OSError as exc:
         raise BuildError(f"cannot lock the graph directory {directory}: {exc}") from exc
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise BuildError(f"{directory / LOCK} is not a regular file")
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            platform_compat.lock(fd, blocking=False)
         except BlockingIOError:
             raise BuildError("another build is running") from None
         except OSError as exc:  # a filesystem that cannot lock (`ENOLCK`, `EOPNOTSUPP`)

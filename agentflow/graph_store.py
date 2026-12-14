@@ -36,7 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
 
-from agentflow import safeio
+from agentflow import platform_compat, safeio
 from agentflow.graph_http import CALL, GRPC, HTTP, MSG, split_key, token_shaped
 from agentflow.graph_link import (MODULE_ECOSYSTEMS, PROTO_PREFIXES, Ask, GatewayEndpoint, HttpRoute, KeyedRoute, Module, Offer,
                                   Package, Proto, Want, call_lines, import_line, nearest_package, package_index, proto_lines, safe_path)
@@ -299,7 +299,7 @@ def _create_temp(path: Path) -> Path:
     for _ in range(8):
         temp = path.parent / f"{_temp_prefix(path)}{os.getpid()}-{secrets.token_hex(6)}"
         try:
-            fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            fd = platform_compat.open_nofollow(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, nonblock=False)
         except FileExistsError:
             continue
         os.close(fd)
@@ -404,7 +404,7 @@ def publish(conn: sqlite3.Connection, temp: Path, path: Path) -> None:
         discard(conn, temp)
         raise
     try:
-        _fsync(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        platform_compat.fsync_dir(path.parent)
     except OSError:
         pass  # the rename is done; a filesystem that cannot sync a directory is not a failed build
 

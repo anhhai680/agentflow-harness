@@ -31,7 +31,7 @@ ViolationKind = Literal["forbidden_path", "agent_commit", "rejected_trailer", "u
 # Run first on every git call the runner makes after an agent may have touched the repository's shared git state:
 # no hook and no fsmonitor command runs (the agent could have planted either), nothing is hidden from status, and no
 # `refs/replace` object stands in for a real one (a replaced `HEAD` would make every comparison read a forged tree).
-HARDENED = ("--no-replace-objects", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false")
+HARDENED = ("--no-replace-objects", "-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false")
 
 
 @dataclass(frozen=True)

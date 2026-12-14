@@ -626,14 +626,14 @@ def _survive_hangup(run) -> None:
 
     Agents run in their own sessions, so a runner killed by the hangup would leave one working unwatched
     and outside the budget."""
-    from agentflow import safeio
+    from agentflow import platform_compat, safeio
 
     def hangup(_signum, _frame) -> None:
         with safeio.open_append(run.dir / "runner.log") as log:
             os.dup2(log.fileno(), 1)
             os.dup2(log.fileno(), 2)
-
-    signal.signal(signal.SIGHUP, hangup)
+    for signum in platform_compat.hangup_signals():
+        signal.signal(signum, hangup)
 
 
 def _continue(run, args: argparse.Namespace, cfg=None, recorded: bool = True) -> int:

@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 
 import pytest
-from agentflow import backlog, backlog_file, backlog_import, finished, module_queue, work_source
+from agentflow import backlog, backlog_file, backlog_import, finished, module_queue, platform_compat, work_source
 from agentflow.flow import main
 from agentflow.state import runs_root
 
@@ -607,3 +607,20 @@ def test_cli_from_choices(boards_flow, capsys):
     assert capsys.readouterr().out.splitlines()[0] == "wrote backlog.yml (2 items added, 1 skipped; not committed)"
     assert main(["backlog", "import", "--from", "azure-boards"]) == 0  # a second run has nothing to add
     assert capsys.readouterr().out.splitlines()[0] == NOTHING
+
+
+def test_moving_the_hand_marks_takes_their_lock_through_the_platform_seam(tmp_path, monkeypatch):
+    taken = []
+    real = platform_compat.lock
+
+    def spy(target, *, blocking=True):
+        taken.append(blocking)
+        real(target, blocking=blocking)
+
+    monkeypatch.setattr(platform_compat, "lock", spy)
+    root = runs_root(tmp_path)
+    root.mkdir(parents=True)
+    (root / finished.MARKS).write_text("{}", encoding="utf-8")
+    assert backlog_import._move_marks(tmp_path) is True
+    assert taken == [True]
+    assert (root / backlog_import.IMPORTED).is_file()

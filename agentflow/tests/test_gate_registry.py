@@ -5,7 +5,7 @@ import json
 import os
 import time
 
-from agentflow import gate_registry
+from agentflow import gate_registry, platform_compat
 
 DEAD_PID = 2**22 + 12345  # above every pid macOS and the default Linux pid_max hand out
 
@@ -66,3 +66,23 @@ def test_symlinked_dir_fails_open(tmp_path):
     assert list(elsewhere.iterdir()) == []
     _entry(elsewhere, f"{os.getpid()}-aaaaaaaa.json")
     assert gate_registry.running(root=root) == []
+
+
+def test_a_pid_is_judged_by_the_platform_seam(monkeypatch):
+    asked = []
+
+    def gone(pid):
+        asked.append(pid)
+        return False
+
+    monkeypatch.setattr(platform_compat, "pid_alive", gone)
+    assert gate_registry._alive(4242) is False
+    assert asked == [4242]
+
+
+def test_an_os_error_from_the_seam_leaves_the_pid_alive(monkeypatch):
+    def odd(pid):
+        raise OSError("cannot tell")
+
+    monkeypatch.setattr(platform_compat, "pid_alive", odd)
+    assert gate_registry._alive(4242) is True

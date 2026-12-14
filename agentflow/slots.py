@@ -31,13 +31,12 @@ output is never rendered again (`gates` turns `{{` into `{` when it fills `{path
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import os
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 
-from agentflow import safeio
+from agentflow import platform_compat, safeio
 from agentflow.config import SLOT_TOKEN, Config
 from agentflow.state import NEVER_RESUMED, TERMINAL, Run, list_runs, runs_root
 
@@ -140,9 +139,9 @@ def _lock(repo: Path) -> Iterator[None]:
     root = safeio.ensure_dir(runs_root(repo))
     # O_NONBLOCK: a FIFO planted at the path must not hang the open (it means nothing for a regular file, and the
     # flock below still waits)
-    fd = os.open(root / LOCK_NAME, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    fd = platform_compat.open_nofollow(root / LOCK_NAME, os.O_RDWR | os.O_CREAT, 0o600, nonblock=True)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        platform_compat.lock(fd)
         yield
     finally:
         os.close(fd)  # closing the descriptor drops the lock

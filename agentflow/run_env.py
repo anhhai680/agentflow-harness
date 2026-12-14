@@ -24,7 +24,7 @@ import subprocess
 from collections.abc import Mapping
 from pathlib import Path
 
-from agentflow import integrations, layers, pack
+from agentflow import integrations, layers, pack, platform_compat
 from agentflow.config import Config
 
 __all__ = ["MAX_DOTENV_BYTES", "NEVER_DROPPED", "TOKEN_FLOOR", "TOKEN_PREFIX", "base", "dropped", "floor_names"]
@@ -188,9 +188,8 @@ def _regular_file(path: Path, root: Path) -> bool:
 
 def _read(path: Path) -> bytes | None:
     """At most `MAX_DOTENV_BYTES` of a regular file, opened without following a symlink; None when it is bigger."""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
-        fd = os.open(path, flags)
+        fd = platform_compat.open_nofollow(path, os.O_RDONLY, nonblock=True)
     except OSError:
         return None
     try:

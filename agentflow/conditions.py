@@ -16,7 +16,7 @@ from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from agentflow import finished, forge, pack, route, sources, vuln_bump, work_source
+from agentflow import finished, forge, pack, platform_compat, route, sources, vuln_bump, work_source
 from agentflow.config import ON_UNKNOWN_VALUES, Config, Phase, Step, check_lane, for_lane, resolve_model
 from agentflow.doubt import RECONCILE_ONLY
 from agentflow.forge import HostError
@@ -385,9 +385,10 @@ def _result_signal(spec: dict, ctx: Ctx) -> tuple[bool | None, str]:
 
 def _command(spec: dict, ctx: Ctx) -> tuple[bool | None, str]:
     command = fmt(str(spec.get("run", "")), ctx)
+    args, shell = platform_compat.shell_command(command)
     try:
         proc = subprocess.run(
-            command, shell=True, cwd=ctx.repo, capture_output=True, stdin=subprocess.DEVNULL, timeout=COMMAND_TIMEOUT_S
+            args, shell=shell, cwd=ctx.repo, capture_output=True, stdin=subprocess.DEVNULL, timeout=COMMAND_TIMEOUT_S
         )
     except subprocess.TimeoutExpired:
         return None, f"`{command}` timed out after {COMMAND_TIMEOUT_S} s"

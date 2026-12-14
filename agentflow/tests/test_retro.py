@@ -2146,3 +2146,28 @@ def test_a_capped_retro_names_the_retro_way_out(flow_repo, gh_log):
     assert len(flow_repo.fake.calls()) == 1  # a review: no wrap-up
     page = _run(flow_repo, out).inbox_path(KEY).read_text(encoding="utf-8")
     assert "A retro run cannot be resumed" in page and "Raise the cap once" not in page
+
+
+def test_the_retro_signals_come_from_the_seam(monkeypatch):
+    import signal
+
+    from agentflow import platform_compat, retro
+
+    before = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGUSR1)}
+    monkeypatch.setattr(platform_compat, "hangup_signals", lambda: (signal.SIGUSR1,))
+    with retro._signals_interrupt():
+        assert signal.getsignal(signal.SIGTERM) != before[signal.SIGTERM]
+        assert signal.getsignal(signal.SIGUSR1) != before[signal.SIGUSR1]
+        assert signal.getsignal(signal.SIGHUP) == before[signal.SIGHUP]
+    assert {s: signal.getsignal(s) for s in before} == before
+
+
+def test_the_creation_lock_waits_and_is_released_through_the_seam(flow_repo, monkeypatch):
+    from agentflow import platform_compat, retro
+
+    calls: list[str] = []
+    monkeypatch.setattr(platform_compat, "lock", lambda _t, *, blocking=True: calls.append(f"lock {blocking}"))
+    monkeypatch.setattr(platform_compat, "unlock", lambda _t: calls.append("unlock"))
+    with retro._creating(flow_repo.root):
+        assert calls == ["lock True"]
+    assert calls == ["lock True", "unlock"]
