@@ -7,11 +7,17 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
-## [3.84] - 2026-12-14
+## [3.85] - 2026-12-14
 
 ### Changed
 
 - POSIX calls go through one platform seam; no behaviour change (#208).
+
+## [3.84] - 2026-12-14
+
+### Changed
+
+- The `check-loc` hook now blocks an edit that grows a source file already over 1,000 lines (listed in `docs/large-files.md`); shrinking or same-size edits still pass, so those files can be split.
 
 ### Fixed
 
