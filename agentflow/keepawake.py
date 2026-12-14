@@ -24,6 +24,8 @@ import subprocess
 import sys
 from collections.abc import Iterator
 
+from agentflow import platform_compat
+
 OFF_ENV = "AGENTFLOW_NO_KEEPAWAKE"
 WHY = "an agentflow run is working"
 
@@ -57,7 +59,7 @@ def holding() -> Iterator[None]:
         if argv:
             with contextlib.suppress(OSError, ValueError):
                 proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                        stderr=subprocess.DEVNULL, start_new_session=True)
+                                        stderr=subprocess.DEVNULL, **platform_compat.detach_options())
     try:
         yield
     finally:

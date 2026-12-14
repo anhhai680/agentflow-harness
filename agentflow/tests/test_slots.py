@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from agentflow import gates, pack, pipeline, run_control, slots
+from agentflow import gates, pack, pipeline, platform_compat, run_control, slots
 from agentflow.flow import main
 from agentflow.hitl import approve
 from agentflow.pipeline import RunOptions, advance, start
@@ -511,3 +511,17 @@ def test_a_live_run_finding_every_slot_taken_keeps_its_config(flow_repo, monkeyp
     assert "all 2 slots are held" in skipped["reason"]
     assert loop.cfg is before and loop.slot == 0 and "slot" not in a.state
     assert not flow_repo.events(a, "config_reloaded")
+
+
+def test_the_slots_lock_is_taken_through_the_platform_seam(tmp_path, monkeypatch):
+    taken = []
+    real = platform_compat.lock
+
+    def spy(target, *, blocking=True):
+        taken.append(blocking)
+        real(target, blocking=blocking)
+
+    monkeypatch.setattr(platform_compat, "lock", spy)
+    with slots._lock(tmp_path):
+        assert taken == [True]
+    assert (runs_root(tmp_path) / slots.LOCK_NAME).stat().st_mode & 0o777 == 0o600

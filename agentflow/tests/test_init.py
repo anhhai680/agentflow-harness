@@ -986,3 +986,30 @@ def test_render_pack_azure_repos_claim_ref():
     assert text == GITHUB_PACK + "\n" + AZURE_BLOCK
     assert init.pack_data(d, base=init.base_of("python-uv"), azure_repos=True)["backlog"] == {"claim_ref": "branch"}
     assert "backlog" not in init.pack_data(d, base=init.base_of("python-uv"))
+
+
+def test_the_baseline_signals_come_from_the_seam(monkeypatch):
+    from agentflow import platform_compat
+
+    before = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGUSR1)}
+    monkeypatch.setattr(platform_compat, "hangup_signals", lambda: (signal.SIGUSR1,))
+    with init._Interrupts():
+        assert callable(signal.getsignal(signal.SIGTERM)) and signal.getsignal(signal.SIGTERM) != before[signal.SIGTERM]
+        assert callable(signal.getsignal(signal.SIGUSR1)) and signal.getsignal(signal.SIGUSR1) != before[signal.SIGUSR1]
+        assert signal.getsignal(signal.SIGHUP) == before[signal.SIGHUP]  # not on the seam's list here
+    assert {s: signal.getsignal(s) for s in before} == before
+
+
+def test_the_baseline_lock_does_not_wait_and_refuses_a_symlink(tmp_path):
+    first = init._lock(tmp_path)
+    try:
+        with pytest.raises(init.BaselineBusy):
+            init._lock(tmp_path)
+    finally:
+        os.close(first)
+    (tmp_path / "other").write_text("", encoding="utf-8")
+    link = tmp_path / "elsewhere"
+    link.mkdir()
+    (link / "init.lock").symlink_to(tmp_path / "other")
+    with pytest.raises(OSError):
+        init._lock(link)

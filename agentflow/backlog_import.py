@@ -12,7 +12,6 @@ items of spec files no source item covers (orphans), then the form cards, then e
 
 from __future__ import annotations
 
-import fcntl
 import os
 import re
 import stat
@@ -27,6 +26,7 @@ from agentflow import (
     integrations,
     integrations_run,
     module_queue,
+    platform_compat,
     safeio,
     sources,
     work_source,
@@ -318,9 +318,9 @@ def _move_marks(repo: Path) -> bool:
     if not os.path.lexists(source):
         return False
     root.mkdir(parents=True, exist_ok=True)
-    fd = os.open(root / finished.LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o644)
+    fd = platform_compat.open_nofollow(root / finished.LOCK, os.O_RDWR | os.O_CREAT, 0o644, nonblock=False)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        platform_compat.lock(fd)
         if os.path.lexists(target):
             raise ValueError(f"{target} already exists: move it away first, so the hand marks are not lost")
         if not stat.S_ISREG(os.lstat(source).st_mode):

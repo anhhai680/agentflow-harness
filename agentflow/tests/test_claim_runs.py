@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import threading
+from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
@@ -23,6 +24,7 @@ from agentflow import (
     gitops,
     hitl,
     pipeline,
+    platform_compat,
     run_control,
     slots,
     work_source,
@@ -923,3 +925,17 @@ def test_ci_watch_releases_once_the_merge_lands(cflow, ci_gh, clock, tmp_path):
     assert advance(watcher, cfg, RunOptions()) == "done"
     assert [e["reason"] for e in done.events.read() if e["type"] == "claim_released"] == ["merged"]
     assert claims.read(cfg, cflow.repo.root, "b") is None
+
+
+def test_the_claim_lock_is_taken_through_the_platform_seam(tmp_path, monkeypatch):
+    taken = []
+    real = platform_compat.lock
+
+    def spy(target, *, blocking=True):
+        taken.append(blocking)
+        real(target, blocking=blocking)
+
+    monkeypatch.setattr(platform_compat, "lock", spy)
+    with claim_sync._serial(SimpleNamespace(dir=tmp_path)):
+        assert taken == [True]
+    assert (tmp_path / claim_sync.LOCK_FILE).is_file()

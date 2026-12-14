@@ -18,7 +18,6 @@ read back as labels (`LinkSet.topology`); a run's pinned copy is saved without t
 from __future__ import annotations
 
 import dataclasses
-import fcntl
 import os
 import re
 import sqlite3
@@ -30,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import quote
 
-from agentflow import graph_store, graph_topology, pack, safeio
+from agentflow import graph_store, graph_topology, pack, platform_compat, safeio
 from agentflow.graph_link import ROWS_PER_PAIR, SAFE, Row, safe_path
 from agentflow.graph_model import CLUSTER_NAME
 
@@ -439,14 +438,14 @@ def locked(directory: Path) -> Iterator[None]:
     _private_dir(directory)
     lock = directory / LOCK_FILE
     try:
-        fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        fd = platform_compat.open_nofollow(lock, os.O_RDWR | os.O_CREAT, 0o600, nonblock=True)
     except OSError as exc:
         raise graph_store.Unusable(f"cannot open the links lock {lock}: {exc}") from exc
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise graph_store.Unusable(f"{lock} is not a regular file")
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            platform_compat.lock(fd, blocking=False)
         except OSError as exc:
             raise LinksBusy(f"another process is writing {directory / RUN_FILE}") from exc
         yield
@@ -474,7 +473,7 @@ def _create_temp(path: Path) -> Path:
     for attempt in range(8):
         temp = path.parent / f"{path.name}.tmp-{os.getpid()}-{attempt}-{os.urandom(6).hex()}"
         try:
-            fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            fd = platform_compat.open_nofollow(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, nonblock=False)
         except FileExistsError:
             continue
         os.close(fd)
@@ -572,6 +571,6 @@ def save(path: Path, links: LinkSet, *, topology: bool = True) -> None:
         _unlink(journal)
         raise
     try:
-        _fsync(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        platform_compat.fsync_dir(path.parent)
     except OSError:
         pass  # the rename is done; a filesystem that cannot sync a directory is not a failed save

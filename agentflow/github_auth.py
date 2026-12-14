@@ -22,7 +22,7 @@ import sys
 import threading
 from pathlib import Path
 
-from agentflow import forge, layers, pack, safeio
+from agentflow import forge, layers, pack, platform_compat, safeio
 
 KEYCHAIN_SERVICE = "agentflow-github"
 KEYCHAIN_ACCOUNT = "github.com"  # macOS account; Linux attribute `host github.com`
@@ -231,8 +231,7 @@ def _read_file(source: str) -> str:
         raise _error("refused_file", source) from None
     if (
         not stat.S_ISREG(before.st_mode)
-        or before.st_uid != os.getuid()
-        or stat.S_IMODE(before.st_mode) != 0o600
+        or not platform_compat.owner_only(before, path)
         or before.st_size > FILE_MAX_BYTES
     ):
         raise _error("refused_file", source)

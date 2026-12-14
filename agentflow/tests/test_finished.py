@@ -7,7 +7,7 @@ import threading
 from pathlib import Path
 
 import pytest
-from agentflow import finished
+from agentflow import finished, platform_compat
 from agentflow.state import runs_root
 
 
@@ -138,3 +138,17 @@ def test_recorded_reads_a_broken_or_missing_queue_file_as_empty(tmp_git):
     assert finished.recorded(tmp_git) == {}
     finished.mark(tmp_git, "a", "cli")
     assert finished.recorded(tmp_git) == {"a": finished.BY_HAND}
+
+
+def test_the_marks_lock_is_taken_through_the_platform_seam(tmp_git, monkeypatch):
+    taken = []
+    real = platform_compat.lock
+
+    def spy(target, *, blocking=True):
+        taken.append(blocking)
+        real(target, blocking=blocking)
+
+    monkeypatch.setattr(platform_compat, "lock", spy)
+    finished.mark(tmp_git, "crm", "cli")
+    assert taken == [True]  # waits for the lock
+    assert finished.read_marks(tmp_git)[0]["crm"]["state"] == "done"

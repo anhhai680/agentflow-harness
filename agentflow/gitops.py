@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from agentflow import git_network
+from agentflow import git_network, platform_compat
 from agentflow.config import backlog_path
 from agentflow.guards import HARDENED, Violation, check_message, path_matches
 from agentflow.pack import LESSONS_FILE
@@ -422,7 +422,7 @@ def _commit_one(worktree: Path, message: str, cfg: Config, path: str, expected_h
     if any(path_matches(path, g) for g in forbidden):
         raise CommitRejected(f"commit would include forbidden path(s): {shown(path)}", kind="forbidden_path")
     try:
-        fd = os.open(worktree / path, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
+        fd = platform_compat.open_nofollow(worktree / path, os.O_RDONLY, nonblock=True)
     except OSError as exc:
         raise _artifact_refused(worktree, f"{shown(path)} cannot be read as a regular file: {exc}", what) from exc
     try:
@@ -510,7 +510,7 @@ def commit_lessons(worktree: Path, message: str, cfg: Config, expected_text: str
     is not a regular file inside the worktree raises `CommitRejected` (kind `forbidden_path`) after the index is
     reset to `HEAD`.
     An unchanged or absent lessons file raises `NothingToCommit`. The commit runs with no hooks
-    (`core.hooksPath=/dev/null`, `--no-verify`) and is limited to the lessons path. The commit actually created
+    (`core.hooksPath` at the null device, `--no-verify`) and is limited to the lessons path. The commit actually created
     is checked again: one parent, the old `HEAD`; exactly the lessons file changed, as a regular file whose blob
     is the one checked and staged (`git commit -- <path>` reads the file again, so a swap in between shows here);
     no rejected trailer. A failure raises `CommitRejected` naming the commit, which is left in place for a human
@@ -766,7 +766,7 @@ def commit_sync(worktree: Path, message: str, cfg: Config, target_sha: str, expe
         raise CommitRejected("the merge resolution would change forbidden path(s): " + ", ".join(forbidden),
                              kind="forbidden_path")
     proc = subprocess.run(
-        ["git", "-c", "core.hooksPath=/dev/null", "commit", "--no-verify", "-q", "-F", "-"],
+        ["git", "-c", f"core.hooksPath={os.devnull}", "commit", "--no-verify", "-q", "-F", "-"],
         cwd=worktree, input=text + "\n", capture_output=True, text=True, encoding="utf-8", check=False,
     )
     if proc.returncode != 0:
@@ -1390,7 +1390,7 @@ def changed_spans(worktree: Path, sha: str) -> dict[str, list[tuple[int, int]]]:
             name = line[4:]
             if name.startswith("a/"):
                 path = name[2:].removesuffix("\t")
-            else:  # /dev/null (an add) or a quoted name
+            else:  # the null device (an add) or a quoted name
                 path = None
         elif line.startswith("@@ "):
             header = False
@@ -1659,7 +1659,7 @@ def _file_mark(path: Path, depth: int = 0) -> tuple:
     if not stat.S_ISREG(info.st_mode):
         return ("special", stat.S_IFMT(info.st_mode))
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = platform_compat.open_nofollow(path, os.O_RDONLY, nonblock=True)
     except OSError as exc:
         return ("unreadable", str(exc))
     with os.fdopen(fd, "rb") as handle:

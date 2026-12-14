@@ -12,6 +12,7 @@ import stat
 from pathlib import Path
 
 from .artifacts import NotFound
+from . import platform_compat
 from .intake import ISSUE_FILE, LOG_FILE, TASK_FILE
 from .state import Run
 
@@ -37,7 +38,7 @@ def _read_at(root: Path, path: Path, start: int, limit: int) -> tuple[bytes, int
         resolved = path.resolve(strict=True)
         if not resolved.is_relative_to(root.resolve()) or not resolved.is_file():
             return None
-        fd = os.open(resolved, os.O_RDONLY | os.O_NOFOLLOW)
+        fd = platform_compat.open_nofollow(resolved, os.O_RDONLY, nonblock=False)
     except (OSError, RuntimeError):
         return None
     with os.fdopen(fd, "rb") as handle:

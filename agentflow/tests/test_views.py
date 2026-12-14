@@ -8,7 +8,8 @@ import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 
-from agentflow.views import agents_table, agents_view, board, board_table, gate_line, running_gate
+from agentflow import platform_compat
+from agentflow.views import _alive, agents_table, agents_view, board, board_table, gate_line, running_gate
 
 KEY = "verify/verify"
 START = datetime(2026, 12, 2, 10, 0, 0, tzinfo=UTC)
@@ -215,3 +216,17 @@ def test_pr_link_azure_hostile(tmp_path):
         "javascript:alert(1)//_git/repo/pullrequest/12",
     ]:
         assert _pr_link({"pr_url": url}, tmp_path, cfg) is None, url
+
+
+def test_a_row_pid_is_judged_by_the_platform_seam_and_a_bad_one_never_reaches_it(monkeypatch):
+    asked = []
+
+    def gone(pid):
+        asked.append(pid)
+        return False
+
+    monkeypatch.setattr(platform_compat, "pid_alive", gone)
+    assert _alive(4242) is False
+    assert [_alive(0), _alive(-5), _alive(True), _alive("7")] == [False, False, False, False]
+    assert _alive(None) is True
+    assert asked == [4242]

@@ -16,6 +16,8 @@ import stat
 from pathlib import Path
 from typing import TextIO
 
+from agentflow import platform_compat
+
 FILE_MODE = 0o600
 
 
@@ -45,7 +47,7 @@ def _open(path: Path, flags: int) -> int:
     """`os.open` without following a symlink, and without blocking: a FIFO planted at `path` would otherwise hang
     the open until someone opened its other end (`O_NONBLOCK` means nothing for a regular file)."""
     try:
-        return os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, FILE_MODE)
+        return platform_compat.open_nofollow(path, flags, FILE_MODE, nonblock=True)
     except OSError as exc:
         if exc.errno == errno.ELOOP or path.is_symlink():
             raise _refused(path, exc) from exc
@@ -79,19 +81,19 @@ def write_new(path: Path, text: str, mode: int = 0o644) -> Path:
     path = Path(path)
     ensure_dir(path.parent)
     try:
-        folder = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        folder = platform_compat.open_dir_nofollow(path.parent)
     except OSError as exc:
         if exc.errno in (errno.ELOOP, errno.ENOTDIR) or path.parent.is_symlink():
             raise _refused(path.parent, exc) from exc
         raise
     try:
-        fd = os.open(path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=folder)
+        fd = platform_compat.create_new_in(folder, path.name, mode)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 handle.write(text)
         except BaseException:
             try:
-                os.unlink(path.name, dir_fd=folder)
+                platform_compat.unlink_in(folder, path.name)
             except OSError:
                 pass
             raise

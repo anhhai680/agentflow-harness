@@ -15,6 +15,8 @@ import tomllib
 from pathlib import Path
 from typing import NamedTuple
 
+import pytest
+
 from agentflow import config_edit, layers
 
 REPO = Path(__file__).resolve().parents[2]
@@ -375,6 +377,107 @@ def test_fixtures_are_not_counted(tmp_path):
     assert list(_marker_files(tmp_path / "agentflow", tmp_path)) == ["agentflow/a.py"]
 
 
+# --------------------------------------------------------------------------- rule 5: the platform seam
+
+PLATFORM_BACKENDS = frozenset({"platform_posix.py"})
+POSIX_OS_NAMES = frozenset({"kill", "killpg", "getsid", "getpgid", "getpgrp", "getuid", "geteuid",
+                            "O_NOFOLLOW", "O_NONBLOCK", "O_DIRECTORY"})
+
+
+def _rule5_form(node: ast.AST) -> str | None:
+    """Name the POSIX-only form `node` is, or None."""
+    if isinstance(node, ast.Import) and any(a.name == "fcntl" for a in node.names):
+        return "`import fcntl`"
+    if isinstance(node, ast.ImportFrom) and node.module == "fcntl" and node.level == 0:
+        return "`from fcntl import`"
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+        if node.value.id == "os" and node.attr in POSIX_OS_NAMES:
+            return f"`os.{node.attr}`"
+        if node.value.id == "signal" and node.attr == "SIGHUP":
+            return "`signal.SIGHUP`"
+    if isinstance(node, ast.Call):
+        args = node.args
+        if (isinstance(node.func, ast.Name) and node.func.id == "getattr" and len(args) >= 2
+                and isinstance(args[0], ast.Name) and args[0].id == "os"
+                and isinstance(args[1], ast.Constant) and args[1].value in POSIX_OS_NAMES):
+            return f"`getattr(os, {args[1].value!r})`"
+    if isinstance(node, ast.keyword):
+        if node.arg in ("start_new_session", "dir_fd"):
+            return f"the `{node.arg}=` argument"
+        if node.arg == "shell" and isinstance(node.value, ast.Constant) and node.value.value is True:
+            return "the `shell=True` argument"
+    if isinstance(node, (ast.List, ast.Tuple)) and node.elts:
+        first = node.elts[0]
+        if isinstance(first, ast.Constant) and first.value == "ps":
+            return "a `ps` command line"
+    return None
+
+
+def _rule5_hits(sources: dict[str, str]) -> list[str]:
+    """POSIX-only forms outside the platform backend and the graph worker."""
+    hits: list[str] = []
+    for name, text in sorted(sources.items()):
+        base = Path(name).name
+        if base in PLATFORM_BACKENDS or base == WORKER:
+            continue
+        for node in ast.walk(ast.parse(text)):
+            form = _rule5_form(node)
+            if form is None:
+                continue
+            line = getattr(node, "lineno", 1)
+            hits.append(f"{name}:{line}: {form} outside the platform seam; call agentflow.platform_compat instead")
+    return hits
+
+
+@pytest.mark.parametrize("src", [
+    "import fcntl\n",
+    "def f():\n    import fcntl\n",
+    "from fcntl import flock\n",
+    "import os\nos.kill(1, 0)\n",
+    "import os\nos.killpg(1, 9)\n",
+    "import os\nos.getsid(0)\n",
+    "import os\nos.getpgid(0)\n",
+    "import os\nos.getpgrp()\n",
+    "import os\nos.getuid()\n",
+    "import os\nos.geteuid()\n",
+    "import os\nx = os.O_NOFOLLOW\n",
+    "import os\nx = os.O_NONBLOCK\n",
+    "import os\nx = os.O_DIRECTORY\n",
+    "import signal\nsignal.signal(signal.SIGHUP, h)\n",
+    "import os\nx = getattr(os, 'O_NOFOLLOW', 0)\n",
+    "run(cmd, start_new_session=True)\n",
+    "run(cmd, start_new_session=flag)\n",
+    "open(p, dir_fd=3)\n",
+    "run(cmd, shell=True)\n",
+    "run(['ps', '-o', 'rss='])\n",
+    "run(('ps', '-p', '1'))\n",
+])
+def test_rule5_fires_on_each_form(src):
+    hits = _rule5_hits({"m.py": src})
+    assert len(hits) == 1
+    assert "outside the platform seam; call agentflow.platform_compat instead" in hits[0]
+    assert hits[0].startswith("m.py:")
+
+
+def test_rule5_ignores_lookalikes():
+    src = ("# \"/dev/null\"\n"
+           "x.killpg(1, 9)\n"
+           "import os\n"
+           "os.kill_all\n"
+           "getattr(os, 'O_CLOEXEC', 0)\n"
+           "run(cmd, shell=False)\n"
+           "y = ['git', 'ps']\n"
+           "self.dir_fd = 3\n"
+           "start_new_session = True\n")
+    assert _rule5_hits({"m.py": src}) == []
+
+
+def test_rule5_skips_the_backend_and_the_worker():
+    src = "import fcntl\n"
+    assert _rule5_hits({"agentflow/platform_posix.py": src, "agentflow/graph_worker.py": src}) == []
+    assert len(_rule5_hits({"agentflow/platform_compat.py": src})) == 1
+
+
 # --------------------------------------------------------------------------- the real tree
 
 def test_the_engine_process_imports_only_the_stdlib_and_yaml():
@@ -607,3 +710,78 @@ def test_every_config_key_is_editable_or_protected(tmp_cfg):
     hits = [_b2_message(k) for k in _settings_gaps(defaults, _config_keys(defaults), form_keys, user_keys)
             if ".".join(k) not in allowed]
     assert not hits, "\n\n".join(hits)
+
+
+def test_no_engine_module_calls_posix_outside_the_seam():
+    assert _rule5_hits(_sources(ENGINE)) == []
+
+
+# -- a patch must target the backend that now holds a POSIX name, not the module that used it
+
+MOVED_POSIX = {
+    "fcntl": frozenset({"flock", "LOCK_EX", "LOCK_NB", "LOCK_UN"}),
+    "os": frozenset({"kill", "killpg", "getsid", "getpgid", "getpgrp", "getuid", "geteuid"}),
+    "signal": frozenset({"SIGHUP"}),
+}
+
+
+def _module_aliases(tree: ast.Module) -> dict[str, str]:
+    """Local name -> dotted `agentflow.<module>` for the module imports of one test file."""
+    aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "agentflow" and node.level == 0:
+            for a in node.names:
+                aliases[a.asname or a.name] = f"agentflow.{a.name}"
+        elif isinstance(node, ast.Import):
+            for a in node.names:
+                if a.name.startswith("agentflow.") and a.asname:
+                    aliases[a.asname] = a.name
+    return aliases
+
+
+def _stale_posix_patches(tree: ast.Module) -> list[tuple[int, str]]:
+    """`x.setattr(<module>.<m>, "<attr>", ...)` and `x.setattr("agentflow.<mod>.<m>.<attr>", ...)` aimed at a moved name."""
+    aliases = _module_aliases(tree)
+    found: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "setattr"):
+            continue
+        if not node.args:
+            continue
+        first = node.args[0]
+        target: str | None = None
+        if isinstance(first, ast.Constant) and isinstance(first.value, str):
+            parts = first.value.split(".")
+            if len(parts) == 4 and parts[0] == "agentflow" and parts[3] in MOVED_POSIX.get(parts[2], ()):
+                target = first.value
+        elif (len(node.args) >= 2 and isinstance(first, ast.Attribute) and isinstance(first.value, ast.Name)
+              and first.value.id in aliases and isinstance(node.args[1], ast.Constant)
+              and node.args[1].value in MOVED_POSIX.get(first.attr, ())):
+            target = f"{aliases[first.value.id]}.{first.attr}.{node.args[1].value}"
+        if target is not None and target.split(".")[1] != "platform_posix":
+            found.append((node.lineno, target))
+    return found
+
+
+def test_the_posix_patch_scan_catches_stale_targets():
+    src = ("from agentflow import gates, platform_posix\n"
+           "def t(monkeypatch, f):\n"
+           "    monkeypatch.setattr(gates.fcntl, 'flock', f)\n"
+           "    monkeypatch.setattr('agentflow.agents.os.killpg', f)\n"
+           "    monkeypatch.setattr(os, 'killpg', f)\n"
+           "    monkeypatch.setattr(platform_posix.os, 'getuid', f)\n"
+           "    monkeypatch.setattr(gates.os, 'environ', f)\n")
+    assert _stale_posix_patches(ast.parse(src)) == [
+        (3, "agentflow.gates.fcntl.flock"),
+        (4, "agentflow.agents.os.killpg"),
+    ]
+
+
+def test_no_test_patches_a_moved_posix_name():
+    found: list[str] = []
+    for path in sorted((ENGINE / "tests").glob("*.py")):
+        if path.name == Path(__file__).name:
+            continue
+        for line, target in _stale_posix_patches(ast.parse(path.read_text(encoding="utf-8"))):
+            found.append(f"{path.name}:{line}: patches {target}; patch the platform_compat name instead")
+    assert not found, "\n".join(found)

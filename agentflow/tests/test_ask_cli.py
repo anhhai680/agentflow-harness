@@ -16,6 +16,7 @@ from conftest import prime
 
 from agentflow import (
     agents,
+    ask_run,
     ask,
     governor,
     graph_build,
@@ -27,6 +28,7 @@ from agentflow import (
     lessons,
     module_queue,
     pack,
+    platform_compat,
     scorecard,
     state,
     views,
@@ -468,3 +470,31 @@ def test_interrupt_cleans_up_and_frees_the_lock(flow_repo, claude_on_path, capsy
     flow_repo.script({KEY: [claims_result()]})
     code, out, _err = ask_cmd(flow_repo, capsys)
     assert code == 0 and out.splitlines()[0] == ask.NOT_FOUND
+
+
+def test_the_ask_lock_is_the_seams_lock_and_is_released_through_it(flow_repo, monkeypatch):
+    log = []
+    real_lock, real_unlock = platform_compat.lock, platform_compat.unlock
+
+    def lock(target, *, blocking=True):
+        log.append(("lock", blocking))
+        real_lock(target, blocking=blocking)
+
+    def unlock(target):
+        log.append(("unlock",))
+        real_unlock(target)
+
+    monkeypatch.setattr(platform_compat, "lock", lock)
+    monkeypatch.setattr(platform_compat, "unlock", unlock)
+    with ask_run._lock(flow_repo.root) as got:
+        assert got is True and log == [("lock", False)]
+    assert log == [("lock", False), ("unlock",)]
+
+
+def test_an_ask_lock_the_seam_reports_busy_means_another_ask_is_running(flow_repo, monkeypatch):
+    def busy(target, *, blocking=True):
+        raise BlockingIOError
+
+    monkeypatch.setattr(platform_compat, "lock", busy)
+    with ask_run._lock(flow_repo.root) as got:
+        assert got is False

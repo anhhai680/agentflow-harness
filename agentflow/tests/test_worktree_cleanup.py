@@ -684,3 +684,55 @@ def test_views_mark_a_removed_tree(flow_repo, monkeypatch):
     facts = views.run_detail(kept_run, flow_repo.cfg)["facts"]
     assert facts["worktree_kept"]["reason"] == "dirty"
     assert facts["worktree_removed"] is None
+
+
+def test_sweep_asks_the_seam_for_a_lock_that_does_not_wait(flow_repo, gh, monkeypatch):
+    from agentflow import platform_compat
+
+    run = done_run(flow_repo, monkeypatch, state="MERGED")
+    real_lock, real_unlock = platform_compat.lock, platform_compat.unlock
+    asked: list[bool] = []
+    released: list[object] = []
+
+    def busy(target, *, blocking=True):
+        if not str(getattr(target, "name", "")).endswith(wcr.LOCK_NAME):  # the run's own locks stay real
+            return real_lock(target, blocking=blocking)
+        asked.append(blocking)
+        raise BlockingIOError
+
+    monkeypatch.setattr(platform_compat, "lock", busy)
+
+    def unlock(target):
+        real_unlock(target)
+        if str(getattr(target, "name", "")).endswith(wcr.LOCK_NAME):
+            released.append(target)
+
+    monkeypatch.setattr(platform_compat, "unlock", unlock)
+    assert wcr.sweep(flow_repo.cfg, flow_repo.root) == []
+    assert asked == [False] and released == [] and tree_of(run).exists()
+    monkeypatch.setattr(platform_compat, "lock", real_lock)
+    monkeypatch.setattr(platform_compat, "unlock", real_unlock)
+    assert wcr.sweep(flow_repo.cfg, flow_repo.root) == [run.id]
+
+
+def test_sweep_releases_the_lock_it_took_through_the_seam(flow_repo, gh, monkeypatch):
+    from agentflow import platform_compat
+
+    run = done_run(flow_repo, monkeypatch, state="MERGED")
+    calls: list[str] = []
+    real_lock, real_unlock = platform_compat.lock, platform_compat.unlock
+
+    def lock(target, *, blocking=True):
+        real_lock(target, blocking=blocking)
+        if str(getattr(target, "name", "")).endswith(wcr.LOCK_NAME):  # the run's own locks are not the sweep's
+            calls.append(f"lock {blocking}")
+
+    def unlock(target):
+        real_unlock(target)
+        if str(getattr(target, "name", "")).endswith(wcr.LOCK_NAME):
+            calls.append("unlock")
+
+    monkeypatch.setattr(platform_compat, "lock", lock)
+    monkeypatch.setattr(platform_compat, "unlock", unlock)
+    assert wcr.sweep(flow_repo.cfg, flow_repo.root) == [run.id]
+    assert calls == ["lock False", "unlock"]

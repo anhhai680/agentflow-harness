@@ -52,7 +52,7 @@ from typing import Any
 import yaml
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
-from agentflow import integrations, layers, repo_set, safeio
+from agentflow import integrations, layers, platform_compat, repo_set, safeio
 from agentflow.auto_merge import MERGE_METHODS
 from agentflow.config import (
     CACHE_TTLS, CLAIM_REFS, CLAIM_STALE_H_MAX, KNOWN_EFFORT_LEVELS, PRICE_KEYS, QUESTION_KINDS, RESIDUAL_MODES, ROUTE_MODES, Config,
@@ -1262,7 +1262,7 @@ def read_user(path: Path) -> tuple[str, str, bool]:
     if path.parent.is_symlink():
         raise EditError(f"{path.parent} is a symlink; {fix}")
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = platform_compat.open_nofollow(path, os.O_RDONLY, nonblock=True)
     except FileNotFoundError:
         return "", sha256(""), False
     except OSError as exc:

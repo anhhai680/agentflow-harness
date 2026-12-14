@@ -15,7 +15,6 @@ A stop is the record's: it waits in the inbox for `approve` or `reject`, and its
 
 from __future__ import annotations
 
-import fcntl
 import json
 import sys
 import time
@@ -25,7 +24,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
 
-from . import forge, keepawake, pack, pr_sync, retro, run_cap, safeio, slots
+from . import forge, keepawake, pack, platform_compat, pr_sync, retro, run_cap, safeio, slots
 from .agents import make_agents
 from .conditions import make_ctx
 from .config import PR_SYNC_PIPELINE, Config, Phase, Step, for_lane, worktrees_root
@@ -57,7 +56,7 @@ def _pass_lock(repo: Path, *, blocking: bool) -> Iterator[bool]:
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a", encoding="utf-8") as handle:
         try:
-            fcntl.flock(handle, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+            platform_compat.lock(handle, blocking=blocking)
             held = True
         except OSError:
             held = False
@@ -65,7 +64,7 @@ def _pass_lock(repo: Path, *, blocking: bool) -> Iterator[bool]:
             yield held
         finally:
             if held:
-                fcntl.flock(handle, fcntl.LOCK_UN)
+                platform_compat.unlock(handle)
 
 
 def pass_running(repo: Path) -> bool:
