@@ -294,13 +294,13 @@
   - `MOVED_POSIX = {"fcntl": frozenset({"flock", "LOCK_EX", "LOCK_NB", "LOCK_UN"}), "os": frozenset({"kill", "killpg", "getsid", "getpgid", "getpgrp", "getuid", "geteuid"}), "signal": frozenset({"SIGHUP"})}`.
   - `_stale_posix_patches(tree: ast.Module) -> list[tuple[int, str]]`. It finds `x.setattr(<alias>.<m>, "<attr>", …)` and `x.setattr("agentflow.<mod>.<m>.<attr>", …)` where `<alias>` is a local name for `agentflow.<mod>` (from `from agentflow import mod [as alias]`), `<mod>` isn't `platform_posix`, and `<attr>` is in `MOVED_POSIX[<m>]`. It returns `(line, "agentflow.<mod>.<m>.<attr>")`. The alias scan is a local copy of `test_host_seams._module_aliases` (tests aren't a package, so copy rather than import).
 
-- [ ] **Step 1: Write the tests.**
+- [x] **Step 1: Write the tests.**
   - `test_no_engine_module_calls_posix_outside_the_seam`: `_rule5_hits(_sources(ENGINE)) == []`.
   - `test_the_posix_patch_scan_catches_stale_targets`: on a synthetic source it finds `monkeypatch.setattr(gates.fcntl, "flock", f)` and `monkeypatch.setattr("agentflow.agents.os.killpg", f)`, and does not find `monkeypatch.setattr(os, "killpg", f)`, `monkeypatch.setattr(platform_posix.os, "getuid", f)` or `monkeypatch.setattr(gates.os, "environ", f)`.
   - `test_no_test_patches_a_moved_posix_name`: over `agentflow/tests/*.py` (this file excluded), `_stale_posix_patches` finds nothing.
-- [ ] **Step 2: Run them and see them pass.** Run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py agentflow/tests/test_host_seams.py --import-mode=prepend -q`. Expected: PASS. If the real-tree test fails, the hit names the file and line a migration task missed: fix it in that file.
-- [ ] **Step 3: Check that the golden files are unchanged.** Run `git diff --stat main -- agentflow/tests/fixtures/explain/`. Expected: no output.
-- [ ] **Step 4: Lint, then commit.** `Enforce the platform seam on the engine and on test patches`.
+- [x] **Step 2: Run them and see them pass.** Run `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py agentflow/tests/test_host_seams.py --import-mode=prepend -q`. Expected: PASS. If the real-tree test fails, the hit names the file and line a migration task missed: fix it in that file.
+- [x] **Step 3: Check that the golden files are unchanged.** Run `git diff --stat main -- agentflow/tests/fixtures/explain/`. Expected: no output.
+- [x] **Step 4: Lint, then commit.** `Enforce the platform seam on the engine and on test patches`.
 
 ### Task 9: Docs, changelog and version
 

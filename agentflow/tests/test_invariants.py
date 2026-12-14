@@ -710,3 +710,78 @@ def test_every_config_key_is_editable_or_protected(tmp_cfg):
     hits = [_b2_message(k) for k in _settings_gaps(defaults, _config_keys(defaults), form_keys, user_keys)
             if ".".join(k) not in allowed]
     assert not hits, "\n\n".join(hits)
+
+
+def test_no_engine_module_calls_posix_outside_the_seam():
+    assert _rule5_hits(_sources(ENGINE)) == []
+
+
+# -- a patch must target the backend that now holds a POSIX name, not the module that used it
+
+MOVED_POSIX = {
+    "fcntl": frozenset({"flock", "LOCK_EX", "LOCK_NB", "LOCK_UN"}),
+    "os": frozenset({"kill", "killpg", "getsid", "getpgid", "getpgrp", "getuid", "geteuid"}),
+    "signal": frozenset({"SIGHUP"}),
+}
+
+
+def _module_aliases(tree: ast.Module) -> dict[str, str]:
+    """Local name -> dotted `agentflow.<module>` for the module imports of one test file."""
+    aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "agentflow" and node.level == 0:
+            for a in node.names:
+                aliases[a.asname or a.name] = f"agentflow.{a.name}"
+        elif isinstance(node, ast.Import):
+            for a in node.names:
+                if a.name.startswith("agentflow.") and a.asname:
+                    aliases[a.asname] = a.name
+    return aliases
+
+
+def _stale_posix_patches(tree: ast.Module) -> list[tuple[int, str]]:
+    """`x.setattr(<module>.<m>, "<attr>", ...)` and `x.setattr("agentflow.<mod>.<m>.<attr>", ...)` aimed at a moved name."""
+    aliases = _module_aliases(tree)
+    found: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "setattr"):
+            continue
+        if not node.args:
+            continue
+        first = node.args[0]
+        target: str | None = None
+        if isinstance(first, ast.Constant) and isinstance(first.value, str):
+            parts = first.value.split(".")
+            if len(parts) == 4 and parts[0] == "agentflow" and parts[3] in MOVED_POSIX.get(parts[2], ()):
+                target = first.value
+        elif (len(node.args) >= 2 and isinstance(first, ast.Attribute) and isinstance(first.value, ast.Name)
+              and first.value.id in aliases and isinstance(node.args[1], ast.Constant)
+              and node.args[1].value in MOVED_POSIX.get(first.attr, ())):
+            target = f"{aliases[first.value.id]}.{first.attr}.{node.args[1].value}"
+        if target is not None and target.split(".")[1] != "platform_posix":
+            found.append((node.lineno, target))
+    return found
+
+
+def test_the_posix_patch_scan_catches_stale_targets():
+    src = ("from agentflow import gates, platform_posix\n"
+           "def t(monkeypatch, f):\n"
+           "    monkeypatch.setattr(gates.fcntl, 'flock', f)\n"
+           "    monkeypatch.setattr('agentflow.agents.os.killpg', f)\n"
+           "    monkeypatch.setattr(os, 'killpg', f)\n"
+           "    monkeypatch.setattr(platform_posix.os, 'getuid', f)\n"
+           "    monkeypatch.setattr(gates.os, 'environ', f)\n")
+    assert _stale_posix_patches(ast.parse(src)) == [
+        (3, "agentflow.gates.fcntl.flock"),
+        (4, "agentflow.agents.os.killpg"),
+    ]
+
+
+def test_no_test_patches_a_moved_posix_name():
+    found: list[str] = []
+    for path in sorted((ENGINE / "tests").glob("*.py")):
+        if path.name == Path(__file__).name:
+            continue
+        for line, target in _stale_posix_patches(ast.parse(path.read_text(encoding="utf-8"))):
+            found.append(f"{path.name}:{line}: patches {target}; patch the platform_compat name instead")
+    assert not found, "\n".join(found)
