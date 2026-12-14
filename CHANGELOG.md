@@ -17,6 +17,7 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ### Changed
 
+- `graph_resolve.resolve` runs top-level edge passes over a per-file edge builder that holds the edge rules; no change to the graph (#209).
 - The `check-loc` hook now blocks an edit that grows a source file already over 1,000 lines (listed in `docs/large-files.md`); shrinking or same-size edits still pass, so those files can be split.
 
 ### Fixed

@@ -242,8 +242,9 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 from itertools import chain
 from typing import Protocol
 
@@ -1354,6 +1355,58 @@ class _Lookups:
     def others(self, key: str, path: str) -> bool:
         """Whether a file other than `path` provides `key`."""
         return any(p != path for p in self.providers(key))
+
+
+class _FileEdges:
+    """The edges and nodes one file's resolution makes, and the rules every edge follows: one edge per `(src, dst, kind)`
+    (the first confidence stays), none onto itself, every one `heuristic` when `coarse`, a `link` only for at most
+    `MAX_SAME_NAME` targets. `nodes` is the caller's dict, kept as given; `me` is the file's own node id."""
+
+    def __init__(self, repo_id: str, path: str, own: Mapping[str, Def], coarse: bool, me: str,
+                 nodes: dict[str, Node]) -> None:
+        self.repo_id = repo_id
+        self.path = path
+        self.own = own
+        self.coarse = coarse
+        self.me = me
+        self.nodes = nodes
+        self.edges: dict[tuple[str, str, str], Edge] = {}
+
+    def add(self, src: str, dst: str, kind: str, confidence: str) -> None:
+        if src != dst:
+            self.edges.setdefault((src, dst, kind),
+                                  Edge(src, dst, kind, "heuristic" if self.coarse else confidence, self.path))
+
+    def target(self, file: str) -> str:
+        return node_id(self.repo_id, _kind_of(file), file)
+
+    def scope(self, ref: Ref) -> str:
+        return node_id(self.repo_id, "symbol", self.path, ref.scope) if ref.scope in self.own else self.me
+
+    def symbol(self, file: str, name: str) -> str:
+        return node_id(self.repo_id, "symbol", file, name)
+
+    def state(self, name: str) -> str:
+        return node_id(self.repo_id, "state", self.path, name)
+
+    def link(self, src: str, kind: str, hits: Sequence[tuple[str, str]], confidence: str = "exact") -> None:
+        found = list(dict.fromkeys(hits))
+        if 0 < len(found) <= MAX_SAME_NAME:
+            for file, name in found:
+                self.add(src, self.symbol(file, name), kind, confidence if len(found) == 1 else "heuristic")
+
+    def result(self) -> tuple[list[Node], list[Edge]]:
+        return (sorted(self.nodes.values(), key=lambda n: n.id),
+                sorted(self.edges.values(), key=lambda e: (e.src, e.dst, e.kind)))
+
+
+def _run_passes(passes: Iterable[Callable[[], None]]) -> None:
+    """Run each pass; one that spends the lookup budget stops itself, and the next still runs."""
+    for p in passes:
+        try:
+            p()
+        except _Spent:
+            pass  # the edges so far stay; the rest of this file's code edges are not resolved
 
 
 class _Tables:
@@ -2508,6 +2561,504 @@ def _call_targets(path: str, facts: Facts, index: Index) -> list[tuple[str, str]
     return found
 
 
+def _contains_edges(b: _FileEdges, facts: Facts, conventional: Sequence[tuple[Route, str]]) -> None:
+    """`contains` from the file to its definitions, sections and routes (a conventional route gets its node here too)."""
+    for d in b.own.values():
+        b.add(b.me, b.symbol(b.path, d.name), "contains", "exact")
+    for section, name in zip(facts.sections, _section_names(facts)):
+        b.add(b.me, node_id(b.repo_id, section.kind, b.path, name), "contains", "exact")
+    for route in facts.routes:
+        b.add(b.me, node_id(b.repo_id, "route", b.path, route_key(route)), "contains", "exact")
+    for route, _ in conventional:
+        key = route_key(route)
+        route_id = node_id(b.repo_id, "route", b.path, key)
+        b.nodes.setdefault(route_id, Node(route_id, "route", key, b.path, route.line, route.line, "code", route.signature, ""))
+        b.add(b.me, route_id, "contains", "exact")
+
+
+def _manifest_depends_on_edges(b: _FileEdges, facts: Facts) -> None:
+    """`depends_on` from a manifest's package to each dependency it declares."""
+    gradle = _basename(b.path).startswith("build.gradle")  # Gradle is code matched by line: every edge from it is a guess
+    if facts.lang == "manifest":
+        owner = node_id(b.repo_id, "package", b.path, facts.package) if facts.package else b.me
+        for dep in facts.deps:
+            b.add(owner, node_id(b.repo_id, "needs", b.path, _package_key(facts.ecosystem, dep.name)), "depends_on",
+                  "heuristic" if gradle else "exact")
+
+
+def _mentions_edges(b: _FileEdges, facts: Facts, index: Index) -> None:
+    """`mentions` from a markdown file to each file its links name."""
+    for link in facts.links if facts.lang == "markdown" else ():
+        key = _link_key(b.path, link.target)
+        matched, file = _provider(b.path, (key,), index) if key else (False, None)
+        if matched and file is not None:
+            b.add(b.me, b.target(file), "mentions", "exact")
+
+
+def _manifest_link_depends_on_edges(b: _FileEdges, facts: Facts, index: Index) -> None:
+    """`depends_on` from a manifest's package to each file its links name."""
+    gradle = _basename(b.path).startswith("build.gradle")
+    if facts.lang == "manifest" and facts.links:
+        owner = node_id(b.repo_id, "package", b.path, facts.package) if facts.package else b.me
+        confidence = "heuristic" if gradle else "exact"
+        for link in facts.links:
+            key = _link_key(b.path, link.target)
+            matched, file = _provider(b.path, (key,), index) if key else (False, None)
+            if matched and file is not None:
+                b.add(owner, b.target(file), "depends_on", confidence)
+
+
+def _call_references_edges(b: _FileEdges, facts: Facts, index: Index, resolved: Resolved | None) -> None:
+    """`references` from the file to each route its calls (and the calls its call sites resolve to) reach."""
+    with_sites = facts
+    if facts.sites and not b.coarse:
+        if resolved is None:
+            resolved = resolved_calls(b.path, facts, index)
+        with_sites = replace(facts, calls=(*facts.calls, *resolved.calls))
+    for file, key in _call_targets(b.path, with_sites, index) if with_sites.calls and not b.coarse else ():  # every language, Go too
+        b.add(b.me, node_id(b.repo_id, "route", file, key), "references", "heuristic")
+
+
+def _keyed_call_edges(b: _FileEdges, facts: Facts, routes: _Routes) -> None:
+    """A `heuristic` `calls` edge from the method around each message or gRPC call (else a `references` edge from the
+    file) to each route it reaches in the repository."""
+    try:
+        for call in _msg_calls(facts):
+            inner = _innermost(b.own, call.line, _METHODS)
+            found = routes.messages(call.path) if call.kind == "msg" else routes.rpc(call.path, proto_only=False)
+            for file, key in found:
+                dst = node_id(b.repo_id, "route", file, key)
+                if inner is not None:
+                    b.add(b.symbol(b.path, inner.name), dst, "calls", "heuristic")
+                else:
+                    b.add(b.me, dst, "references", "heuristic")
+    except _Spent:
+        pass  # the calls so far keep their edges
+
+
+def _table_edges(b: _FileEdges, facts: Facts, index: Index, notes: list[str] | None) -> None:
+    """`table` nodes (the file's own, when it is the first to define the name), `has` between tables from foreign keys,
+    `maps` from entity classes to tables, and `stores` from Prisma client calls to the tables of the model they name."""
+    path = b.path
+    tabled, plain = _entity_wires(facts)
+    if not (facts.tables or facts.fks or tabled or plain or any(w.how == "query" for w in facts.wires)):
+        return
+    reads = _Lookups(index)
+    reads.charged = True
+    tables = _Tables(b.repo_id, path, facts, reads)
+    unmatched = 0
+    try:
+        written = _own_tables(facts)
+        for name, line, model in written:
+            if tables.owner(name) in (None, path):
+                table_id = node_id(b.repo_id, "table", path, name)
+                b.nodes.setdefault(table_id, Node(table_id, "table", f"table:{name}", path, line, line, "code",
+                                                  f"model {model}" if model else "", ""))
+                b.add(b.me, table_id, "contains", "exact")
+        for fk in facts.fks:
+            src, dst = tables.end(fk.src), tables.end(fk.dst)
+            if src is None or dst is None:
+                unmatched += 1
+            else:
+                b.add(src[0], dst[0], "has", "exact" if src[1] and dst[1] else "heuristic")
+        for cls, table in tabled.items():  # a written mapping: the class's `table` wire
+            table_id = tables.named(table)
+            if table_id is not None:
+                b.add(b.symbol(path, cls), table_id, "maps", "exact")
+        for name, _, model in written:  # a written mapping: the model name a table writes, when one class has it
+            table_id = tables.named(name) if model else None
+            files = reads.providers(entity_key(model)) if table_id is not None else ()
+            other = (facts if files[0] == path else reads.facts(files[0])) if len(files) == 1 else None
+            if table_id is None or other is None:
+                continue
+            other_tabled, other_plain = _entity_wires(other)
+            wired = {*other_tabled, *other_plain}
+            classes = list(dict.fromkeys(d.name for d in other.defs
+                                         if _short(d.name) == model and (d.kind == "class" or d.name in wired)))
+            if len(classes) == 1 and classes[0] not in other_tabled:
+                b.add(b.symbol(files[0], classes[0]), table_id, "maps", "exact")
+        for cls in plain:  # the convention, for an entity class nothing writes a mapping for
+            if not reads.providers(model_key(_short(cls))):
+                table_id = tables.by_convention(_short(cls))
+                if table_id is not None:
+                    b.add(b.symbol(path, cls), table_id, "maps", "heuristic")
+        for wire in facts.wires:
+            if wire.how == "query" and wire.dst.startswith(PRISMA_PREFIX) and wire.src in b.own:
+                client = wire.dst[len(PRISMA_PREFIX):]
+                hits = tables.of_model(client, lambda model, client=client: model[:1].lower() + model[1:] == client) or []
+                for table_id in hits if len(hits) <= MAX_SAME_NAME else ():
+                    b.add(b.symbol(path, wire.src), table_id, "stores", "exact" if len(hits) == 1 else "heuristic")
+    except _Spent:
+        pass  # the edges so far stay; the rest of this file's tables are not resolved
+    if unmatched and notes is not None:
+        notes.append(f"schema: {unmatched} foreign keys matched no table")
+
+
+def _state_contains_edges(b: _FileEdges, facts: Facts) -> None:
+    """A client store is a node of its own beside its `symbol`: `contains` from the file to each."""
+    for state in facts.states:
+        b.nodes.setdefault(b.state(state.name), Node(b.state(state.name), "state", state.name, b.path, state.line, state.line, "code", "", ""))
+        b.add(b.me, b.state(state.name), "contains", "exact")
+
+
+def _handled_by_edges(b: _FileEdges, facts: Facts, pick: Callable[[Route], tuple[list[tuple[str, str]], str]],
+                      conventional: Sequence[tuple[Route, str]], declared: Sequence[Route],
+                      shadows: Mapping[str, list[tuple[str, str]]]) -> None:
+    """`handled_by` from each route to the methods `pick` names for it, from a conventional route to its action's own
+    method, and from a server's override to the route (or each proto route) that it answers."""
+    for route in facts.routes:
+        if route.kind in ("http", "screen") or (route.kind == "msg" and not b.coarse):
+            hits, confidence = pick(route)
+            if route.kind == "msg" and not route.handler:  # a lambda: the method around it, which is a guess
+                confidence = "heuristic"
+            b.link(node_id(b.repo_id, "route", b.path, route_key(route)), "handled_by", hits, confidence)
+    for route, name in conventional:  # the action's own method, whatever the file's other routes say
+        b.link(node_id(b.repo_id, "route", b.path, route_key(route)), "handled_by", [(b.path, name)] if name in b.own else [])
+    for route in declared:  # a server's override: the route, or each proto route that answers it, is handled by it
+        protos = shadows.get(route.path) if route.kind == "rpc" and route.handler else None
+        if protos is None:
+            continue
+        hits, confidence = pick(route)
+        if not protos:
+            b.link(node_id(b.repo_id, "route", b.path, route_key(route)), "handled_by", hits, confidence)
+        for file, key in protos:
+            b.link(node_id(b.repo_id, "route", file, key), "handled_by", hits,
+                   "exact" if len(protos) == 1 and confidence == "exact" else "heuristic")
+
+
+def _is_entity(classes: dict[str, set[str]], reads: _Lookups, file: str, name: str) -> bool:
+    """Whether `name` is an entity class of `file`; the file's entity classes are read once and kept in `classes`."""
+    if file not in classes:
+        other = reads.facts(file)
+        classes[file] = {*_entity_wires(other)[0], *_entity_wires(other)[1]} if other is not None else set()
+    return name in classes[file]
+
+
+def _entity_targets(classes: dict[str, set[str]], reads: _Lookups, types: Callable[[str], list[tuple[str, str]]],
+                    path: str, type_name: str, owner: str) -> list[tuple[str, str]]:
+    """The entity classes `type_name` means, but the `owner` class itself."""
+    return [t for t in types(type_name) if t != (path, owner) and _is_entity(classes, reads, *t)]
+
+
+def _entity_has_edges(b: _FileEdges, facts: Facts, types: Callable[[str], list[tuple[str, str]]],
+                      reads: _Lookups) -> None:
+    """`has` from each entity class of the file to the entity classes its fields are typed with (or, for a collection,
+    its single type argument): `exact` for one class, `heuristic` among several. A field of another type, a value
+    object, gives nothing."""
+    tabled, plain = _entity_wires(facts)
+    mine = {*tabled, *plain}
+    if not mine:
+        return
+    classes: dict[str, set[str]] = {b.path: mine}  # the entity classes of each file looked at
+    for bind in facts.binds:
+        if bind.how == "field" and bind.owner in mine:
+            found = _entity_targets(classes, reads, types, b.path, bind.type, bind.owner) or (
+                _entity_targets(classes, reads, types, b.path, bind.args[0], bind.owner) if len(bind.args) == 1 else [])
+            b.link(b.symbol(b.path, bind.owner), "has", found)
+
+
+def _namespace_inherits_calls_edges(b: _FileEdges, facts: Facts, flow: _Flow,
+                                    reached: Sequence[tuple[Ref, str, str]]) -> None:
+    """`inherits` and, in C#, `calls`, from the refs that say how a name is used (a ref with no `how` makes neither)."""
+    statics: dict[Ref, list[tuple[str, str]]] = {}
+    for ref, file, name in reached:
+        statics.setdefault(ref, []).append((file, name))
+    for ref in facts.refs:
+        if ref.scope not in b.own or ref.how not in ("inherit", "construct", "call"):
+            continue
+        src = b.symbol(b.path, ref.scope)
+        if ref.how == "inherit":
+            b.link(src, "inherits", flow.scope.types(ref.name))
+        elif facts.lang != "csharp":
+            continue
+        elif ref.how == "construct":
+            b.link(src, "calls", flow.scope.types(ref.name))
+        else:
+            hits = flow.targets(ref)
+            if hits is None:  # `T.m` of a type `T`: the one the references pass reached, when it is that method
+                parts = ref.name.split(".")
+                hits = [(file, name) for file, name in statics.get(ref, ())
+                        if name == ref.name and parts[0][:1].isupper() and flow.scope.kind(file, name) in _METHODS]
+            b.link(src, "calls", hits)
+            b.link(src, "stores", flow.stores(ref), "heuristic")
+
+
+def _namespace_binds_edges(b: _FileEdges, facts: Facts, flow: _Flow) -> None:
+    """`binds` from the file's registrations (`exact`, `heuristic` among several pairs) and mediator handlers."""
+    for wire in facts.wires:
+        if wire.how == "register":
+            pairs = [(x, y) for x in flow.scope.types(wire.src) for y in flow.scope.types(wire.dst) if x != y]
+            for x, y in pairs:
+                b.add(b.symbol(*x), b.symbol(*y), "binds", "exact" if len(pairs) == 1 else "heuristic")
+        elif wire.how == "handles" and wire.dst in b.own:
+            for x in flow.scope.types(wire.src):
+                b.add(b.symbol(*x), b.symbol(b.path, wire.dst), "binds", "exact")
+
+
+def _namespace_implementation_binds_edges(b: _FileEdges, facts: Facts, flow: _Flow) -> None:
+    """`binds` from each abstract type of the file to the classes that name it in a base list, `heuristic`, when the
+    class is in the type's namespace, imports it or writes it qualified, and there are at most `MAX_SAME_NAME`."""
+    path = b.path
+    abstracts = _abstract_types(facts)
+    if not abstracts:
+        return
+    by_short: dict[str, list[Def]] = {}
+    for abstract in abstracts:
+        by_short.setdefault(_short(abstract.name), []).append(abstract)
+    names = {path}
+    for short in by_short:
+        names.update(flow.lookups.providers(_impl_key(facts.lang, short)))
+    found: dict[str, dict[tuple[str, str], None]] = {a.name: {} for a in abstracts}
+    for file in sorted(names)[:MAX_IMPL_FILES]:  # each file is read once, whatever the number of abstract types
+        other = facts if file == path else flow.lookups.facts(file)
+        if other is None:
+            continue
+        classes = {d.name for d in other.defs if d.kind == "class"}
+        near = other.package == facts.package or any(i.level == 0 and i.module == facts.package for i in other.imports)
+        for ref in other.refs:
+            if ref.how != "inherit" or ref.scope not in classes:
+                continue
+            for abstract in by_short.get(_short(ref.name), ()):
+                if (file, ref.scope) != (path, abstract.name) and (near or ref.name == _join(facts.package, abstract.name)):
+                    found[abstract.name][(file, ref.scope)] = None
+        if all(len(hits) > MAX_SAME_NAME for hits in found.values()):
+            break
+    for abstract in abstracts:
+        if len(found[abstract.name]) <= MAX_SAME_NAME:
+            for file, name in found[abstract.name]:
+                b.add(b.symbol(path, abstract.name), b.symbol(file, name), "binds", "heuristic")
+
+
+def _view_renders_edges(b: _FileEdges, facts: Facts, flow: _Flow) -> None:
+    """`renders`, `exact`, from an action to the first file its `View(...)` wire may mean that has a provider."""
+    for wire, candidates in view_files(b.path, facts):
+        if wire.src in b.own:
+            matched, file = _provider(b.path, [f"path:{c}" for c in candidates], flow.lookups)
+            if matched and file is not None:
+                b.add(b.symbol(b.path, wire.src), b.target(file), "renders", "exact")
+
+
+def _razor_edges(b: _FileEdges, facts: Facts, index: Index) -> None:
+    """A Razor file's edges, all `heuristic`: its `@model` and `@inject` types are `references`; a Razor Page's routes
+    are `handled_by` the `On<Verb>…` methods of its code-behind's model class, which `renders` the page; a Blazor
+    screen is `handled_by` its component; a tag helper `calls` the action in the first controller file defining it."""
+    path = b.path
+    lookups = _Lookups(index)
+    imports: list[Import] = []
+    for shared in _razor_imports(path):  # the root's first, the nearest last
+        found = lookups.facts(shared)
+        if found is not None and found.lang == "razor":
+            imports.extend(found.imports)
+    scope = TypeScope(path, replace(facts, imports=(*imports, *facts.imports)), index, lookups, "csharp")
+    sibling = f"{path}.cs"
+    behind = lookups.facts(sibling)
+    behind = behind if behind is not None and behind.lang == "csharp" else None
+    injected = {bind.line for bind in facts.binds}  # `@inject` adds a type ref beside its bind; `@model` only the ref
+    model = next((ref.name for ref in facts.refs if ref.how == "type" and ref.line not in injected), "").rpartition(".")[2]
+    handlers = [d.name for d in sorted(behind.defs, key=lambda d: (d.line, d.name))
+                if d.kind in _METHODS and d.name.startswith(model + ".") and _PAGE_HANDLER.fullmatch(d.name[len(model) + 1:])
+                ] if behind is not None and model else []
+    page = False
+    for route in facts.routes:
+        route_id = node_id(b.repo_id, "route", path, route_key(route))
+        if route.kind == "http":
+            page = True
+            for name in handlers:
+                b.add(route_id, b.symbol(sibling, name), "handled_by", "heuristic")
+        elif route.kind == "screen":
+            for d in facts.defs:
+                if d.kind == "class":
+                    b.add(route_id, b.symbol(path, d.name), "handled_by", "heuristic")
+    if page and behind is not None and any(d.kind == "class" and d.name == model for d in behind.defs):
+        b.add(b.symbol(sibling, model), b.me, "renders", "heuristic")
+    lookups.charged = True
+    area = _razor_area(path)
+    try:
+        for ref in facts.refs:
+            if ref.how == "type":
+                b.link(b.me, "references", scope.types(ref.name), "heuristic")
+                continue
+            controller = _tag_controller(ref.name) if ref.how == "call" else ""
+            for candidate in controller_paths(path, controller, area) if controller else ():
+                other = lookups.facts(candidate) if lookups.others(f"path:{candidate}", path) else None
+                if other is not None and any(d.name == ref.name and d.kind in _METHODS for d in other.defs):
+                    b.add(b.me, b.symbol(candidate, ref.name), "calls", "heuristic")
+                    break
+    except _Spent:
+        pass  # the edges so far stay
+
+
+def _reach_edges(b: _FileEdges, imported: Sequence[str], reached: Sequence[tuple[Ref, str, str]]) -> None:
+    """`imports` to each file imported, `references` from each reached name's scope, and (in a test file) `tests`."""
+    for file in imported:
+        b.add(b.me, b.target(file), "imports", "exact")
+    for ref, file, name in reached:
+        b.add(b.scope(ref), b.symbol(file, name), "references", "heuristic")
+    if is_test(b.path):
+        for file in dict.fromkeys([*imported, *(file for _, file, _ in reached)]):
+            if file != b.path and not is_test(file):
+                b.add(b.me, b.target(file), "tests", "heuristic")
+
+
+def _script_import_edges(b: _FileEdges, names: ScriptScope) -> None:
+    """`imports` to each file the script imports, and (in a test file) `tests` to each one that is not a test."""
+    for file in names.imported:
+        b.add(b.me, b.target(file), "imports", "exact")
+    if is_test(b.path):
+        for file in names.imported:
+            if not is_test(file):
+                b.add(b.me, b.target(file), "tests", "heuristic")
+
+
+def _state_has_edges(b: _FileEdges, facts: Facts, names: ScriptScope) -> None:
+    """`has` from each client store to the classes its state is made of (one edge per type name that resolves)."""
+    for state in facts.states:
+        for type_name in state.types:
+            b.link(b.state(state.name), "has", names.classes(type_name))
+
+
+def _script_inherits_renders_calls_edges(b: _FileEdges, facts: Facts, names: ScriptScope, lookups: _Lookups) -> None:
+    """`inherits`, `renders` and `calls` of a TypeScript or JavaScript file, from the refs that say how a name is used."""
+    path, own = b.path, b.own
+    for ref in facts.refs:
+        if ref.how == "render":
+            b.link(b.scope(ref), "renders", [t for t in names.symbols(ref.name) if names.kind(*t) in ("function", "class")])
+        elif ref.scope not in own:
+            continue
+        elif ref.how == "inherit":
+            b.link(b.symbol(path, ref.scope), "inherits", names.classes(ref.name))
+        elif ref.how in ("call", "construct"):
+            hits = script_call_targets(names, ref, facts, own)
+            name = fallback_name(ref) if facts.lang == "javascript" and not hits else None
+            if name is not None:  # an untyped call in plain JavaScript: a narrow match on the method's name
+                b.link(b.symbol(path, ref.scope), "calls", _methods_named(path, facts, lookups, name), "heuristic")
+            else:
+                b.link(b.symbol(path, ref.scope), "calls", hits)
+
+
+def _script_stores_edges(b: _FileEdges, facts: Facts, names: ScriptScope) -> None:
+    """`stores`, `heuristic`, from each call on an entity set or an entity model."""
+    for ref in facts.refs:
+        if ref.how == "call" and ref.scope in b.own:
+            b.link(b.symbol(b.path, ref.scope), "stores", _script_stores(names, ref, b.own), "heuristic")
+
+
+def _script_binds_edges(b: _FileEdges, facts: Facts, names: ScriptScope) -> None:
+    """`binds` from the file's registrations (`exact`, `heuristic` among several pairs) and CQRS handlers."""
+    for wire in facts.wires:
+        if wire.how == "register":
+            pairs = [(x, y) for x in names.classes(wire.src) for y in names.classes(wire.dst) if x != y]
+            for x, y in pairs:
+                b.add(b.symbol(*x), b.symbol(*y), "binds", "exact" if len(pairs) == 1 else "heuristic")
+        elif wire.how == "handles" and wire.dst in b.own:
+            for x in names.classes(wire.src):
+                b.add(b.symbol(*x), b.symbol(b.path, wire.dst), "binds", "exact")
+
+
+def _script_implementation_binds_edges(b: _FileEdges, facts: Facts, lookups: _Lookups, family: str = "js") -> None:
+    """`binds` from each abstract type of the file to the classes that name it in a base list, `heuristic`, when the
+    class is in this file or its file imports this one for that name, and there are at most `MAX_SAME_NAME`. `family`
+    is the `impl:` key family of the file's language (`js`, or `py` for Python)."""
+    path = b.path
+    abstracts = _abstract_types(facts)
+    if not abstracts:
+        return
+    by_short: dict[str, list[Def]] = {}
+    for abstract in abstracts:
+        by_short.setdefault(_short(abstract.name), []).append(abstract)
+    files = {path}
+    for short in by_short:
+        files.update(lookups.providers(_impl_key(family, short)))
+    found: dict[str, dict[tuple[str, str], None]] = {a.name: {} for a in abstracts}
+    for file in sorted(files)[:MAX_IMPL_FILES]:  # each file is read once, whatever the number of abstract types
+        other = facts if file == path else lookups.facts(file)
+        if other is None:
+            continue
+        classes = {d.name for d in other.defs if d.kind == "class"}
+        for ref in other.refs:
+            if ref.how != "inherit" or ref.scope not in classes:
+                continue
+            for abstract in by_short.get(_short(ref.name), ()):
+                if (file, ref.scope) != (path, abstract.name) and (file == path or _imports_here(path, file, other, ref.name)):
+                    found[abstract.name][(file, ref.scope)] = None
+        if all(len(hits) > MAX_SAME_NAME for hits in found.values()):
+            break
+    for abstract in abstracts:
+        if len(found[abstract.name]) <= MAX_SAME_NAME:
+            for file, name in found[abstract.name]:
+                b.add(b.symbol(path, abstract.name), b.symbol(file, name), "binds", "heuristic")
+
+
+def _py_handled_by_edges(b: _FileEdges, facts: Facts, names: ScriptScope) -> None:
+    """`handled_by` of a Python file's HTTP routes; `<X>.as_view` is each verb method of the classes `X` means."""
+    for route in facts.routes:
+        if route.kind != "http":
+            continue
+        route_id = node_id(b.repo_id, "route", b.path, route_key(route))
+        view, _, last = route.handler.rpartition(".")
+        if route.handler and last == AS_VIEW:
+            classes = names.classes(view) if view else []
+            if len(classes) <= MAX_SAME_NAME:
+                for file, cls in classes:
+                    for verb in VIEW_VERBS["python"]:
+                        if names.kind(file, f"{cls}.{verb}") in _METHODS:
+                            b.add(route_id, b.symbol(file, f"{cls}.{verb}"), "handled_by", "exact" if len(classes) == 1 else "heuristic")
+        else:
+            hits, confidence = _python_handlers(route, b.path, b.own, names)
+            b.link(route_id, "handled_by", hits, confidence)
+
+
+def _py_inherits_calls_edges(b: _FileEdges, facts: Facts, names: ScriptScope, lookups: _Lookups) -> None:
+    """`inherits` and `calls` of a Python file, from the refs made inside one of its own definitions. A `call` that has no
+    target and whose receiver means no class falls back on its method name (`heuristic`, `_methods_named`)."""
+    path, own = b.path, b.own
+    bound = _bound_heads(facts)
+    for ref in facts.refs:
+        if ref.scope not in own:
+            continue
+        if ref.how == "inherit":
+            b.link(b.symbol(path, ref.scope), "inherits", names.classes(ref.name))
+        elif ref.how in ("call", "construct"):
+            hits = python_call_targets(names, ref, own)
+            name = fallback_name(ref, "python", bound) if not hits else None
+            if name is not None and not _python_receiver_classes(names, ref, own):
+                b.link(b.symbol(path, ref.scope), "calls", _methods_named(path, facts, lookups, name, "py"), "heuristic")
+            else:
+                b.link(b.symbol(path, ref.scope), "calls", hits)
+
+
+def _py_binds_edges(b: _FileEdges, facts: Facts, names: ScriptScope) -> None:
+    """`binds` from each `Depends` registration: from each class its abstract type means to each class the provider
+    or class it names means (`exact` for one pair, `heuristic` among several, none onto itself)."""
+    for wire in facts.wires:
+        if wire.how == "register":
+            pairs = [(x, y) for x in names.classes(wire.src) for y in names.types(wire.dst) if x != y]
+            for x, y in pairs:
+                b.add(b.symbol(*x), b.symbol(*y), "binds", "exact" if len(pairs) == 1 else "heuristic")
+
+
+def _py_stores_edges(b: _FileEdges, facts: Facts, names: ScriptScope) -> None:
+    """`stores`, `heuristic`, from each call on an entity class or its manager and each query wire of an own definition."""
+    for ref in facts.refs:
+        if ref.how == "call" and ref.scope in b.own:
+            b.link(b.symbol(b.path, ref.scope), "stores", _python_stores(names, ref), "heuristic")
+    for wire in facts.wires:
+        if wire.how == "query" and wire.src in b.own:
+            b.link(b.symbol(b.path, wire.src), "stores", names.classes(wire.dst), "heuristic")
+
+
+def _reference_edges(b: _FileEdges, facts: Facts, names: ScriptScope, lookups: _Lookups) -> None:
+    """`references`, `heuristic`, from each ref's scope to the symbol its name means in another file."""
+    for ref in facts.refs if facts.lang != "proto" else ():  # a proto type is answered by a link, never by a file here
+        if ref.how == "render":  # a component is a `renders` edge (the plan's Decision 2), not also a reference
+            continue
+        found = _reference_target(ref.name, b.path, b.own, names.bound, lookups, names._cache)
+        if found is None:
+            continue
+        file, name = found
+        b.add(b.scope(ref), b.symbol(file, name), "references", "heuristic")
+
+
 def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
             coarse: bool = False, notes: list[str] | None = None,
             resolved: Resolved | None = None) -> tuple[list[Node], list[Edge]]:
@@ -2528,505 +3079,63 @@ def resolve(repo_id: str, path: str, facts: Facts, index: Index, *,
         facts = replace(facts, routes=tuple(r for r in facts.routes if r not in code_rpc or (r.path in shadows and not shadows[r.path])))
     nodes = {n.id: n for n in reversed(_own_nodes(repo_id, path, facts, own))}
     me = node_id(repo_id, _kind_of(path, facts.lang), path)
-    edges: dict[tuple[str, str, str], Edge] = {}
+    eb = _FileEdges(repo_id, path, own, coarse, me, nodes)
 
-    def add(src: str, dst: str, kind: str, confidence: str) -> None:
-        if src != dst:
-            edges.setdefault((src, dst, kind), Edge(src, dst, kind, "heuristic" if coarse else confidence, path))
-
-    def target(file: str) -> str:
-        return node_id(repo_id, _kind_of(file), file)
-
-    for d in own.values():
-        add(me, node_id(repo_id, "symbol", path, d.name), "contains", "exact")
-    for section, name in zip(facts.sections, _section_names(facts)):
-        add(me, node_id(repo_id, section.kind, path, name), "contains", "exact")
-    for route in facts.routes:
-        add(me, node_id(repo_id, "route", path, route_key(route)), "contains", "exact")
     conventional = convention_routes(path, facts, index)
-    for route, _ in conventional:
-        key = route_key(route)
-        route_id = node_id(repo_id, "route", path, key)
-        nodes.setdefault(route_id, Node(route_id, "route", key, path, route.line, route.line, "code", route.signature, ""))
-        add(me, route_id, "contains", "exact")
-    gradle = _basename(path).startswith("build.gradle")  # Gradle is code matched by line: every edge from it is a guess
-    if facts.lang == "manifest":
-        owner = node_id(repo_id, "package", path, facts.package) if facts.package else me
-        for dep in facts.deps:
-            add(owner, node_id(repo_id, "needs", path, _package_key(facts.ecosystem, dep.name)), "depends_on",
-                "heuristic" if gradle else "exact")
-    for link in facts.links if facts.lang == "markdown" else ():
-        key = _link_key(path, link.target)
-        matched, file = _provider(path, (key,), index) if key else (False, None)
-        if matched and file is not None:
-            add(me, target(file), "mentions", "exact")
-    if facts.lang == "manifest" and facts.links:
-        owner = node_id(repo_id, "package", path, facts.package) if facts.package else me
-        confidence = "heuristic" if gradle else "exact"
-        for link in facts.links:
-            key = _link_key(path, link.target)
-            matched, file = _provider(path, (key,), index) if key else (False, None)
-            if matched and file is not None:
-                add(owner, target(file), "depends_on", confidence)
-    with_sites = facts
-    if facts.sites and not coarse:
-        if resolved is None:
-            resolved = resolved_calls(path, facts, index)
-        with_sites = replace(facts, calls=(*facts.calls, *resolved.calls))
-    for file, key in _call_targets(path, with_sites, index) if with_sites.calls and not coarse else ():  # every language, Go too
-        add(me, node_id(repo_id, "route", file, key), "references", "heuristic")
-
-    def scope(ref: Ref) -> str:
-        return node_id(repo_id, "symbol", path, ref.scope) if ref.scope in own else me
-
-    def symbol(file: str, name: str) -> str:
-        return node_id(repo_id, "symbol", file, name)
-
-    def link(src: str, kind: str, hits: Sequence[tuple[str, str]], confidence: str = "exact") -> None:
-        found = list(dict.fromkeys(hits))
-        if 0 < len(found) <= MAX_SAME_NAME:
-            for file, name in found:
-                add(src, symbol(file, name), kind, confidence if len(found) == 1 else "heuristic")
-
-    def handled(pick: Callable[[Route], tuple[list[tuple[str, str]], str]]) -> None:
-        for route in facts.routes:
-            if route.kind in ("http", "screen") or (route.kind == "msg" and not coarse):
-                hits, confidence = pick(route)
-                if route.kind == "msg" and not route.handler:  # a lambda: the method around it, which is a guess
-                    confidence = "heuristic"
-                link(node_id(repo_id, "route", path, route_key(route)), "handled_by", hits, confidence)
-        for route, name in conventional:  # the action's own method, whatever the file's other routes say
-            link(node_id(repo_id, "route", path, route_key(route)), "handled_by", [(path, name)] if name in own else [])
-        for route in declared:  # a server's override: the route, or each proto route that answers it, is handled by it
-            protos = shadows.get(route.path) if route.kind == "rpc" and route.handler else None
-            if protos is None:
-                continue
-            hits, confidence = pick(route)
-            if not protos:
-                link(node_id(repo_id, "route", path, route_key(route)), "handled_by", hits, confidence)
-            for file, key in protos:
-                link(node_id(repo_id, "route", file, key), "handled_by", hits,
-                     "exact" if len(protos) == 1 and confidence == "exact" else "heuristic")
-
-    def keyed_calls() -> None:
-        """A `heuristic` `calls` edge from the method around each message or gRPC call (else a `references` edge from the
-        file) to each route it reaches in the repository."""
-        try:
-            for call in _msg_calls(facts):
-                inner = _innermost(own, call.line, _METHODS)
-                found = routes.messages(call.path) if call.kind == "msg" else routes.rpc(call.path, proto_only=False)
-                for file, key in found:
-                    dst = node_id(repo_id, "route", file, key)
-                    if inner is not None:
-                        add(symbol(path, inner.name), dst, "calls", "heuristic")
-                    else:
-                        add(me, dst, "references", "heuristic")
-        except _Spent:
-            pass  # the calls so far keep their edges
+    _contains_edges(eb, facts, conventional)
+    _manifest_depends_on_edges(eb, facts)
+    _mentions_edges(eb, facts, index)
+    _manifest_link_depends_on_edges(eb, facts, index)
+    _call_references_edges(eb, facts, index, resolved)
 
     if not coarse:
-        keyed_calls()
-
-    def domain() -> None:
-        """`table` nodes (the file's own, when it is the first to define the name), `has` between tables from foreign keys,
-        `maps` from entity classes to tables, and `stores` from Prisma client calls to the tables of the model they name."""
-        tabled, plain = _entity_wires(facts)
-        if not (facts.tables or facts.fks or tabled or plain or any(w.how == "query" for w in facts.wires)):
-            return
-        reads = _Lookups(index)
-        reads.charged = True
-        tables = _Tables(repo_id, path, facts, reads)
-        unmatched = 0
-        try:
-            written = _own_tables(facts)
-            for name, line, model in written:
-                if tables.owner(name) in (None, path):
-                    table_id = node_id(repo_id, "table", path, name)
-                    nodes.setdefault(table_id, Node(table_id, "table", f"table:{name}", path, line, line, "code",
-                                                    f"model {model}" if model else "", ""))
-                    add(me, table_id, "contains", "exact")
-            for fk in facts.fks:
-                src, dst = tables.end(fk.src), tables.end(fk.dst)
-                if src is None or dst is None:
-                    unmatched += 1
-                else:
-                    add(src[0], dst[0], "has", "exact" if src[1] and dst[1] else "heuristic")
-            for cls, table in tabled.items():  # a written mapping: the class's `table` wire
-                table_id = tables.named(table)
-                if table_id is not None:
-                    add(symbol(path, cls), table_id, "maps", "exact")
-            for name, _, model in written:  # a written mapping: the model name a table writes, when one class has it
-                table_id = tables.named(name) if model else None
-                files = reads.providers(entity_key(model)) if table_id is not None else ()
-                other = (facts if files[0] == path else reads.facts(files[0])) if len(files) == 1 else None
-                if table_id is None or other is None:
-                    continue
-                other_tabled, other_plain = _entity_wires(other)
-                wired = {*other_tabled, *other_plain}
-                classes = list(dict.fromkeys(d.name for d in other.defs
-                                             if _short(d.name) == model and (d.kind == "class" or d.name in wired)))
-                if len(classes) == 1 and classes[0] not in other_tabled:
-                    add(symbol(files[0], classes[0]), table_id, "maps", "exact")
-            for cls in plain:  # the convention, for an entity class nothing writes a mapping for
-                if not reads.providers(model_key(_short(cls))):
-                    table_id = tables.by_convention(_short(cls))
-                    if table_id is not None:
-                        add(symbol(path, cls), table_id, "maps", "heuristic")
-            for wire in facts.wires:
-                if wire.how == "query" and wire.dst.startswith(PRISMA_PREFIX) and wire.src in own:
-                    client = wire.dst[len(PRISMA_PREFIX):]
-                    hits = tables.of_model(client, lambda model, client=client: model[:1].lower() + model[1:] == client) or []
-                    for table_id in hits if len(hits) <= MAX_SAME_NAME else ():
-                        add(symbol(path, wire.src), table_id, "stores", "exact" if len(hits) == 1 else "heuristic")
-        except _Spent:
-            pass  # the edges so far stay; the rest of this file's tables are not resolved
-        if unmatched and notes is not None:
-            notes.append(f"schema: {unmatched} foreign keys matched no table")
-
-    if not coarse:
-        domain()
-
-    def state_id(name: str) -> str:
-        return node_id(repo_id, "state", path, name)
-
-    for state in facts.states if not coarse else ():  # a client store is a node of its own beside its `symbol`
-        nodes.setdefault(state_id(state.name), Node(state_id(state.name), "state", state.name, path, state.line, state.line, "code", "", ""))
-        add(me, state_id(state.name), "contains", "exact")
-
-    def entity_has(types: Callable[[str], list[tuple[str, str]]], reads: _Lookups) -> None:
-        """`has` from each entity class of the file to the entity classes its fields are typed with (or, for a collection,
-        its single type argument): `exact` for one class, `heuristic` among several. A field of another type, a value
-        object, gives nothing."""
-        tabled, plain = _entity_wires(facts)
-        mine = {*tabled, *plain}
-        if not mine:
-            return
-        classes: dict[str, set[str]] = {path: mine}  # the entity classes of each file looked at
-
-        def entity(file: str, name: str) -> bool:
-            if file not in classes:
-                other = reads.facts(file)
-                classes[file] = {*_entity_wires(other)[0], *_entity_wires(other)[1]} if other is not None else set()
-            return name in classes[file]
-
-        def entities(type_name: str, owner: str) -> list[tuple[str, str]]:
-            return [t for t in types(type_name) if t != (path, owner) and entity(*t)]
-
-        for bind in facts.binds:
-            if bind.how == "field" and bind.owner in mine:
-                found = entities(bind.type, bind.owner) or (entities(bind.args[0], bind.owner) if len(bind.args) == 1 else [])
-                link(symbol(path, bind.owner), "has", found)
-
-    def script_states() -> None:
-        """`has` from each client store to the classes its state is made of (one edge per type name that resolves)."""
-        for state in facts.states:
-            for type_name in state.types:
-                link(state_id(state.name), "has", names.classes(type_name))
-
-    def code(flow: _Flow, reached: Sequence[tuple[Ref, str, str]]) -> None:
-        """`inherits` and, in C#, `calls`, from the refs that say how a name is used (a ref with no `how` makes neither)."""
-        statics: dict[Ref, list[tuple[str, str]]] = {}
-        for ref, file, name in reached:
-            statics.setdefault(ref, []).append((file, name))
-        for ref in facts.refs:
-            if ref.scope not in own or ref.how not in ("inherit", "construct", "call"):
-                continue
-            src = symbol(path, ref.scope)
-            if ref.how == "inherit":
-                link(src, "inherits", flow.scope.types(ref.name))
-            elif facts.lang != "csharp":
-                continue
-            elif ref.how == "construct":
-                link(src, "calls", flow.scope.types(ref.name))
-            else:
-                hits = flow.targets(ref)
-                if hits is None:  # `T.m` of a type `T`: the one the references pass reached, when it is that method
-                    parts = ref.name.split(".")
-                    hits = [(file, name) for file, name in statics.get(ref, ())
-                            if name == ref.name and parts[0][:1].isupper() and flow.scope.kind(file, name) in _METHODS]
-                link(src, "calls", hits)
-                link(src, "stores", flow.stores(ref), "heuristic")
-
-    def wiring(flow: _Flow) -> None:
-        """`binds` from the file's registrations (`exact`, `heuristic` among several pairs) and mediator handlers."""
-        for wire in facts.wires:
-            if wire.how == "register":
-                pairs = [(a, b) for a in flow.scope.types(wire.src) for b in flow.scope.types(wire.dst) if a != b]
-                for a, b in pairs:
-                    add(symbol(*a), symbol(*b), "binds", "exact" if len(pairs) == 1 else "heuristic")
-            elif wire.how == "handles" and wire.dst in own:
-                for a in flow.scope.types(wire.src):
-                    add(symbol(*a), symbol(path, wire.dst), "binds", "exact")
-
-    def implementations(flow: _Flow) -> None:
-        """`binds` from each abstract type of the file to the classes that name it in a base list, `heuristic`, when the
-        class is in the type's namespace, imports it or writes it qualified, and there are at most `MAX_SAME_NAME`."""
-        abstracts = _abstract_types(facts)
-        if not abstracts:
-            return
-        by_short: dict[str, list[Def]] = {}
-        for abstract in abstracts:
-            by_short.setdefault(_short(abstract.name), []).append(abstract)
-        names = {path}
-        for short in by_short:
-            names.update(flow.lookups.providers(_impl_key(facts.lang, short)))
-        found: dict[str, dict[tuple[str, str], None]] = {a.name: {} for a in abstracts}
-        for file in sorted(names)[:MAX_IMPL_FILES]:  # each file is read once, whatever the number of abstract types
-            other = facts if file == path else flow.lookups.facts(file)
-            if other is None:
-                continue
-            classes = {d.name for d in other.defs if d.kind == "class"}
-            near = other.package == facts.package or any(i.level == 0 and i.module == facts.package for i in other.imports)
-            for ref in other.refs:
-                if ref.how != "inherit" or ref.scope not in classes:
-                    continue
-                for abstract in by_short.get(_short(ref.name), ()):
-                    if (file, ref.scope) != (path, abstract.name) and (near or ref.name == _join(facts.package, abstract.name)):
-                        found[abstract.name][(file, ref.scope)] = None
-            if all(len(hits) > MAX_SAME_NAME for hits in found.values()):
-                break
-        for abstract in abstracts:
-            if len(found[abstract.name]) <= MAX_SAME_NAME:
-                for file, name in found[abstract.name]:
-                    add(symbol(path, abstract.name), symbol(file, name), "binds", "heuristic")
-
-    def views(flow: _Flow) -> None:
-        """`renders`, `exact`, from an action to the first file its `View(...)` wire may mean that has a provider."""
-        for wire, candidates in view_files(path, facts):
-            if wire.src in own:
-                matched, file = _provider(path, [f"path:{c}" for c in candidates], flow.lookups)
-                if matched and file is not None:
-                    add(symbol(path, wire.src), target(file), "renders", "exact")
-
-    def razor() -> None:
-        """A Razor file's edges, all `heuristic`: its `@model` and `@inject` types are `references`; a Razor Page's routes
-        are `handled_by` the `On<Verb>…` methods of its code-behind's model class, which `renders` the page; a Blazor
-        screen is `handled_by` its component; a tag helper `calls` the action in the first controller file defining it."""
-        lookups = _Lookups(index)
-        imports: list[Import] = []
-        for shared in _razor_imports(path):  # the root's first, the nearest last
-            found = lookups.facts(shared)
-            if found is not None and found.lang == "razor":
-                imports.extend(found.imports)
-        scope = TypeScope(path, replace(facts, imports=(*imports, *facts.imports)), index, lookups, "csharp")
-        sibling = f"{path}.cs"
-        behind = lookups.facts(sibling)
-        behind = behind if behind is not None and behind.lang == "csharp" else None
-        injected = {bind.line for bind in facts.binds}  # `@inject` adds a type ref beside its bind; `@model` only the ref
-        model = next((ref.name for ref in facts.refs if ref.how == "type" and ref.line not in injected), "").rpartition(".")[2]
-        handlers = [d.name for d in sorted(behind.defs, key=lambda d: (d.line, d.name))
-                    if d.kind in _METHODS and d.name.startswith(model + ".") and _PAGE_HANDLER.fullmatch(d.name[len(model) + 1:])
-                    ] if behind is not None and model else []
-        page = False
-        for route in facts.routes:
-            route_id = node_id(repo_id, "route", path, route_key(route))
-            if route.kind == "http":
-                page = True
-                for name in handlers:
-                    add(route_id, symbol(sibling, name), "handled_by", "heuristic")
-            elif route.kind == "screen":
-                for d in facts.defs:
-                    if d.kind == "class":
-                        add(route_id, symbol(path, d.name), "handled_by", "heuristic")
-        if page and behind is not None and any(d.kind == "class" and d.name == model for d in behind.defs):
-            add(symbol(sibling, model), me, "renders", "heuristic")
-        lookups.charged = True
-        area = _razor_area(path)
-        try:
-            for ref in facts.refs:
-                if ref.how == "type":
-                    link(me, "references", scope.types(ref.name), "heuristic")
-                    continue
-                controller = _tag_controller(ref.name) if ref.how == "call" else ""
-                for candidate in controller_paths(path, controller, area) if controller else ():
-                    other = lookups.facts(candidate) if lookups.others(f"path:{candidate}", path) else None
-                    if other is not None and any(d.name == ref.name and d.kind in _METHODS for d in other.defs):
-                        add(me, symbol(candidate, ref.name), "calls", "heuristic")
-                        break
-        except _Spent:
-            pass  # the edges so far stay
+        _keyed_call_edges(eb, facts, routes)
+        _table_edges(eb, facts, index, notes)
+        _state_contains_edges(eb, facts)
 
     if facts.lang in NAMESPACE_LANGS:
         flow = _Flow(TypeScope(path, facts, index, _Lookups(index)))
         imported, reached = _namespace_reach(flow.scope, flow.skip)
-        for step in (lambda: code(flow, reached), lambda: handled(lambda route: _handlers(route, path, own, flow)),
-                     lambda: wiring(flow), lambda: implementations(flow), lambda: views(flow),
-                     lambda: entity_has(flow.scope.types, flow.lookups) if facts.lang in ENTITY_LANGS else None):
-            try:
-                step()
-            except _Spent:
-                pass  # the edges so far stay; the rest of this file's code edges are not resolved
+        passes = [partial(_namespace_inherits_calls_edges, eb, facts, flow, reached),
+                  partial(_handled_by_edges, eb, facts, partial(_handlers, path=path, own=own, flow=flow),
+                          conventional, declared, shadows),
+                  partial(_namespace_binds_edges, eb, facts, flow),
+                  partial(_namespace_implementation_binds_edges, eb, facts, flow),
+                  partial(_view_renders_edges, eb, facts, flow)]
+        if facts.lang in ENTITY_LANGS:
+            passes.append(partial(_entity_has_edges, eb, facts, flow.scope.types, flow.lookups))
+        _run_passes(passes)
     elif facts.lang == "razor":
-        razor()
-        return sorted(nodes.values(), key=lambda n: n.id), sorted(edges.values(), key=lambda e: (e.src, e.dst, e.kind))
+        _razor_edges(eb, facts, index)
+        return eb.result()
     elif facts.lang not in (*JS_LANGS, "python"):
-        handled(lambda route: _handlers(route, path, own, None))
+        _handled_by_edges(eb, facts, partial(_handlers, path=path, own=own, flow=None), conventional, declared, shadows)
     if facts.lang in (*NAMESPACE_LANGS, "go"):
         if facts.lang == "go":
             imported, reached = _go_reach(path, facts, own, index)
-        for file in imported:
-            add(me, target(file), "imports", "exact")
-        for ref, file, name in reached:
-            add(scope(ref), node_id(repo_id, "symbol", file, name), "references", "heuristic")
-        if is_test(path):
-            for file in dict.fromkeys([*imported, *(file for _, file, _ in reached)]):
-                if file != path and not is_test(file):
-                    add(me, target(file), "tests", "heuristic")
-        return sorted(nodes.values(), key=lambda n: n.id), sorted(edges.values(), key=lambda e: (e.src, e.dst, e.kind))
+        _reach_edges(eb, imported, reached)
+        return eb.result()
 
     lookups = _Lookups(index)
     names = ScriptScope(path, facts, index, lookups)
-    for file in names.imported:
-        add(me, target(file), "imports", "exact")
-    if is_test(path):
-        for file in names.imported:
-            if not is_test(file):
-                add(me, target(file), "tests", "heuristic")
-
-    def script_code() -> None:
-        """`inherits`, `renders` and `calls` of a TypeScript or JavaScript file, from the refs that say how a name is used."""
-        for ref in facts.refs:
-            if ref.how == "render":
-                link(scope(ref), "renders", [t for t in names.symbols(ref.name) if names.kind(*t) in ("function", "class")])
-            elif ref.scope not in own:
-                continue
-            elif ref.how == "inherit":
-                link(symbol(path, ref.scope), "inherits", names.classes(ref.name))
-            elif ref.how in ("call", "construct"):
-                hits = script_call_targets(names, ref, facts, own)
-                name = fallback_name(ref) if facts.lang == "javascript" and not hits else None
-                if name is not None:  # an untyped call in plain JavaScript: a narrow match on the method's name
-                    link(symbol(path, ref.scope), "calls", _methods_named(path, facts, lookups, name), "heuristic")
-                else:
-                    link(symbol(path, ref.scope), "calls", hits)
-
-    def script_stores() -> None:
-        """`stores`, `heuristic`, from each call on an entity set or an entity model."""
-        for ref in facts.refs:
-            if ref.how == "call" and ref.scope in own:
-                link(symbol(path, ref.scope), "stores", _script_stores(names, ref, own), "heuristic")
-
-    def script_wiring() -> None:
-        """`binds` from the file's registrations (`exact`, `heuristic` among several pairs) and CQRS handlers."""
-        for wire in facts.wires:
-            if wire.how == "register":
-                pairs = [(a, b) for a in names.classes(wire.src) for b in names.classes(wire.dst) if a != b]
-                for a, b in pairs:
-                    add(symbol(*a), symbol(*b), "binds", "exact" if len(pairs) == 1 else "heuristic")
-            elif wire.how == "handles" and wire.dst in own:
-                for a in names.classes(wire.src):
-                    add(symbol(*a), symbol(path, wire.dst), "binds", "exact")
-
-    def script_implementations(family: str = "js") -> None:
-        """`binds` from each abstract type of the file to the classes that name it in a base list, `heuristic`, when the
-        class is in this file or its file imports this one for that name, and there are at most `MAX_SAME_NAME`. `family`
-        is the `impl:` key family of the file's language (`js`, or `py` for Python)."""
-        abstracts = _abstract_types(facts)
-        if not abstracts:
-            return
-        by_short: dict[str, list[Def]] = {}
-        for abstract in abstracts:
-            by_short.setdefault(_short(abstract.name), []).append(abstract)
-        files = {path}
-        for short in by_short:
-            files.update(lookups.providers(_impl_key(family, short)))
-        found: dict[str, dict[tuple[str, str], None]] = {a.name: {} for a in abstracts}
-        for file in sorted(files)[:MAX_IMPL_FILES]:  # each file is read once, whatever the number of abstract types
-            other = facts if file == path else lookups.facts(file)
-            if other is None:
-                continue
-            classes = {d.name for d in other.defs if d.kind == "class"}
-            for ref in other.refs:
-                if ref.how != "inherit" or ref.scope not in classes:
-                    continue
-                for abstract in by_short.get(_short(ref.name), ()):
-                    if (file, ref.scope) != (path, abstract.name) and (file == path or _imports_here(path, file, other, ref.name)):
-                        found[abstract.name][(file, ref.scope)] = None
-            if all(len(hits) > MAX_SAME_NAME for hits in found.values()):
-                break
-        for abstract in abstracts:
-            if len(found[abstract.name]) <= MAX_SAME_NAME:
-                for file, name in found[abstract.name]:
-                    add(symbol(path, abstract.name), symbol(file, name), "binds", "heuristic")
-
-    def py_handled() -> None:
-        """`handled_by` of a Python file's HTTP routes; `<X>.as_view` is each verb method of the classes `X` means."""
-        for route in facts.routes:
-            if route.kind != "http":
-                continue
-            route_id = node_id(repo_id, "route", path, route_key(route))
-            view, _, last = route.handler.rpartition(".")
-            if route.handler and last == AS_VIEW:
-                classes = names.classes(view) if view else []
-                if len(classes) <= MAX_SAME_NAME:
-                    for file, cls in classes:
-                        for verb in VIEW_VERBS["python"]:
-                            if names.kind(file, f"{cls}.{verb}") in _METHODS:
-                                add(route_id, symbol(file, f"{cls}.{verb}"), "handled_by", "exact" if len(classes) == 1 else "heuristic")
-            else:
-                hits, confidence = _python_handlers(route, path, own, names)
-                link(route_id, "handled_by", hits, confidence)
-
-    def py_code() -> None:
-        """`inherits` and `calls` of a Python file, from the refs made inside one of its own definitions. A `call` that has no
-        target and whose receiver means no class falls back on its method name (`heuristic`, `_methods_named`)."""
-        bound = _bound_heads(facts)
-        for ref in facts.refs:
-            if ref.scope not in own:
-                continue
-            if ref.how == "inherit":
-                link(symbol(path, ref.scope), "inherits", names.classes(ref.name))
-            elif ref.how in ("call", "construct"):
-                hits = python_call_targets(names, ref, own)
-                name = fallback_name(ref, "python", bound) if not hits else None
-                if name is not None and not _python_receiver_classes(names, ref, own):
-                    link(symbol(path, ref.scope), "calls", _methods_named(path, facts, lookups, name, "py"), "heuristic")
-                else:
-                    link(symbol(path, ref.scope), "calls", hits)
-
-    def py_wiring() -> None:
-        """`binds` from each `Depends` registration: from each class its abstract type means to each class the provider
-        or class it names means (`exact` for one pair, `heuristic` among several, none onto itself)."""
-        for wire in facts.wires:
-            if wire.how == "register":
-                pairs = [(a, b) for a in names.classes(wire.src) for b in names.types(wire.dst) if a != b]
-                for a, b in pairs:
-                    add(symbol(*a), symbol(*b), "binds", "exact" if len(pairs) == 1 else "heuristic")
-
-    def py_stores() -> None:
-        """`stores`, `heuristic`, from each call on an entity class or its manager and each query wire of an own definition."""
-        for ref in facts.refs:
-            if ref.how == "call" and ref.scope in own:
-                link(symbol(path, ref.scope), "stores", _python_stores(names, ref), "heuristic")
-        for wire in facts.wires:
-            if wire.how == "query" and wire.src in own:
-                link(symbol(path, wire.src), "stores", names.classes(wire.dst), "heuristic")
-
+    _script_import_edges(eb, names)
     if facts.lang == "python":
         lookups.charged = True  # what is looked up from here on, in another file's scope, is charged
-        for step in (py_handled, py_code, py_wiring, lambda: script_implementations("py"), py_stores,
-                     lambda: entity_has(names.types, lookups)):
-            try:
-                step()
-            except _Spent:
-                pass  # the edges so far stay; the rest of this file's code edges are not resolved
-
+        _run_passes([partial(_py_handled_by_edges, eb, facts, names),
+                     partial(_py_inherits_calls_edges, eb, facts, names, lookups),
+                     partial(_py_binds_edges, eb, facts, names),
+                     partial(_script_implementation_binds_edges, eb, facts, lookups, "py"),
+                     partial(_py_stores_edges, eb, facts, names),
+                     partial(_entity_has_edges, eb, facts, names.types, lookups)])
     if facts.lang in JS_LANGS:
         lookups.charged = True  # what is looked up from here on, in another file's scope, is charged
-        for step in (lambda: handled(lambda route: _script_handlers(route, path, own, names)), script_code, script_stores,
-                     script_wiring, script_implementations, script_states, lambda: entity_has(names.types, lookups)):
-            try:
-                step()
-            except _Spent:
-                pass  # the edges so far stay; the rest of this file's code edges are not resolved
-
-    for ref in facts.refs if facts.lang != "proto" else ():  # a proto type is answered by a link, never by a file here
-        if ref.how == "render":  # a component is a `renders` edge (the plan's Decision 2), not also a reference
-            continue
-        found = _reference_target(ref.name, path, own, names.bound, lookups, names._cache)
-        if found is None:
-            continue
-        file, name = found
-        add(scope(ref), node_id(repo_id, "symbol", file, name), "references", "heuristic")
-
-    return sorted(nodes.values(), key=lambda n: n.id), sorted(edges.values(), key=lambda e: (e.src, e.dst, e.kind))
+        _run_passes([partial(_handled_by_edges, eb, facts, partial(_script_handlers, path=path, own=own, names=names),
+                             conventional, declared, shadows),
+                     partial(_script_inherits_renders_calls_edges, eb, facts, names, lookups),
+                     partial(_script_stores_edges, eb, facts, names),
+                     partial(_script_binds_edges, eb, facts, names),
+                     partial(_script_implementation_binds_edges, eb, facts, lookups),
+                     partial(_state_has_edges, eb, facts, names),
+                     partial(_entity_has_edges, eb, facts, names.types, lookups)])
+    _reference_edges(eb, facts, names, lookups)
+    return eb.result()
