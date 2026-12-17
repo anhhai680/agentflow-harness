@@ -422,7 +422,7 @@ def test_pr_body_review_line_in_each_case(lane): ...               # cross-model
 - Consumes: `summary_lines` (Task 4), `step_agent` (Task 2).
 - Produces: `ExplainLine.agent: str | None = None`, set only for a step that sets `agent:`. `_explain_row` renders `[<agent>: <model>]` for such a line and `[<model>]` as today otherwise.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_review_approval_page_shows_the_line_above_findings(flow_repo): ...
@@ -431,10 +431,10 @@ def test_explain_names_the_agent_only_for_a_step_that_sets_it(flow_repo, capsys)
     ...  # "branch_review  [codex: gpt-5-codex]" and "fix_findings  [sonnet]"
 ```
 
-- [ ] **Step 2: Run to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_cross_review_views.py --import-mode=prepend -q`. Expected: FAIL.
-- [ ] **Step 3: Implement.** In `_review_findings`, put `summary_lines(cfg, run.events.read(), lane, phase)` and a blank line before the findings. Leave the doubt-review branch alone. In `_explain_steps`, set `agent=step.agent` when `step.agent` is set.
-- [ ] **Step 4: Run to see them pass,** and check the golden files: `... pytest agentflow/tests/test_cross_review_views.py agentflow/tests/test_explain_golden.py agentflow/tests/test_doubt_flow.py --import-mode=prepend -q`. Expected: all pass. `bin/agentflow explain feature --module x` prints no agent label.
-- [ ] **Step 5: Commit:** "Show which agent judged the branch on the review page and in explain".
+- [x] **Step 2: Run to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_cross_review_views.py --import-mode=prepend -q`. Expected: FAIL.
+- [x] **Step 3: Implement.** In `_review_findings`, put `summary_lines(cfg, run.events.read(), lane, phase)` and a blank line before the findings. Leave the doubt-review branch alone. In `_explain_steps`, set `agent=step.agent` when `step.agent` is set.
+- [x] **Step 4: Run to see them pass,** and check the golden files: `... pytest agentflow/tests/test_cross_review_views.py agentflow/tests/test_explain_golden.py agentflow/tests/test_doubt_flow.py --import-mode=prepend -q`. Expected: all pass. `bin/agentflow explain feature --module x` prints no agent label.
+- [x] **Step 5: Commit:** "Show which agent judged the branch on the review page and in explain".
 
 ---
 

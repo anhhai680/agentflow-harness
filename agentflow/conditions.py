@@ -540,6 +540,7 @@ class ExplainLine:
     verdict: str  # run | skip | ask | approval
     reason: str
     model: str | None = None
+    agent: str | None = None  # set only for a step that names its own `agent:`
 
 
 def _step_verdict(cfg: Config, step: Step, ctx: Ctx) -> tuple[str, str]:
@@ -583,7 +584,7 @@ def _explain_steps(
         else:
             verdict, reason = _step_verdict(cfg, step, ctx)
         model = _model_for(cfg, phase, step, step.role, overrides) if step.type == "agent" else None
-        lines.append(ExplainLine(phase.name, key, verdict, reason, model))
+        lines.append(ExplainLine(phase.name, key, verdict, reason, model, step.agent or None))
         if verdict == "skip":
             continue
         if step.review is not None:

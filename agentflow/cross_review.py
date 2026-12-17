@@ -123,3 +123,9 @@ def summary_lines(cfg: Config, events: list[dict], lane: str, phase: str | None 
     build_phase = cfg.phases.get("build")
     configured = _phase_agent(cfg, build_phase) if build_phase else cfg.defaults.agent
     return review_lines(review_runs(events, wanted), build_agents(events, configured))
+
+
+def page_lead(cfg: Config, events: list[dict], lane: str, phase: str) -> list[str]:
+    """`summary_lines` of `phase` and a blank line after them, to put above an approval page's findings; `[]` with none."""
+    lines = summary_lines(cfg, events, lane, phase)
+    return [*lines, ""] if lines else []
