@@ -7,6 +7,13 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.86] - 2026-12-17
+
+### Changed
+
+- This repository's pack runs `test_invariants.py` and `test_feature_map.py` in its `portability` gate, forbids `agentflow/tests/fixtures/invariants/**` in a run, and requires engine 3.71 or later (`verify.feature_map`).
+- The slop-prevention proposal has a status line and a "What Shipped" section that maps it to its specs and PRs.
+
 ## [3.85] - 2026-12-14
 
 ### Changed

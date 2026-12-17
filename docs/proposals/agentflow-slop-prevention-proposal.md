@@ -1,5 +1,7 @@
 # Hardening `agentflow-harness` Against AI Slop: A Solution Proposal
 
+Status: V1 done (2026-12-13). The five V1 modules shipped; `cross-model-review` (V2) is open. See §6 "What shipped".
+
 ## 1\. Why Automating an Unconstrained Harness Amplifies AI Slop
 
 AI coding agents have inverted the economics of software delivery. As npm co-founder Laurie Voss observed, the cost of producing plausible code has collapsed while the cost of knowing whether to trust that code has remained unchanged. Developers who turn on coding agents write roughly eight times as much code yet ship only about 30% faster because human code review becomes the primary bottleneck, with a single large agent-generated change capable of taking a person a week to review properly.
@@ -152,3 +154,42 @@ Close the learning loop and safely expand automated throughput using empirical m
 1. Update `agentflow retro` templates and prompts to emit `ruff` rules, `validate` checks, or regression tests rather than prose rules in `CLAUDE.md` or `AGENTS.md`.
 2. Track run outcomes using `agentflow scorecard` and `agentflow metrics`—monitoring CI fix rounds, resolver stops, token distribution toward verification, and PR revert rates.
 3. Once revert rates stabilize near SpaceXSI's \~0.5% benchmark and deterministic checks catch recurring failure modes, pilot `ci.auto_merge` on bounded two-way-door lanes (`vuln` or scoped `bug` fixes) and schedule autonomous `bug`\-lane fuzzing and maintenance sweeps via `agentflow queue`.
+
+---
+
+## 6\. What Shipped
+
+The proposal was narrowed into five V1 modules. Their map and build order are in
+`docs/specs/agentflow-invariant-checks.md`, "Capability map". Each module's spec is its source of truth, and each
+spec's "Out of scope (deferred)" section says what it left out and why.
+
+| Proposal § | Module | Spec | PR | What it does |
+|---|---|---|---|---|
+| §3.1 | `invariant-checks` | `docs/specs/agentflow-invariant-checks.md` | #173 | `agentflow/tests/test_invariants.py`: the engine process imports only the stdlib and `pyyaml`; every config key has a playbook §14 line and a Settings field or protection; `# noqa`, `# type: ignore` and `# pragma: no cover` counts can't exceed `agentflow/tests/fixtures/invariants/baseline.json`. It runs in the `portability` gate. |
+| §3.1 | `settings-gaps` | `docs/specs/agentflow-settings-gaps.md` | #184 | Closes the four keys that had no Settings field or protection: `agents.claude.prices`, `ci.sync_rounds`, `checkpoints`, `lanes`. |
+| §4.2 item 1 | `feature-map` | `docs/specs/agentflow-feature-map.md` | #174 | `docs/feature-map.md`, one entry per operator-facing feature, and `test_feature_map.py`, which fails when a command or tab has no owner. |
+| §4.1, §4.2 item 2 | `verify-proof` | `docs/specs/agentflow-verify-proof.md` | #179 | `verify_proof.py`, `proof_lane.py`: the runner checks verify's claims against the commands that actually ran, and a `proven` obligation requires every numbered criterion and touched feature to be accounted for. The pack sets `verify.feature_map` (#193). |
+| §4.5 | `retro-checks` | `docs/specs/agentflow-retro-checks.md` | #175 | Each retro lesson names its enforcement (`test`, `lint`, `validate`, `prose`); one that isn't prose becomes a backlog item for the check. |
+| §4.4, §5 Phase 3 | `merge-doors` | `docs/specs/agentflow-merge-doors.md` | #183 | `reverts.py`, `reverts_run.py`: a per-lane revert rate over the newest 100 settled PRs. A listed lane auto-merges only with at least 20 settled merged PRs at a rate of at most `ci.max_revert_rate` (default 5%), and a PR touching `ci.auto_merge_exclude` globs or the CI floor is only marked ready. |
+| §3.3 | — | — | — | The pack sets `graph: {enabled: true}`. |
+
+### Changed from this proposal
+
+- **Checks are tests, not `bin/agentflow validate` checks** (§3.1). They are the engine's own invariants, so they live
+  in `agentflow/tests/`. A pack-level `validate` version for other repositories is deferred.
+- **No comment ban** (§3.2). `ruff` can't tell a rationale from an excuse. The suppression-marker baseline and RUF100
+  take its place.
+- **No check that a config key has a `validate` check or a test case** (§3.1 item 2). Only a name match is possible,
+  and an agent can satisfy that without doing the work.
+
+### Still open
+
+- **`cross-model-review`** (§4.3): `review` on a different agent than `build`. A `backlog.yml` item, deferred while
+  Codex stays disabled in this pack.
+- **Deferred, with no backlog item yet:** screenshots and DOM capture in verify (§4.1); runner-run smoke commands and
+  a headless dashboard driver (§4.2 item 2); property-based UI checks and state charts (§4.2 item 3); selecting
+  `BLE001`; revert PRs read from the host, per-lane limits and "Reapply" commits in merge doors; expiring a lesson
+  when its check is `done`.
+- **Operational, not code** (§5 Phase 3): the pack's `ci.auto_merge` is still `[]`, so the auto-merge pilot on
+  `vuln` or bounded `bug` lanes waits until a lane has at least 20 settled merged PRs for the revert-rate door.
+  Scheduled fuzzing and maintenance sweeps through `agentflow queue` aren't specified.
