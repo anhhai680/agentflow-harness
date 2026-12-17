@@ -263,6 +263,7 @@ flowchart TB
 | Area | Module | Responsibility |
 |---|---|---|
 | **CLI** | `flow.py` | `init`, `doctor`, `validate`, `config`, `run`, `resume`, `explain`, `next`, `status`, `inbox`, `answer`, `approve`, `reject`, `pause`, `cancel`, `retry`, `archive`, `attach`, `queue`, `sync-prs`, `backlog`, `metrics`, `scorecard`, `lessons`, `retro`, `graph`, `dashboard` |
+| | `cli_context.py` | The shared context of the CLI commands: repository and pack discovery (`repo_root`, `_find_repo`, `_pack_config`), config loading (`_load_cfg`), the actor (`_by`), the refusals printed as errors (`_human_errors`), and the `--all` fan-out (`_run_all`, `_workspace_or_error`, `_host_line`). Imported by `flow.py` and the command modules; never imports `flow`. |
 | **Phase loop** | `pipeline.py` | `start` creates the run and its worktree. `advance` holds the run lock and walks phases, then settles each one (approval, refine and reconcile rounds), writes `handoff.md` and reloads the pack before each phase. |
 | | `flow_control.py` | `StepControl`: walks a phase's steps and handles `when`/`unless`, groups with `repeat`, checkpoints, gate steps, `foreach`, `finish` and `ci`. Also produces the dry-run output. |
 | | `keepawake.py` | Holds a sleep inhibitor (`caffeinate` or `systemd-inhibit`) while a run advances. |
