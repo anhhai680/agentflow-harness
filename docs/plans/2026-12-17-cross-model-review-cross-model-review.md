@@ -235,7 +235,7 @@ The PR section lands here so that `feature_lane.py` imports the new module in th
   - `review_lines(runs: list[ReviewRun], build: set[str]) -> list[str]`, one per run: `` `<key>`: <ran_on> (<model>), <label> `` plus `: <reason text>` for a fallback. Reason texts: `disabled` → `<wanted> is disabled`, `not_installed` → `<wanted> was not installed`, `failed` → `<wanted> failed (<detail>)`, `timeout` → `<wanted> timed out (<detail>)`. `detail` is one line, at most 80 characters.
   - `summary_lines(cfg: Config, events: list[dict], lane: str, phase: str | None = None) -> list[str]`: `review_lines` over `review_runs(events, wanted_agents(cfg, lane))`, filtered to keys under `phase` when given. `configured` is the `build` phase's agent, else `defaults.agent`. Returns `[]` when no step sets `agent:`.
 
-- [ ] **Step 1: Write the failing tests** (events built by hand, no run directory)
+- [x] **Step 1: Write the failing tests** (events built by hand, no run directory)
 
 ```python
 def started(key, agent, model): return {"type": "step_started", "key": key, "agent": agent, "model": model}
@@ -278,10 +278,10 @@ def test_pr_body_has_a_review_section_only_when_a_step_sets_agent(flow_repo): ..
 `cfg_with_codex_review` is a fixture local to the test file: the `python` fixture pack loaded with `agents.codex`
 enabled and `agent: codex` on `branch_review`.
 
-- [ ] **Step 2: Run to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_cross_review.py --import-mode=prepend -q`. Expected: FAIL (no module).
-- [ ] **Step 3: Implement** `agentflow/cross_review.py` with the interfaces above. It imports only `config` and the stdlib. In `render_pr_body`, add `_section("Review", lines) if lines else None` after `Verification`, with `lines = cross_review.summary_lines(cfg, events, lane)` when `cfg` is set (`lane` is `state["pipeline"]`).
-- [ ] **Step 4: Run to see them pass,** plus the gate: `... pytest agentflow/tests/test_cross_review.py agentflow/tests/test_feature_lane.py agentflow/tests/test_invariants.py --import-mode=prepend -q`. Expected: all pass. Existing PR-body tests are unchanged, because the default pack sets no step agent.
-- [ ] **Step 5: Commit:** "Add the pure cross-model review rules and the PR's Review section".
+- [x] **Step 2: Run to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_cross_review.py --import-mode=prepend -q`. Expected: FAIL (no module).
+- [x] **Step 3: Implement** `agentflow/cross_review.py` with the interfaces above. It imports only `config` and the stdlib. In `render_pr_body`, add `_section("Review", lines) if lines else None` after `Verification`, with `lines = cross_review.summary_lines(cfg, events, lane)` when `cfg` is set (`lane` is `state["pipeline"]`).
+- [x] **Step 4: Run to see them pass,** plus the gate: `... pytest agentflow/tests/test_cross_review.py agentflow/tests/test_feature_lane.py agentflow/tests/test_invariants.py --import-mode=prepend -q`. Expected: all pass. Existing PR-body tests are unchanged, because the default pack sets no step agent.
+- [x] **Step 5: Commit:** "Add the pure cross-model review rules and the PR's Review section".
 
 ---
 
