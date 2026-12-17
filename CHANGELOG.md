@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.86] - 2026-12-17
+
+### Changed
+
+- `graph_resolve.py` is split into a facade and one module per language family, each under 1,000 lines; no change to the graph (#210).
+
 ## [3.85] - 2026-12-14
 
 ### Changed

@@ -440,14 +440,14 @@ Expected: no output.
 **Interfaces:**
 - Consumes: the eight modules as Tasks 1–5 left them. Produces nothing later tasks use.
 
-- [ ] **Step 1: Bump the version in `agentflow/pack.py` only.** `ENGINE_VERSION` is `3.85`; set it to `3.86`. If `git show origin/main:pyproject.toml` already has 3.86 or later, use the next minor after it, here and below.
+- [x] **Step 1: Bump the version in `agentflow/pack.py` only.** `ENGINE_VERSION` is `3.85`; set it to `3.86`. If `git show origin/main:pyproject.toml` already has 3.86 or later, use the next minor after it, here and below.
 
-- [ ] **Step 2: Run to verify the check fails**
+- [x] **Step 2: Run to verify the check fails**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py --import-mode=prepend -q`
 Expected: FAIL: `pyproject.toml` and the changelog don't have the new version.
 
-- [ ] **Step 3: Finish the version and the changelog.** Set the same version in `pyproject.toml`. In `CHANGELOG.md`, keep an empty `## [Unreleased]` and add below it:
+- [x] **Step 3: Finish the version and the changelog.** Set the same version in `pyproject.toml`. In `CHANGELOG.md`, keep an empty `## [Unreleased]` and add below it:
 
 ```markdown
 ## [3.86] - 2026-12-17
@@ -457,7 +457,7 @@ Expected: FAIL: `pyproject.toml` and the changelog don't have the new version.
 - `graph_resolve.py` is split into a facade and one module per language family, each under 1,000 lines; no change to the graph (#210).
 ```
 
-- [ ] **Step 4: Update `ARCHITECTURES.md` §5.**
+- [x] **Step 4: Update `ARCHITECTURES.md` §5.**
   - Cut the `graph_resolve.py` row to the facade: pure; turns one file's facts into nodes and edges; names the keys a file provides and wants (`provided`, `wanted`, `derived_keys`, `derived_wants`); `resolve` runs the families' passes over a `_FileEdges` builder; edges from coarse facts are all `heuristic`; the only one of these modules the rest of the engine imports.
   - Add one row below it per module. Move the old row's details to the row that now owns them:
 
@@ -473,14 +473,14 @@ Expected: FAIL: `pyproject.toml` and the changelog don't have the new version.
 
   - Line 384: `graph_resolve.resolved_calls` → `graph_resolve_routes.resolved_calls`.
 
-- [ ] **Step 5: Fix the spec references and the large-files list.**
+- [x] **Step 5: Fix the spec references and the large-files list.**
   - `agentflow-knowledge-graph-k3a.md:60`: `graph_resolve._script_plan` → `graph_resolve_script._script_plan`.
   - `agentflow-knowledge-graph-k3c.md:644` and `:667`: `graph_resolve.MAX_HTTP_WORK` → `graph_resolve_routes.MAX_HTTP_WORK`. Leave `graph_resolve.resolve` at `:644`.
   - `docs/large-files.md`: remove the `graph_resolve.py` row and renumber the other 23 rows from 1. Change nothing else there.
   - `agentflow/tests/test_graph_model.py:785-789`: `from agentflow import graph_resolve_core` and `graph_resolve_core.route_key`, where `route_key` is defined. The file is over 1,000 lines, so it must not gain a line.
   - Leave `docs/proposals/`, `docs/plans/` and the other specs as they are.
 
-- [ ] **Step 6: Check that every reference in the five specs resolves**
+- [x] **Step 6: Check that every reference in the five specs resolves**
 
 Run:
 ```bash
@@ -495,10 +495,10 @@ print("STALE", bad)'
 ```
 Expected: `STALE []`.
 
-- [ ] **Step 7: Run the tests and lint**
+- [x] **Step 7: Run the tests and lint**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_portability.py agentflow/tests/test_invariants.py agentflow/tests/test_graph_resolve_split.py agentflow/tests/test_graph_model.py --import-mode=prepend -q`
 Expected: all pass.
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 8: Commit** (the runner commits): "Document the graph_resolve split and bump the version"
+- [x] **Step 8: Commit** (the runner commits): "Document the graph_resolve split and bump the version"
