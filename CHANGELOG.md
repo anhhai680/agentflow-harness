@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.87] - 2026-12-17
+
+### Changed
+
+- `flow.py`'s shared repository helpers (`repo_root`, `_find_repo`, `_pack_config`, `_load_cfg`, `_by`, `_human_errors`, `_workspace_or_error`, `_host_line`, `_run_all`) move into the new `agentflow/cli_context.py`, so a command module can use them without importing `flow` (issue 224). No command, flag, message or exit code changes.
+
 ### Fixed
 
 - Archiving a failed or cancelled run of a capability-map module releases the module: it goes back to a Backlog card that can be started again, instead of vanishing from the board (issue 221). An archived `done` run still counts as done.

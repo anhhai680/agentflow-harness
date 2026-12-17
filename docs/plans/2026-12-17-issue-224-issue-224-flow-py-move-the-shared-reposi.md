@@ -151,7 +151,7 @@ git commit -m "Move flow.py's shared repository helpers into cli_context.py"
 - Consumes: Task 1's commit (its short sha, for the line count) and `flow.py`'s new line count.
 - Produces: nothing code uses.
 
-- [ ] **Step 1: Add the `ARCHITECTURES.md` row**
+- [x] **Step 1: Add the `ARCHITECTURES.md` row**
 
 Directly under the `| **CLI** | \`flow.py\` | ... |` row (line 265), add:
 
@@ -159,12 +159,12 @@ Directly under the `| **CLI** | \`flow.py\` | ... |` row (line 265), add:
 | | `cli_context.py` | The shared context of the CLI commands: repository and pack discovery (`repo_root`, `_find_repo`, `_pack_config`), config loading (`_load_cfg`), the actor (`_by`), the refusals printed as errors (`_human_errors`), and the `--all` fan-out (`_run_all`, `_workspace_or_error`, `_host_line`). Imported by `flow.py` and the command modules; never imports `flow`. |
 ```
 
-- [ ] **Step 2: Update `docs/large-files.md`**
+- [x] **Step 2: Update `docs/large-files.md`**
 
 Run: `wc -l agentflow/flow.py` and `git rev-parse --short=8 HEAD` (Task 1's commit).
 Set the `flow.py` row's LOC (line 7) to the new count. At the end of the paragraph on line 3, append: `` `flow.py` recounted on 2026-12-17 at commit `<sha>`, after issue 224 moved its shared helpers into `cli_context.py`. `` The table stays largest-first: if `flow.py` falls below `lanes.py` (2370), move its row and renumber.
 
-- [ ] **Step 3: Write the changelog line and bump the version**
+- [x] **Step 3: Write the changelog line and bump the version**
 
 Check what `main` holds: `git grep -n ENGINE_VERSION origin/main -- agentflow/pack.py`. The new version is the next minor past it (`3.87` if `main` holds `3.86`).
 
@@ -176,7 +176,7 @@ In `CHANGELOG.md`, add a `### Changed` subsection under `## [Unreleased]`, above
 
 Then rename `## [Unreleased]` to `## [3.87] - 2026-12-17` (it keeps the existing `Fixed` entries), and add a fresh, empty `## [Unreleased]` above it. Set `version = "3.87"` in `pyproject.toml` (keep the trailing comment) and `ENGINE_VERSION = "3.87"` in `agentflow/pack.py` (keep the comment). Leave the pack's `version:` in `.agentflow/config.yaml` alone.
 
-- [ ] **Step 4: Run the checks**
+- [x] **Step 4: Run the checks**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_feature_map.py --import-mode=prepend -q`
 Expected: all pass.
@@ -184,7 +184,7 @@ Expected: all pass.
 Run: `uvx ruff@0.17.4 check .`
 Expected: `All checks passed!`
 
-- [ ] **Step 5: Commit** (the runner commits in an agentflow run)
+- [x] **Step 5: Commit** (the runner commits in an agentflow run)
 
 ```bash
 git add ARCHITECTURES.md docs/large-files.md CHANGELOG.md pyproject.toml agentflow/pack.py

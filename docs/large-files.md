@@ -1,10 +1,10 @@
 # Large files in agentflow (LOC > 1000)
 
-Tracked engine files under `agentflow/` (excluding `agentflow/tests/`) with more than 1,000 lines, largest first. Counted with `wc -l` on 2026-12-14 at commit `2c6196d8`.
+Tracked engine files under `agentflow/` (excluding `agentflow/tests/`) with more than 1,000 lines, largest first. Counted with `wc -l` on 2026-12-14 at commit `2c6196d8`. `flow.py` recounted on 2026-12-17 at commit `59064cc3`, after issue 224 moved its shared helpers into `cli_context.py`.
 
 | # | File name | LOC | Path |
 |---:|---|---:|---|
-| 1 | `flow.py` | 2505 | `agentflow/flow.py` |
+| 1 | `flow.py` | 2387 | `agentflow/flow.py` |
 | 2 | `lanes.py` | 2370 | `agentflow/lanes.py` |
 | 3 | `backlog.py` | 2289 | `agentflow/backlog.py` |
 | 4 | `config.py` | 2098 | `agentflow/config.py` |
