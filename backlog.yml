@@ -370,7 +370,7 @@ items:
   - id: cross-model-review
     title: "Cross-model review: review on a different agent than build"
     lane: feature
-    status: backlog
+    status: ready
     notes: "V2 of the slop-prevention map: deferred while Codex stays disabled"
   - id: settings-gaps
     plan: docs/plans/2026-12-12-settings-gaps-settings-gaps.md
