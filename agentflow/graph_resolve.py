@@ -29,19 +29,6 @@ Ids and values the caller can rely on:
   dependency's version spec as its signature.
 
 
-Go resolves by directory. A `go.mod` provides `pkg:go/<module>`; a non-test Go file provides `godir:<s>` for every suffix
-`s` of its directory (a root file `godir:`) and `def:go:<dir>:<name>` for each top-level definition; a `_test.go` file
-provides only its path, so no lookup lands on one. An import names a directory only inside a module of this repository
-(`go_target`). An import binds its alias, or the last segment of its path with a trailing `/vN` dropped when that is a
-plain name (`go_binding`, the walker's rule); a dot import binds unqualified names and a blank one nothing. A reference
-head the file does not define is looked up in the own directory first, which decides even when it holds more than
-`MAX_SAME_NAME` files defining the name (then no edge); then in the package an import binding the head names, or for an
-unqualified head in each dot import's package; a head that more than `MAX_SAME_NAME` imports bind gives no edge. A
-package import gives `imports` edges only to the files a reference reached. An import path of more than
-`MAX_GO_SEGMENTS` segments names nothing and wants nothing. A Go file wants `pkg:go/<p>` for each segment prefix `p` of each import path, `godir:<s>` for each non-empty
-segment suffix and `godir:`, and its own `godir:<dir>`; the root package of a nested module whose path does not end with
-its directory's name is the accepted gap (a file added to it waits for `graph build --full`).
-
 A manifest's links (a `.csproj` `ProjectReference`, a Gradle `project(":a:b")`) are paths relative to its folder: each
 one with a provider is a `depends_on` edge from the manifest's package node (or its file node when it has none), `exact`.
 Every edge from a file whose name starts with `build.gradle` is `heuristic`, its dependencies' edges included.
@@ -78,18 +65,6 @@ key and of its own file (`convention_routes`); every result is a `route` node in
 `exact` `handled_by` edge to the action's method, and `_route_table` tables it, so a call in this repository matches it as
 it matches any route. The file provides the `http:` and `httpseg:` keys of those routes (`derived_keys`), which depend on
 other files: `graph_build` stores them after the file is resolved, so `provided` does not name them.
-
-Views and Razor (K9a-cs). A C# `View(...)` wire gives `renders`, `exact`, from its action to the file node of the first of
-`view_files` (`view_paths` for the action's controller and area, the wire's name else the action's) that has a provider;
-a C# file wants those `path:` keys. A `razor` file (`.cshtml`, `.razor`) provides its `path:` and `http:`/`httpseg:` keys (a
-`screen:` key is never provided, so no call matches one), reads types in the scope of its own `@using`s and package plus the
-`@using`s of every ancestor directory's `_ViewImports.cshtml` (`.cshtml`) or `_Imports.razor` (`.razor`), nearest last, and
-wants those files' `path:` keys, its code-behind's (`<path>.cs`), its tag helpers' `controller_paths` and the `ns:csharp:` keys
-of its own namespaces. Every edge it makes is `heuristic`: `references` for each `@model` and `@inject` type, `handled_by`
-for a Razor Page's routes (the sibling's `<Model>.On<Verb>…` methods, `<Model>` the `@model` name's last segment, with a
-`renders` edge from the model class to the page) and for a Blazor screen (its component), and `calls` for a tag helper
-(the first `controller_paths` file with a provider that defines the action). A namespace only an ancestor's `@using` names is
-the accepted gap's kind: a file first declared in it waits for the view's own change or `graph build --full`.
 
 
 Code edges in TypeScript and JavaScript (K9a). `ScriptScope` is the import loop above lifted into a class (every language with an
@@ -194,7 +169,6 @@ It imports only `graph_model`, `graph_bind`, `graph_http`, `graph_pages_csharp` 
 
 from __future__ import annotations
 
-import re
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -204,14 +178,17 @@ from itertools import chain
 from agentflow.graph_bind import AS_VIEW, ENTITY_SETS, MANAGERS, VIEW_VERBS, gated
 from agentflow.graph_http import (CALL, HTTP, MSG, HTTP_CANDIDATES, ROUTES_PER_CALL, SEGMENT_LOOKUPS, call_template, code_template,
                                   match, seg_keys, signature, split_key, template_parts)
-from agentflow.graph_model import (JS_LANGS, MAX_CALLS, MSG_NAME, PRISMA_PREFIX, ROUTE_METHODS, SIGNATURE_MAX, Bind, Call, CallSite,
-                                   Def, Edge, Endpoint, Facts, Import, Node, Part, Ref, Route, Wire, call_want, gw_key, module, node_id,
+from agentflow.graph_model import (JS_LANGS, MAX_CALLS, MSG_NAME, ROUTE_METHODS, SIGNATURE_MAX, Bind, Call, CallSite,
+                                   Def, Edge, Endpoint, Facts, Import, Node, Part, Ref, Route, call_want, gw_key, module, node_id,
                                    proto_candidates, rpc_path_ok, text)
-from agentflow.graph_pages_csharp import controller_paths, expand_convention, view_paths
+from agentflow.graph_pages_csharp import expand_convention
 from agentflow.graph_resolve_core import (INHERIT_DEPTH, MAX_IMPL_FILES, MAX_SAME_NAME, _abstract_types, _basename, _climb, _defs_by_name,
                                           _directories, _FileEdges, _hit, _impl_key, _innermost, _kind_of, _lookup, _Lookups, _METHODS,
-                                          _normalise, _ns_key, _own_namespaces, _package_key, _provider, _short, _Spent, Index, enclosing_type, route_key)
+                                          _normalise, _ns_key, _package_key, _provider, _short, _Spent, Index, enclosing_type, route_key)
+from agentflow.graph_resolve_go import (_go_def_key, _go_reach, _go_test, _go_wanted, _godir_key)
+from agentflow.graph_resolve_domain import (_domain_provided, _domain_wanted, _entity_has_edges, ENTITY_LANGS, _table_edges)
 from agentflow.graph_resolve_jvm import (NAMESPACE_LANGS, TypeScope, _Flow, _namespace_binds_edges, _namespace_implementation_binds_edges, _namespace_inherits_calls_edges, _namespace_reach, _namespace_wanted, _type_key)
+from agentflow.graph_resolve_razor import (_razor_edges, _razor_wanted, view_files, _view_renders_edges)
 from agentflow.graph_select import is_test
 
 __all__ = ["HANDLER_WINDOW", "INHERIT_DEPTH", "Resolved", "derived_keys", "derived_wants", "file_node", "provided", "resolve",
@@ -219,7 +196,6 @@ __all__ = ["HANDLER_WINDOW", "INHERIT_DEPTH", "Resolved", "derived_keys", "deriv
 
 _JS_SUFFIXES = ("", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", "/index.ts", "/index.tsx", "/index.js")
 
-MAX_GO_SEGMENTS = 32  # a Go import path with more segments names no directory and wants no key
 CONST_LOOKUPS = 2000  # distinct `const:` and `wrap:` keys one file's call sites may look up
 MAX_HTTP_WORK = 1_000_000  # provider paths read, candidate files visited, routes tabled and scored for one file's calls
 HANDLER_WINDOW = 3  # a route's handler may start this many lines below it (an attribute or decorator sits above the method)
@@ -242,12 +218,6 @@ NAME_STOPLIST = frozenset({
     "split", "replace", "includes", "indexOf", "keys", "values", "entries", "toString", "valueOf", "send", "save",
     "update", "create", "emit", "on", "off", "once", "log", "error", "warn", "info", "debug", "next", "json", "end",
     "write", "read", "call", "apply", "bind", "init", "run", "start", "stop", "close", "open", "constructor"})  # names too common to mean one method
-RAZOR_IMPORTS = {".cshtml": "_ViewImports.cshtml", ".razor": "_Imports.razor"}  # the file a Razor file's ancestors share its `@using`s in
-_PAGE_HANDLER = re.compile(r"On(?:Get|Post|Put|Delete|Patch)[A-Za-z0-9_]*")  # a Razor Page's handler method, as `<Model>.On<Verb>…`
-_GO_PLAIN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-_GO_VERSION = re.compile(r"v[0-9]+")
-
-
 @dataclass(frozen=True)
 class _Cand:
     """One file an import may mean: the keys that name it, what is looked up in it and what a ref's head consumes."""
@@ -763,224 +733,7 @@ def provided(path: str, facts: Facts | None) -> frozenset[str]:
 # --- Go ---
 
 
-def _go_test(path: str) -> bool:
-    return path.endswith("_test.go")
-
-
-def _godir_key(parts: Sequence[str]) -> str:
-    return "godir:" + "/".join(parts)
-
-
-def _go_def_key(directory: str, name: str) -> str:
-    return f"def:go:{directory}:{name}"
-
-
-def _go_segments(module: str) -> list[str] | None:
-    """The segments of a Go import path, or None when it has an empty, `.` or `..` segment or more than
-    `MAX_GO_SEGMENTS` segments (it names no directory)."""
-    parts = module.split("/")
-    if len(parts) > MAX_GO_SEGMENTS or any(part in ("", ".", "..") for part in parts):
-        return None
-    return parts
-
-
-def go_binding(imp: Import) -> str:
-    """The name a Go import binds as a qualifier: its alias, else its path's last plain segment (`/vN` dropped), or ""."""
-    if imp.name == "*" or imp.alias == "_":
-        return ""
-    if imp.alias:
-        return imp.alias
-    parts = imp.module.split("/")
-    if len(parts) > 1 and _GO_VERSION.fullmatch(parts[-1]):
-        parts.pop()
-    return parts[-1] if _GO_PLAIN.fullmatch(parts[-1]) else ""
-
-
-def go_target(path: str, imp: Import, index: Index) -> str | None:
-    """The directory a Go import names: below the `go.mod` whose module is the longest prefix of the import path.
-
-    `""` is the repository root. None when no prefix is a module of this repository (the standard library, another
-    module), when two `go.mod` files are equally near, or when the rest would climb past the root.
-    """
-    parts = _go_segments(imp.module)
-    if parts is None:
-        return None
-    for k in range(len(parts), 0, -1):
-        matched, gomod = _provider(path, (_package_key("go", "/".join(parts[:k])),), index)
-        if not matched:
-            continue
-        if gomod is None:
-            return None
-        target = _normalise([*_directories(gomod), *parts[k:]])
-        return None if target is None else "/".join(target)
-    return None
-
-
-def _go_wanted(path: str, facts: Facts) -> set[str]:
-    keys = {_godir_key(_directories(path)), "godir:"}
-    for imp in facts.imports:
-        parts = _go_segments(imp.module)
-        if parts is None or imp.alias == "_":
-            continue
-        keys.update(_package_key("go", "/".join(parts[:k])) for k in range(1, len(parts) + 1))
-        keys.update(_godir_key(parts[k:]) for k in range(len(parts)))
-    return keys
-
-
 # --- tables and entities (K9e) ---
-
-
-TABLE_KEY, MODEL_KEY, ENTITY_KEY = "tbl:", "tblmodel:", "entname:"  # internal index keys: never offered, asked or linked
-ENTITY_LANGS = ("csharp", "python", *JS_LANGS)  # the languages whose files provide `entname:` for each class they define
-_SNAKE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
-
-
-def table_key(name: str) -> str:
-    """The key a file provides for a table it defines and wants for a table it names; table names are case-insensitive."""
-    return TABLE_KEY + name.lower()
-
-
-def model_key(name: str) -> str:
-    """The key a file provides for the model name one of its tables writes (Prisma `model X`, an EF Core entity type)."""
-    return MODEL_KEY + name.lower()
-
-
-def entity_key(name: str) -> str:
-    """The key a file provides for each class it defines (a short name); a table's file wants its model's."""
-    return ENTITY_KEY + name.lower()
-
-
-def snake(name: str) -> str:
-    """`OrderItem` as `order_item`, `HTTPLog` as `http_log`."""
-    return _SNAKE.sub("_", name).lower()
-
-
-def _convention_tables(name: str) -> list[str]:
-    """The table names a class or a bare foreign key stem may mean: its snake_case form, bare or with `s` or `es` added."""
-    stem = snake(name)
-    return [stem, stem + "s", stem + "es"]
-
-
-def _own_class(names: Collection[str], src: str) -> str | None:
-    """The definition a wire's `src` names: itself, or a namespace-qualified spelling of one (`Ns.Class`)."""
-    parts = src.split(".")
-    for start in range(len(parts)):
-        name = ".".join(parts[start:])
-        if name in names:
-            return name
-    return None
-
-
-def _entity_wires(facts: Facts) -> tuple[dict[str, str], list[str]]:
-    """`(tabled, plain)`: the own definitions with a `table` wire (as `{definition: table}`) and the other entity
-    classes the file's `entity` wires name (a member's wire, as C#'s `Context.Orders`, names none)."""
-    names = {d.name for d in facts.defs}
-    tabled: dict[str, str] = {}
-    for wire in facts.wires:
-        if wire.how == "table":
-            cls = _own_class(names, wire.src)
-            if cls is not None:
-                tabled.setdefault(cls, wire.dst)
-    plain = [src for src in dict.fromkeys(w.src for w in facts.wires if w.how == "entity" and "." not in w.src)
-             if src in names and src not in tabled]
-    return tabled, plain
-
-
-def _own_tables(facts: Facts) -> list[tuple[str, int, str]]:
-    """The file's tables as `(name, line, model)`, in line order, one per name whatever its case."""
-    seen: set[str] = set()
-    found = []
-    for table in sorted(facts.tables, key=lambda t: t.line):
-        if table.name.lower() not in seen:
-            seen.add(table.name.lower())
-            found.append((table.name, table.line, table.model))
-    return found
-
-
-def _domain_provided(facts: Facts) -> set[str]:
-    keys = {table_key(t.name) for t in facts.tables}
-    keys.update(model_key(t.model) for t in facts.tables if t.model)
-    if facts.lang in ENTITY_LANGS:  # the languages whose entities the index reads: any class of one may be a table's model
-        keys.update(entity_key(_short(d.name)) for d in facts.defs if d.kind == "class")
-    keys.update(entity_key(w.src) for w in facts.wires if w.how == "entity" and "." not in w.src)
-    return keys
-
-
-def _domain_wanted(facts: Facts) -> set[str]:
-    """The keys a file's tables, foreign keys, mappings and Prisma calls look up."""
-    keys: set[str] = set()
-    for table in facts.tables:
-        keys.add(table_key(table.name))  # the first file to define a table owns its node: a change of owner moves it here
-        if table.model:
-            keys.add(entity_key(table.model))
-    for fk in facts.fks:
-        for end in (fk.src, fk.dst):
-            keys.update((table_key(end), model_key(end), *(table_key(c) for c in _convention_tables(end))))
-    tabled, plain = _entity_wires(facts)
-    keys.update(table_key(table) for table in tabled.values())
-    for cls in plain:
-        keys.update((model_key(_short(cls)), *(table_key(c) for c in _convention_tables(_short(cls)))))
-    keys.update(model_key(w.dst[len(PRISMA_PREFIX):]) for w in facts.wires if w.how == "query" and w.dst.startswith(PRISMA_PREFIX))
-    return keys
-
-
-def view_files(path: str, facts: Facts) -> list[tuple[Wire, list[str]]]:
-    """`(wire, candidate paths)` of each `view` wire of a C# file: where the view its action returns may be, nearest first
-    (`view_paths` for the controller of the action, the action's area and the wire's name, else the action's own)."""
-    areas: dict[tuple[str, str], str] = {}
-    for action in facts.actions:
-        areas.setdefault((action.controller, action.action), action.area)
-    out = []
-    for wire in facts.wires:
-        *owner, action = wire.src.split(".")
-        if wire.how == "view" and owner and owner[-1].endswith("Controller") and owner[-1] != "Controller":
-            area = areas.get((".".join(owner), action), "")
-            out.append((wire, view_paths(path, owner[-1][: -len("Controller")], area, wire.dst or action)))
-    return out
-
-
-def _razor_area(path: str) -> str:
-    """The area a Razor file lives in: the directory under the last `Areas` directory above it, else ""."""
-    parts = path.split("/")[:-1]
-    for i in range(len(parts) - 2, -1, -1):
-        if parts[i] == "Areas":
-            return parts[i + 1]
-    return ""
-
-
-def _tag_controller(name: str) -> str:
-    """The controller (less its `Controller` suffix) of a tag helper's `<C>Controller.<Action>` call, or ""."""
-    parts = name.split(".")
-    if len(parts) == 2 and parts[0].endswith("Controller") and parts[0] != "Controller":
-        return parts[0][: -len("Controller")]
-    return ""
-
-
-def _razor_imports(path: str) -> list[str]:
-    """The paths of the shared imports files above a Razor file (`_ViewImports.cshtml` for a `.cshtml`, `_Imports.razor`
-    for a `.razor`), in every ancestor directory, the root's first and the nearest last; the file itself is never one."""
-    name = RAZOR_IMPORTS.get("." + _basename(path).rpartition(".")[2].lower())
-    if name is None:
-        return []
-    directories = _directories(path)
-    found = ["/".join([*directories[:k], name]) for k in range(len(directories) + 1)]
-    return [p for p in found if p != path]
-
-
-def _razor_wanted(path: str, facts: Facts) -> set[str]:
-    """What a Razor file's resolution can ask: its ancestors' imports files, its code-behind, the controllers of its tag
-    helpers, and the namespaces it reads types in (its own and each `@using`). A namespace only an ancestor's `@using`
-    names is not here: a file first declared in it waits for the views' own change or `graph build --full`."""
-    keys = {f"path:{p}" for p in _razor_imports(path)}
-    keys.add(f"path:{path}.cs")
-    area = _razor_area(path)
-    for ref in facts.refs:
-        controller = _tag_controller(ref.name) if ref.how == "call" else ""
-        if controller:
-            keys.update(f"path:{p}" for p in controller_paths(path, controller, area))
-    keys.update(_ns_key("csharp", ns) for ns in _own_namespaces("csharp", facts.package))
-    keys.update(_ns_key("csharp", imp.module) for imp in facts.imports if imp.module)
-    return keys
 
 
 def _path_keys(parts: Sequence[str]) -> tuple[str, ...]:
@@ -1143,73 +896,6 @@ def _run_passes(passes: Iterable[Callable[[], None]]) -> None:
             p()
         except _Spent:
             pass  # the edges so far stay; the rest of this file's code edges are not resolved
-
-
-class _Tables:
-    """The table nodes one file's resolution may point at. A table has one node, owned by the first file, in path order,
-    whose facts define it (any case); the node is named by the spelling that file wrote. Every read goes through
-    `lookups`, so it counts toward `MAX_LOOKUPS` like other resolution."""
-
-    def __init__(self, repo_id: str, path: str, facts: Facts, lookups: _Lookups) -> None:
-        self.repo_id = repo_id
-        self.path = path
-        self.facts = facts
-        self.lookups = lookups
-        self.nodes: dict[str, str | None] = {}
-        self.spellings: dict[str, dict[str, str]] = {}
-
-    def owner(self, name: str) -> str | None:
-        """The file that owns the node of table `name` (None when no file's keys say so)."""
-        found = self.lookups.providers(table_key(name))
-        return found[0] if found else None
-
-    def _written(self, file: str) -> list[tuple[str, int, str]]:
-        other = self.facts if file == self.path else self.lookups.facts(file)
-        return _own_tables(other) if other is not None else []
-
-    def named(self, name: str) -> str | None:
-        """The node id of table `name`, or None when no file defines it."""
-        key = name.lower()
-        if key not in self.nodes:
-            file = self.owner(name)
-            if file not in self.spellings and file is not None:
-                self.spellings[file] = {t[0].lower(): t[0] for t in self._written(file)}
-            spelled = self.spellings.get(file or "", {}).get(key)
-            self.nodes[key] = node_id(self.repo_id, "table", file, spelled) if file is not None and spelled else None
-        return self.nodes[key]
-
-    def of_model(self, model: str, accept: Callable[[str], bool]) -> list[str] | None:
-        """The node ids of the tables whose written model `accept`s, found through the files that write `model`; None when
-        more than `MAX_SAME_NAME` files do."""
-        files = self.lookups.providers(model_key(model))
-        if len(files) > MAX_SAME_NAME:
-            return None
-        names: dict[str, str] = {}
-        for file in files:
-            for name, _, written in self._written(file):
-                if written and accept(written):
-                    names.setdefault(name.lower(), name)
-        return list(dict.fromkeys(n for n in map(self.named, names.values()) if n is not None))
-
-    def by_convention(self, name: str) -> str | None:
-        """The one table `name`'s snake_case form (bare, with `s` or `es`) means; None for none or several."""
-        found = list(dict.fromkeys(n for n in map(self.named, _convention_tables(name)) if n is not None))
-        return found[0] if len(found) == 1 else None
-
-    def end(self, name: str) -> tuple[str, bool] | None:
-        """The table a foreign key's end names, with whether it is exact: by table name, else by one model name, else (a
-        bare Laravel stem, so only in a `.php` migration) by the name rule, which is a guess. None when it means no table
-        or several: a SQL or Prisma end that names nothing is a miss, never a guess."""
-        node = self.named(name)
-        if node is not None:
-            return node, True
-        models = self.of_model(name, lambda written: written.lower() == name.lower())
-        if models is None or len(models) > 1:
-            return None
-        if models:
-            return models[0], True
-        node = self.by_convention(name) if self.path.endswith(".php") else None
-        return (node, False) if node is not None else None
 
 
 # --- nodes ---
@@ -1706,72 +1392,6 @@ def _script_handlers(route: Route, path: str, own: Mapping[str, Def], names: Scr
     return _handlers(replace(route, handler=""), path, own, None)
 
 
-def _go_reach(path: str, facts: Facts, own: dict[str, Def], index: Index) -> tuple[list[str], list[tuple[Ref, str, str]]]:
-    """For a Go file: the files its imports name (only those a reference reached), and each `(ref, file, name)` reached.
-
-    A reference reached through an import puts its file in the first list; one reached in the own directory does not.
-    A head that more than `MAX_SAME_NAME` imports bind gives no edge and is not looked up. The references stop, keeping
-    what they reached, once they have made `MAX_LOOKUPS` distinct lookups.
-    """
-    index = _Lookups(index)
-    here = "/".join(_directories(path))
-    cache: dict[str, dict[str, Def]] = {}
-    bound: dict[str, list[str | None]] = {}
-    dots: list[str] = []
-    for imp in facts.imports:
-        if imp.alias == "_":
-            continue
-        target = go_target(path, imp, index)
-        if imp.name == "*":
-            if target is not None:
-                dots.append(target)
-            continue
-        name = go_binding(imp)
-        if name:
-            bound.setdefault(name, []).append(target)
-
-    def defining(directory: str, name: str) -> list[str]:
-        return sorted({p for p in index.providers(_go_def_key(directory, name)) if p != path and not _go_test(p)})
-
-    def through(files: Sequence[str], rest: Sequence[str]) -> list[tuple[str, str]]:
-        hits = ((file, _hit(_lookup(index, cache, file), "", rest, 1)) for file in files)
-        return [(file, name) for file, name in hits if name is not None]
-
-    imported: list[str] = []
-    reached: list[tuple[Ref, str, str]] = []
-    index.charged = True
-    try:
-        for ref in facts.refs:
-            parts = ref.name.split(".")
-            local = next((".".join(parts[:k]) for k in range(len(parts), 0, -1) if ".".join(parts[:k]) in own), None)
-            if local is not None:
-                reached.append((ref, path, local))
-                continue
-            head = parts[0]
-            mine = defining(here, head)
-            if mine:  # the own directory decides, even past the cap
-                if len(mine) <= MAX_SAME_NAME:
-                    reached.extend((ref, file, name) for file, name in through(mine, parts))
-                continue
-            if head in bound:
-                if len(parts) < 2 or len(bound[head]) > MAX_SAME_NAME:
-                    continue
-                targets = sorted({target for target in bound[head] if target is not None})
-                files = sorted({f for target in targets for f in defining(target, parts[1])})
-                rest = parts[1:]
-            else:
-                files = sorted({f for target in dots for f in defining(target, head)})
-                rest = parts
-            if len(files) > MAX_SAME_NAME:
-                continue
-            for file, name in through(files, rest):
-                imported.append(file)
-                reached.append((ref, file, name))
-    except _Spent:
-        pass  # the references so far keep their edges; the rest of this file's are not resolved
-    return imported, reached
-
-
 def _last(template: str) -> str:
     """The bucket of a template's last segment: `:` for a parameter, else the segment lower-cased."""
     last = template.rpartition("/")[2]
@@ -1915,64 +1535,6 @@ def _keyed_call_edges(b: _FileEdges, facts: Facts, routes: _Routes) -> None:
         pass  # the calls so far keep their edges
 
 
-def _table_edges(b: _FileEdges, facts: Facts, index: Index, notes: list[str] | None) -> None:
-    """`table` nodes (the file's own, when it is the first to define the name), `has` between tables from foreign keys,
-    `maps` from entity classes to tables, and `stores` from Prisma client calls to the tables of the model they name."""
-    path = b.path
-    tabled, plain = _entity_wires(facts)
-    if not (facts.tables or facts.fks or tabled or plain or any(w.how == "query" for w in facts.wires)):
-        return
-    reads = _Lookups(index)
-    reads.charged = True
-    tables = _Tables(b.repo_id, path, facts, reads)
-    unmatched = 0
-    try:
-        written = _own_tables(facts)
-        for name, line, model in written:
-            if tables.owner(name) in (None, path):
-                table_id = node_id(b.repo_id, "table", path, name)
-                b.nodes.setdefault(table_id, Node(table_id, "table", f"table:{name}", path, line, line, "code",
-                                                  f"model {model}" if model else "", ""))
-                b.add(b.me, table_id, "contains", "exact")
-        for fk in facts.fks:
-            src, dst = tables.end(fk.src), tables.end(fk.dst)
-            if src is None or dst is None:
-                unmatched += 1
-            else:
-                b.add(src[0], dst[0], "has", "exact" if src[1] and dst[1] else "heuristic")
-        for cls, table in tabled.items():  # a written mapping: the class's `table` wire
-            table_id = tables.named(table)
-            if table_id is not None:
-                b.add(b.symbol(path, cls), table_id, "maps", "exact")
-        for name, _, model in written:  # a written mapping: the model name a table writes, when one class has it
-            table_id = tables.named(name) if model else None
-            files = reads.providers(entity_key(model)) if table_id is not None else ()
-            other = (facts if files[0] == path else reads.facts(files[0])) if len(files) == 1 else None
-            if table_id is None or other is None:
-                continue
-            other_tabled, other_plain = _entity_wires(other)
-            wired = {*other_tabled, *other_plain}
-            classes = list(dict.fromkeys(d.name for d in other.defs
-                                         if _short(d.name) == model and (d.kind == "class" or d.name in wired)))
-            if len(classes) == 1 and classes[0] not in other_tabled:
-                b.add(b.symbol(files[0], classes[0]), table_id, "maps", "exact")
-        for cls in plain:  # the convention, for an entity class nothing writes a mapping for
-            if not reads.providers(model_key(_short(cls))):
-                table_id = tables.by_convention(_short(cls))
-                if table_id is not None:
-                    b.add(b.symbol(path, cls), table_id, "maps", "heuristic")
-        for wire in facts.wires:
-            if wire.how == "query" and wire.dst.startswith(PRISMA_PREFIX) and wire.src in b.own:
-                client = wire.dst[len(PRISMA_PREFIX):]
-                hits = tables.of_model(client, lambda model, client=client: model[:1].lower() + model[1:] == client) or []
-                for table_id in hits if len(hits) <= MAX_SAME_NAME else ():
-                    b.add(b.symbol(path, wire.src), table_id, "stores", "exact" if len(hits) == 1 else "heuristic")
-    except _Spent:
-        pass  # the edges so far stay; the rest of this file's tables are not resolved
-    if unmatched and notes is not None:
-        notes.append(f"schema: {unmatched} foreign keys matched no table")
-
-
 def _state_contains_edges(b: _FileEdges, facts: Facts) -> None:
     """A client store is a node of its own beside its `symbol`: `contains` from the file to each."""
     for state in facts.states:
@@ -2003,96 +1565,6 @@ def _handled_by_edges(b: _FileEdges, facts: Facts, pick: Callable[[Route], tuple
         for file, key in protos:
             b.link(node_id(b.repo_id, "route", file, key), "handled_by", hits,
                    "exact" if len(protos) == 1 and confidence == "exact" else "heuristic")
-
-
-def _is_entity(classes: dict[str, set[str]], reads: _Lookups, file: str, name: str) -> bool:
-    """Whether `name` is an entity class of `file`; the file's entity classes are read once and kept in `classes`."""
-    if file not in classes:
-        other = reads.facts(file)
-        classes[file] = {*_entity_wires(other)[0], *_entity_wires(other)[1]} if other is not None else set()
-    return name in classes[file]
-
-
-def _entity_targets(classes: dict[str, set[str]], reads: _Lookups, types: Callable[[str], list[tuple[str, str]]],
-                    path: str, type_name: str, owner: str) -> list[tuple[str, str]]:
-    """The entity classes `type_name` means, but the `owner` class itself."""
-    return [t for t in types(type_name) if t != (path, owner) and _is_entity(classes, reads, *t)]
-
-
-def _entity_has_edges(b: _FileEdges, facts: Facts, types: Callable[[str], list[tuple[str, str]]],
-                      reads: _Lookups) -> None:
-    """`has` from each entity class of the file to the entity classes its fields are typed with (or, for a collection,
-    its single type argument): `exact` for one class, `heuristic` among several. A field of another type, a value
-    object, gives nothing."""
-    tabled, plain = _entity_wires(facts)
-    mine = {*tabled, *plain}
-    if not mine:
-        return
-    classes: dict[str, set[str]] = {b.path: mine}  # the entity classes of each file looked at
-    for bind in facts.binds:
-        if bind.how == "field" and bind.owner in mine:
-            found = _entity_targets(classes, reads, types, b.path, bind.type, bind.owner) or (
-                _entity_targets(classes, reads, types, b.path, bind.args[0], bind.owner) if len(bind.args) == 1 else [])
-            b.link(b.symbol(b.path, bind.owner), "has", found)
-
-
-def _view_renders_edges(b: _FileEdges, facts: Facts, flow: _Flow) -> None:
-    """`renders`, `exact`, from an action to the first file its `View(...)` wire may mean that has a provider."""
-    for wire, candidates in view_files(b.path, facts):
-        if wire.src in b.own:
-            matched, file = _provider(b.path, [f"path:{c}" for c in candidates], flow.lookups)
-            if matched and file is not None:
-                b.add(b.symbol(b.path, wire.src), b.target(file), "renders", "exact")
-
-
-def _razor_edges(b: _FileEdges, facts: Facts, index: Index) -> None:
-    """A Razor file's edges, all `heuristic`: its `@model` and `@inject` types are `references`; a Razor Page's routes
-    are `handled_by` the `On<Verb>…` methods of its code-behind's model class, which `renders` the page; a Blazor
-    screen is `handled_by` its component; a tag helper `calls` the action in the first controller file defining it."""
-    path = b.path
-    lookups = _Lookups(index)
-    imports: list[Import] = []
-    for shared in _razor_imports(path):  # the root's first, the nearest last
-        found = lookups.facts(shared)
-        if found is not None and found.lang == "razor":
-            imports.extend(found.imports)
-    scope = TypeScope(path, replace(facts, imports=(*imports, *facts.imports)), index, lookups, "csharp")
-    sibling = f"{path}.cs"
-    behind = lookups.facts(sibling)
-    behind = behind if behind is not None and behind.lang == "csharp" else None
-    injected = {bind.line for bind in facts.binds}  # `@inject` adds a type ref beside its bind; `@model` only the ref
-    model = next((ref.name for ref in facts.refs if ref.how == "type" and ref.line not in injected), "").rpartition(".")[2]
-    handlers = [d.name for d in sorted(behind.defs, key=lambda d: (d.line, d.name))
-                if d.kind in _METHODS and d.name.startswith(model + ".") and _PAGE_HANDLER.fullmatch(d.name[len(model) + 1:])
-                ] if behind is not None and model else []
-    page = False
-    for route in facts.routes:
-        route_id = node_id(b.repo_id, "route", path, route_key(route))
-        if route.kind == "http":
-            page = True
-            for name in handlers:
-                b.add(route_id, b.symbol(sibling, name), "handled_by", "heuristic")
-        elif route.kind == "screen":
-            for d in facts.defs:
-                if d.kind == "class":
-                    b.add(route_id, b.symbol(path, d.name), "handled_by", "heuristic")
-    if page and behind is not None and any(d.kind == "class" and d.name == model for d in behind.defs):
-        b.add(b.symbol(sibling, model), b.me, "renders", "heuristic")
-    lookups.charged = True
-    area = _razor_area(path)
-    try:
-        for ref in facts.refs:
-            if ref.how == "type":
-                b.link(b.me, "references", scope.types(ref.name), "heuristic")
-                continue
-            controller = _tag_controller(ref.name) if ref.how == "call" else ""
-            for candidate in controller_paths(path, controller, area) if controller else ():
-                other = lookups.facts(candidate) if lookups.others(f"path:{candidate}", path) else None
-                if other is not None and any(d.name == ref.name and d.kind in _METHODS for d in other.defs):
-                    b.add(b.me, b.symbol(candidate, ref.name), "calls", "heuristic")
-                    break
-    except _Spent:
-        pass  # the edges so far stay
 
 
 def _reach_edges(b: _FileEdges, imported: Sequence[str], reached: Sequence[tuple[Ref, str, str]]) -> None:

@@ -222,7 +222,7 @@ Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
   - domain (20): `TABLE_KEY`, `MODEL_KEY`, `ENTITY_KEY` (one tuple assignment), `ENTITY_LANGS`, `_SNAKE`, `table_key`, `model_key`, `entity_key`, `snake`, `_convention_tables`, `_own_class`, `_entity_wires`, `_own_tables`, `_domain_provided`, `_domain_wanted`, `_Tables`, `_is_entity`, `_entity_targets`, `_table_edges`, `_entity_has_edges`
   - razor (9): `RAZOR_IMPORTS`, `_PAGE_HANDLER`, `view_files`, `_razor_area`, `_tag_controller`, `_razor_imports`, `_razor_wanted`, `_view_renders_edges`, `_razor_edges`
 
-- [ ] **Step 1: Point the tests at the new modules.**
+- [x] **Step 1: Point the tests at the new modules.**
 
 | Test file | Edit |
 |---|---|
@@ -231,12 +231,12 @@ Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 | `test_graph_file_edges.py`, `test_closure_is_lifted` and `test_is_entity_caches_in_the_given_dict` | look `_is_entity` and `_entity_targets` up on `graph_resolve_domain`; every other pass stays on `graph_resolve` |
 | `test_graph_file_edges.py:9` | `MAX_SAME_NAME`, `_FileEdges`, `_kind_of`, `_Spent` from `graph_resolve_core`; `_run_passes` stays on `graph_resolve` |
 
-- [ ] **Step 2: Run to verify they fail**
+- [x] **Step 2: Run to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve_go.py agentflow/tests/test_graph_domain_k9e.py agentflow/tests/test_graph_file_edges.py --import-mode=prepend -q`
 Expected: import errors for `graph_resolve_go` and `graph_resolve_domain`. No test imports a Razor name directly; the Razor tests in `test_graph_resolve_k9.py` cover it through `resolve`.
 
-- [ ] **Step 3: Create the three modules** from these lines of `git show 3609518f:agentflow/graph_resolve.py`, each in this order. Copy by line range with a throwaway `python -c` script, don't retype, and remove the definitions from `graph_resolve.py` by name.
+- [x] **Step 3: Create the three modules** from these lines of `git show 3609518f:agentflow/graph_resolve.py`, each in this order. Copy by line range with a throwaway `python -c` script, don't retype, and remove the definitions from `graph_resolve.py` by name.
 
 | Module | Code lines | Docstring after its one-line summary | Other imports |
 |---|---|---|---|
@@ -247,9 +247,9 @@ Expected: import errors for `graph_resolve_go` and `graph_resolve_domain`. No te
   - The docstring lines leave the facade's docstring. Reword one pointer, at 134–135: "is the accepted gap's kind" → "is of the kind of the accepted gap in `graph_resolve`".
   - `graph_http_go.py:10`: `graph_resolve.go_binding` → `graph_resolve_go.go_binding`. The worker still doesn't import it.
 
-- [ ] **Step 4: Update the facade's imports**; ruff's F821 and F401 name what to add and drop. Remove the moved code before adding imports: the `check-loc` hook refuses a single edit that grows a file over 1,000 lines.
+- [x] **Step 4: Update the facade's imports**; ruff's F821 and F401 name what to add and drop. Remove the moved code before adding imports: the `check-loc` hook refuses a single edit that grows a file over 1,000 lines.
 
-- [ ] **Step 5: Check that nothing was lost or changed**
+- [x] **Step 5: Check that nothing was lost or changed**
 
 Run:
 ```bash
@@ -262,13 +262,13 @@ print("LOST", *(Counter(old.splitlines(True)) - Counter(new)), sep="\n")'
 ```
 Expected: only lines of the old import block and docstring lines that Task 2 or step 3 reworded (the `graph_resolve_jvm` and Razor pointers).
 
-- [ ] **Step 6: Run the touched tests and lint**
+- [x] **Step 6: Run the touched tests and lint**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve_split.py agentflow/tests/test_graph_file_edges.py agentflow/tests/test_graph_resolve.py agentflow/tests/test_graph_resolve_k9.py agentflow/tests/test_graph_resolve_go.py agentflow/tests/test_graph_domain_k9e.py agentflow/tests/test_graph_build.py --import-mode=prepend -q`
 Expected: all pass.
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 7: Commit** (the runner commits): "Move Go, domain and Razor resolution into their own modules"
+- [x] **Step 7: Commit** (the runner commits): "Move Go, domain and Razor resolution into their own modules"
 
 ---
 
