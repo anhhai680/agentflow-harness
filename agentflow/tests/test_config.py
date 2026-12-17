@@ -3777,11 +3777,11 @@ def test_a_speculated_review_must_run_read_only(tmp_cfg):  # Ruling AA (a)
     assert ramp_errors(tmp_cfg, {}, not_read_only) == []  # only a speculated phase needs it
 
     def on_codex(data: dict) -> None:
-        data["agents"]["codex"].update(enabled=True, read_only_roles=["review"])
+        data["agents"]["codex"].update(enabled=True, read_only_roles=[])
         data["phases"]["plan"]["agent"] = "codex"
-    found = ramp_errors(tmp_cfg, {"speculate": ["plan"]}, on_codex)
+    found = ramp_errors(tmp_cfg, {"speculate": ["plan"]}, on_codex)  # Codex has a read-only mode now, but needs the role
     assert [i.path for i in found] == ["autonomy.speculate"]
-    assert "agent codex does not run read-only" in found[0].message and "has no read-only mode" in found[0].message
+    assert "agent codex does not run read-only" in found[0].message and "agents.codex.read_only_roles" in found[0].message
 
 
 def test_approvals_map_an_approval_phase_to_a_mode(tmp_cfg):

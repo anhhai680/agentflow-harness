@@ -51,7 +51,7 @@ def test_config_no_longer_has_the_validator():
 
 
 def test_every_validator_file_is_under_1000_lines():
-    assert len(FILES) == 6
+    assert len(FILES) == 7
     too_long = {f.name: n for f in FILES if (n := len(f.read_text(encoding="utf-8").splitlines())) >= 1000}
     assert too_long == {}
 

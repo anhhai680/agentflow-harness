@@ -5,7 +5,7 @@ import pytest
 
 from agentflow.config import Issue, load_config
 from conftest import with_doubt
-from test_config import errors, issues_for, phase_step
+from test_config import errors, issues_for, phase_step, ramp_errors
 
 PRICE = {"input": 1.25, "output": 10.0, "cache_read": 0.125, "cache_write_5m": 1.25, "cache_write_1h": 1.25}
 CODEX_ON = {"enabled": True, "read_only_roles": ["review"], "prices": {"gpt-5-codex": PRICE}}
@@ -144,3 +144,10 @@ def test_disabled_codex_without_a_price_row_is_quiet(tmp_cfg):
 def test_codex_read_only_roles_no_longer_warns(tmp_cfg):
     issues = issues_for(tmp_cfg, patch({**CODEX_ON}))
     assert [i for i in issues if i.path == "agents.codex.read_only_roles"] == []
+
+
+def test_a_speculated_review_on_codex_is_held_read_only(tmp_cfg):
+    def on_codex(data: dict) -> None:
+        data["agents"]["codex"].update(CODEX_ON)
+        data["phases"]["plan"]["agent"] = "codex"
+    assert ramp_errors(tmp_cfg, {"speculate": ["plan"]}, on_codex) == []  # Codex runs a review step in its sandbox
