@@ -111,14 +111,21 @@ def check_message(cfg: Config, message: str) -> list[Violation]:
     return found
 
 
-def _strings(value: Any) -> list[str]:
+def _strings(value: Any, skip_keys: frozenset[str] = frozenset()) -> list[str]:
     if isinstance(value, str):
         return [value]
     if isinstance(value, dict):
-        return [s for v in value.values() for s in _strings(v)]
+        return [s for k, v in value.items() if k not in skip_keys for s in _strings(v, skip_keys)]
     if isinstance(value, list):
-        return [s for v in value for s in _strings(v)]
+        return [s for v in value for s in _strings(v, skip_keys)]
     return []
+
+
+# Text a file-writing tool puts into a file: citing a skill's path there is not using the skill (issue 219). The
+# path fields (`file_path`, `notebook_path`) and every other tool's strings are still scanned.
+_WRITE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
+_CONTENT_KEYS = frozenset({"content", "old_string", "new_string", "new_source"})
+_DETAIL_CONTEXT = 40  # characters kept on each side of the matched span in a violation detail
 
 
 def _user_only_violations(cfg: Config, tool_calls: list[dict]) -> list[Violation]:
@@ -134,9 +141,12 @@ def _user_only_violations(cfg: Config, tool_calls: list[dict]) -> list[Violation
                 continue
         for skill in user_only:
             hit = re.compile(rf"{skills_dir}/{re.escape(skill)}(?![\w.-])")
-            for text in _strings(args):
-                if hit.search(text):
-                    found.append(Violation("user_only_skill", f"{skill}: {call.get('name')} {text}"))
+            skip = _CONTENT_KEYS if call.get("name") in _WRITE_TOOLS else frozenset()
+            for text in _strings(args, skip):
+                match = hit.search(text)
+                if match:
+                    span = text[max(0, match.start() - _DETAIL_CONTEXT):match.end() + _DETAIL_CONTEXT]
+                    found.append(Violation("user_only_skill", f"{skill}: {call.get('name')} {span}"))
                     break
     return found
 
