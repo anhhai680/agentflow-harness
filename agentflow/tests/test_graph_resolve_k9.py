@@ -9,7 +9,8 @@ import pytest
 
 from agentflow.graph_model import Action, Bind, Call, Convention, Def, Facts, Import, Ref, Route, Wire
 from agentflow.graph_pages_csharp import DEFAULT_TEMPLATE
-from agentflow.graph_resolve import CONVENTION_FILES_MAX, HANDLER_WINDOW, convention_routes, derived_keys, provided, resolve, wanted
+from agentflow.graph_resolve import derived_keys, provided, resolve, wanted
+from agentflow.graph_resolve_routes import CONVENTION_FILES_MAX, HANDLER_WINDOW, convention_routes
 from agentflow.graph_resolve_core import INHERIT_DEPTH, MAX_LOOKUPS, MAX_SAME_NAME, enclosing_type
 from agentflow.tests.test_graph_resolve import Idx, _edges
 from agentflow.tests.test_graph_resolve_jvm import CS, Counting
@@ -603,10 +604,10 @@ def test_too_many_convention_files_give_none():
 
 
 def test_convention_work_is_bounded_and_memoised(monkeypatch):
-    from agentflow import graph_resolve
+    from agentflow import graph_resolve_routes
     calls = []
-    real = graph_resolve.expand_convention
-    monkeypatch.setattr(graph_resolve, "expand_convention", lambda *a, **k: calls.append(1) or real(*a, **k))
+    real = graph_resolve_routes.expand_convention
+    monkeypatch.setattr(graph_resolve_routes, "expand_convention", lambda *a, **k: calls.append(1) or real(*a, **k))
     actions = tuple(Action("BigController", f"A{i}", "GET", "", 5) for i in range(5000))
     big = dataclasses.replace(_cs("Shop"), actions=actions)
     conventions = tuple(Convention(DEFAULT_TEMPLATE, "", i + 1) for i in range(16))
@@ -615,7 +616,7 @@ def test_convention_work_is_bounded_and_memoised(monkeypatch):
         files[f"Routes{i}.cs"] = dataclasses.replace(_cs("Shop"), conventions=conventions)
     idx = Idx(files)
     assert convention_routes("Big.cs", big, idx) == []  # 5000 x 128 is past the bound
-    assert len(calls) <= graph_resolve.CONVENTION_WORK_MAX
+    assert len(calls) <= graph_resolve_routes.CONVENTION_WORK_MAX
     # a file within the bound is expanded once for any number of callers when the index carries a memo
     files = _mvc()
     idx = Idx(files)

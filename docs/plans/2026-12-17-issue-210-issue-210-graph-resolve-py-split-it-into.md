@@ -285,7 +285,7 @@ Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 - Consumes from `agentflow.graph_resolve_core`: `Index`, `MAX_SAME_NAME`, `_FileEdges`, `_METHODS`, `_Spent`, `_innermost`, `enclosing_type`, `route_key`. From `agentflow.graph_resolve_jvm`: `_Flow` (an annotation in `_handlers`; still a plain top-level import).
 - Produces `agentflow.graph_resolve_routes` with 32 names, unchanged: `CONST_LOOKUPS`, `MAX_HTTP_WORK`, `HANDLER_WINDOW`, `CONVENTION_FILES_MAX`, `CONVENTION_WORK_MAX`, `CONV_KEY`, `_http_routes`, `convention_routes`, `_family`, `_const_key`, `_wrap_key`, `_site_keys`, `_site_wants`, `Resolved`, `_texts`, `_Sites`, `resolved_calls`, `_http_calls`, `_rpc_parts`, `_fold`, `_grpcm`, `_msg_calls`, `_code_rpc`, `_Routes`, `_rpc_shadows`, `_handlers`, `_last`, `_route_table`, `_call_targets`, `_call_references_edges`, `_keyed_call_edges`, `_handled_by_edges`.
 
-- [ ] **Step 1: Point the tests at the new module.**
+- [x] **Step 1: Point the tests at the new module.**
 
 | Test file | Edit |
 |---|---|
@@ -295,18 +295,18 @@ Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 | `test_graph_resolve_consts.py:8`, `:11`, `:132`, `:141` | `import agentflow.graph_resolve_routes as gr` (the `CONST_LOOKUPS` and `MAX_CALLS` patches follow); `Resolved`, `resolved_calls` from `graph_resolve_routes` |
 | `test_graph_resolve_consts.py:75` | `MAX_SAME_NAME` imported from `graph_resolve_core`, in place of `gr.MAX_SAME_NAME` |
 
-- [ ] **Step 2: Run to verify they fail**
+- [x] **Step 2: Run to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve.py agentflow/tests/test_graph_resolve_k9.py agentflow/tests/test_graph_resolve_consts.py --import-mode=prepend -q`
 Expected: the import of `graph_resolve_routes` fails in each file.
 
-- [ ] **Step 3: Create the module** from these lines of `git show 3609518f:agentflow/graph_resolve.py`, in this order: 265–270, 388–439, 459–636, 654–766, 2384–2405, 2496–2561, 2611–2636, 2704–2726. Copy by line range with a throwaway `python -c` script, don't retype, and remove the definitions from `graph_resolve.py` by name.
+- [x] **Step 3: Create the module** from these lines of `git show 3609518f:agentflow/graph_resolve.py`, in this order: 265–270, 388–439, 459–636, 654–766, 2384–2405, 2496–2561, 2611–2636, 2704–2726. Copy by line range with a throwaway `python -c` script, don't retype, and remove the definitions from `graph_resolve.py` by name.
   - Other imports: `Counter`; `Callable`, `Mapping`, `Sequence`; `dataclass`, `replace`; `chain`; from `graph_http` `CALL`, `HTTP`, `HTTP_CANDIDATES`, `MSG`, `ROUTES_PER_CALL`, `SEGMENT_LOOKUPS`, `call_template`, `code_template`, `match`, `seg_keys`, `signature`, `split_key`, `template_parts`; from `graph_model` `Call`, `CallSite`, `Def`, `Facts`, `JS_LANGS`, `MAX_CALLS`, `MSG_NAME`, `Part`, `ROUTE_METHODS`, `Route`, `node_id`, `rpc_path_ok`; `expand_convention` (`graph_pages_csharp`).
   - Docstring: one line saying what the module holds, then the fork's docstring lines 65–83, 90–94, 118–123 and 220–231, moved out of the facade's. Put one sentence before the `handled_by` bullet: "One of the code edges of `graph_resolve_jvm`, under its confidence rule:".
 
-- [ ] **Step 4: Update the facade's imports**, keeping `HANDLER_WINDOW`, `Resolved` and `resolved_calls` for `__all__`; ruff's F821 and F401 name the rest. Remove the moved code before adding imports: the `check-loc` hook refuses a single edit that grows a file over 1,000 lines.
+- [x] **Step 4: Update the facade's imports**, keeping `HANDLER_WINDOW`, `Resolved` and `resolved_calls` for `__all__`; ruff's F821 and F401 name the rest. Remove the moved code before adding imports: the `check-loc` hook refuses a single edit that grows a file over 1,000 lines.
 
-- [ ] **Step 5: Check that nothing was lost or changed**
+- [x] **Step 5: Check that nothing was lost or changed**
 
 Run:
 ```bash
@@ -319,13 +319,13 @@ print("LOST", *(Counter(old.splitlines(True)) - Counter(new)), sep="\n")'
 ```
 Expected: only lines of the old import block and docstring lines that Tasks 2 and 3 reworded (the `graph_resolve_jvm` and Razor pointers).
 
-- [ ] **Step 6: Run the touched tests and lint**
+- [x] **Step 6: Run the touched tests and lint**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve_split.py agentflow/tests/test_graph_file_edges.py agentflow/tests/test_graph_resolve.py agentflow/tests/test_graph_resolve_k9.py agentflow/tests/test_graph_resolve_k9c.py agentflow/tests/test_graph_resolve_node.py agentflow/tests/test_graph_resolve_consts.py agentflow/tests/test_graph_build.py agentflow/tests/test_graph_walk.py --import-mode=prepend -q`
 Expected: all pass.
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 7: Commit** (the runner commits): "Move route and call resolution into graph_resolve_routes"
+- [x] **Step 7: Commit** (the runner commits): "Move route and call resolution into graph_resolve_routes"
 
 ---
 
