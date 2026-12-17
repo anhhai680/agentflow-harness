@@ -3249,14 +3249,13 @@ def test_runner_flags_in_the_command_are_errors(sparse_repo, arg, why):
     assert not errors(_sparse_issues(sparse_repo, claude={"command": ["claude", "--verbose"]}))
 
 
-def test_read_only_roles_on_codex_warns(sparse_repo):
+def test_read_only_roles_on_codex_is_accepted(sparse_repo):
     target = pack.pack_config(sparse_repo)
     data = yaml.safe_load(target.read_text(encoding="utf-8"))
     data["agents"]["codex"] = {"read_only_roles": ["review"]}
     target.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
     found = validate(load_config(target), sparse_repo)
-    assert [(i.level, i.path) for i in found if i.path == "agents.codex.read_only_roles"] == [
-        ("warning", "agents.codex.read_only_roles")]
+    assert [i for i in found if i.path == "agents.codex.read_only_roles"] == []
     assert not [i for i in found if i.level == "error"]
 
 

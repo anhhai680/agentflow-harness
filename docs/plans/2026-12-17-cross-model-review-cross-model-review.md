@@ -176,7 +176,7 @@ Rules (paths are the step's `path` + `.agent` unless said otherwise):
 - While `agents.codex.read_only_roles` is not empty, any `CODEX_SANDBOX_FLAGS` flag in `command[1:]` or `base_args` (split on `=` or whitespace, as `agents()` does): error at `agents.codex.command` / `agents.codex.base_args`.
 - An enabled `codex` agent with a model in `models` and no price row: warning at `agents.codex.prices`, naming the model and saying its sessions count 0 toward the budgets until a row is added.
 
-- [ ] **Step 1: Write the failing tests** (use `issues_for` / `errors` as `test_config.py` does)
+- [x] **Step 1: Write the failing tests** (use `issues_for` / `errors` as `test_config.py` does)
 
 ```python
 CODEX_ON = {"enabled": True, "read_only_roles": ["review"], "prices": {"gpt-5-codex": PRICE}}
@@ -201,10 +201,10 @@ def test_enabled_codex_without_a_price_row_warns(tmp_cfg): ...
 def test_codex_read_only_roles_no_longer_warns(tmp_cfg): ...   # the old "has no effect on `codex`" text is gone
 ```
 
-- [ ] **Step 2: Run to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_validate_step_agents.py --import-mode=prepend -q`. Expected: FAIL.
-- [ ] **Step 3: Implement** the mixin with the rules above, and the two edits in `config_validate_steps.py`.
-- [ ] **Step 4: Run to see them pass,** plus `test_config.py`: `... pytest agentflow/tests/test_config_validate_step_agents.py agentflow/tests/test_config.py --import-mode=prepend -q`. Then `bin/agentflow validate` must still print `0 warnings`.
-- [ ] **Step 5: Commit:** "Validate where a step agent may be set and refuse a Codex review the runner can't hold read-only".
+- [x] **Step 2: Run to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_validate_step_agents.py --import-mode=prepend -q`. Expected: FAIL.
+- [x] **Step 3: Implement** the mixin with the rules above, and the two edits in `config_validate_steps.py`.
+- [x] **Step 4: Run to see them pass,** plus `test_config.py`: `... pytest agentflow/tests/test_config_validate_step_agents.py agentflow/tests/test_config.py --import-mode=prepend -q`. Then `bin/agentflow validate` must still print `0 warnings`.
+- [x] **Step 5: Commit:** "Validate where a step agent may be set and refuse a Codex review the runner can't hold read-only".
 
 ---
 
