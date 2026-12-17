@@ -56,7 +56,7 @@
 - Produces: `agentflow.cli_context` with exactly these nine top-level functions, in this order:
   `repo_root(start: Path) -> Path`, `_find_repo() -> Path`, `_pack_config() -> Path`, `_load_cfg(args: argparse.Namespace)`, `_by(args: argparse.Namespace) -> str`, `_human_errors() -> tuple[type[Exception], ...]`, `_workspace_or_error()`, `_host_line(path: Path) -> str | None`, `_run_all(args: argparse.Namespace) -> int`. `flow.<name>` is the same object for all nine.
 
-- [ ] **Step 1: Write the failing test change (D5)**
+- [x] **Step 1: Write the failing test change (D5)**
 
 In `agentflow/tests/test_graph_cli.py`, add `cli_context` to the `from agentflow import (...)` block at line 18, in its alphabetical place. Then extend the patched pairs at `:1677` so the loop reads:
 
@@ -68,16 +68,16 @@ In `agentflow/tests/test_graph_cli.py`, add `cli_context` to the `from agentflow
 
 No assertion changes.
 
-- [ ] **Step 2: Run it and watch it fail**
+- [x] **Step 2: Run it and watch it fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest "agentflow/tests/test_graph_cli.py::test_cmd_graph_with_at_loads_no_pack" --import-mode=prepend -q`
 Expected: a collection error, `ImportError: cannot import name 'cli_context' from 'agentflow'`.
 
-- [ ] **Step 3: Create `agentflow/cli_context.py`**
+- [x] **Step 3: Create `agentflow/cli_context.py`**
 
 The module's top is the exact block in the spec's "Code style" section: the docstring, `from __future__ import annotations`, then `argparse`, `getpass`, `os`, `shlex`, `subprocess`, `from pathlib import Path`. Below it, cut and paste the nine definitions from `flow.py` in the order of the Interfaces block above, byte for byte, with two blank lines between them. Their lazy `from agentflow... import` lines stay inside the bodies. Don't add any other code. Don't add `from agentflow import flow`.
 
-- [ ] **Step 4: Change `agentflow/flow.py`**
+- [x] **Step 4: Change `agentflow/flow.py`**
 
 1. Delete the nine definitions (and the blank lines around each one, so ruff's E30x-style spacing stays two blank lines; E30x isn't selected, but keep the file tidy).
 2. Delete `import getpass` (line 14), which only `_by` used. `os`, `shlex` and `subprocess` stay because other code in `flow.py` still uses them. Run ruff to confirm.
@@ -94,7 +94,7 @@ from agentflow.cli_context import (_by, _find_repo, _host_line, _human_errors, _
 
 No call site in `flow.py` changes.
 
-- [ ] **Step 5: Run the one-time checks (report the output; keep no test)**
+- [x] **Step 5: Run the one-time checks (report the output; keep no test)**
 
 Lint first, because E402 is the risk (spec §4):
 Run: `uvx ruff@0.17.4 check .`
@@ -108,12 +108,12 @@ Import direction (C2):
 Run: `grep -nE 'agentflow\.flow|import flow|from agentflow import .*\bflow\b|^from agentflow|^import agentflow' agentflow/cli_context.py`
 Expected: no output. That means no import of `flow` and no top-level `agentflow` import.
 
-- [ ] **Step 6: Check the import order and object identity (Review Focus 1, C3)**
+- [x] **Step 6: Check the import order and object identity (Review Focus 1, C3)**
 
 Run: `uv run --no-project --with pyyaml python -c "import sys;import agentflow.cli_context as c;print(sorted(m for m in sys.modules if m.startswith('agentflow.')));import agentflow.flow as f;print(all(getattr(f,n) is getattr(c,n) for n in 'repo_root _find_repo _pack_config _load_cfg _by _human_errors _workspace_or_error _host_line _run_all'.split()))"`
 Expected: `['agentflow.cli_context']`, then `True`.
 
-- [ ] **Step 7: Run the touched and covering tests**
+- [x] **Step 7: Run the touched and covering tests**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_guards.py agentflow/tests/test_ask_cli.py agentflow/tests/test_graph_cli.py agentflow/tests/test_state.py agentflow/tests/test_config.py --import-mode=prepend -q`
 Expected: all pass.
@@ -127,7 +127,7 @@ Expected: all pass. `test_invariants.py` shows that `cli_context.py` is reached 
 Run: `git diff --exit-code -- agentflow/tests/fixtures/`
 Expected: exit 0, no output.
 
-- [ ] **Step 8: Commit** (the runner commits in an agentflow run; an interactive session commits only when asked)
+- [x] **Step 8: Commit** (the runner commits in an agentflow run; an interactive session commits only when asked)
 
 ```bash
 git add agentflow/cli_context.py agentflow/flow.py agentflow/tests/test_graph_cli.py

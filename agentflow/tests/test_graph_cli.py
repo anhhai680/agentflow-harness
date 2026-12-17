@@ -16,7 +16,7 @@ from conftest import SPARSE_PACK, run_git
 from test_graph_build import need_grammars, spy_on_parser
 
 from agentflow import (
-    flow,
+    cli_context, flow,
     graph_build,
     graph_links,
     graph_parse,
@@ -1674,8 +1674,8 @@ def test_cmd_graph_with_at_loads_no_pack(indexed, tmp_path, monkeypatch, capsys)
     def boom(*a, **k):
         raise AssertionError("a pack or the repository was looked up")
 
-    for owner, name in ((flow, "_find_repo"), (flow, "_load_cfg"), (config, "load_config"),
-                        (graph_workspace, "settings_for")):
+    for owner, name in ((flow, "_find_repo"), (flow, "_load_cfg"), (cli_context, "_find_repo"),
+                        (cli_context, "_load_cfg"), (config, "load_config"), (graph_workspace, "settings_for")):
         monkeypatch.setattr(owner, name, boom)
     monkeypatch.chdir(tmp_path)  # nothing here is a repository
     at = flow.GraphAt(repo=indexed, store=store_of(indexed), member="toy-12345678", label="toy", base_branch="")
