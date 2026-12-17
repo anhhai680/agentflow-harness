@@ -8,7 +8,8 @@ from agentflow import graph_markdown, graph_openapi, graph_proto, graph_python
 from agentflow.graph_manifest import extract as extract_manifest
 from agentflow.graph_http import HTTP_CANDIDATES, ROUTES_PER_CALL
 from agentflow.graph_model import Call, Def, Facts, Import, Link, Ref, Route, Section
-from agentflow.graph_resolve import file_node, npm_package, provided, resolve, wanted
+from agentflow.graph_resolve import file_node, provided, resolve, wanted
+from agentflow.graph_resolve_script import npm_package
 
 FILES = {
     "pkg/__init__.py": b"",

@@ -1,0 +1,848 @@
+"""Resolve a TypeScript, JavaScript or Python file's imports, calls, handlers, wiring and name fallback into edges.
+
+Code edges in TypeScript and JavaScript (K9a). `ScriptScope` is the import loop above lifted into a class (every language with an
+import plan uses it for its `imports` and `tests` edges, unchanged): the file's own definitions, its import bindings
+(`bound`) and one barrel hop. A name an import binds in a file that defines no such thing is followed through that file's own
+`Import`s, at most `BARREL_DEPTH` hop and no file twice: an `export * from "./m"` (an import with name `*` and no alias) or an
+`export { X } from "./m"` (name or alias `X`) with a relative module names the next file, which must define it; two barrels
+that re-export each other give nothing. `ScriptScope.symbols` is the `(file, definition)` a dotted name means (none past
+`MAX_SAME_NAME`). With `own_file=False` (a supertype's or a barrel's file) each provider lookup of its imports is charged to
+the file's budget, as a `TypeScope`'s are. The edges, `exact` for one target and `heuristic` for each of several:
+
+- `calls`, for each `call` or `construct` ref made inside a definition (`script_call_targets`). `construct X` is each class `X`
+  means. `this.m` looks `<Class>.m` up in the enclosing class, then in its supertypes, breadth-first, at most `INHERIT_DEPTH`
+  levels, no type twice (`super.m`: only the supertypes); a supertype is an `inherit` ref resolved in its own file's scope.
+  `this.x.m` takes `x` from a `field` bind of the class, `x.m` from a `param` or `local` bind owned by the ref's scope or a
+  dotted ancestor of it (innermost first) or by the top level, resolves the bind's type with `symbols` and looks `m` up in that
+  class and its supertypes. A bare name never reaches a field. `X.m`, `ns.f` and `f` are what the references pass reaches,
+  when that is a method or a function. Anything else makes no `calls` edge here.
+- `inherits`, from each `inherit` ref's class to each class its name means.
+- `renders`, from the definition a `render` ref is made in (the file, at top level) to each function or class its name means.
+  A `render` ref makes no `references` edge.
+- `handled_by`, for each `http` or `screen` route. An inline handler's name (`$handler_<n>`) is the file's own definition; any
+  other handler is a call ref made at the route's line, inside the definition around it, and resolved as above (a screen's
+  component may also be a class). With no handler, a screen has none and an HTTP route is handled by the own method or
+  function named like `Route.name` (a decorator's route), else by the innermost one around its line, else the first one
+  within `HANDLER_WINDOW` lines below it (`heuristic`).
+
+Wiring in TypeScript and JavaScript (K9a). A `register` wire gives `binds` from each class its `src` means (`ScriptScope.classes`)
+to each class its `dst` means (`exact` for one pair, `heuristic` for several, none for a type onto itself); a `handles` wire
+gives `exact` edges from each class its `src` means to the file's own `dst`. An abstract type (an `interface` or an
+`abstract class`, TypeScript and TSX only: a JavaScript base class is never abstract) gets a `heuristic` `binds` edge to each
+class that names it in a base list, when the class is in the same file or the import that binds the head of its base name in
+its own file names this file (a pure check of that import's keys, with no further lookup), and at most `MAX_SAME_NAME` do
+(more give none; at most `MAX_IMPL_FILES` files are read). A TypeScript, TSX or JavaScript file provides `impl:js:<last
+segment>` for each `inherit` ref and wants it for each abstract type it declares. `stores`, `heuristic`, from the definition
+that makes the call: `this.x.m` or `x.m`, where the bind `x` has a type whose last segment is in `ENTITY_SETS` and imported
+from the library that names it (`graph_bind.gated`), stores the classes its first type argument means; `X.m`, where the file
+defining `X` holds an `entity` wire `X -> dst`, stores `dst` (`X` itself when `dst == X`, else `dst` resolved in that file's scope).
+
+The name fallback (K9a, plain JavaScript only). Every TypeScript, TSX and JavaScript file provides `method:js:<m>` for each
+`method` definition `C.m` (one segment after the class, never `constructor`), and a `javascript` file wants `method:js:<m>`
+for each `fallback_name` of its refs (a `call` ref of two segments or more, its last segment, unless it is on
+`NAME_STOPLIST`). A `calls` ref in a `javascript` file that `script_call_targets` left with no target asks `providers` for
+that key (one charged lookup); more than `NAME_FALLBACK_MAX` providers give no edge, else the `method`s named `*.m` in them
+are counted and, when there are 1 to `NAME_FALLBACK_MAX`, each gets a `heuristic` `calls` edge. The fallback makes no
+`references` edge, and TypeScript, TSX, C#, Java and Go never use it.
+
+The same fallback for Python (K9c-py), over `method:py:<m>` keys (a Python file provides one for each `method` `C.m`, never a
+dunder). A `call` ref of two segments or more is a candidate when its head is `self`, `cls` or a name that no import or own
+top-level definition binds, it is not `super.*`, and its last segment is no dunder and on neither `NAME_STOPLIST` nor
+`PY_NAME_STOPLIST`. It falls back (`heuristic` `calls` edges, at most `NAME_FALLBACK_MAX` files and methods) only when
+`python_call_targets` gave no target and the receiver's bind means no class (`_python_receiver_classes`): an annotated
+receiver that resolves to a class never does, even when that class has no such method.
+
+Code edges in Python (K9c-py). A Python file uses the same `ScriptScope` with `py:` keys and no barrel hop (`symbols` follows
+no re-export), and every lookup past the file's own imports is charged. `ScriptScope.types(name)` is `classes(name)`, else, for
+each function `name` means (a `Depends` provider), the classes its declared return type means in its own file (one hop);
+`ScriptScope.field(file, cls, name)` is the first `field` bind `name` of `cls` or its supertypes. The edges are `exact` for one
+target and `heuristic` for each of several (`python_call_targets`, `_python_handlers`):
+
+- `calls`, for each `call` ref made inside a definition (a ref at module level makes none). `self.m` and `cls.m` look `<Class>.m`
+  up in the enclosing class, then its supertypes (`super.m`: only theirs), as for TypeScript's `this.m`; `self.x.m` takes `x`
+  from `field`; `x.m` takes `x` from a `param` or `local` bind owned by the ref's scope or a dotted ancestor, innermost first,
+  and resolves the bind's type with `types`. Any other name is what `symbols` means when it is a method, a function or a class
+  (a class is the construct case: the edge goes to it), unless the name's own prefix means the same definition (`Order.objects.get`
+  is not a call of `Order`). A receiver ref makes no `references` edge and spends no lookup there.
+- `inherits`, from each `inherit` ref's class to each class its name means.
+- `handled_by`, for each `http` route: its handler as an own definition, a `Class.method` or what `symbols` means; `<X>.as_view`
+  is each method named after an HTTP verb (`graph_bind.VIEW_VERBS`) that the classes `X` means define; no handler: the innermost
+  own function or method around the route's line, else the first one just below it (`heuristic`).
+- `binds`, from each `register` wire (a `Depends` provider written where the annotation's type would be): each class its `src`
+  means (`classes`) to each class its `dst` means (`types`: a provider function stands for its return type), `exact` for one
+  pair, `heuristic` for several, none onto itself. An abstract class (`graph_bind.python_abstract`: a gated `ABC` or `Protocol`
+  base, or `metaclass=ABCMeta`; a project's own `ABC` is not one) gets the TypeScript rule's `heuristic` `binds` edge to each
+  class that names it in a base list, when the class is in this file or the import that binds the head of its base name names
+  this file (its `path:` or `py:` keys), and at most `MAX_SAME_NAME` do; a Python file provides `impl:py:<last segment>` for each
+  `inherit` ref and wants it for each abstract class it declares.
+- `stores`, `heuristic`, from the definition that makes the call: `X.m` or `X.<manager>.m` (`graph_bind.MANAGERS`), where `X`
+  means a class whose file holds the `entity` wire `X -> X`, stores `X`; and, from each own definition, the classes the `dst` of
+  each of its `query` wires means (`select(X)`, `get_object_or_404(X, ...)`, `session.get(X, ...)`, `session.add(x)`).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass, replace
+
+from agentflow.graph_bind import AS_VIEW, ENTITY_SETS, MANAGERS, VIEW_VERBS, gated
+from agentflow.graph_model import JS_LANGS, Bind, Def, Facts, Import, Ref, Route, module, node_id
+from agentflow.graph_resolve_core import (MAX_IMPL_FILES, MAX_SAME_NAME, Index, _abstract_types, _climb, _defs_by_name, _directories,
+                                          _FileEdges, _hit, _impl_key, _innermost, _lookup, _Lookups, _METHODS, _normalise, _provider,
+                                          _short, enclosing_type, route_key)
+from agentflow.graph_resolve_routes import _handlers
+from agentflow.graph_select import is_test
+
+_JS_SUFFIXES = ("", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", "/index.ts", "/index.tsx", "/index.js")
+BARREL_DEPTH = 1  # the files a TypeScript or JavaScript name is followed through when its import's file only re-exports it
+NAME_FALLBACK_MAX = 3  # the most files, and then the most methods, a plain JavaScript call's name may mean and still get edges
+# Python names too common to mean one method (the standard library's and the common ORMs' methods); one is split from a string
+# because `test_nothing_in_agentflow_can_merge` bans that quoted word outside the modules that may use it
+PY_NAME_STOPLIST = frozenset({
+    "append", "extend", "insert", "items", "pop", "copy", "format", "strip", "lstrip", "rstrip", "encode", "decode", "lower",
+    "upper", "startswith", "endswith", "count", "index", "sort", "setdefault", "discard", "commit", "rollback", "execute",
+    "executemany", "fetchone", "fetchall", "fetchmany", "flush", *"refresh merge".split(), "query", "scalar", "scalars", "first",
+    "all", "one", "exclude", "order_by", "exists", "readline", "readlines", "writelines", "seek", "tell", "dump", "dumps",
+    "load", "loads", "warning", "exception", "critical", "group", "match", "search", "sub"})
+NAME_STOPLIST = frozenset({
+    "get", "set", "has", "add", "delete", "remove", "clear", "then", "catch", "finally", "map", "filter", "reduce",
+    "forEach", "find", "some", "every", "push", "pop", "shift", "unshift", "slice", "splice", "concat", "join",
+    "split", "replace", "includes", "indexOf", "keys", "values", "entries", "toString", "valueOf", "send", "save",
+    "update", "create", "emit", "on", "off", "once", "log", "error", "warn", "info", "debug", "next", "json", "end",
+    "write", "read", "call", "apply", "bind", "init", "run", "start", "stop", "close", "open", "constructor"})  # names too common to mean one method
+
+
+@dataclass(frozen=True)
+class _Cand:
+    """One file an import may mean: the keys that name it, what is looked up in it and what a ref's head consumes."""
+
+    keys: tuple[str, ...]  # in priority order; the first key with a provider decides
+    name: str  # "" = the module itself; else a name looked up in the file
+    consumed: tuple[str, ...]  # the leading parts of a ref that this binding takes; () binds nothing
+
+
+@dataclass(frozen=True)
+class _Plan:
+    cands: tuple[_Cand, ...]  # most specific first
+    first_only: bool  # only the first candidate with a provider counts (a from-import's submodule or its package)
+
+
+def _plain(part: str) -> bool:
+    return part.isascii() and part.isidentifier()
+
+
+def _python_keys(path: str) -> set[str]:
+    """`py:` keys: every dotted suffix of the file's module path that names importable segments only."""
+    *directories, name = path.split("/")
+    if not name.endswith(".py"):
+        return set()
+    stem = name[:-3]
+    parts = directories if stem == "__init__" else [*directories, stem]
+    keys: set[str] = set()
+    for start in range(len(parts) - 1, -1, -1):
+        if not _plain(parts[start]):
+            break
+        keys.add("py:" + ".".join(parts[start:]))
+    return keys
+
+
+def _method_key(name: str, family: str = "js") -> str:
+    return f"method:{family}:{name}"
+
+
+def _js_methods(facts: Facts) -> list[Def]:
+    """The `method` definitions `C.m` of a file (one segment after the class), `constructor` left out."""
+    return [d for d in facts.defs if d.kind == "method" and d.name.count(".") == 1 and not d.name.endswith(".constructor")]
+
+
+def _dunder(name: str) -> bool:
+    return len(name) > 4 and name.startswith("__") and name.endswith("__")
+
+
+def _py_methods(facts: Facts) -> list[Def]:
+    """The `method` definitions `C.m` of a Python file (one segment after the class), dunder methods left out."""
+    return [d for d in facts.defs if d.kind == "method" and d.name.count(".") == 1 and not _dunder(d.name.rpartition(".")[2])]
+
+
+def _bound_heads(facts: Facts) -> frozenset[str]:
+    """The names a Python file's imports and own top-level definitions bind: a call headed by one is no untyped receiver."""
+    return frozenset({i.alias for i in facts.imports if i.alias} | {d.name for d in facts.defs if "." not in d.name})
+
+
+def fallback_name(ref: Ref, lang: str = "javascript", bound: Collection[str] = ()) -> str | None:
+    """The method name a plain call ref falls back on: its last segment, when the ref has two segments or more, its `how` is
+    `call` and the name is not on `NAME_STOPLIST`; else None. For `python` the head must be `self`, `cls` or a name not in
+    `bound` (the file's `_bound_heads`), never `super`, and the name is neither a dunder nor on `PY_NAME_STOPLIST`."""
+    parts = ref.name.split(".")
+    if ref.how != "call" or len(parts) < 2 or parts[-1] in NAME_STOPLIST:
+        return None
+    if lang == "python" and (parts[0] == "super" or _dunder(parts[-1]) or parts[-1] in PY_NAME_STOPLIST
+                             or parts[0] not in ("self", "cls") and parts[0] in bound):
+        return None
+    return parts[-1]
+
+
+def _path_keys(parts: Sequence[str]) -> tuple[str, ...]:
+    """The keys of the Python module or package at the directory path `parts`: its `__init__.py`, then its `.py`."""
+    joined = "/".join(parts)
+    if not parts:
+        return ("path:__init__.py",)
+    return (f"path:{joined}/__init__.py", f"path:{joined}.py")
+
+
+def _binding(alias: str) -> tuple[str, ...]:
+    return (alias,) if alias else ()
+
+
+def _python_plan(path: str, imp: Import) -> _Plan | None:
+    named = imp.name not in ("", "*")
+    if imp.level == 0:
+        if named:
+            return _Plan(
+                (
+                    _Cand((f"py:{imp.module}.{imp.name}",), "", _binding(imp.alias)),
+                    _Cand((f"py:{imp.module}",), imp.name, _binding(imp.alias)),
+                ),
+                True,
+            )
+        parts = imp.module.split(".")
+        if imp.alias and imp.name == "" and len(parts) > 1 and imp.alias == parts[0]:  # `import a.b.c` binds `a`
+            ladder = tuple(_Cand((f"py:{'.'.join(parts[:k])}",), "", tuple(parts[:k])) for k in range(len(parts), 0, -1))
+            return _Plan(ladder, False)
+        return _Plan((_Cand((f"py:{imp.module}",), "", _binding(imp.alias)),), True)
+    directories = _directories(path)
+    up = imp.level - 1
+    if up > len(directories):
+        return None
+    base = directories[: len(directories) - up]
+    parts = imp.module.split(".") if imp.module else []
+    if not all(_plain(part) for part in parts):
+        return None
+    module_keys = _path_keys([*base, *parts]) if parts else ("path:" + "/".join([*base, "__init__.py"]),)
+    if named and _plain(imp.name):
+        return _Plan(
+            (
+                _Cand(_path_keys([*base, *parts, imp.name]), "", _binding(imp.alias)),
+                _Cand(module_keys, imp.name, _binding(imp.alias)),
+            ),
+            True,
+        )
+    return _Plan((_Cand(module_keys, imp.name if named else "", _binding(imp.alias)),), True)
+
+
+def _script_plan(path: str, imp: Import) -> _Plan | None:
+    segments = imp.module.split("/")
+    if segments[0] not in (".", ".."):
+        return None  # a bare specifier is a package, not a file of this repository
+    target = _normalise([*_directories(path), *segments])
+    if target is None:
+        return None
+    joined = "/".join(target)
+    forms = [joined + suffix for suffix in _JS_SUFFIXES] if joined else [suffix.lstrip("/") for suffix in _JS_SUFFIXES[7:]]
+    if joined.endswith(".js") and len(joined) > 3:
+        forms += [joined[:-3] + ".ts", joined[:-3] + ".tsx"]
+    keys = tuple(dict.fromkeys(f"path:{form}" for form in forms))
+    if not imp.alias or imp.name == "default":
+        return _Plan((_Cand(keys, "", ()),), True)
+    name = "" if imp.name in ("", "*") else imp.name
+    return _Plan((_Cand(keys, name, (imp.alias,)),), True)
+
+
+def npm_package(specifier: str) -> str | None:
+    """The npm package a bare JavaScript specifier names (`@scope/name` or the first segment), else None; never raises."""
+    segments = specifier.split("/")
+    head = segments[0]
+    if head in ("", ".", "..") or specifier.startswith("node:"):
+        return None
+    if head.startswith("@"):
+        if len(head) < 2 or len(segments) < 2 or segments[1] in ("", ".", ".."):
+            return None
+        head = f"{head}/{segments[1]}"
+    return module(head)
+
+
+def _plan(path: str, lang: str, imp: Import) -> _Plan | None:
+    if lang == "python":
+        return _python_plan(path, imp)
+    if lang in JS_LANGS:
+        return _script_plan(path, imp)
+    if lang == "proto":
+        return _Plan((_Cand((f"protofile:{imp.module}",), "", ()),), True)
+    return None
+
+
+def _reference_target(
+    ref_name: str, path: str, own: dict[str, Def], bound: dict[str, list[tuple[_Cand, str]]], index: Index, cache: dict[str, dict[str, Def]]
+) -> tuple[str, str] | None:
+    parts = ref_name.split(".")
+    options = bound.get(parts[0])
+    if options is None:
+        for k in range(len(parts), 0, -1):
+            name = ".".join(parts[:k])
+            if name in own:
+                return path, name
+        return None
+    for cand, file in options:
+        if parts[: len(cand.consumed)] != list(cand.consumed):
+            continue
+        rest = parts[len(cand.consumed) :]
+        found = _hit(_lookup(index, cache, file), cand.name, rest, 0 if cand.name else 1)
+        if found is not None:
+            return file, found
+    return None
+
+
+class ScriptScope:
+    """The names one file can see through its imports: its own definitions, its import bindings and one barrel hop (the
+    plan's Decision 10), with every lookup past the file's own imports charged to the file's budget (`lookups`).
+
+    It is the import loop of `resolve`, for every language with `_plan`s (Python, TypeScript and JavaScript, proto). The
+    imports' own provider lookups of the file `resolve` runs on are made when the scope is built, before `lookups.charged`
+    is set, so they are free. With `own_file=False` (a supertype's or a barrel's file, whose imports are not this file's
+    wanted keys: the accepted gap) each of them is charged. `imported` holds the file each import names, `bound` the
+    import bindings.
+    """
+
+    def __init__(self, path: str, facts: Facts, index: Index, lookups: _Lookups, *, own_file: bool = True) -> None:
+        self.path = path
+        self.facts = facts
+        self.lookups = lookups
+        self.own = _defs_by_name(facts.defs)
+        self.imported: list[str] = []
+        self.bound: dict[str, list[tuple[_Cand, str]]] = {}
+        self.fields: dict[tuple[str, str], Bind] = {}  # `(owner, name)` of the first field bind of each
+        self.locals: dict[tuple[str, str], Bind] = {}  # the same for the parameters and local variables
+        self._index = index
+        self._files: list[tuple[Import, str]] = []  # each import, with the file it names
+        self._cache: dict[str, dict[str, Def]] = {}
+        self._scopes: dict[str, ScriptScope | None] = {path: self}
+        self._supers: dict[tuple[str, str], list[tuple[str, str]]] = {}
+        self._symbols: dict[str, list[tuple[str, str]]] = {}
+        for bind in facts.binds:
+            (self.fields if bind.how == "field" else self.locals).setdefault((bind.owner, bind.name), bind)
+        charged = lookups.charged
+        lookups.charged = charged or not own_file
+        try:
+            for imp in facts.imports:
+                plan = _plan(path, facts.lang, imp)
+                if plan is None:
+                    continue
+                chosen: list[tuple[_Cand, str]] = []
+                for cand in plan.cands:
+                    matched, file = _provider(path, cand.keys, lookups)
+                    if matched and file is None:
+                        break  # an ambiguous provider is no edge, and no weaker reading either
+                    if file is not None:
+                        chosen.append((cand, file))
+                        if plan.first_only:
+                            break
+                if not chosen:
+                    continue
+                self.imported.append(chosen[0][1])
+                self._files.append((imp, chosen[0][1]))
+                for cand, file in chosen:
+                    if cand.consumed:
+                        self.bound.setdefault(cand.consumed[0], []).append((cand, file))
+        finally:
+            lookups.charged = charged
+
+    def of(self, file: str) -> ScriptScope | None:
+        """The scope of another `file` of this one's language family (Python, or TypeScript and JavaScript), read like this
+        one but charged; None when it is not one."""
+        if file not in self._scopes:
+            found = self.lookups.facts(file)
+            family = ("python",) if self.facts.lang == "python" else JS_LANGS
+            if found is not None and found.lang in family:
+                sub = ScriptScope(file, found, self._index, self.lookups, own_file=False)
+                sub._scopes = self._scopes
+                self._scopes[file] = sub
+            else:
+                self._scopes[file] = None
+        return self._scopes[file]
+
+    def kind(self, file: str, name: str) -> str:
+        """The kind of the definition `name` of `file` ("" when it has none)."""
+        found = (self.own if file == self.path else _lookup(self.lookups, self._cache, file)).get(name)
+        return found.kind if found is not None else ""
+
+    def _through(self, file: str, sought: Sequence[str], depth: int, seen: frozenset[str]) -> list[tuple[str, str]]:
+        """The longest `sought` prefix `file` defines, else, with `depth` hops left, what the files `file` re-exports it from do."""
+        found = _hit(_lookup(self.lookups, self._cache, file), sought[0], sought[1:], 0)
+        if found is not None:
+            return [(file, found)]
+        barrel = self.of(file) if depth > 0 else None
+        out: list[tuple[str, str]] = []
+        for imp, target in barrel._files if barrel is not None else ():
+            self.lookups.spend()
+            if target in seen or not imp.module.startswith("."):
+                continue
+            if imp.name == "*" and not imp.alias:
+                inner = list(sought)
+            elif imp.name not in ("", "*", "default") and (imp.alias or imp.name) == sought[0]:
+                inner = [imp.name, *sought[1:]]
+            else:
+                continue
+            out.extend(self._through(target, inner, depth - 1, seen | {file, target}))
+        return out
+
+    def symbols(self, name: str) -> list[tuple[str, str]]:
+        """The `(file, definition name)` a dotted `name` as written means: what the references pass reaches, else, for a name
+        an import binds in a file that defines no such thing, what that file re-exports it from (at most `BARREL_DEPTH`
+        hops, no file twice). [] past `MAX_SAME_NAME` targets."""
+        if name in self._symbols:
+            return self._symbols[name]
+        self._symbols[name] = hits = self._symbols_of(name)
+        return hits
+
+    def _symbols_of(self, name: str) -> list[tuple[str, str]]:
+        parts = name.split(".")
+        found = _reference_target(name, self.path, self.own, self.bound, self.lookups, self._cache)
+        hits: list[tuple[str, str]] = [found] if found is not None else []
+        if found is None:
+            for cand, file in self.bound.get(parts[0], ()):
+                if parts[: len(cand.consumed)] == list(cand.consumed):
+                    sought = [cand.name, *parts[len(cand.consumed) :]] if cand.name else parts[len(cand.consumed) :]
+                    if sought:
+                        depth = BARREL_DEPTH if self.facts.lang in JS_LANGS else 0  # Python follows no re-export
+                        hits.extend(self._through(file, sought, depth, frozenset({self.path, file})))
+        hits = list(dict.fromkeys(hits))
+        return hits if len(hits) <= MAX_SAME_NAME else []
+
+    def classes(self, name: str) -> list[tuple[str, str]]:
+        """The classes among `symbols(name)`."""
+        return [t for t in self.symbols(name) if self.kind(*t) == "class"]
+
+    def types(self, name: str) -> list[tuple[str, str]]:
+        """The classes a type `name` as written means: `classes(name)`, else, for each function among `symbols(name)` (a
+        `Depends` provider written where its return type would be), the classes its declared return type means in its own
+        file's scope (one hop)."""
+        found = self.classes(name)
+        if found:
+            return found
+        out: list[tuple[str, str]] = []
+        for file, function in self.symbols(name):
+            if self.kind(file, function) != "function":
+                continue
+            scope = self.of(file)
+            bind = scope.locals.get((function, "return")) if scope is not None else None
+            if bind is not None:
+                out.extend(scope.classes(bind.type))
+        return list(dict.fromkeys(out))
+
+    def field(self, file: str, cls: str, name: str) -> tuple[str, Bind] | None:
+        """The first `field` bind `name` of the class `cls` of `file`, else of its supertypes (`_climb` order), with the file
+        declaring it; None when there is none."""
+        def find(group: Sequence[tuple[str, str]]) -> list[tuple[str, Bind]]:
+            for holder, owner in group:
+                scope = self.of(holder)
+                bind = scope.fields.get((owner, name)) if scope is not None else None
+                if bind is not None:
+                    return [(holder, bind)]
+            return []
+
+        found = _climb(self.supers, [[(file, cls)]], find)
+        return found[0] if found else None
+
+    def supers(self, file: str, name: str) -> list[tuple[str, str]]:
+        """The classes the class `name` of `file` names in its `extends` and `implements`, resolved in `file`'s own scope."""
+        if (file, name) not in self._supers:
+            scope = self.of(file)
+            found = [t for ref in scope.facts.refs if ref.how == "inherit" and ref.scope == name
+                     for t in scope.classes(ref.name)] if scope is not None else []
+            self._supers[(file, name)] = list(dict.fromkeys(found))
+        return self._supers[(file, name)]
+
+
+def _members(scope: ScriptScope, member: str) -> Callable[[Sequence[tuple[str, str]]], list[tuple[str, str]]]:
+    def find(group: Sequence[tuple[str, str]]) -> list[tuple[str, str]]:
+        return [(file, f"{name}.{member}") for file, name in group if scope.kind(file, f"{name}.{member}") in _METHODS]
+
+    return find
+
+
+def _through_bind(scope: ScriptScope, bind: Bind, member: str) -> list[tuple[str, str]]:
+    """The method `member` of the type `bind` of this file is declared with, or of that type's supertypes."""
+    group = scope.classes(bind.type)
+    return _climb(scope.supers, [group], _members(scope, member)) if group else []
+
+
+def script_call_targets(scope: ScriptScope, ref: Ref, facts: Facts, own: Mapping[str, Def]) -> list[tuple[str, str]]:
+    """`(file, definition name)` of each function, method or class one `call` or `construct` ref of a TypeScript or
+    JavaScript file means. `construct X`: the classes `X` means. `this.m`: the enclosing class's `m`, else its supertypes'
+    (`super.m`: only theirs). `this.x.m`: `x` a field of the class; `x.m`: `x` a parameter or local variable visible in the
+    ref's scope (the innermost owner first): `m` is looked up in the bind's type and its supertypes. `X.m`, `ns.f` and `f`:
+    what the references pass reaches, when it is a method or a function. A bare name never reaches a field, and anything
+    else makes no target."""
+    parts = ref.name.split(".")
+    head = parts[0]
+    if ref.how == "construct":
+        return scope.classes(ref.name)
+    enclosing = enclosing_type(ref.scope, own)
+    if head == "super":
+        if len(parts) != 2 or not enclosing:
+            return []
+        return _climb(scope.supers, [], _members(scope, parts[1]), roots=[(scope.path, enclosing)])
+    if head == "this":
+        if not enclosing or len(parts) not in (2, 3):
+            return []
+        if len(parts) == 2:
+            return _climb(scope.supers, [[(scope.path, enclosing)]], _members(scope, parts[1]))
+        field = scope.fields.get((enclosing, parts[1]))
+        return _through_bind(scope, field, parts[2]) if field is not None else []
+    pieces = ref.scope.split(".") if ref.scope else []
+    for owner in (*(".".join(pieces[:k]) for k in range(len(pieces), 0, -1)), ""):
+        local = scope.locals.get((owner, head))
+        if local is not None:
+            return _through_bind(scope, local, parts[1]) if len(parts) == 2 else []
+    return [t for t in scope.symbols(ref.name) if scope.kind(*t) in _METHODS]
+
+
+def _script_receiver(scope: ScriptScope, ref: Ref, own: Mapping[str, Def]) -> Bind | None:
+    """The bind a `call` ref's receiver names: `this.x.m` takes `x` from a field of the enclosing class, `x.m` from a
+    parameter or local variable owned by the ref's scope, a dotted ancestor of it, or the top level (innermost first)."""
+    parts = ref.name.split(".")
+    if ref.how != "call":
+        return None
+    if parts[0] == "this":
+        enclosing = enclosing_type(ref.scope, own)
+        return scope.fields.get((enclosing, parts[1])) if len(parts) == 3 and enclosing else None
+    if len(parts) != 2:
+        return None
+    pieces = ref.scope.split(".") if ref.scope else []
+    for owner in (*(".".join(pieces[:k]) for k in range(len(pieces), 0, -1)), ""):
+        found = scope.locals.get((owner, parts[0]))
+        if found is not None:
+            return found
+    return None
+
+
+def _script_stores(scope: ScriptScope, ref: Ref, own: Mapping[str, Def]) -> list[tuple[str, str]]:
+    """The entity types a `call` ref of a TypeScript or JavaScript file reads or writes. `this.x.m` or `x.m`, where `x` is a
+    bind typed with an entity set (`Repository<Order>`, imported from the library that names it): the set's argument.
+    `X.m`, where `X` is an entity model (the file defining it holds an `entity` wire `X -> dst`): `dst`, resolved in that
+    file's scope (`X` itself when `dst == X`)."""
+    facts = scope.facts
+    bind = _script_receiver(scope, ref, own)
+    if bind is not None:
+        short = _short(bind.type)
+        if bind.args and short in ENTITY_SETS.get(facts.lang, ()) and gated(facts.lang, short, facts.imports):
+            return scope.classes(bind.args[0])
+        return []
+    parts = ref.name.split(".")
+    if ref.how != "call" or len(parts) != 2 or parts[0] in ("this", "super"):
+        return []
+    found: list[tuple[str, str]] = []
+    for file, name in scope.symbols(parts[0]):
+        other = facts if file == scope.path else scope.lookups.facts(file)
+        for wire in other.wires if other is not None else ():
+            if wire.how == "entity" and wire.src == name:
+                if wire.dst == name:
+                    found.append((file, name))
+                else:
+                    reading = scope.of(file)
+                    found.extend(reading.classes(wire.dst) if reading is not None else [])
+    return found
+
+
+def _python_stores(scope: ScriptScope, ref: Ref) -> list[tuple[str, str]]:
+    """The entity classes a `call` ref of a Python file reads or writes: `X.m` or `X.<manager>.m` (`MANAGERS`), where `X`
+    means a class whose file holds the `entity` wire `X -> X` (a Django model, a SQLAlchemy declarative class)."""
+    parts = ref.name.split(".")
+    if ref.how != "call" or parts[0] in ("self", "cls", "super"):
+        return []
+    if not (len(parts) == 2 or len(parts) == 3 and parts[1] in MANAGERS["python"]):
+        return []
+    found: list[tuple[str, str]] = []
+    for file, name in scope.classes(parts[0]):
+        other = scope.facts if file == scope.path else scope.lookups.facts(file)
+        if other is not None and any(w.how == "entity" and w.src == name and w.dst == name for w in other.wires):
+            found.append((file, name))
+    return found
+
+
+def _python_receiver_classes(scope: ScriptScope, ref: Ref, own: Mapping[str, Def]) -> list[tuple[str, str]]:
+    """The classes the receiver of a `call` ref means: `self.x.m` takes `x` from a field of the enclosing class or a supertype,
+    `x.m` from a parameter or local variable of the ref's scope or a dotted ancestor (innermost first), and the bind's type is
+    read in the scope of the file that declares it (`types`). [] when the receiver has no bind or its type means no class."""
+    parts = ref.name.split(".")
+    holder, bind = scope.path, None
+    if parts[0] in ("self", "cls"):
+        enclosing = enclosing_type(ref.scope, own)
+        held = scope.field(scope.path, enclosing, parts[1]) if enclosing and len(parts) == 3 else None
+        if held is not None:
+            holder, bind = held
+    else:
+        pieces = ref.scope.split(".") if ref.scope else []
+        for owner in (*(".".join(pieces[:k]) for k in range(len(pieces), 0, -1)), ""):
+            bind = scope.locals.get((owner, parts[0]))
+            if bind is not None:
+                break
+    if bind is None:
+        return []
+    reading = scope if holder == scope.path else scope.of(holder)
+    return reading.types(bind.type) if reading is not None else []
+
+
+def _python_through(scope: ScriptScope, holder: str, bind: Bind, member: str) -> list[tuple[str, str]]:
+    """The method `member` of the class `bind` (declared in `holder`, whose scope reads its type) is typed with, or of that
+    class's supertypes."""
+    reading = scope if holder == scope.path else scope.of(holder)
+    group = reading.types(bind.type) if reading is not None else []
+    return _climb(scope.supers, [group], _members(scope, member)) if group else []
+
+
+def python_call_targets(scope: ScriptScope, ref: Ref, own: Mapping[str, Def]) -> list[tuple[str, str]]:
+    """`(file, definition name)` of each method, function or class one `call` or `construct` ref of a Python file means.
+    `construct X`: the classes `X` means. `self.m` and `cls.m`: the enclosing class's `m`, else its supertypes' (`super.m`:
+    only theirs). `self.x.m`: `x` a field of the class or a supertype, `m` looked up in the field's type (`types`) and its
+    supertypes. `x.m`: `x` a parameter or local variable of the ref's scope or a dotted ancestor of it (innermost first).
+    Any other name: what `symbols` means when it is a method, a function or a class (the construct case), unless the name
+    minus its last segment means the same definition (`Order.objects.get`: the last segment is an attribute of what was
+    found). Anything else makes no target."""
+    parts = ref.name.split(".")
+    head = parts[0]
+    if ref.how == "construct":
+        return scope.classes(ref.name)
+    if head in ("self", "cls", "super"):
+        enclosing = enclosing_type(ref.scope, own)
+        if not enclosing or len(parts) not in (2, 3) or head == "super" and len(parts) != 2:
+            return []
+        if head == "super":
+            return _climb(scope.supers, [], _members(scope, parts[1]), roots=[(scope.path, enclosing)])
+        if len(parts) == 2:
+            return _climb(scope.supers, [[(scope.path, enclosing)]], _members(scope, parts[1]))
+        held = scope.field(scope.path, enclosing, parts[1])
+        return _python_through(scope, held[0], held[1], parts[2]) if held is not None else []
+    pieces = ref.scope.split(".") if ref.scope else []
+    for owner in (*(".".join(pieces[:k]) for k in range(len(pieces), 0, -1)), ""):
+        local = scope.locals.get((owner, head))
+        if local is not None:
+            return _python_through(scope, scope.path, local, parts[1]) if len(parts) == 2 else []
+    found = [t for t in scope.symbols(ref.name) if scope.kind(*t) in (*_METHODS, "class")]
+    if found and len(parts) > 1:
+        prefix = scope.symbols(".".join(parts[:-1]))
+        found = [t for t in found if t not in prefix]
+    return found
+
+
+def _python_handlers(route: Route, path: str, own: Mapping[str, Def], names: ScriptScope) -> tuple[list[tuple[str, str]], str]:
+    """`(targets, confidence)` of the function or method a Python HTTP route is handled by. A handler is an own definition
+    (a function, or `Class.method`) or what `symbols` means when it is a method or a function (`views.order_detail`); a
+    `<X>.as_view` handler is left to `resolve`. With no handler: `_handlers`' innermost and window rules."""
+    given = route.handler
+    if not given:
+        return _handlers(route, path, own, None)
+    if given.rpartition(".")[2] == AS_VIEW:
+        return [], "exact"
+    found = own.get(given)
+    if found is not None:
+        return ([(path, given)] if found.kind in _METHODS else []), "exact"
+    return [t for t in names.symbols(given) if names.kind(*t) in _METHODS], "exact"
+
+
+def _imports_here(path: str, provider: str, facts: Facts, name: str) -> bool:
+    """Whether the import that binds the head of `name` in `provider` (read as `facts`) names `path`: through its `path:` key
+    or, for a Python file, one of the file's `py:` keys. Pure: no lookup."""
+    head = name.split(".")[0]
+    here = {f"path:{path}", *_python_keys(path)}
+    for imp in facts.imports:
+        if imp.alias == head:
+            plan = _plan(provider, facts.lang, imp)
+            if plan is not None and any(here.intersection(cand.keys) for cand in plan.cands):
+                return True
+    return False
+
+
+def _methods_named(path: str, facts: Facts, lookups: _Lookups, name: str, family: str = "js") -> list[tuple[str, str]]:
+    """The `(file, C.name)` methods named `name` in the files that provide `method:<family>:<name>` (one charged lookup):
+    [] when more than `NAME_FALLBACK_MAX` files provide it, or when more than that many methods are named so."""
+    files = sorted(lookups.providers(_method_key(name, family)))
+    if len(files) > NAME_FALLBACK_MAX:
+        return []
+    methods = _py_methods if family == "py" else _js_methods
+    found: list[tuple[str, str]] = []
+    for file in files:
+        other = facts if file == path else lookups.facts(file)
+        found.extend((file, d.name) for d in (methods(other) if other is not None else ()) if d.name.endswith("." + name))
+    return found if len(found) <= NAME_FALLBACK_MAX else []
+
+
+def _script_handlers(route: Route, path: str, own: Mapping[str, Def], names: ScriptScope) -> tuple[list[tuple[str, str]], str]:
+    """`(targets, confidence)` of the function or method a TypeScript or JavaScript HTTP or screen route is handled by.
+
+    A handler that is an inline function's name is the file's own definition; any other is a call ref made at the route's
+    line and resolved like one (`script_call_targets`). A screen's component may also be a class, and a screen with no
+    handler has none. An HTTP route with no handler is handled by the method or function its `name` is (a decorator's
+    route), else by the K9a-cs rules (the innermost definition at its line, then the first one just below it)."""
+    given = route.handler
+    if given:
+        if given.rpartition(".")[2].startswith("$handler_"):
+            return ([(path, given)] if given in own else []), "exact"
+        inner = _innermost(own, route.line, None)
+        hits = script_call_targets(names, Ref(given, route.line, inner.name if inner is not None else "", "call"), names.facts, own)
+        return (hits + names.classes(given) if route.kind == "screen" else hits), "exact"
+    if route.kind == "screen":
+        return [], "exact"
+    named = own.get(route.name) if route.name else None
+    if named is not None and named.kind in _METHODS:
+        return [(path, named.name)], "exact"
+    return _handlers(replace(route, handler=""), path, own, None)
+
+
+def _script_import_edges(b: _FileEdges, names: ScriptScope) -> None:
+    """`imports` to each file the script imports, and (in a test file) `tests` to each one that is not a test."""
+    for file in names.imported:
+        b.add(b.me, b.target(file), "imports", "exact")
+    if is_test(b.path):
+        for file in names.imported:
+            if not is_test(file):
+                b.add(b.me, b.target(file), "tests", "heuristic")
+
+
+def _state_has_edges(b: _FileEdges, facts: Facts, names: ScriptScope) -> None:
+    """`has` from each client store to the classes its state is made of (one edge per type name that resolves)."""
+    for state in facts.states:
+        for type_name in state.types:
+            b.link(b.state(state.name), "has", names.classes(type_name))
+
+
+def _script_inherits_renders_calls_edges(b: _FileEdges, facts: Facts, names: ScriptScope, lookups: _Lookups) -> None:
+    """`inherits`, `renders` and `calls` of a TypeScript or JavaScript file, from the refs that say how a name is used."""
+    path, own = b.path, b.own
+    for ref in facts.refs:
+        if ref.how == "render":
+            b.link(b.scope(ref), "renders", [t for t in names.symbols(ref.name) if names.kind(*t) in ("function", "class")])
+        elif ref.scope not in own:
+            continue
+        elif ref.how == "inherit":
+            b.link(b.symbol(path, ref.scope), "inherits", names.classes(ref.name))
+        elif ref.how in ("call", "construct"):
+            hits = script_call_targets(names, ref, facts, own)
+            name = fallback_name(ref) if facts.lang == "javascript" and not hits else None
+            if name is not None:  # an untyped call in plain JavaScript: a narrow match on the method's name
+                b.link(b.symbol(path, ref.scope), "calls", _methods_named(path, facts, lookups, name), "heuristic")
+            else:
+                b.link(b.symbol(path, ref.scope), "calls", hits)
+
+
+def _script_stores_edges(b: _FileEdges, facts: Facts, names: ScriptScope) -> None:
+    """`stores`, `heuristic`, from each call on an entity set or an entity model."""
+    for ref in facts.refs:
+        if ref.how == "call" and ref.scope in b.own:
+            b.link(b.symbol(b.path, ref.scope), "stores", _script_stores(names, ref, b.own), "heuristic")
+
+
+def _script_binds_edges(b: _FileEdges, facts: Facts, names: ScriptScope) -> None:
+    """`binds` from the file's registrations (`exact`, `heuristic` among several pairs) and CQRS handlers."""
+    for wire in facts.wires:
+        if wire.how == "register":
+            pairs = [(x, y) for x in names.classes(wire.src) for y in names.classes(wire.dst) if x != y]
+            for x, y in pairs:
+                b.add(b.symbol(*x), b.symbol(*y), "binds", "exact" if len(pairs) == 1 else "heuristic")
+        elif wire.how == "handles" and wire.dst in b.own:
+            for x in names.classes(wire.src):
+                b.add(b.symbol(*x), b.symbol(b.path, wire.dst), "binds", "exact")
+
+
+def _script_implementation_binds_edges(b: _FileEdges, facts: Facts, lookups: _Lookups, family: str = "js") -> None:
+    """`binds` from each abstract type of the file to the classes that name it in a base list, `heuristic`, when the
+    class is in this file or its file imports this one for that name, and there are at most `MAX_SAME_NAME`. `family`
+    is the `impl:` key family of the file's language (`js`, or `py` for Python)."""
+    path = b.path
+    abstracts = _abstract_types(facts)
+    if not abstracts:
+        return
+    by_short: dict[str, list[Def]] = {}
+    for abstract in abstracts:
+        by_short.setdefault(_short(abstract.name), []).append(abstract)
+    files = {path}
+    for short in by_short:
+        files.update(lookups.providers(_impl_key(family, short)))
+    found: dict[str, dict[tuple[str, str], None]] = {a.name: {} for a in abstracts}
+    for file in sorted(files)[:MAX_IMPL_FILES]:  # each file is read once, whatever the number of abstract types
+        other = facts if file == path else lookups.facts(file)
+        if other is None:
+            continue
+        classes = {d.name for d in other.defs if d.kind == "class"}
+        for ref in other.refs:
+            if ref.how != "inherit" or ref.scope not in classes:
+                continue
+            for abstract in by_short.get(_short(ref.name), ()):
+                if (file, ref.scope) != (path, abstract.name) and (file == path or _imports_here(path, file, other, ref.name)):
+                    found[abstract.name][(file, ref.scope)] = None
+        if all(len(hits) > MAX_SAME_NAME for hits in found.values()):
+            break
+    for abstract in abstracts:
+        if len(found[abstract.name]) <= MAX_SAME_NAME:
+            for file, name in found[abstract.name]:
+                b.add(b.symbol(path, abstract.name), b.symbol(file, name), "binds", "heuristic")
+
+
+def _py_handled_by_edges(b: _FileEdges, facts: Facts, names: ScriptScope) -> None:
+    """`handled_by` of a Python file's HTTP routes; `<X>.as_view` is each verb method of the classes `X` means."""
+    for route in facts.routes:
+        if route.kind != "http":
+            continue
+        route_id = node_id(b.repo_id, "route", b.path, route_key(route))
+        view, _, last = route.handler.rpartition(".")
+        if route.handler and last == AS_VIEW:
+            classes = names.classes(view) if view else []
+            if len(classes) <= MAX_SAME_NAME:
+                for file, cls in classes:
+                    for verb in VIEW_VERBS["python"]:
+                        if names.kind(file, f"{cls}.{verb}") in _METHODS:
+                            b.add(route_id, b.symbol(file, f"{cls}.{verb}"), "handled_by", "exact" if len(classes) == 1 else "heuristic")
+        else:
+            hits, confidence = _python_handlers(route, b.path, b.own, names)
+            b.link(route_id, "handled_by", hits, confidence)
+
+
+def _py_inherits_calls_edges(b: _FileEdges, facts: Facts, names: ScriptScope, lookups: _Lookups) -> None:
+    """`inherits` and `calls` of a Python file, from the refs made inside one of its own definitions. A `call` that has no
+    target and whose receiver means no class falls back on its method name (`heuristic`, `_methods_named`)."""
+    path, own = b.path, b.own
+    bound = _bound_heads(facts)
+    for ref in facts.refs:
+        if ref.scope not in own:
+            continue
+        if ref.how == "inherit":
+            b.link(b.symbol(path, ref.scope), "inherits", names.classes(ref.name))
+        elif ref.how in ("call", "construct"):
+            hits = python_call_targets(names, ref, own)
+            name = fallback_name(ref, "python", bound) if not hits else None
+            if name is not None and not _python_receiver_classes(names, ref, own):
+                b.link(b.symbol(path, ref.scope), "calls", _methods_named(path, facts, lookups, name, "py"), "heuristic")
+            else:
+                b.link(b.symbol(path, ref.scope), "calls", hits)
+
+
+def _py_binds_edges(b: _FileEdges, facts: Facts, names: ScriptScope) -> None:
+    """`binds` from each `Depends` registration: from each class its abstract type means to each class the provider
+    or class it names means (`exact` for one pair, `heuristic` among several, none onto itself)."""
+    for wire in facts.wires:
+        if wire.how == "register":
+            pairs = [(x, y) for x in names.classes(wire.src) for y in names.types(wire.dst) if x != y]
+            for x, y in pairs:
+                b.add(b.symbol(*x), b.symbol(*y), "binds", "exact" if len(pairs) == 1 else "heuristic")
+
+
+def _py_stores_edges(b: _FileEdges, facts: Facts, names: ScriptScope) -> None:
+    """`stores`, `heuristic`, from each call on an entity class or its manager and each query wire of an own definition."""
+    for ref in facts.refs:
+        if ref.how == "call" and ref.scope in b.own:
+            b.link(b.symbol(b.path, ref.scope), "stores", _python_stores(names, ref), "heuristic")
+    for wire in facts.wires:
+        if wire.how == "query" and wire.src in b.own:
+            b.link(b.symbol(b.path, wire.src), "stores", names.classes(wire.dst), "heuristic")
+
+
+def _reference_edges(b: _FileEdges, facts: Facts, names: ScriptScope, lookups: _Lookups) -> None:
+    """`references`, `heuristic`, from each ref's scope to the symbol its name means in another file."""
+    for ref in facts.refs if facts.lang != "proto" else ():  # a proto type is answered by a link, never by a file here
+        if ref.how == "render":  # a component is a `renders` edge (the plan's Decision 2), not also a reference
+            continue
+        found = _reference_target(ref.name, b.path, b.own, names.bound, lookups, names._cache)
+        if found is None:
+            continue
+        file, name = found
+        b.add(b.scope(ref), b.symbol(file, name), "references", "heuristic")

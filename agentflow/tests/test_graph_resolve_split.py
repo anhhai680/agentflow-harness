@@ -12,6 +12,7 @@ from agentflow.tests.test_invariants import _imports
 
 ENGINE = Path(__file__).resolve().parents[1]
 CORE = "graph_resolve_core.py"
+MAX_LINES = 1000
 
 
 def _sources() -> dict[str, str]:
@@ -38,6 +39,21 @@ def _cycle_hits(sources: dict[str, str]) -> list[str]:
         return [f"the graph_resolve modules import each other in a cycle ({loop}); each module may import only modules "
                 "that sit below it, as docs/specs/agentflow-issue-210.md lays out"]
     return []
+
+
+def _size_hits(sources: dict[str, str]) -> list[str]:
+    return [f"agentflow/{name} has {len(text.splitlines())} lines, but a source file must stay under {MAX_LINES} "
+            f"(split it by topic, as docs/specs/agentflow-issue-210.md does)"
+            for name, text in sources.items() if len(text.splitlines()) >= MAX_LINES]
+
+
+def test_every_module_is_under_the_size_limit():
+    assert _size_hits(_sources()) == []
+
+
+def test_the_size_rule_names_the_file():
+    [hit] = _size_hits({"graph_resolve_go.py": "x = 1\n" * 1000, "graph_resolve_jvm.py": "x = 1\n" * 999})
+    assert "graph_resolve_go.py" in hit and "1000" in hit
 
 
 def test_core_imports_no_sibling():

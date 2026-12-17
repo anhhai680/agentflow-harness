@@ -342,7 +342,7 @@ Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 - Consumes from `agentflow.graph_resolve_core`: `Index`, `MAX_IMPL_FILES`, `MAX_SAME_NAME`, `_FileEdges`, `_Lookups`, `_METHODS`, `_abstract_types`, `_climb`, `_defs_by_name`, `_directories`, `_hit`, `_impl_key`, `_innermost`, `_lookup`, `_normalise`, `_provider`, `_short`, `enclosing_type`, `route_key`. From `agentflow.graph_resolve_routes`: `_handlers`. From the guard test: `_sources() -> dict[str, str]`.
 - Produces `agentflow.graph_resolve_script` with 47 names, unchanged: the TypeScript, JavaScript and Python import plans, name fallback, `ScriptScope`, call targets, handlers and passes (the line ranges in step 4 are the full list).
 
-- [ ] **Step 1: Write the size test** in `test_graph_resolve_split.py`, with `MAX_LINES = 1000` and `_size_hits(sources) -> list[str]`:
+- [x] **Step 1: Write the size test** in `test_graph_resolve_split.py`, with `MAX_LINES = 1000` and `_size_hits(sources) -> list[str]`:
 
 ```python
 def test_every_module_is_under_the_size_limit():
@@ -353,23 +353,23 @@ def test_the_size_rule_names_the_file():
     assert "graph_resolve_go.py" in hit and "1000" in hit
 ```
 
-- [ ] **Step 2: Point the tests at the new module.** From `graph_resolve_script`: `npm_package` (`test_graph_resolve.py:11`); `ScriptScope` and `fallback_name` (`test_graph_resolve_k9c.py:24`, `:494`); `NAME_FALLBACK_MAX`, `ScriptScope`, `fallback_name` (`test_graph_resolve_node.py:7`).
+- [x] **Step 2: Point the tests at the new module.** From `graph_resolve_script`: `npm_package` (`test_graph_resolve.py:11`); `ScriptScope` and `fallback_name` (`test_graph_resolve_k9c.py:24`, `:494`); `NAME_FALLBACK_MAX`, `ScriptScope`, `fallback_name` (`test_graph_resolve_node.py:7`).
 
-- [ ] **Step 3: Run to verify they fail**
+- [x] **Step 3: Run to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve_split.py agentflow/tests/test_graph_resolve.py agentflow/tests/test_graph_resolve_k9c.py agentflow/tests/test_graph_resolve_node.py --import-mode=prepend -q`
 Expected: the size test fails naming `graph_resolve.py`; the other three files can't import `graph_resolve_script`.
 
-- [ ] **Step 4: Create the module** from these lines of `git show 3609518f:agentflow/graph_resolve.py`, in this order: 260, 272, 274–288, 308–320, 345–361, 769–802, 1132–1218, 1565–1583, 1999–2371, 2408–2427, 2903–3059. Copy by line range with a throwaway `python -c` script, don't retype, and remove the definitions from `graph_resolve.py` by name.
+- [x] **Step 4: Create the module** from these lines of `git show 3609518f:agentflow/graph_resolve.py`, in this order: 260, 272, 274–288, 308–320, 345–361, 769–802, 1132–1218, 1565–1583, 1999–2371, 2408–2427, 2903–3059. Copy by line range with a throwaway `python -c` script, don't retype, and remove the definitions from `graph_resolve.py` by name.
   - Other imports: `Callable`, `Collection`, `Mapping`, `Sequence`; `dataclass`, `replace`; `AS_VIEW`, `ENTITY_SETS`, `MANAGERS`, `VIEW_VERBS`, `gated` (`graph_bind`); `Bind`, `Def`, `Facts`, `Import`, `JS_LANGS`, `Ref`, `Route`, `module`, `node_id` (`graph_model`); `is_test` (`graph_select`).
   - Docstring: one line saying what the module holds, then the fork's docstring lines 141–218, moved out of the facade's, with no rewording.
 
-- [ ] **Step 5: Finish the facade.**
+- [x] **Step 5: Finish the facade.**
   - Code left, in the fork's order: banner 323, 364–375, 442–456, 639–651, 805–846, 1221–1282, 1403–1409, banner 1479, 1490–1493, 1503–1543, 2564–2608, 2697–2701, 2891–2900, 3062–3141.
   - Other imports left: `Callable`, `Iterable`, `Sequence`; `replace`; `partial`; `CALL`, `HTTP`, `MSG`, `SEGMENT_LOOKUPS`, `seg_keys`, `split_key` (`graph_http`); `Def`, `Edge`, `Endpoint`, `Facts`, `JS_LANGS`, `MSG_NAME`, `Node`, `Ref`, `Route`, `SIGNATURE_MAX`, `call_want`, `gw_key`, `node_id`, `proto_candidates`, `rpc_path_ok`, `text` (`graph_model`); `is_test` (`graph_select`); and from each of the seven modules what `resolve` and the key functions call.
   - Docstring: lines 1–29, 61–63 and 233–236 stay. Add a list of the seven modules, one line each. The last line becomes: "It imports only `graph_model`, `graph_http`, `graph_select` and the seven modules above, and the parser worker does not import it."
 
-- [ ] **Step 6: Run the one-time move check, then the facade check.** Put both outputs in the step's summary. The move check compares every top-level definition, with its decorators and comments, against the fork.
+- [x] **Step 6: Run the one-time move check, then the facade check.** Put both outputs in the step's summary. The move check compares every top-level definition, with its decorators and comments, against the fork.
 
 Run:
 ```bash
@@ -416,7 +416,7 @@ Expected: `FACADE OK`.
 Run: `git grep -nE "graph_resolve_(core|jvm|go|domain|razor|routes|script)" -- "agentflow/*.py" ":!agentflow/graph_resolve*.py" ":!agentflow/tests"`
 Expected: one line, the docstring of `graph_http_go.py`.
 
-- [ ] **Step 7: Run the graph tests, the invariants and lint**
+- [x] **Step 7: Run the graph tests, the invariants and lint**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve_split.py agentflow/tests/test_graph_file_edges.py agentflow/tests/test_graph_resolve.py agentflow/tests/test_graph_resolve_k9.py agentflow/tests/test_graph_resolve_k9c.py agentflow/tests/test_graph_resolve_node.py agentflow/tests/test_graph_resolve_jvm.py agentflow/tests/test_graph_resolve_go.py agentflow/tests/test_graph_resolve_consts.py agentflow/tests/test_graph_domain_k9e.py agentflow/tests/test_graph_model.py agentflow/tests/test_graph_build.py agentflow/tests/test_graph_walk.py agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q`
 Expected: all pass.
@@ -424,7 +424,7 @@ Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 Run: `git diff --exit-code 3609518f -- agentflow/tests/fixtures/ agentflow/graph_build.py agentflow/graph_walk.py agentflow/graph_backlog.py`
 Expected: no output.
 
-- [ ] **Step 8: Commit** (the runner commits): "Move script and Python resolution into graph_resolve_script"
+- [x] **Step 8: Commit** (the runner commits): "Move script and Python resolution into graph_resolve_script"
 
 ---
 

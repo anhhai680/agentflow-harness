@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from agentflow import graph_resolve_core
 from agentflow.graph_model import Bind, Def, Facts, Import, Ref, Route, Wire
-from agentflow.graph_resolve import NAME_FALLBACK_MAX, ScriptScope, fallback_name, provided, resolve, wanted
+from agentflow.graph_resolve import provided, resolve, wanted
+from agentflow.graph_resolve_script import NAME_FALLBACK_MAX, ScriptScope, fallback_name
 from agentflow.graph_resolve_core import MAX_SAME_NAME, _Lookups
 from agentflow.tests.test_graph_resolve import Idx, _edges
 

@@ -21,7 +21,8 @@ from agentflow import flow as flow_cli
 from agentflow.config import GraphPolicy, load_config
 from agentflow.graph_model import Bind, Def, Edge, Facts, Node, Ref, Route
 from agentflow.graph_python import extract
-from agentflow.graph_resolve import ScriptScope, resolve
+from agentflow.graph_resolve import resolve
+from agentflow.graph_resolve_script import ScriptScope
 from agentflow.graph_resolve_core import _Lookups
 from agentflow.tests.test_graph_resolve import Idx
 
@@ -492,7 +493,7 @@ def test_fallback_makes_no_references_edge():
 
 
 def test_the_fallback_is_python_only_here():
-    from agentflow.graph_resolve import fallback_name
+    from agentflow.graph_resolve_script import fallback_name
 
     assert fallback_name(Ref("a.append", 1, "f", "call")) == "append"  # the JavaScript default: no Python stoplist
     assert fallback_name(Ref("a.append", 1, "f", "call"), "python") is None
