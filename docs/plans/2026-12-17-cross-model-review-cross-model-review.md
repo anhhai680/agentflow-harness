@@ -73,11 +73,11 @@ switch to another mode and do not write a stream by hand.
 **Interfaces:**
 - Produces: the two fixture files, plus the README's line `usage: per_turn` or `usage: cumulative`, which Task 5 reads.
 
-- [ ] **Step 1: Check the flag.** Run `codex --version`, then `codex exec --help`. Expected: the help lists `--output-last-message`. Copy the version and that help line into the README.
-- [ ] **Step 2: Record a fresh read-only session.** Run `codex exec --json -s read-only --output-last-message <tmp>/last.json -m gpt-5-codex "Reply with exactly {\"status\": \"done\", \"summary\": \"ok\"} and nothing else. Run no command."` from a scratch directory outside the repository, and save stdout as `fresh.jsonl`. Check that `<tmp>/last.json` holds the JSON.
-- [ ] **Step 3: Record one resumed turn.** Run `codex exec --json resume <thread_id> "Reply with the same JSON again."` and save it as `resume.jsonl`. Compare the two `turn.completed.usage` objects. If the resumed turn's `input_tokens` covers the first turn's too, write `usage: cumulative`; otherwise write `usage: per_turn`. Add one sentence of evidence.
-- [ ] **Step 4: Scrub both files.** Replace `thread_id` with `00000000-0000-4000-8000-000000000001` and any absolute path or user name with `/tmp/scratch`. Keep every `type` and every `usage` number unchanged.
-- [ ] **Step 5: Write the shape test**
+- [x] **Step 1: Check the flag.** Run `codex --version`, then `codex exec --help`. Expected: the help lists `--output-last-message`. Copy the version and that help line into the README.
+- [x] **Step 2: Record a fresh read-only session.** Run `codex exec --json -s read-only --output-last-message <tmp>/last.json -m gpt-5-codex "Reply with exactly {\"status\": \"done\", \"summary\": \"ok\"} and nothing else. Run no command."` from a scratch directory outside the repository, and save stdout as `fresh.jsonl`. Check that `<tmp>/last.json` holds the JSON.
+- [x] **Step 3: Record one resumed turn.** Run `codex exec --json resume <thread_id> "Reply with the same JSON again."` and save it as `resume.jsonl`. Compare the two `turn.completed.usage` objects. If the resumed turn's `input_tokens` covers the first turn's too, write `usage: cumulative`; otherwise write `usage: per_turn`. Add one sentence of evidence.
+- [x] **Step 4: Scrub both files.** Replace `thread_id` with `00000000-0000-4000-8000-000000000001` and any absolute path or user name with `/tmp/scratch`. Keep every `type` and every `usage` number unchanged.
+- [x] **Step 5: Write the shape test**
 
 ```python
 FIX = Path(__file__).parent / "fixtures" / "codex"
@@ -99,8 +99,8 @@ def test_readme_pins_the_usage_semantics():
         assert "/Users/" not in raw and "/home/" not in raw
 ```
 
-- [ ] **Step 6: Run it.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_codex_fixture.py --import-mode=prepend -q`. Expected: 2 passed.
-- [ ] **Step 7: Commit** (the runner commits): "Record a Codex exec stream for the cost and read-only tests".
+- [x] **Step 6: Run it.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_codex_fixture.py --import-mode=prepend -q`. Expected: 2 passed.
+- [x] **Step 7: Commit** (the runner commits): "Record a Codex exec stream for the cost and read-only tests".
 
 ---
 
