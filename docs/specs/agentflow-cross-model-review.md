@@ -28,7 +28,8 @@ phases:
 
 When it holds, the runner:
 
-- runs `branch_review` on Codex, held read-only by the runner (only the workspace's `out/` can be written);
+- runs `branch_review` on Codex, held read-only by the runner (the model can write nowhere; the CLI writes the result
+  file in the workspace's `out/` from the session's final message);
 - falls back to the build agent when Codex can't run (disabled, not installed, the session fails or times out), and
   records and shows that review as **single-model**, never silently;
 - prices the Codex session from its token use (`agents.codex.prices`), marked as an estimate, and counts it toward the
@@ -85,8 +86,11 @@ project; a disabled agent is never invoked; there are no ADRs in the repository.
   `<fallback>`, single-model". It is not an error, because q4 makes the fallback a supported path.
 - **Model.** When the step's agent differs from its phase's, `resolve_model` skips the phase's `model:`, because it names
   the phase agent's models (the `review` phase sets `model: {default: sonnet, …}`, which Codex can't run). The step's own
-  `model:` comes first, then `agents.<step agent>.models[role]`. What happens to a `--model review=<m>` CLI override
-  then is Open Question 2.
+  `model:` comes first, then `agents.<step agent>.models[role]`. A `--model <phase>=<m>` CLI override names the phase
+  agent's models, so `resolve_model` skips it too for a step whose agent differs from its phase's (Resolved Q2). The
+  `model_source` of that step's `step_started` and `explain` show where the model came from (the step's `model:` or the
+  agent's `models[role]`, never the CLI override). The fallback session runs on the phase's agent and still takes the
+  override.
 - **`explain` and `--dry-run`** show the agent a step would run on, and print an agent only for a step that sets
   `agent:`. The golden files `agentflow/tests/fixtures/explain/*.txt` stay byte-identical: the `python` fixture pack
   sets no step agent.
@@ -140,8 +144,12 @@ project; a disabled agent is never invoked; there are no ADRs in the repository.
   has no effect on `codex`" (`config_validate_steps.py`) is removed.
 - **For a `read_only_roles` call, the runner always:**
   - passes Codex's read-only sandbox, whatever the pack's `profile` says (a CLI flag overrides the profile);
-  - lets the session write only the workspace's `out/` (where the result file goes) and nothing in the worktree or the
-    rest of the workspace. How Codex is given that one writable place is Open Question 1;
+  - gives the model **no writable place at all**: the argv is `-s read-only --cd <worktree>` plus
+    `--output-last-message <out>/<result file>` (Resolved Q1), and no `--add-dir`. The CLI itself writes the session's
+    final message to the result path, outside the sandbox, so nothing the model runs can write anywhere. For a
+    read-only Codex call the step's brief therefore tells Codex to make its final message the result JSON and nothing
+    else, instead of telling it to write the result file. The plan's first task checks that the installed CLI's
+    `codex exec --help` lists `--output-last-message`; if it doesn't, the step is `blocked`, not changed to another mode;
   - starts a fresh session. `codex exec resume` takes no sandbox flag, so a read-only Codex session is **never
     resumed**: a continuation (an answer to `needs_human`, a refine round of the step) starts a fresh session with the
     continue prompt.
@@ -168,8 +176,11 @@ project; a disabled agent is never invoked; there are no ADRs in the repository.
 - The session's cost is an estimate (`cost_estimated: true` on `agent_exited`, as for an unreported Claude session).
   It is added to the run's spend like any session's, so `run_budget_usd` and `run_budget_hard_usd` count it.
 - **No price row** for the session's model: the cost stays 0 and `agent_exited` carries `cost_unknown: true`. `validate`
-  warns when an enabled `codex` agent has a model in `models` with no row in `agents.codex.prices`. Whether the engine
-  defaults ship a Codex row is Open Question 3.
+  warns when an enabled `codex` agent has a model in `models` with no row in `agents.codex.prices`.
+- **The engine defaults ship no Codex price row** (Resolved Q3): Codex is disabled by default, and the engine carries no
+  vendor price that nobody in the run can check. The playbook's "Review on Codex" recipe shows an example row, and the
+  missing-price warning tells an operator who enables Codex to add verified prices. `agentflow/defaults/config.yaml`'s
+  `agents.codex` block is unchanged.
 - `agents.claude.session_budget_usd` stays Claude-only. A per-session cap for Codex is deferred.
 
 ### 6. Settings page, docs and the record
@@ -223,7 +234,8 @@ agentflow/cross_review.py           NEW, pure: build_agents, review_runs, label,
 agentflow/lanes.py                  run_agent_step and dry_agent_argv pick the step's agent; the fallback hook
                                     (kept small: the decision lives in cross_review.py)
 agentflow/flow_control.py           step_agent at :460
-agentflow/agents.py                 CodexAgent: read_only_role argv, never resumed read-only; parse_codex_line prices
+agentflow/agents.py                 CodexAgent: read_only_role argv (-s read-only, --output-last-message, no --add-dir),
+                                    never resumed read-only; parse_codex_line prices
 agentflow/feature_lane.py           the PR body's "Review" section (a call into cross_review; no logic added here)
 agentflow/config_edit.py            prices and read_only_roles fields on every agent section
 agentflow/tests/test_cross_review.py  NEW
@@ -256,14 +268,18 @@ All with `fake_agent.py` and the fixture packs. No test calls a real model, `cod
 - `test_cross_review.py` (pure): `label` for codex-after-claude (`cross-model`), claude-after-claude with another
   model (`single-model`, q3), a fallback (`single-model` with its reason), and no build step (the configured agent);
   `review_runs` from a hand-built event list; the PR lines, byte for byte.
-- `test_config.py` / validate: `agent:` parsed on a step; `step_agent` precedence; refused on a nested review, on
-  `plan_review` (a phase with a `reconciles` step), and on `fix_findings` (edits); an unknown agent is an error and a
+- `test_config.py` / validate: `agent:` parsed on a step; `step_agent` precedence; `resolve_model` skips a
+  `--model <phase>=<m>` override for a step on another agent, and `model_source` shows that (Resolved Q2); `agent:`
+  refused on a nested review, on `plan_review` (a phase with a `reconciles` step), and on `fix_findings` (edits); an
+  unknown agent is an error and a
   disabled one a warning; `agent: codex` without `review` in `agents.codex.read_only_roles` is an error; `-s`,
   `--full-auto` and `--dangerously-bypass-approvals-and-sandbox` in Codex `base_args` are refused while its
   `read_only_roles` is set; a step on another agent skips the phase `model:`; the missing-price warning.
-- `test_agents.py`: Codex argv for a `read_only_role` call has the read-only sandbox and only `out/` writable, with a
-  pack `profile` too; no resume argv is ever built for a read-only call; `parse_codex_line` prices the recorded fixture
-  stream (cached and uncached input, output) and leaves cost 0 with `cost_unknown` when there is no price row.
+- `test_agents.py`: Codex argv for a `read_only_role` call has `-s read-only`, `--cd <worktree>` and
+  `--output-last-message <out>/<result file>`, and no `--add-dir`, with a pack `profile` too; no resume argv is ever
+  built for a read-only call; `parse_codex_line` prices the recorded fixture stream (cached and uncached input, output)
+  and leaves cost 0 with `cost_unknown` when there is no price row. The engine defaults carry no `agents.codex.prices`
+  row (Resolved Q3).
 - Lane tests (the `python` fixture pack with a second fake agent standing in for `codex`):
   - `branch_review` runs on it and `step_started.agent` says so; its findings open a refine round whose
     `fix_findings` runs on the phase's agent;
@@ -299,8 +315,9 @@ All with `fake_agent.py` and the fixture packs. No test calls a real model, `cod
 3. Each of `disabled`, `not_installed`, `failed` and `timeout` emits exactly one `review_agent_fallback` and reruns the
    step in a fresh session on the phase's agent. A valid result of any status, a guard violation, a budget stop and a
    cancel never fall back.
-4. A read-only Codex call's argv always carries the read-only sandbox and only the workspace's `out/` as writable, with
-   or without a pack `profile`. No read-only Codex call is ever resumed.
+4. A read-only Codex call's argv always carries `-s read-only` and `--output-last-message` to the result path, and no
+   `--add-dir`, with or without a pack `profile`. The model has no writable place; the CLI writes the result file. No
+   read-only Codex call is ever resumed.
 5. `validate` refuses `agent:` outside the allowed steps, an unknown agent, a Codex review step without `review` in
    `agents.codex.read_only_roles`, and Codex sandbox flags in `command`/`base_args` while its `read_only_roles` is set.
    It warns for a disabled step agent and a Codex model with no price row. `bin/agentflow validate` on this pack still
@@ -327,31 +344,24 @@ All with `fake_agent.py` and the fixture packs. No test calls a real model, `cod
 
 ## Open Questions
 
-1. **How Codex gets exactly one writable place under its read-only sandbox.** q5 asks for "read-only, and only `out/`
-   writable". Codex's `-s read-only` may not honour `--add-dir` or `sandbox_workspace_write.writable_roots`, which apply
-   to the `workspace-write` mode, and `workspace-write` always makes the working directory (the worktree) writable.
-   - **A (recommended):** keep `-s read-only` with the worktree as `--cd`, and have the CLI itself write the session's
-     last message to the result path with `codex exec --output-last-message <out>/<result file>`. That write is made by
-     the CLI outside the sandbox, so nothing the model runs can write anywhere. The review prompt asks Codex to end
-     with the result JSON as its final message. The plan's first task confirms the flag against the installed CLI's
-     `--help`, and the step is `blocked` if it is missing.
-   - B: use `-s workspace-write` with `--cd` set to the workspace's `out/` and the worktree reached by absolute path, so
-     only `out/` is writable. This changes how the review finds the repository.
-   - C: stop and ask the human to choose once the plan has tried both against the CLI.
-2. **The `--model <phase>=<model>` CLI override for a step on another agent.** With `--model review=opus`, the override
-   names a Claude model, but `branch_review` runs on Codex.
-   - **A (recommended):** skip the override for a step whose agent differs from its phase's, as the phase's `model:` is
-     skipped, and say so in `explain` and the `step_started` `model_source`. The fallback session still takes it.
-   - B: apply it anyway, so the operator's override always wins, even if Codex then fails on the model and falls back.
-3. **Default Codex prices.** The engine defaults ship `agents.claude.prices`, but no Codex row. Without one, a Codex
-   review is `cost_unknown` and the budgets don't count it.
-   - **A (recommended):** ship a row for the defaults' Codex model (`gpt-5-codex`: `input` 1.25, `cache_read` 0.125,
-     `output` 10, both cache-write columns 0, USD per 1M tokens). A human checks these numbers against the vendor's
-     current price page when approving this spec.
-   - B: no default row. The recipe shows one, and `validate`'s missing-price warning tells the operator.
-4. **Which steps may set `agent:`.** q2 limits V1 to `branch_review`. This spec turns that into a `validate` rule: a
-   top-level, non-editing `role: review` step in a phase with no `reconciles` step. The rule also admits the vuln lane's
-   `vuln_branch_review` and `vuln_review`.
-   - **A (recommended):** keep the rule as written. It also admits the two vuln review steps, which have the same shape
-     and the same read-only enforcement.
-   - B: admit `branch_review` by id only.
+None.
+
+## Resolved
+
+**Resolved (2026-12-17, grilling, each as recommended by the grilling step; Q3 takes option B, not the option this
+spec had marked recommended)**
+
+- **Q1 — How Codex gets a result file under its read-only sandbox.** Option A: `-s read-only --cd <worktree>` plus
+  `--output-last-message <out>/<result file>`; the CLI writes the result outside the sandbox, nothing the model runs can
+  write, no `--add-dir`; the brief asks Codex to make its final message the result JSON; the plan's first task checks the
+  flag in `codex exec --help` and the step is `blocked` if it is missing (Behaviour §4, Testing strategy, Success 4).
+- **Q2 — `--model <phase>=<m>` for a step on another agent.** Option A: skipped for a step whose agent differs from its
+  phase's, as the phase's `model:` is; `explain` and `model_source` show it; the fallback session still takes it
+  (Behaviour §1 "Model", Testing strategy).
+- **Q3 — Default Codex prices.** Option B: no default row; the playbook recipe shows an example and `validate` warns when
+  an enabled `codex` agent has a model with no price row (Behaviour §5, Testing strategy).
+- **Q4 — Which steps may set `agent:`.** Option A: keep the shape rule as written, which also admits the vuln lane's
+  `vuln_branch_review` and `vuln_review`; the engine defaults set `agent:` on no step (Behaviour §1 "Where it may be
+  set").
+- Cross-reference note: the Decided q5 line says "write only the workspace's `out/`"; Resolved Q1 refines how: the
+  model writes nothing and the CLI writes the result file there.
