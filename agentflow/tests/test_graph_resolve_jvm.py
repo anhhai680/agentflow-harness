@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from agentflow.graph_model import Def, Facts, Import, Ref
-from agentflow.graph_resolve import MAX_SAME_NAME, namespace_targets, provided, resolve, wanted
+from agentflow.graph_resolve import provided, resolve, wanted
+from agentflow.graph_resolve_core import MAX_SAME_NAME
+from agentflow.graph_resolve_jvm import namespace_targets
 from agentflow.tests.test_graph_resolve import Idx, _edges
 
 
@@ -290,7 +292,7 @@ class Counting(Idx):
 def test_a_file_of_many_namespace_imports_and_references_stays_within_the_lookup_budget():
     import time
 
-    from agentflow.graph_resolve import MAX_LOOKUPS
+    from agentflow.graph_resolve_core import MAX_LOOKUPS
 
     declared = {f"p{i}/T.java": _java(f"p{i}", defs=[_cls(f"Q{i}")]) for i in range(1_000)}
     stars = [Import(f"p{i}", "*", "", 0, i + 1) for i in range(2_000)]  # p1000.. p1999 are declared by no file

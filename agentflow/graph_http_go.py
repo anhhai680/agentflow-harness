@@ -7,7 +7,7 @@ argument list, a concatenation, a format) is bounded before it is iterated, so a
 or a crash. It uses the standard library, `graph_model` and `graph_http` only.
 
 A call is read only when its receiver is a name an import binds: the alias, or the last segment of the import path with a
-trailing `/vN` dropped (`graph_resolve.go_binding`'s rule, restated here because the worker cannot import it). A dot or
+trailing `/vN` dropped (`graph_resolve_go.go_binding`'s rule, restated here because the worker cannot import it). A dot or
 blank import binds nothing, and a name that two imports bind is nobody's. `net/http` gives `http.Get(path)` and
 `http.Head(path)` (their method), `http.Post(path, ...)` and `http.PostForm(path, ...)` (`POST`), `http.NewRequest(method,
 path, ...)` and `http.NewRequestWithContext(ctx, method, path, ...)`; `net/http/httptest` gives `httptest.NewRequest(method,

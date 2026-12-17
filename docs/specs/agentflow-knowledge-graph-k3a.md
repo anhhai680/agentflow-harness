@@ -57,7 +57,7 @@ Not in K3a:
    `pkg:<ecosystem>/<name>`, `ns:<lang>:<namespace>`, `type:<lang>:<ns>.<Type>`) and the keys it *wants* (its imports'
    lookups), and the manifests' `provides` and `needs` nodes. A want with no provider in its own repository is an
    import of something outside it. The one gap is JavaScript and TypeScript: a bare specifier (`import x from
-   "toy-greet"`) wants nothing today (`graph_resolve._script_plan`), so K3a makes it want `pkg:npm/<package>`.
+   "toy-greet"`) wants nothing today (`graph_resolve_script._script_plan`), so K3a makes it want `pkg:npm/<package>`.
 3. **Sibling facts are as fresh as the sibling's last build.** A build never fetches (proposal decision 24), and a
    run's start builds only its own repository. Every cross-repository row shows the sibling's indexed commit and the
    date it was indexed, so a sibling that was not built for a month is visibly a month old.
