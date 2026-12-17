@@ -167,11 +167,54 @@ It finds the files by pattern, so a module added later is checked too. Each fail
 
 ### Contracts this module provides
 
-- **C1: the facade.** The ten names of section 3 keep their signatures, values and behaviour, imported from
-  `agentflow.graph_resolve`. For every input, `resolve` makes the same sequence of `add` calls and node writes as today.
+The module has no route, message or stored data model. Its contracts are between Python modules.
+
+- **C1: the facade.** `agentflow.graph_resolve.__all__` is exactly these ten names. Each keeps its signature, value and
+  behaviour:
+
+  | Name | Signature or value | Defined in |
+  |---|---|---|
+  | `resolve` | `(repo_id: str, path: str, facts: Facts, index: Index, *, coarse: bool = False, notes: list[str] \| None = None, resolved: Resolved \| None = None) -> tuple[list[Node], list[Edge]]` | facade |
+  | `provided` | `(path: str, facts: Facts \| None) -> frozenset[str]` | facade |
+  | `wanted` | `(path: str, facts: Facts) -> frozenset[str]` | facade |
+  | `derived_keys` | `(path: str, facts: Facts, index: Index) -> frozenset[str]` | facade |
+  | `derived_wants` | `(path: str, facts: Facts, index: Index, resolved: Resolved \| None = None) -> frozenset[str]` | facade |
+  | `file_node` | `(repo_id: str, path: str, lang: str \| None) -> Node` | facade |
+  | `resolved_calls` | `(path: str, facts: Facts, index: Index) -> Resolved` | `_routes` |
+  | `Resolved` | frozen dataclass: `calls: tuple[Call, ...]`, `unresolved: int`, `no_client: int = 0` | `_routes` |
+  | `HANDLER_WINDOW` | `3` | `_routes` |
+  | `INHERIT_DEPTH` | `4` | `_core` |
+
+  A re-export is the same object as the one in the defining module, never a wrapper or a copy. For every input, `resolve`
+  makes the same sequence of `add` calls and node writes as today, appends the same `notes`, and makes the same `index`
+  lookups in the same order with the same budget use. The facade also imports the other names it calls, such as the
+  passes. They can be read as `graph_resolve.<name>`, but they aren't in `__all__` and no engine module may rely on them.
 - **C2: the module boundary.** No engine module outside `graph_resolve*.py` imports a `graph_resolve_<family>` module or
   `graph_resolve_core`. Tests may.
-- **C3: the import direction** in section 2. #212 and #213 can rely on it.
+- **C3: the import direction** in section 2. #212 and #213 can rely on it. These imports are plain top-level
+  `from agentflow.graph_resolve_<x> import <names>` statements. That includes the one that only an annotation needs
+  (`_Flow` in `_routes`): it isn't put under `TYPE_CHECKING`. No module behind the facade imports `graph_resolve`. The
+  guard test recognises every form of import: `from agentflow.graph_resolve_x import n`,
+  `from agentflow import graph_resolve_x` and `import agentflow.graph_resolve_x`.
+- **C4: what the modules take from each other.** These are all the names that cross a boundary between the modules behind
+  the facade. Each keeps today's signature (#209's C2 to C4 give those of `_FileEdges`, the passes and `_run_passes`):
+
+  | Importer | From | Names |
+  |---|---|---|
+  | `_jvm` | `_core` | `Index`, `MAX_IMPL_FILES`, `MAX_SAME_NAME`, `_FileEdges`, `_Lookups`, `_METHODS`, `_Spent`, `_abstract_types`, `_climb`, `_defs_by_name`, `_hit`, `_impl_key`, `_ns_key`, `_own_namespaces`, `_short`, `enclosing_type` |
+  | `_go` | `_core` | `Index`, `MAX_SAME_NAME`, `_Lookups`, `_Spent`, `_directories`, `_hit`, `_lookup`, `_normalise`, `_package_key`, `_provider` |
+  | `_domain` | `_core` | `Index`, `MAX_SAME_NAME`, `_FileEdges`, `_Lookups`, `_Spent`, `_short` |
+  | `_razor` | `_core` | `Index`, `_FileEdges`, `_Lookups`, `_METHODS`, `_Spent`, `_basename`, `_directories`, `_ns_key`, `_own_namespaces`, `_provider`, `route_key` |
+  | `_razor` | `_jvm` | `TypeScope`, `_Flow` |
+  | `_routes` | `_core` | `Index`, `MAX_SAME_NAME`, `_FileEdges`, `_METHODS`, `_Spent`, `_innermost`, `enclosing_type`, `route_key` |
+  | `_routes` | `_jvm` | `_Flow` |
+  | `_script` | `_core` | `Index`, `MAX_IMPL_FILES`, `MAX_SAME_NAME`, `_FileEdges`, `_Lookups`, `_METHODS`, `_abstract_types`, `_climb`, `_defs_by_name`, `_directories`, `_hit`, `_impl_key`, `_innermost`, `_lookup`, `_normalise`, `_provider`, `_short`, `enclosing_type`, `route_key` |
+  | `_script` | `_routes` | `_handlers` |
+
+- **C5: `Index`** (in `_core`) keeps its two methods, `providers(self, key: str) -> Sequence[str]` (sorted) and
+  `facts(self, path: str) -> Facts | None`. An index may also have a `conv_cache` dict, which `convention_routes` reads
+  with `getattr(index, "conv_cache", None)` and fills. It stays optional and outside the protocol. `graph_build`'s index
+  matches `Index` by shape and doesn't import it.
 
 ### Contracts this module needs
 
@@ -273,6 +316,15 @@ from agentflow.graph_resolve_core import MAX_SAME_NAME, Index, _directories, _hi
 ## Open Questions
 
 None. The run's idea questions q1–q3 were answered before this draft (D1–D3).
+
+**Resolved (2026-12-17, API review)**
+
+1. The module has no route, message or stored data model, and no other spec names `issue-210` in its "Contracts this
+   module needs" (checked over `docs/specs/`). Section 2's placement was checked by AST against `graph_resolve.py` at
+   `3609518f`: every top-level name is placed exactly once, the imports are exactly those listed and have no cycle, and
+   each patch target in section 5 is the module that reads the name. The contracts were then made exact without a new
+   decision: the ten facade signatures (C1), the import forms (C3), the names that cross each boundary (C4) and `Index`
+   with its optional `conv_cache` (C5). No decision record is affected.
 
 ## Next step
 
