@@ -309,7 +309,7 @@ The property is that a read-only Codex call has no writable place and is never r
 
 Pricing (Behaviour §5): each `turn.completed` maps `usage` to the Claude columns: `input = input_tokens - cached_input_tokens`, `cache_read = cached_input_tokens`, `output = output_tokens`, cache writes 0. The result is priced with `estimate_cost(acc.prices, ...)`, and `acc.cost_usd` and the `agent_turn` cost carry it. With `usage: per_turn`, an invocation sums its turns. With `usage: cumulative`, the invocation's last `turn.completed` is its cost. A resumed, non-read-only session then counts its earlier turns again: that over-counts, which is the safe side for a budget, and the playbook says so (Task 8). `agent_exited.cost_estimated` already follows (`not cost_reported and cost > 0`).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_codex_read_only_role_argv(codex_agent, call):
@@ -346,10 +346,10 @@ def test_a_codex_review_runs_read_only_when_its_role_is_listed(flow_repo):
          # and the prompt carries CODEX_READ_ONLY_NOTE, not READ_ONLY_NOTE
 ```
 
-- [ ] **Step 2: Run to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_agents.py agentflow/tests/test_agent_step.py --import-mode=prepend -q -k "codex"`. Expected: FAIL.
-- [ ] **Step 3: Implement** the interfaces above. In `lanes._set_read_only_note`, use `getattr(sr.agent, "read_only_note", None) or READ_ONLY_NOTE`. Change nothing else in `lanes.py`.
-- [ ] **Step 4: Run to see them pass.** Same command without `-k`. Expected: all pass.
-- [ ] **Step 5: Commit:** "Hold a Codex review read-only with the CLI writing its result, and price Codex sessions".
+- [x] **Step 2: Run to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_agents.py agentflow/tests/test_agent_step.py --import-mode=prepend -q -k "codex"`. Expected: FAIL.
+- [x] **Step 3: Implement** the interfaces above. In `lanes._set_read_only_note`, use `getattr(sr.agent, "read_only_note", None) or READ_ONLY_NOTE`. Change nothing else in `lanes.py`.
+- [x] **Step 4: Run to see them pass.** Same command without `-k`. Expected: all pass.
+- [x] **Step 5: Commit:** "Hold a Codex review read-only with the CLI writing its result, and price Codex sessions".
 
 ---
 

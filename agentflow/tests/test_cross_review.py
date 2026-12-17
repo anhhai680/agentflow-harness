@@ -7,7 +7,7 @@ import dataclasses
 import pytest
 
 from agentflow.cross_review import (
-    CROSS, SINGLE, ReviewRun, build_agents, can_fall_back, fallback_trigger, label, review_lines, review_runs,
+    SINGLE, ReviewRun, build_agents, can_fall_back, fallback_trigger, label, review_lines, review_runs,
     summary_lines, wanted_agents,
 )
 from agentflow.feature_lane import render_pr_body

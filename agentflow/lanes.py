@@ -1967,7 +1967,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         fresh session, or a resumed turn, has none: a resumed session was told at its start."""
         extra = {k: v for k, v in sr.extra.items() if k != "read_only_note"}
         if sr.read_only:
-            note = fmt(READ_ONLY_NOTE, {"progress": self._values(sr)["progress"]})
+            note = fmt(getattr(sr.agent, "read_only_note", None) or READ_ONLY_NOTE, {"progress": self._values(sr)["progress"]})
             table = results_table(self.run.events.read())
             extra["read_only_note"] = f"{note}\n\n{table}" if table else note
         sr.extra = extra

@@ -1,9 +1,6 @@
 """Agent adapters: build the argv/env for `claude -p` and `codex exec`, run them, parse their streams.
 
-`run` starts the process with stdin closed, tees stdout to the transcript, turns stream lines
-into runner events, and enforces three limits: the step timeout, the no-progress watchdog (`idle_limit`),
-and the context rollover (D9).
-Parsing is pure (`parse_claude_line`, `parse_codex_line`) so tests can feed recorded streams.
+`run` starts the process with stdin closed, tees stdout to the transcript, turns stream lines into runner events, and enforces three limits: the step timeout, the no-progress watchdog (`idle_limit`), and the context rollover (D9). Parsing is pure (`parse_claude_line`, `parse_codex_line`) so tests can feed recorded streams. The price arithmetic is `agent_pricing.py`.
 """
 
 from __future__ import annotations
@@ -25,6 +22,8 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from . import layers, pack, platform_compat, safeio
+from .agent_pricing import camel as _camel, codex_usage, count as _count, entry_split as _entry_split, number as _number, price_row as _price_row, usd as _usd
+from .codex_argv import CODEX_READ_ONLY_NOTE, codex_argv
 from .config import AgentSpec, Config, ContextPolicy
 
 KILL_GRACE_S = 10
@@ -33,8 +32,7 @@ WATCH_MAX_POLL_S = 5.0  # the watchdog wakes at least this often, and four times
 WATCH_MIN_POLL_S = 0.05  # ... but never more often than this, however small the limit
 WATCHDOG_THREAD = "agentflow-watchdog"
 SUBAGENT_TOOLS = ("Agent", "Task")
-# A dispatching read-only call (`AgentCall.dispatches`) may start `general-purpose` sub-agents only: under `dontAsk` a
-# sub-agent of another type would run in the permission mode its own definition sets, so `dontAsk` refuses it instead.
+# A dispatching read-only call (`AgentCall.dispatches`) may start `general-purpose` sub-agents only: under `dontAsk` a sub-agent of another type would run in the permission mode its own definition sets, so `dontAsk` refuses it instead.
 DISPATCH_ALLOW = tuple(f"{tool}(general-purpose)" for tool in SUBAGENT_TOOLS)
 AUTOCOMPACT_WINDOW_ENV = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"  # Claude Code's own cap on the window `autocompact_pct` is read against
 SHELL_ENV_FILE_ENV = "CLAUDE_ENV_FILE"  # a script Claude Code sources in its Bash tool's shell before each command
@@ -220,6 +218,7 @@ class StreamAccumulator:
     model: str | None = None
     cost_usd: float = 0.0
     cost_reported: bool = False  # True once Claude's own `result` gave the cost; before that it is an estimate
+    cost_unknown: bool = False  # a Codex turn ended and the model has no price row: its cost is 0, not measured
     prices: dict[str, dict[str, float]] = field(default_factory=dict)
     usage_by_message: dict[str, tuple[str, dict]] = field(default_factory=dict)
     context_pct: float = 0.0
@@ -231,8 +230,7 @@ class StreamAccumulator:
     line_type: str = ""  # "assistant" | "user" | "result" for a main-thread line, else ""
     over_threshold: bool = False
     open_subagents: dict[str, dict] = field(default_factory=dict)
-    # Per open sub-agent call id, the usage of the `assistant` lines that carry it as `parent_tool_use_id`, in the shape of
-    # `usage_by_message`. Only ids of calls that started and haven't finished are kept (`track_subagent_usage`).
+    # Per open sub-agent call id, the usage of the `assistant` lines that carry it as `parent_tool_use_id` (the shape of `usage_by_message`), kept while the call is open (`track_subagent_usage`).
     subagent_usage: dict[str, dict[str, tuple[str, dict]]] = field(default_factory=dict)
     open_tools: set[str] = field(default_factory=set)  # main-thread `tool_use` ids with no `tool_result` yet
     limit: dict | None = None  # the latest `rate_limit_event`'s `rate_limit_info`
@@ -349,44 +347,6 @@ def _blocks(message: Any) -> list[dict]:
     return [block for block in content if isinstance(block, dict)]
 
 
-def _price_row(prices: dict[str, dict[str, float]], model: str | None) -> dict[str, float] | None:
-    if not model:
-        return None
-    if model in prices:
-        return prices[model]
-    return next((row for name, row in prices.items() if model.startswith(name)), None)
-
-
-def _number(value: Any) -> float | None:
-    """A finite number from the stream (never a bool), else None."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    try:
-        number = float(value)  # an int past the float range raises OverflowError
-    except OverflowError:
-        return None
-    return number if math.isfinite(number) else None
-
-
-def _count(value: Any) -> int:
-    """A token count from the stream: a non-negative whole number, else 0."""
-    number = _number(value)
-    return max(0, int(number)) if number is not None else 0
-
-
-def _camel(usage: Mapping[str, Any]) -> dict[str, int]:
-    """One message's snake-case `usage` in the camel-case shape of a result's per-model usage."""
-    created = usage.get("cache_creation") if isinstance(usage.get("cache_creation"), dict) else {}
-    return {
-        "inputTokens": _count(usage.get("input_tokens")),
-        "outputTokens": _count(usage.get("output_tokens")),
-        "cacheReadInputTokens": _count(usage.get("cache_read_input_tokens")),
-        "cacheCreationInputTokens": _count(usage.get("cache_creation_input_tokens")),
-        "cacheCreationEphemeral5mInputTokens": _count(created.get("ephemeral_5m_input_tokens")),
-        "cacheCreationEphemeral1hInputTokens": _count(created.get("ephemeral_1h_input_tokens")),
-    }
-
-
 def _add_usage(into: dict[str, dict], model: str, entry: Mapping[str, Any]) -> None:
     row = into.setdefault(model, dict.fromkeys(USAGE_KEYS, 0))
     for key in USAGE_KEYS:
@@ -400,30 +360,6 @@ def _message_usage(usage_by_message: dict[str, tuple[str, dict]]) -> dict[str, d
         if isinstance(usage, dict):
             _add_usage(out, model, _camel(usage))
     return out
-
-
-def _entry_split(entry: Mapping[str, Any]) -> dict[str, int]:
-    """One model's tokens by class. Creation the two TTL fields don't cover is a 5-minute write."""
-    write_5m = _count(entry.get("cacheCreationEphemeral5mInputTokens"))
-    write_1h = _count(entry.get("cacheCreationEphemeral1hInputTokens"))
-    write_5m += max(0, _count(entry.get("cacheCreationInputTokens")) - write_5m - write_1h)
-    return {
-        "input": _count(entry.get("inputTokens")),
-        "output": _count(entry.get("outputTokens")),
-        "cache_read": _count(entry.get("cacheReadInputTokens")),
-        "cache_write_5m": write_5m,
-        "cache_write_1h": write_1h,
-    }
-
-
-def _usd(row: Mapping[str, float], split: Mapping[str, int]) -> dict[str, float]:
-    return {
-        "input": split["input"] * row.get("input", 0.0) / 1_000_000,
-        "output": split["output"] * row.get("output", 0.0) / 1_000_000,
-        "cache_read": split["cache_read"] * row.get("cache_read", 0.0) / 1_000_000,
-        "cache_write": (split["cache_write_5m"] * row.get("cache_write_5m", 0.0)
-                        + split["cache_write_1h"] * row.get("cache_write_1h", 0.0)) / 1_000_000,
-    }
 
 
 def usage_split(model_usage: Mapping[str, Any]) -> dict[str, int]:
@@ -745,7 +681,8 @@ def parse_claude_line(line: str, acc: StreamAccumulator) -> list[tuple[str, dict
 
 
 def parse_codex_line(line: str, acc: StreamAccumulator) -> list[tuple[str, dict]]:
-    """Fold one `codex exec --json` line into `acc`. Codex reports no cost, so it stays 0."""
+    """Fold one `codex exec --json` line into `acc`. Codex reports no cost: `turn.completed` is priced from its tokens and
+    `acc.model`'s price row (`acc.cost_unknown`: none). Its usage is cumulative over a thread (`tests/fixtures/codex/README.md`)."""
     acc.line_type = ""
     event = _decode(line)
     if event is None:
@@ -769,14 +706,11 @@ def parse_codex_line(line: str, acc: StreamAccumulator) -> list[tuple[str, dict]
         usage = event.get("usage") if isinstance(event.get("usage"), dict) else {}
         tokens = int(usage.get("input_tokens") or 0)
         acc.context_pct = acc.context_pct_of(tokens)
+        acc.cost_usd = estimate_cost(acc.prices, {"turn": (acc.model or "", codex_usage(usage))})
+        acc.cost_unknown = _price_row(acc.prices, acc.model) is None
         last_tool = acc.tool_calls[-1]["name"] if acc.tool_calls else None
-        return [("agent_turn", {
-            "session_id": acc.session_id,
-            "tokens": tokens,
-            "context_pct": acc.context_pct,
-            "cost": 0.0,
-            "last_tool": last_tool,
-        })]
+        return [("agent_turn", {"session_id": acc.session_id, "tokens": tokens, "context_pct": acc.context_pct,
+                                "cost": acc.cost_usd, "last_tool": last_tool})]
     return []
 
 
@@ -844,6 +778,7 @@ class _CliAgent(abc.ABC):
     rollover_enabled = False
     tracks_tools = False  # the stream shows open tool calls (`StreamAccumulator.open_tools`); else `idle_limit` is the long one
     takes_brief = False  # passes `AgentCall.system_prompt_file` on (`lanes.build_brief`); else a call gets no brief
+    read_only_note: str | None = None  # what a read-only role session is told, when it is not `lanes.READ_ONLY_NOTE`
 
     def __init__(self, spec: AgentSpec, context: ContextPolicy) -> None:
         self.spec = spec
@@ -855,8 +790,7 @@ class _CliAgent(abc.ABC):
 
     def env(self, call: AgentCall) -> dict[str, str]:
         window = self.context.context_window_tokens
-        # Without this cap Claude reads `autocompact_pct` against the model's whole window (1M tokens for the
-        # current models), so "60%" would mean 600k tokens. A number in config says which window the percentages mean.
+        # Without this cap Claude reads `autocompact_pct` against the model's whole window (1M tokens for the current models), so "60%" would mean 600k tokens. A number in config says which window the percentages mean.
         capped = {AUTOCOMPACT_WINDOW_ENV: str(window)} if isinstance(window, int) and not isinstance(window, bool) else {}
         # the runner's own snapshot, after `defaults.env` so the pack can't point a session at another file
         graph = {GRAPH_SNAPSHOT_ENV: str(call.graph_snapshot)} if call.graph_snapshot is not None else {}
@@ -1022,9 +956,9 @@ class _CliAgent(abc.ABC):
                                  stalled=stalled, idle_limit_s=limit)
         if refused is not None:  # no retry fixes it, and no session was there to resume
             outcome.interruption = Interruption("cli_flags", reached_model=False, detail=refused)
-        on_event("agent_exited", {"session_id": outcome.session_id, "exit_code": exit_code, "cost": outcome.cost_usd,
-                                  "cost_estimated": not acc.cost_reported and outcome.cost_usd > 0,
-                                  "usage": outcome.usage})
+        exited = {"session_id": outcome.session_id, "exit_code": exit_code, "cost": outcome.cost_usd,
+                  "cost_estimated": not acc.cost_reported and outcome.cost_usd > 0, "usage": outcome.usage}
+        on_event("agent_exited", {**exited, "cost_unknown": True} if acc.cost_unknown else exited)  # key only when true
         return outcome
 
 
@@ -1112,7 +1046,7 @@ class ClaudeAgent(_CliAgent):
     rollover_enabled = True
     tracks_tools = True
     takes_brief = True
-    takes_read_only_role = True  # `AgentCall.read_only_role` changes this agent's argv (`CodexAgent` has no such flag)
+    takes_read_only_role = True  # `AgentCall.read_only_role` changes this agent's argv (`CodexAgent` holds it in a sandbox)
     parse_line = staticmethod(parse_claude_line)
 
     def argv(self, call: AgentCall) -> list[str]:
@@ -1228,34 +1162,17 @@ class CodexAgent(_CliAgent):
     name = "codex"
     rollover_enabled = False
     tracks_tools = False
+    takes_read_only_role = True  # a role call runs in the read-only sandbox (`codex_argv`) and is told `read_only_note`
+    read_only_note = CODEX_READ_ONLY_NOTE
     parse_line = staticmethod(parse_codex_line)
 
+    def _accumulator(self, call: AgentCall) -> StreamAccumulator:
+        acc = super()._accumulator(call)
+        acc.model = call.model  # the stream names no model: it is priced by the configured one
+        return acc
+
     def argv(self, call: AgentCall) -> list[str]:
-        spec = self.spec
-        base = list(spec.base_args)
-        if call.resume_session:
-            at = base.index("exec") + 1 if "exec" in base else len(base)
-            base[at:at] = ["resume", call.resume_session]
-        argv = [*spec.command, *base, "-m", call.model, *self._effort_args(call)]
-        if call.resume_session:
-            # `codex exec resume` takes neither --profile, --cd nor --add-dir: the profile and the
-            # extra writable directories (the runs dir holding $AGENTFLOW_RESULT) go through
-            # config, and the working directory is the process cwd.
-            if spec.profile:
-                argv += ["-c", f'profile="{spec.profile}"']
-            if call.add_dirs:
-                roots = json.dumps([str(directory) for directory in call.add_dirs])
-                argv += ["-c", f"sandbox_workspace_write.writable_roots={roots}"]
-        else:
-            if spec.profile:
-                argv += ["-p", spec.profile]
-            if call.read_only:  # a resumed session keeps its own sandbox: `codex exec resume` takes no `-s`
-                argv += ["-s", "read-only"]
-            argv += ["--cd", str(call.cwd)]
-            for directory in call.add_dirs:
-                argv += ["--add-dir", str(directory)]
-        argv.append(call.prompt)
-        return argv
+        return codex_argv(self.spec, call, self._effort_args(call))
 
 
 ADAPTERS: dict[str, type[_CliAgent]] = {"claude": ClaudeAgent, "codex": CodexAgent}

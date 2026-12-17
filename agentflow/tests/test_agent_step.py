@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from agentflow import gitops, governor, hitl, lanes, lessons, sizing
+from agentflow import agents, gitops, governor, hitl, lanes, lessons, sizing
 from agentflow.config import PROMPT_PLACEHOLDERS, Phase, Step
 from agentflow.conditions import fmt, make_ctx
 from agentflow.events import parse_iso
@@ -2742,18 +2742,17 @@ def test_a_blocked_read_only_step_reports_denials_as_by_design(flow_repo):
     assert "read_only" not in flow_repo.events(run, "permission_denied")[-1]
 
 
-def test_a_codex_review_gets_todays_argv(flow_repo):
-    """Codex takes no read-only role: its review argv and prompt are the same whatever `read_only_roles` says."""
-    step = review_step()
+def test_a_codex_review_runs_read_only_when_its_role_is_listed(flow_repo):
+    step, seen = review_step(), []
     phase = make_phase(step, name="review", agent="codex")
-    seen = []
     for roles in ([], ["review"]):
         flow_repo.configure({"agents": {"codex": {"enabled": True, "read_only_roles": roles}}})
-        run = flow_repo.run or flow_repo.new_run()
-        seen.append(flow_repo.executor(run).dry_agent_argv(phase, step, REVIEW_KEY))
-    assert seen[0] == seen[1]
-    assert "-s" not in seen[1] and "dontAsk" not in seen[1]
-    assert flow_repo.events(flow_repo.run, "read_only_skipped") == []
+        seen.append(flow_repo.executor(flow_repo.run or flow_repo.new_run()).dry_agent_argv(phase, step, REVIEW_KEY))
+    plain, held = seen
+    assert "-s" not in plain and "--output-last-message" not in plain and lanes.READ_ONLY_NOTE not in plain[-1]
+    assert ("-s", "read-only") in set(zip(held, held[1:])) and "--add-dir" not in held and "resume" not in held
+    assert held[held.index("--output-last-message") + 1].endswith("review__rev.json")
+    assert agents.CODEX_READ_ONLY_NOTE.split("{progress}")[0] in held[-1] and lanes.READ_ONLY_NOTE not in held[-1]
 
 
 # --------------------------------------------------------------------------- per-call caps and the wrap-up turn

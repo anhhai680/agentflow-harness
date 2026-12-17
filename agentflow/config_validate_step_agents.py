@@ -7,7 +7,6 @@ import re
 
 from agentflow.agents import _price_row
 from agentflow.config import Phase, Step, _join
-from agentflow.step_agent import step_agent
 
 CODEX_SANDBOX_FLAGS = ("-s", "--sandbox", "--full-auto", "--dangerously-bypass-approvals-and-sandbox", "-a",
                        "--ask-for-approval")
