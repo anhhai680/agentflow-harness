@@ -1012,3 +1012,24 @@ def test_cli_explain_model_override(capsys, monkeypatch, pack_repo_python):
     assert flow.main(["explain", "feature", "--module", "greet", "--model", "plan=fable"]) == 0
     assert "fable" in capsys.readouterr().out
     assert flow.main(["explain", "feature", "--module", "greet", "--model", "nonsense"]) == 1
+
+
+def test_resolve_model_for_a_step_on_another_agent(cfg):
+    from agentflow.config import Step
+
+    review = cfg.phases["review"]  # model: {default: sonnet, ...}
+    step = Step(id="branch_review", type="agent", role="review", agent="codex")
+    assert resolve_model(cfg, review, step, "review", {}) == ("gpt-5-codex", "agent_role")
+    assert resolve_model(cfg, review, step, "review", {"review": "opus"}) == ("gpt-5-codex", "agent_role")
+    on_codex = dataclasses.replace(step, model="gpt-5")
+    assert resolve_model(cfg, review, on_codex, "review", {"review": "opus"}) == ("gpt-5", "step")
+    plain = dataclasses.replace(step, agent=None)  # the fallback session
+    assert resolve_model(cfg, review, plain, "review", {"review": "opus"}) == ("opus", "cli")
+
+
+def test_resolve_model_for_a_step_on_the_phases_own_agent_keeps_the_phase_model(cfg):
+    from agentflow.config import Step
+
+    review = cfg.phases["review"]
+    step = Step(id="branch_review", type="agent", role="review", agent="claude")
+    assert resolve_model(cfg, review, step, "review", {}) == ("sonnet", "phase_role")

@@ -20,8 +20,8 @@ from agentflow.config import (
     QUESTION_KINDS, RAMP_SAMPLES_MAX, RAMP_SAMPLES_MIN, RESIDUAL_MODES, ROUTE_MODES, ROUTE_PROFILES,
     ROUTE_PROFILE_KEYS, _all_text, _finite, _holds_finish, _join, _read_mapping, backlog_path, boards_epic_types_ok,
     boards_state_ok, boards_tag_ok, boards_types_ok, early_pr_written, for_lane, speculation_shape,
-    speculation_writes,
 )
+from agentflow.step_agent import speculation_writes
 from agentflow.config_validate_rules import _find_keys, _lane_finish_syncs, _same_label, _walk_steps
 
 

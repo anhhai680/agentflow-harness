@@ -13,6 +13,7 @@ from agentflow import pack
 from agentflow.config import (
     CACHE_TTLS, FLOOR_IDS, ConfigError, Evidence, Issue, Usage, VulnPolicy, load_config, parse_evidence,
 )
+from agentflow.step_agent import speculation_writes, step_agent
 from agentflow.config_validate import validate, validate_usage
 from agentflow.flow import main, repo_root
 from conftest import PYTHON_CONFIG, with_doubt
@@ -5062,3 +5063,49 @@ def test_the_github_enterprise_switch_counts_only_from_the_user_file(tmp_cfg):
     on = load_config(tmp_cfg()).switches
     assert on.github_enterprise is True and on.github is True and on.azure_devops is False
     assert load_config(tmp_cfg({"github_enterprise": {"enabled": False}})).switches.github_enterprise is True
+
+
+# ------------------------------------------------------------------ the step-level `agent:` key
+
+
+def _review_step_on(tmp_cfg, agent):
+    def patch(data):
+        steps = data["phases"]["review"]["steps"]
+        next(s for s in steps if isinstance(s, dict) and s.get("id") == "branch_review")["agent"] = agent
+
+    cfg = load_config(tmp_cfg(patch))
+    phase = cfg.phases["review"]
+    return cfg, phase, next(s for s in phase.steps if s.id == "branch_review")
+
+
+def test_step_agent_is_parsed_and_takes_precedence(tmp_cfg):
+    cfg, phase, review = _review_step_on(tmp_cfg, "codex")
+    fix = next(s for s in phase.steps if s.id == "fix_findings")
+    assert review.agent == "codex" and fix.agent is None
+    assert step_agent(cfg, phase, review) == "codex"
+    assert step_agent(cfg, phase, fix) == "claude"  # phase.agent unset: defaults.agent
+
+
+def test_step_agent_falls_back_to_the_phase_agent_before_the_default(cfg):
+    phase = dataclasses.replace(cfg.phases["review"], agent="codex")
+    step = next(s for s in phase.steps if s.id == "fix_findings")
+    assert step_agent(cfg, phase, step) == "codex"
+    assert step_agent(cfg, phase, dataclasses.replace(step, agent="claude")) == "claude"
+
+
+def test_speculation_writes_reads_the_steps_own_agent(tmp_cfg, monkeypatch):
+    from agentflow.agents import ADAPTERS
+
+    cfg, phase, _ = _review_step_on(tmp_cfg, "codex")
+    assert speculation_writes(cfg, phase) is not None  # codex has no read-only mode yet: refused by its name
+    assert "agent codex" in speculation_writes(cfg, phase)
+    monkeypatch.setattr(ADAPTERS["codex"], "takes_read_only_role", True, raising=False)
+    assert "agents.codex.read_only_roles" in speculation_writes(cfg, phase)
+    cfg.agents["codex"].read_only_roles = ("review",)
+    assert speculation_writes(cfg, phase) is None
+
+
+def test_speculation_writes_ignores_the_phase_agent_for_a_step_on_claude(cfg):
+    phase = dataclasses.replace(cfg.phases["review"], agent="codex")
+    steps = [dataclasses.replace(s, agent="claude") if s.role == "review" else s for s in phase.steps]
+    assert speculation_writes(cfg, dataclasses.replace(phase, steps=steps)) is None

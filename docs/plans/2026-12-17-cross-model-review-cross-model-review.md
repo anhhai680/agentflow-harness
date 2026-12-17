@@ -115,7 +115,7 @@ def test_readme_pins_the_usage_semantics():
 **Interfaces:**
 - Produces: `Step.agent: str | None = None`. `step_agent(cfg: Config, phase: Phase, step: Step) -> str` (body as in the spec's Code style). `resolve_model(cfg, phase, step, role, overrides)` keeps its signature and its `source` values (`cli`, `step`, `phase`, `phase_role`, `agent_role`).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 # test_config.py
@@ -147,10 +147,10 @@ def test_speculation_writes_reads_the_steps_own_agent(cfg):
 `review_steps(**extra)` is a test helper: the engine default `review` phase's step list, with `extra` added to
 `branch_review`. `load` is the file's existing way to load a patched pack.
 
-- [ ] **Step 2: Run them to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config.py agentflow/tests/test_conditions.py --import-mode=prepend -q -k "step_agent or another_agent or speculation_writes"`. Expected: FAIL (`Step` has no `agent`).
-- [ ] **Step 3: Implement.** Add `agent: str | None = None` to `Step` and `agent=raw.get("agent")` to the parse. Add `step_agent` beside `for_lane`. In `resolve_model`, compute `own = step_agent(...)` and `other = own != (phase.agent or cfg.defaults.agent)`. Skip the `cli` and `phase`/`phase_role` branches when `other`, then look up `agents.<own>.models[role]`. Update the docstring. In `speculation_writes`, use `step_agent(cfg, phase, step)` per step instead of the phase's agent.
-- [ ] **Step 4: Run them to see them pass,** plus the existing model tests: `... pytest agentflow/tests/test_config.py agentflow/tests/test_conditions.py agentflow/tests/test_explain_golden.py --import-mode=prepend -q`. Expected: all pass, golden files unchanged.
-- [ ] **Step 5: Commit:** "Add a step-level agent key and one helper that picks a step's agent".
+- [x] **Step 2: Run them to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config.py agentflow/tests/test_conditions.py --import-mode=prepend -q -k "step_agent or another_agent or speculation_writes"`. Expected: FAIL (`Step` has no `agent`).
+- [x] **Step 3: Implement.** Add `agent: str | None = None` to `Step` and `agent=raw.get("agent")` to the parse. Add `step_agent` beside `for_lane`. In `resolve_model`, compute `own = step_agent(...)` and `other = own != (phase.agent or cfg.defaults.agent)`. Skip the `cli` and `phase`/`phase_role` branches when `other`, then look up `agents.<own>.models[role]`. Update the docstring. In `speculation_writes`, use `step_agent(cfg, phase, step)` per step instead of the phase's agent.
+- [x] **Step 4: Run them to see them pass,** plus the existing model tests: `... pytest agentflow/tests/test_config.py agentflow/tests/test_conditions.py agentflow/tests/test_explain_golden.py --import-mode=prepend -q`. Expected: all pass, golden files unchanged.
+- [x] **Step 5: Commit:** "Add a step-level agent key and one helper that picks a step's agent".
 
 ---
 

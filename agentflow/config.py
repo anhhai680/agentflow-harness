@@ -1,8 +1,6 @@
 """Load and validate `config.yaml`: typed dataclasses, `@a.b.c` references, clear errors.
 
-`load_config` fails fast with a `ConfigError` (carrying the dotted YAML path) for anything
-that cannot be turned into the dataclasses. `validate` then reports every semantic problem
-it can find as a list of `Issue`s, so one run shows them all.
+`load_config` fails fast with a `ConfigError` (carrying the dotted YAML path); `validate` reports every semantic problem.
 """
 
 from __future__ import annotations
@@ -24,6 +22,7 @@ import yaml
 from agentflow import boards_sync, layers, pack
 from agentflow.ci_evidence import CI_PATHS_FLOOR
 from agentflow.integrations import DEFAULT_SWITCHES, GITHUB_ONLY, Hosts, Switches
+from agentflow.step_agent import step_agent
 
 KNOWN_EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 SIZER_STEP_ID = re.compile(r"size(?:-\d+)?")  # the last part of a sizer's key (`sizing.is_sizer_key`): no step's id
@@ -103,6 +102,7 @@ STEP_KEYS = (
     "foreach",
     "expect",
     "model",
+    "agent",
     "wait_for",
     "checks",
     "on_fail",
@@ -110,8 +110,7 @@ STEP_KEYS = (
     "lanes",
     "tdd",
     "small_plan",
-    "batch",
-    "carry",
+    "batch", "carry",
     "brief",
     "task_briefs",
     "name",
@@ -730,8 +729,7 @@ class Guardrails:
     forbidden_paths: list[str]
     reject_trailers: list[str]
     user_only_skills: list[str]
-    # `constraint_override`: the human-only trailer the runner writes for a person's `approve --constraint`, and the
-    # gates (the pack's constraint gates) such an approval may lift. Both empty when the pack sets none.
+    # `constraint_override`: the human-only trailer for a person's `approve --constraint`, and the gates it may lift.
     constraint_trailer: str = ""
     constraint_gates: list[str] = field(default_factory=list)
 
@@ -757,6 +755,7 @@ class Step:
     foreach: str | None = None
     expect: str | None = None
     model: str | None = None
+    agent: str | None = None  # the agent this step runs on, over its phase's and `defaults.agent` (`step_agent`)
     wait_for: str | None = None
     checks: list[str] = field(default_factory=list)
     on_fail: str | None = None
@@ -890,25 +889,6 @@ def speculation_shape(phase: Phase) -> str | None:
                     and (step.output or step.role == "review") and not (step.role == "review" and step.commit))
         if not artifact:
             return f"step {step.id} is not an artifact step"
-    return None
-
-
-def speculation_writes(cfg: Config, phase: Phase) -> str | None:
-    """Why a `role: review` step of `phase` could write while the approval before it waits, or None. The fence holds
-    only a step with an `output`; a review step has none, so it must run read-only: its role is in its agent's
-    `read_only_roles`, and the agent has a read-only mode (`agents.ADAPTERS`, as the runner reads it)."""
-    from agentflow.agents import ADAPTERS  # it imports this module
-
-    name = phase.agent or cfg.defaults.agent
-    agent = cfg.agents.get(name)
-    for step in phase.steps:
-        if step.role != "review":
-            continue
-        if not getattr(ADAPTERS.get(name), "takes_read_only_role", False):
-            return f"step {step.id} is a `role: review` step agent {name} does not run read-only: {name} has no read-only mode"
-        if agent is None or step.role not in agent.read_only_roles:
-            return (f"step {step.id} is a `role: review` step agent {name} does not run read-only: add `review` to "
-                    f"`agents.{name}.read_only_roles`")
     return None
 
 
@@ -1296,9 +1276,7 @@ class _Builder:
             if key not in STEP_KEYS:
                 raise ConfigError(_join(path, str(key)), "unknown step key")
         step_type = _step_type(raw, path)
-        review = None
-        if raw.get("review") not in (None, False):
-            review = self.step(raw["review"], _join(path, "review"), default_id="review")
+        review = self.step(raw["review"], _join(path, "review"), default_id="review") if raw.get("review") not in (None, False) else None
         nested = self.steps(raw["steps"], _join(path, "steps")) if "steps" in raw else []
         fix = self.step(raw["fix"], _join(path, "fix"), default_id="fix") if raw.get("fix") else None
         sync = self.step(raw["sync"], _join(path, "sync"), default_id="sync") if raw.get("sync") else None
@@ -1324,7 +1302,7 @@ class _Builder:
             message=raw.get("message"),
             foreach=raw.get("foreach"),
             expect=raw.get("expect"),
-            model=raw.get("model"),
+            model=raw.get("model"), agent=raw.get("agent"),
             wait_for=raw.get("wait_for"),
             checks=list(raw.get("checks") or []),
             on_fail=raw.get("on_fail"),
@@ -2078,20 +2056,19 @@ def resolve_model(cfg: Config, phase: Phase, step: Step, role: str, overrides: d
 
     `cli` (`--model <phase>=<model>`), `step` (`model:` on the step), `phase` (a string) or
     `phase_role` (the role's entry in a map, else its `default`), then `agent_role`
-    (`agents.<agent>.models[<role>]`, the phase's agent or `defaults.agent`).
+    (`agents.<agent>.models[<role>]`, the step's agent: `step_agent`). A step on another agent than its phase's skips
+    `cli`, `phase` and `phase_role`, which name the phase agent's models; its own `model:` still wins.
     """
-    if phase.name in overrides:
+    agent_name = step_agent(cfg, phase, step)
+    own = agent_name == (phase.agent or cfg.defaults.agent)
+    if phase.name in overrides and own:
         return overrides[phase.name], "cli"
     if step.model:
         return step.model, "step"
-    if isinstance(phase.model, str):
+    if own and isinstance(phase.model, str):
         return phase.model, "phase"
-    if isinstance(phase.model, dict):
-        if role in phase.model:
-            return phase.model[role], "phase_role"
-        if "default" in phase.model:
-            return phase.model["default"], "phase_role"
-    agent_name = phase.agent or cfg.defaults.agent
+    if own and isinstance(phase.model, dict) and (role in phase.model or "default" in phase.model):
+        return phase.model[role if role in phase.model else "default"], "phase_role"
     agent = cfg.agents.get(agent_name)
     if agent is not None and role in agent.models:
         return agent.models[role], "agent_role"
