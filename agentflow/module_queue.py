@@ -118,8 +118,8 @@ def first_phase(cfg: Config) -> str:
 
 
 def feature_runs(cfg: Config, repo: Path, runs: list[Run] | None = None) -> dict[str, Run]:
-    """The newest module-lane run per module. A run that stopped at the first phase, or was marked done there,
-    wrote a spec and did not start the module, so it does not count."""
+    """The newest module-lane run per module. A spec-only run (stopped or marked done at the first phase) and an archived
+    failed or cancelled run (archiving releases the module, #221) do not count; an archived `done` run still does."""
     lane = module_lane(cfg)
     found: dict[str, Run] = {}
     if lane is None:
@@ -129,7 +129,7 @@ def feature_runs(cfg: Config, repo: Path, runs: list[Run] | None = None) -> dict
         st = run.state
         module = (st.get("params") or {}).get("module")
         spec_only = first in ((st.get("options") or {}).get("to_phase"), (st.get("marked_done") or {}).get("phase"))
-        if st.get("pipeline") == lane and module and not spec_only:
+        if st.get("pipeline") == lane and module and not spec_only and not (st.get("archived") and st["status"] in _ABANDONED):
             found[str(module)] = run
     return found
 

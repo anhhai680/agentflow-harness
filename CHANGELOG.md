@@ -9,6 +9,7 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ### Fixed
 
+- Archiving a failed or cancelled run of a capability-map module releases the module: it goes back to a Backlog card that can be started again, instead of vanishing from the board (issue 221). An archived `done` run still counts as done.
 - The `user_only_skill` guard no longer trips on a user-only skill's path cited in the text a `Write`, `Edit`, `MultiEdit` or `NotebookEdit` call writes (issue 219), and its violation detail shows the matched span instead of the whole string.
 
 ## [3.86] - 2026-12-17

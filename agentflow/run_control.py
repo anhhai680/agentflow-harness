@@ -7,7 +7,7 @@ Each action records one event with who took it, through `Run.emit`, and the runn
   which on a ready run means: go on to the next phase.
 - `mark_done` records `run_marked_done` on a ready run: the runner skips to the last phase, which ends it.
 - `archive` records `run_archived` on a finished run, and the board moves its card to Done. Only the card changes:
-  the run keeps its status, so a spec-only run still does not count as starting its module.
+  the run keeps its status, but an archived failed or cancelled run releases its module (#221).
 - `cancel` records `run_cancelled` (terminal), then SIGTERMs the process group of each live agent the
   state lists, SIGKILL after a grace period. A PID is signalled only once it is verified to still be that
   agent (PIDs get reused): alive, a session leader the way the adapter starts agents, not in this
