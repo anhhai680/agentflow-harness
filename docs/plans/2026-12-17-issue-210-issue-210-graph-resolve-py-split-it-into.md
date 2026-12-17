@@ -165,21 +165,21 @@ Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 - Consumes from `agentflow.graph_resolve_core`: `Index`, `MAX_IMPL_FILES`, `MAX_SAME_NAME`, `_FileEdges`, `_Lookups`, `_METHODS`, `_Spent`, `_abstract_types`, `_climb`, `_defs_by_name`, `_hit`, `_impl_key`, `_ns_key`, `_own_namespaces`, `_short`, `enclosing_type`.
 - Produces `agentflow.graph_resolve_jvm` with 14 names, unchanged: `NAMESPACE_LANGS`, `_type_key`, `_namespace_wanted`, `_declaring`, `namespace_targets`, `_Types`, `_join`, `_Named`, `TypeScope`, `_namespace_reach`, `_Flow`, `_namespace_inherits_calls_edges`, `_namespace_binds_edges`, `_namespace_implementation_binds_edges`.
 
-- [ ] **Step 1: Point the test at the new module.** `test_graph_resolve_jvm.py:6`: import `namespace_targets` from `agentflow.graph_resolve_jvm`; `provided`, `resolve`, `wanted` stay on `graph_resolve`.
+- [x] **Step 1: Point the test at the new module.** `test_graph_resolve_jvm.py:6`: import `namespace_targets` from `agentflow.graph_resolve_jvm`; `provided`, `resolve`, `wanted` stay on `graph_resolve`.
 
-- [ ] **Step 2: Run to verify it fails**
+- [x] **Step 2: Run to verify it fails**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve_jvm.py --import-mode=prepend -q`
 Expected: `ModuleNotFoundError: No module named 'agentflow.graph_resolve_jvm'`.
 
-- [ ] **Step 3: Create the module** from these lines of `git show 3609518f:agentflow/graph_resolve.py`, in this order: 261, 920–921, 1052–1066, 1586–1633, 1652–1780, 1812–1996, 2760–2829. Copy by line range with a throwaway `python -c` script, don't retype, and remove the definitions from `graph_resolve.py` by name.
+- [x] **Step 3: Create the module** from these lines of `git show 3609518f:agentflow/graph_resolve.py`, in this order: 261, 920–921, 1052–1066, 1586–1633, 1652–1780, 1812–1996, 2760–2829. Copy by line range with a throwaway `python -c` script, don't retype, and remove the definitions from `graph_resolve.py` by name.
   - Other imports: `Callable`, `Sequence`; `dataclass`; `ENTITY_SETS` (`graph_bind`); `Bind`, `Def`, `Facts`, `Ref` (`graph_model`).
   - Docstring: one line saying what the module holds, then the fork's docstring lines 31–46, 85–89, 95–116 and 137–139, moved out of the facade's. Lines 90–94 (the `handled_by` bullet) stay in the facade until Task 4.
   - Reword only these pointers: "(TypeScript and JavaScript are read below)" at 96 and 114 → "(TypeScript and JavaScript are in `graph_resolve_script`)"; "(the accepted gap below)" at 116 → "(the accepted gap in `graph_resolve`)"; after "Five edge kinds are made on top of it" at 86 add "(`handled_by` is described in `graph_resolve_routes`)".
 
-- [ ] **Step 4: Update the facade's imports** from core and `graph_resolve_jvm`; ruff's F821 and F401 name what to add and drop. Remove the moved code before adding imports: the `check-loc` hook refuses a single edit that grows a file over 1,000 lines.
+- [x] **Step 4: Update the facade's imports** from core and `graph_resolve_jvm`; ruff's F821 and F401 name what to add and drop. Remove the moved code before adding imports: the `check-loc` hook refuses a single edit that grows a file over 1,000 lines.
 
-- [ ] **Step 5: Check that nothing was lost or changed**
+- [x] **Step 5: Check that nothing was lost or changed**
 
 Run:
 ```bash
@@ -192,13 +192,13 @@ print("LOST", *(Counter(old.splitlines(True)) - Counter(new)), sep="\n")'
 ```
 Expected: only lines of the old import block and the docstring lines reworded in step 3.
 
-- [ ] **Step 6: Run the touched tests and lint**
+- [x] **Step 6: Run the touched tests and lint**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve_split.py agentflow/tests/test_graph_file_edges.py agentflow/tests/test_graph_resolve.py agentflow/tests/test_graph_resolve_k9.py agentflow/tests/test_graph_resolve_jvm.py agentflow/tests/test_graph_domain_k9e.py agentflow/tests/test_graph_build.py --import-mode=prepend -q`
 Expected: all pass.
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 7: Commit** (the runner commits): "Move Java and C# resolution into graph_resolve_jvm"
+- [x] **Step 7: Commit** (the runner commits): "Move Java and C# resolution into graph_resolve_jvm"
 
 ---
 

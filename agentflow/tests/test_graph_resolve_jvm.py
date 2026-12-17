@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from agentflow.graph_model import Def, Facts, Import, Ref
-from agentflow.graph_resolve import namespace_targets, provided, resolve, wanted
+from agentflow.graph_resolve import provided, resolve, wanted
 from agentflow.graph_resolve_core import MAX_SAME_NAME
+from agentflow.graph_resolve_jvm import namespace_targets
 from agentflow.tests.test_graph_resolve import Idx, _edges
 
 
