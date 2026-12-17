@@ -377,7 +377,7 @@ Wiring in `lanes.py` (calls only):
   - The reminder, hold and rollover branches are not reached for such an attempt.
 - A budget stop, a cancel/pause and a guard violation keep today's handling: they come before the trigger.
 
-- [ ] **Step 1: Write the failing lane tests** (`python` fixture pack, `agents.codex = {enabled: true, command: [python, fake_codex.py, exec, --json], read_only_roles: [review], prices: {...}}`, `agent: codex` on `branch_review`)
+- [x] **Step 1: Write the failing lane tests** (`python` fixture pack, `agents.codex = {enabled: true, command: [python, fake_codex.py, exec, --json], read_only_roles: [review], prices: {...}}`, `agent: codex` on `branch_review`)
 
 ```python
 def test_branch_review_runs_on_codex_and_fix_findings_on_the_phase_agent(lane): ...
@@ -402,10 +402,10 @@ def test_codex_cost_counts_and_a_hard_budget_stops_on_it(lane): ... # spend_usd 
 def test_pr_body_review_line_in_each_case(lane): ...               # cross-model; single-model + reason; no section without agent:
 ```
 
-- [ ] **Step 2: Run to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_cross_review_lane.py --import-mode=prepend -q`. Expected: FAIL.
-- [ ] **Step 3: Implement** `fake_codex.py`, the mixin and the wiring above.
-- [ ] **Step 4: Run to see them pass,** plus the neighbours: `... pytest agentflow/tests/test_cross_review_lane.py agentflow/tests/test_agent_step.py agentflow/tests/test_refine.py agentflow/tests/test_feature_lane.py --import-mode=prepend -q`. Expected: all pass.
-- [ ] **Step 5: Commit:** "Run a review step on its own agent and fall back to the build agent, recorded and visible".
+- [x] **Step 2: Run to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_cross_review_lane.py --import-mode=prepend -q`. Expected: FAIL.
+- [x] **Step 3: Implement** `fake_codex.py`, the mixin and the wiring above.
+- [x] **Step 4: Run to see them pass,** plus the neighbours: `... pytest agentflow/tests/test_cross_review_lane.py agentflow/tests/test_agent_step.py agentflow/tests/test_refine.py agentflow/tests/test_feature_lane.py --import-mode=prepend -q`. Expected: all pass.
+- [x] **Step 5: Commit:** "Run a review step on its own agent and fall back to the build agent, recorded and visible".
 
 ---
 

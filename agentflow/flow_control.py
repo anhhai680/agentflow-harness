@@ -36,6 +36,7 @@ from agentflow import doubt, route, safeio, sources, vuln
 from agentflow.conditions import Ctx, evaluate, fmt, paths_read
 from agentflow.commit_checks import runner_head
 from agentflow.config import RECONCILE_CHANGED, Config, Phase, Step, for_lane, resolve_turn_cap
+from agentflow.step_agent import step_agent
 from agentflow.gates import GateResult, gates_ok, record_results, resolve, run_gates_reusing, summarize
 from agentflow.guards import snapshot
 from agentflow.gitops import CommitRejected, NothingToCommit, commit
@@ -457,7 +458,7 @@ class StepControl:
             earlier = "\n\n".join(part for part in (delta, doubt.earlier_for_review(log, phase.name)) if part)
             extra = {**(extra or {}), "earlier_findings": earlier}
             if delta:
-                agent_name = phase.agent or self.cfg.defaults.agent
+                agent_name = step_agent(self.cfg, phase, step)
                 turn_cap = doubt.delta_turn_cap(resolve_turn_cap(self.cfg, agent_name, step, step.role))
         elif review and rerun:
             extra = {**(extra or {}), "earlier_findings": self._earlier_step_review(key, refine.get("note"))}
