@@ -148,23 +148,31 @@ The module has no route, message or stored data model. Its contracts are between
   | `repo_root` | `(start: Path) -> Path` | `pack.main_checkout(start)` |
   | `_find_repo` | `() -> Path` | `repo_root(Path.cwd())`; `ConfigError("", "not inside a git checkout")` on `CalledProcessError` or `OSError` |
   | `_pack_config` | `() -> Path` | `pack.pack_config(_find_repo())`; `PackError` when there is no pack |
-  | `_load_cfg` | `(args: argparse.Namespace)` | `load_config(Path(args.config))` when `args.config` is set, else `load_config(_pack_config())` |
-  | `_by` | `(args: argparse.Namespace) -> str` | `args.by or getpass.getuser()` |
-  | `_human_errors` | `() -> tuple[type[Exception], ...]` | the same eleven exception types, in the same order |
-  | `_workspace_or_error` | `()` | the user's `RepoSet`; None after printing `error: <reason>` on `NoWorkspace` or `LayerError` |
-  | `_host_line` | `(path: Path) -> str \| None` | the `host:` line of the repository at `path`; None on any exception |
-  | `_run_all` | `(args: argparse.Namespace) -> int` | the same refusals, headers, per-repository output, `skipped` lines and exit code as today |
+  | `_load_cfg` | `(args: argparse.Namespace)` (return unannotated, as today) | a `Config`: `load_config(Path(args.config))` when `getattr(args, "config", None)` is truthy (a namespace with no `config` attribute is allowed), else `load_config(_pack_config())`; `ConfigError` and `PackError` propagate |
+  | `_by` | `(args: argparse.Namespace) -> str` | `args.by or getpass.getuser()`; `args` must have a `by` attribute |
+  | `_human_errors` | `() -> tuple[type[Exception], ...]` | exactly `(RunNotFound, NotWaiting, EventError, ConfigError, PackError, ValueError, GitError, HostError, RunLocked, ControlError, SlotsFull)`, in that order, each imported lazily from its module as today |
+  | `_workspace_or_error` | `()` (return unannotated, as today) | the user's `RepoSet` from `repo_set.from_user_config()`; None after printing `error: <exc>` on `repo_set.NoWorkspace` or `layers.LayerError`; any other exception propagates |
+  | `_host_line` | `(path: Path) -> str \| None` | `host_line(cfg.hosts, parked_line(cfg, path))` for `cfg = load_config(pack_config(path))`; None on any `Exception` |
+  | `_run_all` | `(args: argparse.Namespace) -> int` | reads `args.chdir` and `args.func` (required) and `config`, `watch`, `run` (through `getattr`); prints the same refusals, `== name (-C path) ==` headers, `host:` lines, `not set up` lines, per-repository `error:` lines and `skipped` lines as today; calls `args.func` once per live repository with a copy of `args` whose `all_repos` is False, with the working directory set to that repository and restored after; returns 1 on a refusal, no workspace or any failed repository, else 0 |
+
+  Signatures, annotations, docstrings and comments are copied as they are; the move adds no annotation, default or
+  keyword-only marker. The names keep their leading underscore (D2).
 
 - **C2: the import direction.** `cli_context` never imports `agentflow.flow`. Any module may import `cli_context`.
   #225–#227 rely on this.
 - **C3: `flow`'s names.** `flow.<name>` is the same object as `cli_context.<name>` for all nine, so existing imports
-  from `flow` keep working.
+  from `flow` keep working. A monkeypatch on `flow.<name>` reaches only callers that stay in `flow.py`; a call made
+  inside `cli_context` (such as `_pack_config` → `_find_repo`, `_run_all` → `_workspace_or_error`) is reached only by
+  patching `cli_context.<name>` (D3, section 5).
 
 ### Contracts this module needs
 
-- `pack.main_checkout`, `pack.pack_config`, `config.load_config`, `repo_set.from_user_config`,
-  `repo_context.host_line` and `parked_line`, `doctor.printable`, and the exception classes `_human_errors` lists, as
-  they are on `main`. No new dependency.
+- `pack.main_checkout`, `pack.pack_config`, `config.load_config`, `config.ConfigError`, `repo_set.from_user_config`,
+  `repo_set.NoWorkspace`, `layers.LayerError`, `repo_context.host_line` and `parked_line`, `doctor.printable`, and the
+  exception classes `_human_errors` lists, as they are on `main`, each imported lazily inside the function that uses
+  it. No new dependency.
+- No other spec lists a contract it needs from `issue-224` yet (checked with grep over `docs/specs/`); #225–#227 will
+  rely on C1–C3.
 
 ## Commands
 
@@ -264,6 +272,16 @@ from pathlib import Path
 
 None. The run's idea questions q1–q3 were answered before this draft (D1–D3), and D4 and D5 follow from them and from
 CLAUDE.md.
+
+**Resolved (2026-12-17, API review)**
+
+1. The module has no route, message or stored model; its contracts are the nine Python helpers (C1), the import
+   direction (C2) and `flow`'s re-exported names (C3). Checked each C1 row against `flow.py` at `810c5740` and made
+   the vague rows exact (`_load_cfg`'s `getattr` on `config`, `_human_errors`' order, the exceptions
+   `_workspace_or_error` and `_host_line` catch, the `args` fields `_run_all` reads and its exit code), stated that
+   the move adds no annotation, and listed the patch-reach rule under C3 and the missing exception classes under
+   "Contracts this module needs". No other spec needs a contract from this one yet. These are clarifications of
+   today's behaviour, not decisions; nothing needed a new question or changes a decision record.
 
 ## Next step
 
