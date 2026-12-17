@@ -7,6 +7,18 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.87] - 2026-12-17
+
+### Added
+
+- A step may set its own `agent:` (cross-model review): a read-only `role: review` step such as `branch_review` can run on Codex while the phase stays on Claude. If that agent is disabled, not installed, fails or times out, the runner records `review_agent_fallback` and runs the step once on the phase's agent, and the PR's Review section and the review approval page say `single-model` and why. `explain` and `--dry-run` show the step's agent. `validate` checks where `agent:` may be set. The key is protected with the rest of the workflow.
+- Codex is held read-only for the roles in `agents.codex.read_only_roles` (`-s read-only` whatever its profile says, no writable folder, the result through `--output-last-message`, never resumed), and `validate` refuses sandbox and approval flags in its arguments while the list is not empty.
+- Codex sessions are priced: a cost estimate from `agents.codex.prices` (the engine ships no Codex row, and `validate` warns about a model with none). The Settings page shows the price table and the read-only roles on every agent's section.
+
+### Changed
+
+- Codex sessions count toward `run_budget_usd` and `run_budget_hard_usd` once `agents.codex.prices` has a row for the session's model; before, they were always recorded as 0. A resumed Codex session over-counts its earlier turns.
+
 ### Fixed
 
 - Archiving a failed or cancelled run of a capability-map module releases the module: it goes back to a Backlog card that can be started again, instead of vanishing from the board (issue 221). An archived `done` run still counts as done.

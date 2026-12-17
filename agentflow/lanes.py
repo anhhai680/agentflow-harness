@@ -35,7 +35,7 @@ from typing import Literal, TextIO
 from agentflow import backlog_file, backlog_writes, graph_lane, graph_pin, graph_store
 from agentflow import brief as brief_mod
 from agentflow import lessons as lessons_mod
-from agentflow import (ci_evidence, doubt, gate_registry, gate_report, gitops, overlays, pack, precedent, run_cap, run_env, safeio, sizing, sources, speculation, verification, vuln,
+from agentflow import (ci_evidence, cross_review_lane, doubt, gate_registry, gate_report, gitops, overlays, pack, precedent, run_cap, run_env, safeio, sizing, sources, speculation, verification, vuln,
                        waves, workspace)
 from agentflow.agents import (CLAUDE_MIN_VERSION, LEAN_ARGS, NO_USER_SETTINGS, Agent, AgentCall, AgentOutcome, Interruption,
                               ignored_settings, read_only_allow)
@@ -47,7 +47,7 @@ from agentflow.commit_checks import RUNNER_COMMITS, runner_head
 from agentflow.conditions import Ctx, fmt, skill_text
 from agentflow.context_pack import Pack
 from agentflow.config import (BRIEF_PLACEHOLDERS, EFFORT_BLOCK, PREAMBLE_SLOT, RUNNER_FLAGS, Config, Phase, Step, brief_partial,
-                              gate_timeout_s, resolve_model, resolve_turn_cap, session_budget)
+                              gate_timeout_s, resolve_turn_cap, session_budget)
 from agentflow.feature_lane import FeatureLane
 from agentflow.finding_issue_lane import FindingIssueLane
 from agentflow.flow_control import (
@@ -728,7 +728,7 @@ def _violation_text(violations: list[Violation]) -> str:
 
 
 class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane, CIQueueLane, FindingIssueLane, SizingLane,
-               RouteLane, GovernorLane, HostLane, GraphLane, PrecedentLane, ProofLane):
+               RouteLane, GovernorLane, HostLane, GraphLane, PrecedentLane, ProofLane, cross_review_lane.CrossReviewLane):
     """Runs a run's steps: `run_steps`/`run_step` (control flow, in `flow_control`), plan tasks and
     `finish` (in `feature_lane`), test expectations and fix-looping gate steps (in `bug_eval`) and the
     agent step lifecycle here. `dry_run` prints each agent's command line and calls nothing."""
@@ -810,10 +810,6 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         if self.current_wait() is not None or halted(state["status"]):
             return "stopped"
 
-        agent_name = phase.agent or self.cfg.defaults.agent
-        agent = self.agents.get(agent_name)
-        if agent is None:
-            raise ValueError(f"agent {agent_name!r} is not enabled; phase {phase.name!r} needs it")
         role = role or step.role or DEFAULT_ROLE
         since = self._since_step_started(key)
         started = since[0] if since else None
@@ -821,13 +817,17 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         # when an earlier attempt (since retried) had started a session.
         tripped = not self.dry_run and self._sizer_trip(key) is not None
         resuming = status in RESUMABLE and started is not None and not tripped
-        session = rec.get("session_id")
+        agent_name = self.pick_agent(phase, step, key, started, resuming)  # the step's own agent, or its fallback
+        agent = self.agents.get(agent_name)
+        if agent is None:
+            raise ValueError(f"agent {agent_name!r} is not enabled; phase {phase.name!r} needs it")
+        session = rec.get("session_id") if rec.get("agent") in (None, agent_name) else None  # never another agent's
         reuses_session = bool(session) and (resuming or mode == "refine")
         if reuses_session and started is not None and started.get("model"):
             model = started["model"]
             source = started.get("model_source") or "state"
         else:
-            model, source = resolve_model(self.cfg, phase, step, role, self.overrides)
+            model, source = self.model_for(phase, step, role, agent_name)
         sr = _StepRun(
             phase=phase, step=step, key=key, mode=mode, role=role, agent_name=agent_name, agent=agent,
             model=model, effort=rec.get("effort") or self.cfg.effort.default, extra=extra, session=session,
@@ -968,12 +968,12 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
     def dry_agent_argv(self, phase: Phase, step: Step, key: str, extra: dict | None = None,
                        role: str | None = None) -> list[str]:
         """The command line a fresh first call of `step` would get, built without touching the run."""
-        agent_name = phase.agent or self.cfg.defaults.agent
+        agent_name = self.pick_agent(phase, step, key, None, False)  # no event in a dry run
         agent = self.agents.get(agent_name)
         if agent is None:
             raise ValueError(f"agent {agent_name!r} is not enabled; phase {phase.name!r} needs it")
         role = role or step.role or DEFAULT_ROLE
-        model, _source = resolve_model(self.cfg, phase, step, role, self.overrides)
+        model, _source = self.model_for(phase, step, role, agent_name)
         effort = sizing.floor(self.cfg.effort.default, sizing.is_judgement(phase.name, role), self.cfg.effort.allowed)
         sr = _StepRun(
             phase=phase, step=step, key=key, mode="first", role=role, agent_name=agent_name, agent=agent,
@@ -1007,26 +1007,23 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             soft = self.run.state.get("soft_budget_usd")
             if soft and spend >= soft and not self._soft_noted(soft):
                 self.run.emit("budget_soft_reached", spend_usd=spend, soft_usd=soft, hard_usd=budget)
-                notify_run(self.cfg, self.run, f"spent ${spend:.2f}: past the soft budget ${soft:.2f}; "
-                                               f"it goes on and stops at ${budget:.2f}")
-            if budget and spend >= budget:
-                which = "hard budget" if soft is not None else "budget"  # a run from before the soft budget has one
-                return self._stop(sr, "budget_exceeded", f"The run has spent ${spend:.2f} of its ${budget:.2f} {which}.")
-            # The hard mark holds a Claude step's fresh session and its first call, never a resume within the step.
-            first_call = not (self.run.state["steps"].get(sr.key) or {}).get("attempts", 0)
-            if sr.agent_name == "claude" and (turn.resume is None or first_call):
-                if not self.hold_for_hosts(sr.phase.name):  # a host switched off: wait, holding no run cap slot
-                    return "stopped"
-                if not self.govern(sr.key, "hard", sr.phase.name):
+                notify_run(self.cfg, self.run, f"spent ${spend:.2f}: past the soft budget ${soft:.2f}; it goes on and stops at ${budget:.2f}")
+            if budget and spend >= budget:  # a run from before the soft budget has one budget, not a hard one
+                return self._stop(sr, "budget_exceeded", f"The run has spent ${spend:.2f} of its ${budget:.2f} {'hard budget' if soft is not None else 'budget'}.")
+            # The hard mark holds a Claude step's fresh session and its first call, never a resume within the step. A host switched off: wait, holding no run cap slot.
+            if sr.agent_name == "claude" and (turn.resume is None or not (self.run.state["steps"].get(sr.key) or {}).get("attempts", 0)):
+                if not (self.hold_for_hosts(sr.phase.name) and self.govern(sr.key, "hard", sr.phase.name)):
                     return "stopped"
 
             with run_cap.working(f"{sr.phase.name}/{run_cap.CAP_STEP}", stop_on_halt=True) as go_on:
                 if not go_on:  # paused or cancelled while the run cap held it
                     return "stopped"
-                called = self._call(sr, turn)
+                called = self.call_or_fall_back(sr, turn)
+            if isinstance(called, _Turn):  # the step's own agent is not installed: it starts again on its phase's
+                turn = called
+                continue
             if called.brief_error is not None:  # no agent ran: the session can't have its brief, so a fresh one starts
-                replaced = self._replace_brief(sr, turn, called.brief_error)
-                if replaced is None:
+                if (replaced := self._replace_brief(sr, turn, called.brief_error)) is None:
                     return "stopped"
                 turn = replaced
                 continue
@@ -1035,12 +1032,14 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             outcome = called.outcome  # set whenever `brief_error` is not
             if called.refused:  # the git state changed: nothing that reads the tree has run, and nothing may
                 return self._fail(sr, called.refused)
-            violations = check_step(self.cfg, self.worktree, sr.start_head, sr.start_tree, called.after,
-                                    outcome.tool_calls, self._forbid(sr), read_only=self._guard_read_only(sr))
-            if self._fenced(sr.step, sr.key):
-                violations = [*violations, *self._outside_output(sr, missing_ok=True)]
+            violations = check_step(self.cfg, self.worktree, sr.start_head, sr.start_tree, called.after, outcome.tool_calls, self._forbid(sr), read_only=self._guard_read_only(sr))
+            violations = [*violations, *(self._outside_output(sr, missing_ok=True) if self._fenced(sr.step, sr.key) else [])]
             if violations:
                 return self._fail(sr, violations)
+            fell, read = self.fallback_check(sr, called)  # a step on its own agent: a call that failed runs again on its phase's
+            if fell is not None:
+                turn = fell
+                continue
             if outcome.interruption is not None and outcome.interruption.kind == "cli_flags":
                 return self._stop(sr, "blocked", self._refused_flag_summary(sr, outcome.interruption.detail))
             if outcome.resume_failed:
@@ -1049,13 +1048,11 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
                     continue
                 return self._stop(sr, "blocked", f"Could not resume agent session {turn.resume}.")
             if outcome.timed_out:
-                limit = self.cfg.defaults.step_timeout_min
-                return self._stop(sr, "step_timeout", f"The agent call ran past the step timeout ({limit} min).")
+                return self._stop(sr, "step_timeout", f"The agent call ran past the step timeout ({self.cfg.defaults.step_timeout_min} min).")
             if outcome.stalled:
                 quiet = round((outcome.idle_limit_s or 0) / 60, 1)
                 self.run.emit("watchdog_fired", key=sr.key, idle_min=quiet)
-                return self._stop(sr, "step_timeout",
-                                  f"The agent made no progress for {quiet} min, so the runner ended the session.")
+                return self._stop(sr, "step_timeout", f"The agent made no progress for {quiet} min, so the runner ended the session.")
             if outcome.capped and sr.step.role == "review":  # a truncated review is never a complete one
                 if outcome.interruption is not None:  # the usage window refused it: held, and its result never read
                     next_turn = self._hold(sr, turn, outcome.interruption)
@@ -1067,7 +1064,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
                 self._cap_stop(sr, outcome.capped, None, wrapped=False)
                 return "stopped"
 
-            result, error = self._read_result(sr)
+            result, error = read or self._read_result(sr)  # `read`: the fallback check already read it
             if result is not None and outcome.capped:  # it wrote its result before the cap: a result as any other
                 self._emit_capped(sr, outcome.capped, turn, wrap_up=False)
             if result is None:
@@ -1967,7 +1964,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         fresh session, or a resumed turn, has none: a resumed session was told at its start."""
         extra = {k: v for k, v in sr.extra.items() if k != "read_only_note"}
         if sr.read_only:
-            note = fmt(READ_ONLY_NOTE, {"progress": self._values(sr)["progress"]})
+            note = fmt(getattr(sr.agent, "read_only_note", None) or READ_ONLY_NOTE, {"progress": self._values(sr)["progress"]})
             table = results_table(self.run.events.read())
             extra["read_only_note"] = f"{note}\n\n{table}" if table else note
         sr.extra = extra

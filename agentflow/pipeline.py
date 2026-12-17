@@ -64,7 +64,7 @@ from agentflow.autonomy import (
 )
 from agentflow import (
     auto_merge, backlog_writes, claim_sync, claims_boards, constraint, doubt, finding_issues, git_auth, governor, graph_pin, integrations, integrations_run, layers, overlays, pack, preflight, route_lane, run_env, safeio, slots, speculation,
-    work_source, worktree_cleanup_run,
+    work_source, worktree_cleanup_run, cross_review,
 )
 from agentflow.commit_checks import runner_head
 from agentflow.conditions import Ctx, evaluate, fmt, make_ctx
@@ -1177,7 +1177,7 @@ def _review_findings(cfg: Config, run: Run, phase: str) -> list[str]:
     lines += [f"`{f['key']}`: {finding_line(f)[2:]}" for f in phase_findings(cfg, run, phase)]
     blocking = blocking_of(cfg, phase_findings(cfg, run, phase))
     lead = [f"**{len(blocking)} blocking finding(s) are still open.** Approving ships them.", ""] if blocking else []
-    return [*lead, *(f"- {line}" for line in lines)]
+    return [*cross_review.page_lead(cfg, run.events.read(), run.state["pipeline"], phase), *lead, *(f"- {line}" for line in lines)]
 
 
 def _triage_section(cfg: Config, run: Run, phase: str) -> str:

@@ -253,11 +253,11 @@ def _on_step_started(state: dict, ev: dict) -> None:
     key = ev["key"]
     row = _step_row(state, key, ev.get("phase"))
     row["status"] = "running"
-    for field in ("agent", "model", "model_source", "effort"):
+    if row.get("agent") not in (None, ev.get("agent") or row["agent"]):  # moved to another agent (a review fallback): its
+        row["session_id"] = None  # session is the other agent's; the pin and read-only setting are bound to that session
+    for field in ("agent", "model", "model_source", "effort", "round"):
         if ev.get(field) is not None:
             row[field] = ev[field]
-    if ev.get("round") is not None:
-        row["round"] = ev["round"]
     state["step"] = key
     state["phase"] = row["phase"] or state["phase"]
     if isinstance(ev.get("task"), dict):
@@ -1141,8 +1141,8 @@ REQUIRED: dict[str, tuple[Any, ...]] = {
     "phase_skipped": ("phase",),
     "phase_approval_raised": ("phase",),
     "phase_approved": ("phase",),
-    "phase_ready": ("phase",),
-    "run_marked_done": ("phase",),
+    "phase_ready": ("phase",), "run_marked_done": ("phase",),
+    "review_agent_fallback": ("key", "wanted", "ran_on", "reason"),
     "phase_rejected": ("phase",),
     "speculation_started": ("phase", "after", "basis"),
     "speculation_ended": ("phase", "outcome"),

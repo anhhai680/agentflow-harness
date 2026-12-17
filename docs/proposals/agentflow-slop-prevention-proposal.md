@@ -1,6 +1,6 @@
 # Hardening `agentflow-harness` Against AI Slop: A Solution Proposal
 
-Status: V1 done (2026-12-13). The five V1 modules shipped; `cross-model-review` (V2) is open. See §6 "What shipped".
+Status: V1 done (2026-12-13). The five V1 modules shipped, and `cross-model-review` (V2) is shipped by this change. See §6 "What shipped".
 
 ## 1\. Why Automating an Unconstrained Harness Amplifies AI Slop
 
@@ -172,6 +172,7 @@ spec's "Out of scope (deferred)" section says what it left out and why.
 | §4.5 | `retro-checks` | `docs/specs/agentflow-retro-checks.md` | #175 | Each retro lesson names its enforcement (`test`, `lint`, `validate`, `prose`); one that isn't prose becomes a backlog item for the check. |
 | §4.4, §5 Phase 3 | `merge-doors` | `docs/specs/agentflow-merge-doors.md` | #183 | `reverts.py`, `reverts_run.py`: a per-lane revert rate over the newest 100 settled PRs. A listed lane auto-merges only with at least 20 settled merged PRs at a rate of at most `ci.max_revert_rate` (default 5%), and a PR touching `ci.auto_merge_exclude` globs or the CI floor is only marked ready. |
 | §3.3 | — | — | — | The pack sets `graph: {enabled: true}`. |
+| §4.3 | `cross-model-review` | `docs/specs/agentflow-cross-model-review.md` | this change | A read-only review step may set `agent: codex` (the step-level `agent:` key, protected with the workflow). The runner holds Codex read-only, estimates its cost from `agents.codex.prices`, falls back to the phase's agent when Codex can't run, and says `cross-model` or `single-model` in the PR's Review section. This pack still keeps Codex disabled. |
 
 ### Changed from this proposal
 
@@ -184,8 +185,6 @@ spec's "Out of scope (deferred)" section says what it left out and why.
 
 ### Still open
 
-- **`cross-model-review`** (§4.3): `review` on a different agent than `build`. A `backlog.yml` item, deferred while
-  Codex stays disabled in this pack.
 - **Deferred, with no backlog item yet:** screenshots and DOM capture in verify (§4.1); runner-run smoke commands and
   a headless dashboard driver (§4.2 item 2); property-based UI checks and state charts (§4.2 item 3); selecting
   `BLE001`; revert PRs read from the host, per-lane limits and "Reapply" commits in merge doors; expiring a lesson

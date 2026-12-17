@@ -1669,7 +1669,7 @@ def test_read_only_roles_and_idle_are_editable(shipped):
 def test_the_codex_section_has_no_claude_cache_fields(shipped):
     keys = {tuple(f["key"]) for s in config_edit.form_fields(shipped)["sections"] for f in s["fields"]}
     assert ("agents", "claude", "lean") in keys and ("agents", "codex", "lean") not in keys
-    assert ("agents", "claude", "read_only_roles") in keys and ("agents", "codex", "read_only_roles") not in keys
+    assert ("agents", "claude", "read_only_roles") in keys and ("agents", "codex", "read_only_roles") in keys
     assert config_edit.AGENT_FREE_KEYS[-7:] == ("cache_ttl", "lean", "user_settings", "read_only_roles",
                                                 "max_turns_by_role", "session_budget_usd", "bash_output_chars")
     assert "read_only_roles, max_turns_by_role, session_budget_usd, bash_output_chars" in " ".join(config_edit.PROTECTED)
@@ -2836,13 +2836,13 @@ def test_the_prices_table_lists_the_effective_rows(shipped):
     data = config_edit.form_fields(shipped)
     section = next(s for s in data["sections"] if s["title"] == "Agent: claude")
     keys = [tuple(f["key"]) for f in section["fields"]]
-    assert keys[keys.index(("agents", "claude", "session_budget_usd")) + 1] == PRICES
+    assert PRICES in keys and keys.index(("agents", "claude", "read_only_roles")) < keys.index(PRICES)
     field = _fields(shipped)[PRICES]
     assert field["kind"] == "table" and field["columns"] == list(config.PRICE_KEYS)
     assert field["value"] == yaml.safe_load(SHIPPED)["agents"]["claude"]["prices"]
     assert field["help"].startswith("USD per 1M tokens")      # every row is the pack's own: no inherited-row note
     assert config_edit._INHERITED_ENTRY not in field["help"]
-    assert ("agents", "codex", "prices") not in _fields(shipped)
+    assert _fields(shipped)[("agents", "codex", "prices")]["kind"] == "table"  # every agent prices its sessions
 
 
 def test_a_new_price_row_is_written_whole(shipped):

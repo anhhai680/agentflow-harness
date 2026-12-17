@@ -299,6 +299,8 @@ flowchart TB
 | **Autonomy** | `autonomy.py` | `Resolver` sessions for stops, refine rounds on blocking findings, auto-answers to recommended questions (except `boundary` questions). |
 | | `finding_issues.py`, `finding_issue_lane.py` | Review findings queued by `autonomy.residual_findings: issue`, filed as one issue or work item each through `Tracker.file_finding` after `finish` opens the PR (`finding_untracked` when one cannot be). A tracker names its body format (`finding_format`: Markdown for GitHub, HTML for Azure Boards) and item prefix (`ref_prefix`: `#` or `AB#`); `AzureTracker.file_finding` creates the work item and then links it to the run's item (`finding_link_failed` when that second write fails, never a stop). Playbook §19 is the Azure DevOps chapter. |
 | | `doubt.py` | Adversarial review of a spec or plan before approval, reconcile rounds, dispositions and stop rules. |
+| | `step_agent.py` | Pure: `step_agent(cfg, phase, step)`, the agent a step runs on (the step's, else the phase's, else `defaults.agent`), and `speculation_writes`, which checks each review step's own agent. |
+| | `cross_review.py` / `cross_review_lane.py` | Cross-model review. The pure rules (which agents built, which reviewed, the `cross-model` or `single-model` label, the PR's "Review" section and the approval page's lead line, all from the run's events) and the `Executor` mixin that picks the agent, falls back to the phase's agent with `review_agent_fallback` (disabled, not installed, failed, timeout) and starts a fresh session there. |
 | | `overlays.py` | The security overlay: extra skills, a review agent and an approval note when `security_path` holds. |
 | **Safety** | `guards.py` | Refuses forbidden paths, `.agentflow/**`, moving `HEAD`, user-only skills and rejected trailers. |
 | | `gitops.py`, `commit_checks.py` | The only code that commits and pushes, always in the runner (`delete_remote_branch` too). It runs no `gh`: the pull-request calls live in `forge_github.py`, and `gitops` no longer re-exports the moved names (A2 removed them). Includes the hardened `read_blob` / `verified_tree_paths`. |
@@ -421,6 +423,8 @@ The diagram shows the **engine's default** workflow. A pack that writes the `ste
 - It has no automated doubt review: `spec_review`, `spec_reconcile`, `plan_review` and `plan_reconcile` are absent, so the spec and the plan go straight to the human approval. Instead, on a security path, `plan`'s approval note offers `doubt-driven-development` for the human to run. The runner never runs it.
 
 Use `agentflow config show --effective phases`, or `agentflow explain <lane> --module <id>`, to see what a given pack runs.
+
+A step's agent can differ from its phase's. `step_agent.py`'s `step_agent(cfg, phase, step)` is `step.agent`, else the phase's `agent`, else `defaults.agent`, and every place that picks an agent calls it. Only a read-only `role: review` step may set it (`validate` enforces that). If that agent is disabled, not installed, ends with no valid result or times out, `cross_review_lane.py` records `review_agent_fallback` and runs the step once, in a fresh session, on the phase's own agent. `cross_review.py` turns the run's events into the PR's "Review" section and the approval page's lead line (`cross-model` or `single-model`).
 
 ```mermaid
 flowchart LR
