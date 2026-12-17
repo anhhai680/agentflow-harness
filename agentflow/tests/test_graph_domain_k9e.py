@@ -16,7 +16,7 @@ from test_graph_languages import edges_of
 from agentflow import graph_store, graph_walk
 from agentflow.config import GraphPolicy, load_config
 from agentflow.graph_model import Edge, Node
-from agentflow.graph_resolve import entity_key, model_key, snake, table_key
+from agentflow.graph_resolve_domain import entity_key, model_key, snake, table_key
 from agentflow.graph_walk import NO_ENTITY, DEdge, DNode, Missing, Target, cut, domain, entities, resolve
 
 FIXTURES = Path(__file__).parent / "fixtures" / "graph"

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from agentflow import graph_resolve
+from agentflow import graph_resolve_core
 from agentflow.graph_model import Bind, Def, Facts, Import, Ref, Route, Wire
-from agentflow.graph_resolve import (MAX_SAME_NAME, NAME_FALLBACK_MAX, ScriptScope, _Lookups, fallback_name, provided, resolve,
-                                     wanted)
+from agentflow.graph_resolve import provided, resolve, wanted
+from agentflow.graph_resolve_script import NAME_FALLBACK_MAX, ScriptScope, fallback_name
+from agentflow.graph_resolve_core import MAX_SAME_NAME, _Lookups
 from agentflow.tests.test_graph_resolve import Idx, _edges
 
 
@@ -419,7 +420,7 @@ def test_fallback_is_bounded(monkeypatch):  # hostile input: a file of thousands
     _, edges = resolve("r", "app.js", app, index)
     assert len([k for k in asked if k.startswith("method:js:")]) == count
     assert len([e for e in edges if e.kind == "calls"]) == count
-    monkeypatch.setattr(graph_resolve, "MAX_LOOKUPS", 50)
+    monkeypatch.setattr(graph_resolve_core, "MAX_LOOKUPS", 50)
     asked.clear()
     _, edges = resolve("r", "app.js", app, index)
     assert len([k for k in asked if k.startswith("method:js:")]) == 50
@@ -505,7 +506,7 @@ def test_five_hundred_implementers_make_no_edge_within_the_budget():
     asked.clear()
     _, edges = resolve("r", "clock.ts", clock, index)
     assert not [e for e in edges if e.kind == "binds"]
-    assert len(set(asked)) <= graph_resolve.MAX_LOOKUPS
+    assert len(set(asked)) <= graph_resolve_core.MAX_LOOKUPS
 
 
 def _store_service(origin: str, how: str = "field", ref: str = "this.repo.save") -> Facts:

@@ -6,7 +6,9 @@ import pytest
 
 from agentflow import graph_syntax_go
 from agentflow.graph_model import Facts, Import, Ref
-from agentflow.graph_resolve import MAX_SAME_NAME, go_binding, go_target, provided, resolve, wanted
+from agentflow.graph_resolve import provided, resolve, wanted
+from agentflow.graph_resolve_core import MAX_SAME_NAME
+from agentflow.graph_resolve_go import go_binding, go_target
 from agentflow.tests.test_graph_resolve import Idx, _def, _edges
 from agentflow.tests.test_graph_resolve_jvm import _cls, _meth
 
@@ -291,7 +293,7 @@ def test_a_head_bound_by_more_than_max_same_name_imports_is_not_looked_up():
 
 
 def test_an_import_path_of_too_many_segments_names_nothing_and_wants_nothing():
-    from agentflow.graph_resolve import MAX_GO_SEGMENTS
+    from agentflow.graph_resolve_go import MAX_GO_SEGMENTS
 
     long_path = "example.com/acme/" + "/".join(f"s{i}" for i in range(93))  # 95 segments
     user = _go("main", imports=[Import(long_path, "", "", 0, 1)], defs=[_def("main")], refs=[Ref("s92.F", 2, "main")])
@@ -303,7 +305,7 @@ def test_an_import_path_of_too_many_segments_names_nothing_and_wants_nothing():
 
 
 def test_a_go_file_stops_resolving_references_at_the_lookup_budget():
-    from agentflow.graph_resolve import MAX_LOOKUPS
+    from agentflow.graph_resolve_core import MAX_LOOKUPS
     from agentflow.tests.test_graph_resolve_jvm import Counting
 
     dots = [Import(f"example.com/acme/p{i}", "*", "", 0, i + 1) for i in range(2_000)]

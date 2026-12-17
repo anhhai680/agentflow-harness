@@ -498,3 +498,9 @@ items:
     title: "GitHub issue #208"
     status: done
     issue: 208
+  - id: issue-210
+    plan: docs/plans/2026-12-17-issue-210-issue-210-graph-resolve-py-split-it-into.md
+    spec: docs/specs/agentflow-issue-210.md
+    title: "GitHub issue #210"
+    status: done
+    issue: 210

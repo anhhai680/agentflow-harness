@@ -4,10 +4,13 @@ import inspect
 
 import pytest
 
-from agentflow import graph_resolve
+from agentflow import graph_resolve, graph_resolve_domain
 from agentflow.graph_model import Def, Edge, Node, Ref, node_id
-from agentflow.graph_resolve import MAX_SAME_NAME, _FileEdges, _kind_of, _run_passes, _Spent
+from agentflow.graph_resolve import _run_passes
+from agentflow.graph_resolve_core import MAX_SAME_NAME, _FileEdges, _kind_of, _Spent
 
+# the passes `resolve` reaches only through the domain module's own helpers, so the facade does not carry them
+DOMAIN_PASSES = ("_is_entity", "_entity_targets")
 # resolve's former closures and the `_FileEdges` member each became
 LIFTED = {
     "add": "add",
@@ -171,7 +174,8 @@ def test_closure_is_lifted():
         assert callable(getattr(_FileEdges, member))
     for closure, name in LIFTED_PASSES.items():
         assert closure not in nested, f"{closure} is still a closure of resolve"
-        assert callable(getattr(graph_resolve, name))
+        owner = graph_resolve_domain if name in DOMAIN_PASSES else graph_resolve
+        assert callable(getattr(owner, name))
 
 
 def test_resolve_shape():
@@ -202,11 +206,11 @@ class _CountingReads:
 def test_is_entity_caches_in_the_given_dict():
     reads = _CountingReads()
     classes: dict[str, set[str]] = {"a.py": {"A"}}
-    assert graph_resolve._is_entity(classes, reads, "a.py", "A") is True
+    assert graph_resolve_domain._is_entity(classes, reads, "a.py", "A") is True
     assert reads.calls == 0
-    assert graph_resolve._is_entity(classes, reads, "b.py", "B") is False
-    assert graph_resolve._is_entity(classes, reads, "b.py", "B") is False
+    assert graph_resolve_domain._is_entity(classes, reads, "b.py", "B") is False
+    assert graph_resolve_domain._is_entity(classes, reads, "b.py", "B") is False
     assert reads.calls == 1
     assert classes["b.py"] == set()
-    assert graph_resolve._is_entity({}, reads, "b.py", "B") is False
+    assert graph_resolve_domain._is_entity({}, reads, "b.py", "B") is False
     assert reads.calls == 2

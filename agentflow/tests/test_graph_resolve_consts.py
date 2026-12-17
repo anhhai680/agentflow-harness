@@ -5,10 +5,12 @@ from __future__ import annotations
 import pytest
 from test_graph_resolve import Idx
 
-import agentflow.graph_resolve as gr
+import agentflow.graph_resolve_routes as gr
 from agentflow.graph_http import SEGMENT_LOOKUPS, seg_keys
 from agentflow.graph_model import Arg, Call, CallSite, Const, Facts, Part, Route, Wrapper
-from agentflow.graph_resolve import Resolved, derived_wants, provided, resolve, resolved_calls, wanted
+from agentflow.graph_resolve import derived_wants, provided, resolve, wanted
+from agentflow.graph_resolve_core import MAX_SAME_NAME
+from agentflow.graph_resolve_routes import Resolved, resolved_calls
 
 H = Part("hole", "")
 
@@ -72,7 +74,7 @@ def test_a_constant_in_two_files_resolves_only_when_the_values_agree(value, want
 
 
 def test_more_than_max_same_name_providers_is_unresolved():
-    copies = {f"C{i}.cs": URLS for i in range(gr.MAX_SAME_NAME)}
+    copies = {f"C{i}.cs": URLS for i in range(MAX_SAME_NAME)}
     idx, caller = world(Facts(lang="csharp", sites=(site("", "GET", (ref("ActionUrl.List"),)),)), **copies)
     assert resolved_calls("Svc.cs", caller, idx) == Resolved((), 1, 0)
 

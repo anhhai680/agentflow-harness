@@ -782,11 +782,11 @@ def test_screen_routes():
     raw["routes"][0]["path"] = "/a b"
     assert gm.check_facts(raw, "csharp", 3) is None
     assert gm.ROUTE_KINDS == ("http", "rpc", "screen", "msg")
-    from agentflow import graph_resolve
+    from agentflow import graph_resolve_core
 
-    assert graph_resolve.route_key(screen) == "screen:/cart"
-    assert graph_resolve.route_key(gm.Route("http", "GET", "/u", "", 1, "", "")) == "http:GET:/u"  # unchanged
-    assert graph_resolve.route_key(gm.Route("rpc", "M", "S/M", "", 1, "", "")) == "grpc:S/M"  # unchanged
+    assert graph_resolve_core.route_key(screen) == "screen:/cart"
+    assert graph_resolve_core.route_key(gm.Route("http", "GET", "/u", "", 1, "", "")) == "http:GET:/u"  # unchanged
+    assert graph_resolve_core.route_key(gm.Route("rpc", "M", "S/M", "", 1, "", "")) == "grpc:S/M"  # unchanged
 
 
 def test_a_route_handler_is_a_dotted_name_or_empty():
