@@ -21,7 +21,8 @@ from agentflow import flow as flow_cli
 from agentflow.config import GraphPolicy, load_config
 from agentflow.graph_model import Bind, Def, Edge, Facts, Node, Ref, Route
 from agentflow.graph_python import extract
-from agentflow.graph_resolve import ScriptScope, _Lookups, resolve
+from agentflow.graph_resolve import ScriptScope, resolve
+from agentflow.graph_resolve_core import _Lookups
 from agentflow.tests.test_graph_resolve import Idx
 
 
@@ -318,7 +319,7 @@ def test_a_projects_own_abc_is_not_abstract():
 
 
 def test_binds_cap():
-    from agentflow.graph_resolve import MAX_SAME_NAME
+    from agentflow.graph_resolve_core import MAX_SAME_NAME
 
     def repo(count: int) -> dict[str, str]:
         return {"svc.py": ABSTRACT_SERVICE, **{f"i{n}.py": _implements(f"Impl{n}") for n in range(count)}}
@@ -399,7 +400,7 @@ def test_an_inheritance_cycle_ends():
 
 
 def test_a_10000_deep_chain_stays_in_the_caps():
-    from agentflow.graph_resolve import MAX_LOOKUPS
+    from agentflow.graph_resolve_core import MAX_LOOKUPS
 
     depth = 10_000
     files = {"t0.py": "from abc import ABC\nclass T0(ABC):\n    def m(self): ...\n"}

@@ -9,8 +9,8 @@ import pytest
 
 from agentflow.graph_model import Action, Bind, Call, Convention, Def, Facts, Import, Ref, Route, Wire
 from agentflow.graph_pages_csharp import DEFAULT_TEMPLATE
-from agentflow.graph_resolve import (CONVENTION_FILES_MAX, HANDLER_WINDOW, INHERIT_DEPTH, MAX_LOOKUPS, MAX_SAME_NAME,
-                                     convention_routes, derived_keys, enclosing_type, provided, resolve, wanted)
+from agentflow.graph_resolve import CONVENTION_FILES_MAX, HANDLER_WINDOW, convention_routes, derived_keys, provided, resolve, wanted
+from agentflow.graph_resolve_core import INHERIT_DEPTH, MAX_LOOKUPS, MAX_SAME_NAME, enclosing_type
 from agentflow.tests.test_graph_resolve import Idx, _edges
 from agentflow.tests.test_graph_resolve_jvm import CS, Counting
 

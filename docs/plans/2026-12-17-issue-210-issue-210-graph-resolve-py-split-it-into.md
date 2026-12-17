@@ -66,7 +66,7 @@ Task order follows the imports: core → jvm → go, domain, razor → routes �
 - Produces: `graph_resolve.__all__`, exactly the ten names of step 5.
 - Produces, in the guard test: `_sources() -> dict[str, str]` (file name → text of each `agentflow/graph_resolve*.py`, by glob), `_siblings(sources) -> dict[str, set[str]]`, `_core_hits(sources) -> list[str]`, `_cycle_hits(sources) -> list[str]`.
 
-- [ ] **Step 1: Write the guard test** `agentflow/tests/test_graph_resolve_split.py`. Use `graphlib.TopologicalSorter` for the cycle (`CycleError.args[1]` is the path). Each message names the file or files and the rule.
+- [x] **Step 1: Write the guard test** `agentflow/tests/test_graph_resolve_split.py`. Use `graphlib.TopologicalSorter` for the cycle (`CycleError.args[1]` is the path). Each message names the file or files and the rule.
 
 ```python
 CORE = "graph_resolve_core.py"
@@ -100,7 +100,7 @@ def test_a_shared_import_is_no_cycle():
                         "graph_resolve_go.py": core, CORE: ""}) == []
 ```
 
-- [ ] **Step 2: Point the existing tests at core.** These five files read `MAX_LOOKUPS`, which the facade stops importing, so they must change now. Each one takes every core name it uses from core. The other files that use core names change in the task that already edits them (Tasks 3, 4 and 6); until then they still work through the facade. Line numbers are today's.
+- [x] **Step 2: Point the existing tests at core.** These five files read `MAX_LOOKUPS`, which the facade stops importing, so they must change now. Each one takes every core name it uses from core. The other files that use core names change in the task that already edits them (Tasks 3, 4 and 6); until then they still work through the facade. Line numbers are today's.
 
 | Test file | Edit |
 |---|---|
@@ -110,17 +110,17 @@ def test_a_shared_import_is_no_cycle():
 | `test_graph_resolve_k9c.py:24`, `:321`, `:402` | `_Lookups`, `MAX_SAME_NAME`, `MAX_LOOKUPS` from core |
 | `test_graph_resolve_node.py:5`, `:7`, `:422`, `:508` | `MAX_SAME_NAME`, `_Lookups` from core; patch and read `graph_resolve_core.MAX_LOOKUPS`; import `graph_resolve_core` in place of `graph_resolve` |
 
-- [ ] **Step 3: Run to verify they fail**
+- [x] **Step 3: Run to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve_split.py agentflow/tests/test_graph_resolve_node.py --import-mode=prepend -q`
 Expected: `test_core_imports_no_sibling` fails on `CORE in sources`; `test_graph_resolve_node.py` fails to import `agentflow.graph_resolve_core`.
 
-- [ ] **Step 4: Create `agentflow/graph_resolve_core.py`.** Docstring: one line saying it holds the helpers that two or more of the `graph_resolve_*` modules share. Then `from __future__ import annotations`, the imports, and these lines of `git show 3609518f:agentflow/graph_resolve.py`, in this order:
+- [x] **Step 4: Create `agentflow/graph_resolve_core.py`.** Docstring: one line saying it holds the helpers that two or more of the `graph_resolve_*` modules share. Then `from __future__ import annotations`, the imports, and these lines of `git show 3609518f:agentflow/graph_resolve.py`, in this order:
   262–263, 271, 273, 289, 296–305, 326–342, 378–385, 916–917, 924–932, 1032–1049, 1128–1129, 1288–1400, 1482–1487, 1496–1500, 1549–1562, 1636–1649, 1783–1809, 2374–2381. The banners `# --- choosing a provider ---` (1285) and `# --- edges ---` (1546) go with them.
   - Copy by line range with a throwaway `python -c` script; retyping 3,000 lines risks a silent change. Remove the definitions from `graph_resolve.py` by name (the line numbers shift after the first cut).
   - Imports: `Callable`, `Mapping`, `Sequence`; `Protocol`; `is_abstract_type`, `python_abstract` (`graph_bind`); `Def`, `Edge`, `Facts`, `Node`, `Ref`, `Route`, `node_id` (`graph_model`); `language` (`graph_select`).
 
-- [ ] **Step 5: Update the facade's imports.** `graph_resolve.py` imports from core every core name its remaining code uses, plus `INHERIT_DEPTH`; ruff's F821 and F401 name what is missing or left over. After the imports add:
+- [x] **Step 5: Update the facade's imports.** `graph_resolve.py` imports from core every core name its remaining code uses, plus `INHERIT_DEPTH`; ruff's F821 and F401 name what is missing or left over. After the imports add:
 
 ```python
 __all__ = ["HANDLER_WINDOW", "INHERIT_DEPTH", "Resolved", "derived_keys", "derived_wants", "file_node", "provided", "resolve",
@@ -129,7 +129,7 @@ __all__ = ["HANDLER_WINDOW", "INHERIT_DEPTH", "Resolved", "derived_keys", "deriv
 
   The `check-loc` hook refuses a single Write or Edit that grows a file over 1,000 lines, so remove the moved code before adding the imports.
 
-- [ ] **Step 6: Check that nothing was lost or changed**
+- [x] **Step 6: Check that nothing was lost or changed**
 
 Run:
 ```bash
@@ -142,13 +142,13 @@ print("LOST", *(Counter(old.splitlines(True)) - Counter(new)), sep="\n")'
 ```
 Expected: after `LOST`, only lines of the old import block.
 
-- [ ] **Step 7: Run the graph tests and lint**
+- [x] **Step 7: Run the graph tests and lint**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_resolve_split.py agentflow/tests/test_graph_file_edges.py agentflow/tests/test_graph_resolve.py agentflow/tests/test_graph_resolve_k9.py agentflow/tests/test_graph_resolve_k9c.py agentflow/tests/test_graph_resolve_node.py agentflow/tests/test_graph_resolve_jvm.py agentflow/tests/test_graph_resolve_go.py agentflow/tests/test_graph_resolve_consts.py agentflow/tests/test_graph_domain_k9e.py agentflow/tests/test_graph_model.py agentflow/tests/test_graph_build.py agentflow/tests/test_graph_walk.py --import-mode=prepend -q`
 Expected: all pass: the 818 tests of today plus the guard's.
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 8: Commit** (the runner commits): "Move graph_resolve's shared helpers into graph_resolve_core"
+- [x] **Step 8: Commit** (the runner commits): "Move graph_resolve's shared helpers into graph_resolve_core"
 
 ---
 
