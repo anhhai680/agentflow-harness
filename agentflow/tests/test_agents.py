@@ -375,12 +375,6 @@ def test_other_calls_keep_their_argv(cfg, call, runs):
     assert claude.argv(dataclasses.replace(call, read_only_role=False)) == expected
 
 
-def test_codex_ignores_read_only_role(codex, call):
-    assert codex.argv(dataclasses.replace(call, read_only_role=True)) == codex.argv(call)
-    assert getattr(codex, "takes_read_only_role", False) is False
-    assert ClaudeAgent.takes_read_only_role is True
-
-
 def test_a_read_only_codex_call_uses_the_read_only_sandbox(codex, call):
     argv = codex.argv(dataclasses.replace(call, read_only=True))
     assert ("-s", "read-only") in pairs(argv) and argv[-1] == call.prompt

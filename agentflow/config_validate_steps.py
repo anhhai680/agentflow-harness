@@ -20,6 +20,8 @@ from agentflow.config import (
     _engine_cap_roles, _is_int, _join, brief_files, brief_partial, memory_blockers, rules_path_problem,
 )
 from agentflow.config_validate_rules import _all_step_ids, _bad_source_path, _condition_names, _find_cycle
+from agentflow.config_validate_step_agents import edit_key
+from agentflow.step_agent import step_agent
 
 
 class _StepChecks:
@@ -698,28 +700,19 @@ class _StepChecks:
                            "bash_output_chars must be 0 (the CLI's own cap) or a whole number from 1000 to 1000000")
 
     def read_only_roles(self) -> None:
-        """`agents.<name>.read_only_roles`: roles the agent's `models` map has, that no editing step of the agent holds;
-        the runner enforces them only for the claude agent."""
+        """`agents.<name>.read_only_roles`: roles the agent's `models` map has, that no editing step of the agent holds
+        (the step's own agent, `step_agent`). The runner holds a call read-only for the claude and codex agents."""
         cfg = self.cfg
         for name, agent in cfg.agents.items():
             path = _join(f"agents.{name}", "read_only_roles")
             for role in agent.read_only_roles:
                 if role not in agent.models:
                     self.error(path, f"role '{role}' is not in `agents.{name}.models`")
-            if agent.read_only_roles and name != "claude":
-                self.add("warning", path, "only the claude agent's calls are read-only: this has no effect on "
-                         f"`{name}`")
-
-        def edits(step: Step) -> str | None:
-            for key in ("commit", "reconciles", "fix_loop", "output", "expect", "gates"):
-                if getattr(step, key):
-                    return key
-            return None
 
         def walk(step: Step, agent_name: str) -> None:
             agent = cfg.agents.get(agent_name)
             if agent is not None and step.role is not None and step.role in agent.read_only_roles:
-                key = edits(step)
+                key = edit_key(step)
                 if key is not None:
                     self.error(step.path, f"role '{step.role}' is in `agents.{agent_name}.read_only_roles` but the step "
                                f"edits the tree (`{key}`): give it another role, or drop the role from the list")
@@ -728,7 +721,7 @@ class _StepChecks:
 
         for phase in cfg.phases.values():
             for step in phase.steps:
-                walk(step, phase.agent or cfg.defaults.agent)
+                walk(step, step_agent(cfg, phase, step))
         for step in (cfg.record_step, cfg.resolve_step, cfg.retro_step):
             if step is not None:
                 walk(step, cfg.defaults.agent)

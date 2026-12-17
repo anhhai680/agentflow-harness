@@ -7,11 +7,23 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
-## [3.87] - 2026-12-17
+## [3.88] - 2026-12-17
 
 ### Changed
 
 - `flow.py`'s shared repository helpers (`repo_root`, `_find_repo`, `_pack_config`, `_load_cfg`, `_by`, `_human_errors`, `_workspace_or_error`, `_host_line`, `_run_all`) move into the new `agentflow/cli_context.py`, so a command module can use them without importing `flow` (issue 224). No command, flag, message or exit code changes.
+
+## [3.87] - 2026-12-17
+
+### Added
+
+- A step may set its own `agent:` (cross-model review): a read-only `role: review` step such as `branch_review` can run on Codex while the phase stays on Claude. If that agent is disabled, not installed, fails or times out, the runner records `review_agent_fallback` and runs the step once on the phase's agent, and the PR's Review section and the review approval page say `single-model` and why. `explain` and `--dry-run` show the step's agent. `validate` checks where `agent:` may be set. The key is protected with the rest of the workflow.
+- Codex is held read-only for the roles in `agents.codex.read_only_roles` (`-s read-only` whatever its profile says, no writable folder, the result through `--output-last-message`, never resumed), and `validate` refuses sandbox and approval flags in its arguments while the list is not empty.
+- Codex sessions are priced: a cost estimate from `agents.codex.prices` (the engine ships no Codex row, and `validate` warns about a model with none). The Settings page shows the price table and the read-only roles on every agent's section.
+
+### Changed
+
+- Codex sessions count toward `run_budget_usd` and `run_budget_hard_usd` once `agents.codex.prices` has a row for the session's model; before, they were always recorded as 0. A resumed Codex session over-counts its earlier turns.
 
 ### Fixed
 

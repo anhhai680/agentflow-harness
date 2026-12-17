@@ -741,7 +741,7 @@ def _explain_row(line, indent: str) -> str:
         label = f"{line.phase}: {mark}"
     else:
         label = f"{mark}  {line.key.split('/', 1)[1]}"
-    model = f"  [{line.model}]" if line.model else ""
+    model = f"  [{line.agent + ': ' if line.agent else ''}{line.model}]" if line.model else ""  # the agent only for a step that sets `agent:`
     reason = f" ({line.reason})" if line.reason else ""
     return f"{indent}{label}{model}{reason}"
 

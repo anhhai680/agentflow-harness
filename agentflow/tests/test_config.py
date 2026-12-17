@@ -13,6 +13,7 @@ from agentflow import pack
 from agentflow.config import (
     CACHE_TTLS, FLOOR_IDS, ConfigError, Evidence, Issue, Usage, VulnPolicy, load_config, parse_evidence,
 )
+from agentflow.step_agent import speculation_writes, step_agent
 from agentflow.config_validate import validate, validate_usage
 from agentflow.flow import main, repo_root
 from conftest import PYTHON_CONFIG, with_doubt
@@ -3248,14 +3249,13 @@ def test_runner_flags_in_the_command_are_errors(sparse_repo, arg, why):
     assert not errors(_sparse_issues(sparse_repo, claude={"command": ["claude", "--verbose"]}))
 
 
-def test_read_only_roles_on_codex_warns(sparse_repo):
+def test_read_only_roles_on_codex_is_accepted(sparse_repo):
     target = pack.pack_config(sparse_repo)
     data = yaml.safe_load(target.read_text(encoding="utf-8"))
     data["agents"]["codex"] = {"read_only_roles": ["review"]}
     target.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
     found = validate(load_config(target), sparse_repo)
-    assert [(i.level, i.path) for i in found if i.path == "agents.codex.read_only_roles"] == [
-        ("warning", "agents.codex.read_only_roles")]
+    assert [i for i in found if i.path == "agents.codex.read_only_roles"] == []
     assert not [i for i in found if i.level == "error"]
 
 
@@ -3777,11 +3777,11 @@ def test_a_speculated_review_must_run_read_only(tmp_cfg):  # Ruling AA (a)
     assert ramp_errors(tmp_cfg, {}, not_read_only) == []  # only a speculated phase needs it
 
     def on_codex(data: dict) -> None:
-        data["agents"]["codex"].update(enabled=True, read_only_roles=["review"])
+        data["agents"]["codex"].update(enabled=True, read_only_roles=[])
         data["phases"]["plan"]["agent"] = "codex"
-    found = ramp_errors(tmp_cfg, {"speculate": ["plan"]}, on_codex)
+    found = ramp_errors(tmp_cfg, {"speculate": ["plan"]}, on_codex)  # Codex has a read-only mode now, but needs the role
     assert [i.path for i in found] == ["autonomy.speculate"]
-    assert "agent codex does not run read-only" in found[0].message and "has no read-only mode" in found[0].message
+    assert "agent codex does not run read-only" in found[0].message and "agents.codex.read_only_roles" in found[0].message
 
 
 def test_approvals_map_an_approval_phase_to_a_mode(tmp_cfg):
@@ -5062,3 +5062,49 @@ def test_the_github_enterprise_switch_counts_only_from_the_user_file(tmp_cfg):
     on = load_config(tmp_cfg()).switches
     assert on.github_enterprise is True and on.github is True and on.azure_devops is False
     assert load_config(tmp_cfg({"github_enterprise": {"enabled": False}})).switches.github_enterprise is True
+
+
+# ------------------------------------------------------------------ the step-level `agent:` key
+
+
+def _review_step_on(tmp_cfg, agent):
+    def patch(data):
+        steps = data["phases"]["review"]["steps"]
+        next(s for s in steps if isinstance(s, dict) and s.get("id") == "branch_review")["agent"] = agent
+
+    cfg = load_config(tmp_cfg(patch))
+    phase = cfg.phases["review"]
+    return cfg, phase, next(s for s in phase.steps if s.id == "branch_review")
+
+
+def test_step_agent_is_parsed_and_takes_precedence(tmp_cfg):
+    cfg, phase, review = _review_step_on(tmp_cfg, "codex")
+    fix = next(s for s in phase.steps if s.id == "fix_findings")
+    assert review.agent == "codex" and fix.agent is None
+    assert step_agent(cfg, phase, review) == "codex"
+    assert step_agent(cfg, phase, fix) == "claude"  # phase.agent unset: defaults.agent
+
+
+def test_step_agent_falls_back_to_the_phase_agent_before_the_default(cfg):
+    phase = dataclasses.replace(cfg.phases["review"], agent="codex")
+    step = next(s for s in phase.steps if s.id == "fix_findings")
+    assert step_agent(cfg, phase, step) == "codex"
+    assert step_agent(cfg, phase, dataclasses.replace(step, agent="claude")) == "claude"
+
+
+def test_speculation_writes_reads_the_steps_own_agent(tmp_cfg, monkeypatch):
+    from agentflow.agents import ADAPTERS
+
+    cfg, phase, _ = _review_step_on(tmp_cfg, "codex")
+    assert speculation_writes(cfg, phase) is not None  # codex has no read-only mode yet: refused by its name
+    assert "agent codex" in speculation_writes(cfg, phase)
+    monkeypatch.setattr(ADAPTERS["codex"], "takes_read_only_role", True, raising=False)
+    assert "agents.codex.read_only_roles" in speculation_writes(cfg, phase)
+    cfg.agents["codex"].read_only_roles = ("review",)
+    assert speculation_writes(cfg, phase) is None
+
+
+def test_speculation_writes_ignores_the_phase_agent_for_a_step_on_claude(cfg):
+    phase = dataclasses.replace(cfg.phases["review"], agent="codex")
+    steps = [dataclasses.replace(s, agent="claude") if s.role == "review" else s for s in phase.steps]
+    assert speculation_writes(cfg, dataclasses.replace(phase, steps=steps)) is None

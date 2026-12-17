@@ -100,8 +100,8 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from agentflow import (backlog_file, backlog_writes, carry, constraint, finding_issues, forge, overlays, park,
-                       precedent, route, sizing, sources, tracker, verification, vuln, waves)
+from agentflow import (backlog_file, backlog_writes, carry, constraint, cross_review, finding_issues, forge, overlays,
+                       park, precedent, route, sizing, sources, tracker, verification, vuln, waves)
 from agentflow.autonomy import (
     AUTO_BY, FORBIDDEN, GUARD_KIND, PRECEDENT_BY, Resolver, as_finding, blocking_of, finding_line, queues)
 from agentflow.commit_checks import foreign_commits, runner_head
@@ -1941,19 +1941,19 @@ def render_pr_body(run: Run, plan: str | None = None, *, early: bool = False, cf
                f"{' '.join(str(e.get('note', '')).split())}" for e in rejected if e.get("kind") != RECONCILE]
     reconciled = Counter(str(e.get("phase")) for e in rejected if e.get("kind") == RECONCILE)
     refines += [f"- Doubt review: {n} reconcile round(s) on {phase}" for phase, n in reconciled.items()]
-    marked = state.get("marked_done")
     parts = [
         EARLY_LINE if early else None,
         f"Opened by agentflow run `{run.id}` ({state.get('pipeline')}) from branch `{branch}`.",
         _issue_line_for(run, state.get("params") or {}, cfg),
         _security_advisory(run),
         f"Marked done after `{marked['phase']}` by {marked['by']}: the phases under Skipped steps did not run."
-        if marked else None,
+        if (marked := state.get("marked_done")) else None,
         f"Plan: `{plan}`" if plan else "Plan: none",
         spend_line,
         _section("Gates", _gate_lines(state)),
         _section("Verification", verification.render_pr(found, story, verification.stale_sha(events),
                                                         _untested_paths(events), proofs[-1] if proofs else None)),
+        _section("Review", review) if cfg and (review := cross_review.summary_lines(cfg, events, state["pipeline"])) else None,
         _conformance(run, events),
         (_IMPACT_HELD[run.id] if run.id in _IMPACT_HELD else _impact_section(run))[0],
         _section("Skipped steps", _skipped_lines(state)),
