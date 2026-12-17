@@ -495,6 +495,9 @@ def _catalog(raw: dict, *, boards: bool = False) -> list[dict]:
             {"key": ["agents", name, "enabled"], "label": "Enabled", "kind": "bool"},
             {"key": ["agents", name, "models"], "label": "Model by role", "kind": "map", "value_kind": "text"},
             {"key": ["agents", name, "max_turns"], "label": "Max turns", "kind": "int", "min": 1},
+            {"key": ["agents", name, "read_only_roles"], "label": "Read-only roles (no edits, no tests)", "kind": "list"},
+            {"key": ["agents", name, "prices"], "label": "Prices (USD per 1M tokens)", "kind": "table",
+             "columns": list(PRICE_KEYS), "value_kind": "number", "min": 0},
         ]
         if name == "claude":  # the cache and session keys are read by the claude agent alone
             fields += [
@@ -502,13 +505,10 @@ def _catalog(raw: dict, *, boards: bool = False) -> list[dict]:
                  "options": list(CACHE_TTLS)},
                 {"key": ["agents", name, "lean"], "label": "Lean sessions (no project MCP servers)", "kind": "bool"},
                 {"key": ["agents", name, "user_settings"], "label": "Read my own settings and agents", "kind": "bool"},
-                {"key": ["agents", name, "read_only_roles"], "label": "Read-only roles (no edits, no tests)", "kind": "list"},
                 {"key": ["agents", name, "max_turns_by_role"], "label": "Max turns by role (0 = no cap)", "kind": "map",
                  "value_kind": "int", "min": 0},
                 {"key": ["agents", name, "session_budget_usd"], "label": "Spend cap per session by role (USD, 0 = no cap)",
                  "kind": "map", "value_kind": "number", "min": 0},
-                {"key": ["agents", name, "prices"], "label": "Prices (USD per 1M tokens)", "kind": "table",
-                 "columns": list(PRICE_KEYS), "value_kind": "number", "min": 0},
                 {"key": ["agents", name, "bash_output_chars"], "label": "Shell output cap (chars, 0 = the CLI's own)",
                  "kind": "int", "min": 0, "max": 1000000},
             ]

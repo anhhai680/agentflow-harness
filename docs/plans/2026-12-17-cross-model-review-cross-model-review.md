@@ -450,7 +450,7 @@ def test_explain_names_the_agent_only_for_a_step_that_sets_it(flow_repo, capsys)
 **Interfaces:**
 - Consumes: the behaviour of Tasks 2-7, as the docs describe it.
 
-- [ ] **Step 1: Write the failing Settings tests**
+- [x] **Step 1: Write the failing Settings tests**
 
 ```python
 def test_codex_section_lists_prices_and_read_only_roles(tmp_cfg): ...
@@ -460,16 +460,16 @@ def test_a_step_agent_edit_is_a_protected_change(tmp_cfg):
     ...  # a change to phases.review.steps[..].agent is refused as protected ("phases.review")
 ```
 
-- [ ] **Step 2: Run to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit.py --import-mode=prepend -q -k "codex or step_agent"`. Expected: the first two FAIL. The protected-change test may already pass: keep it as a pin.
-- [ ] **Step 3: Implement the form change, then the docs.** §14 gets:
+- [x] **Step 2: Run to see them fail.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit.py --import-mode=prepend -q -k "codex or step_agent"`. Expected: the first two FAIL. The protected-change test may already pass: keep it as a pin.
+- [x] **Step 3: Implement the form change, then the docs.** §14 gets:
   - a `phases.<name>.steps[].agent` line: where it may be set, the fallback, "Protected with the rest of the workflow";
   - the `read_only_roles` line: it now binds Codex too (`-s read-only`, `--output-last-message`, never resumed);
   - the prices line made agent-neutral: the columns Codex uses, that its cost is an estimate, the over-count on a resumed session if Task 1 found `usage: cumulative`, and that the engine ships no Codex row.
 
   The recipe shows `agents.codex.enabled: true`, `read_only_roles: [review]`, an example price row marked "check the vendor's current prices", and the whole `review` phase restated with `agent: codex` on `branch_review`.
-- [ ] **Step 4: Changelog and version.** Under `## [Unreleased]`: `Added` (the step `agent:` key with its fallback, Codex held read-only, Codex cost estimates) and `Changed` (Codex sessions count toward the run budget once a price row exists). Then raise `pyproject.toml` and `pack.ENGINE_VERSION` to the next minor past `main` (3.87 if `main` is still at 3.86). Rename `## [Unreleased]` to `## [3.87] - <date>` and add a fresh, empty `## [Unreleased]` above it.
-- [ ] **Step 5: Run the checks.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit.py agentflow/tests/test_feature_map.py agentflow/tests/test_packaging.py agentflow/tests/test_invariants.py agentflow/tests/test_portability.py --import-mode=prepend -q`, `uvx ruff@0.17.4 check .`, `bin/agentflow validate` (`0 warnings`). Expected: all pass.
-- [ ] **Step 6: Commit:** "Document cross-model review and bump the version".
+- [x] **Step 4: Changelog and version.** Under `## [Unreleased]`: `Added` (the step `agent:` key with its fallback, Codex held read-only, Codex cost estimates) and `Changed` (Codex sessions count toward the run budget once a price row exists). Then raise `pyproject.toml` and `pack.ENGINE_VERSION` to the next minor past `main` (3.87 if `main` is still at 3.86). Rename `## [Unreleased]` to `## [3.87] - <date>` and add a fresh, empty `## [Unreleased]` above it.
+- [x] **Step 5: Run the checks.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit.py agentflow/tests/test_feature_map.py agentflow/tests/test_packaging.py agentflow/tests/test_invariants.py agentflow/tests/test_portability.py --import-mode=prepend -q`, `uvx ruff@0.17.4 check .`, `bin/agentflow validate` (`0 warnings`). Expected: all pass.
+- [x] **Step 6: Commit:** "Document cross-model review and bump the version".
 
 ---
 

@@ -174,6 +174,13 @@ Before a human approves a spec or a plan, a fresh review session reads it, and i
 - **See it work:** the approval page of a spec or plan lists each finding as `R<round>-F<n>` with its disposition, and the finished run's PR shows the reconcile rounds (`doubt.py` numbers and checks them).
 - **Code:** [doubt.py](../agentflow/doubt.py)
 
+### `cross-model-review`: Review on a different agent than build
+A read-only review step can set `agent: codex` in the pack, so a second model reviews what the first built; the runner holds Codex read-only, prices its sessions from `agents.codex.prices`, and falls back to the phase's agent (and says so) when Codex is disabled, missing, fails or times out.
+- **GitHub:** the PR's Review section, one line per step that sets `agent:`: `cross-model`, or `single-model` with the reason
+- **Dashboard:** the review approval page shows the same line above its findings
+- **See it work:** `bin/agentflow explain feature` prints the agent of a step that sets `agent:`, and a finished run's events hold `review_agent_fallback` when a review ran on the phase's agent instead (`cross_review.py` renders the lines, `cross_review_lane.py` falls back).
+- **Code:** [cross_review.py](../agentflow/cross_review.py), [cross_review_lane.py](../agentflow/cross_review_lane.py), [step_agent.py](../agentflow/step_agent.py)
+
 ### `autonomy`: Let the runner settle what it can
 After `plan`, the runner answers questions with the recommended option, runs resolver sessions for stops it can fix, and refines blocking findings, leaving boundary questions to a human.
 - **GitHub:** the PR's Decisions the runner took, Stops the runner settled and Refine rounds sections
