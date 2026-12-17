@@ -221,6 +221,29 @@ def test_user_only_skill_read_via_bash(cfg, tmp_git, git):
     assert [x.kind for x in run_step(cfg, git, tmp_git, lambda: None, calls)] == ["user_only_skill"]
 
 
+@pytest.mark.parametrize("tool, field", [("Write", "content"), ("Edit", "new_string"), ("Edit", "old_string")])
+def test_user_only_skill_path_cited_in_written_text_is_not_flagged(cfg, tool, field):
+    # Issue 219: text an agent writes into a file is not a use of the skill.
+    cited = "see " + ".claude/" + "skills/" + "doubt-driven-development" + "/SKILL.md for details"
+    calls = [{"name": tool, "input": {"file_path": "docs/notes.md", field: cited}}]
+    assert guards._user_only_violations(cfg, calls) == []
+
+
+def test_user_only_skill_detail_is_the_matched_span_not_the_whole_string(cfg):
+    path = ".claude/" + "skills/" + "doubt-driven-development" + "/SKILL.md"
+    bash = "x" * 5000 + " cat " + path + " " + "y" * 5000
+    [v] = guards._user_only_violations(cfg, [{"name": "Bash", "input": {"command": bash}}])
+    assert v.kind == "user_only_skill"
+    assert path in v.detail
+    assert len(v.detail) < 300
+
+
+def test_user_only_skill_in_a_written_files_path_still_trips(cfg):
+    path = ".claude/" + "skills/" + "doubt-driven-development" + "/SKILL.md"
+    calls = [{"name": "Write", "input": {"file_path": path, "content": "x"}}]
+    assert [v.kind for v in guards._user_only_violations(cfg, calls)] == ["user_only_skill"]
+
+
 def test_similar_skill_dir_is_not_flagged(cfg, tmp_git, git):
     calls = [{"name": "Read", "input": {"file_path": ".claude/skills/using-git-worktrees-lite/SKILL.md"}}]
     assert run_step(cfg, git, tmp_git, lambda: None, calls) == []
