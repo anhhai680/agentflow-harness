@@ -163,20 +163,43 @@ disk.
 - **C1 `SEED_ERRORS`**: `tuple[type[BaseException], ...]`, exactly `(OSError, RuntimeError, ValueError,
   platform_compat.PlatformUnsupported)`.
 - **C2 `Seeded`**: a frozen dataclass `(outcome: Literal["wrote", "present", "failed"], path: Path | None, root: str |
-  None, reason: str)`. `present` means something was already at the path or the platform is unsupported, and nothing
-  is printed. `root` is None for a comments-only file. `reason` is the no-root reason or the failure reason.
+  None, reason: str)`. Its fields, by outcome:
+
+  | `outcome` | When | `path` | `root` | `reason` |
+  |---|---|---|---|---|
+  | `wrote` | `safeio.write_new` succeeded (an error from `make_owner_only` afterwards included) | the file | the entry, or None for a comments-only file | `""` with a root, else C3's no-root reason |
+  | `present` | `FileExistsError`, `SymlinkRefused` or `PlatformUnsupported` | the path | None | `""` |
+  | `failed` | any other member of `SEED_ERRORS` (D6) | the path, or None when `layers.user_config_path()` itself raised | None | `printable`-ready text of the error (`str(exc)`, or the class name when that is empty) |
+
+  `present` prints nothing anywhere (D4).
 - **C3 `root_entry(parent: PurePath, home: PurePath) -> tuple[str | None, str]`**: pure (no file, clock, env or
-  subprocess). Returns the section 2 table's entry and `""`, or `None` and the reason.
-- **C4 `render(root: str | None) -> str`**: pure. The file text of section 3. With a root, its YAML loads as
-  `{"workspace": {"roots": [root]}}`. Without one, it loads as None.
-- **C5 `seed(repo: Path) -> Seeded`**: never raises any of `SEED_ERRORS` (and doesn't catch a `KeyboardInterrupt`).
+  subprocess). Applies the section 2 table, then the round-trip check of section 2 (`yaml.safe_load(render(entry))`
+  through `layers.workspace_settings`, whose `.roots` must equal `(entry,)`; a `LayerError` or a mismatch gives the
+  table's last reason). Returns `(entry, "")` or `(None, reason)`, where `reason` is one of the section 2 reasons
+  verbatim (lower case, no final full stop). The round trip lives here, not in `seed`, so a unit test of C3 covers it.
+- **C4 `render(root: str | None) -> str`**: pure. The file text of section 3, ending in one newline. With a root, its
+  YAML loads as `{"workspace": {"roots": [root]}}`. Without one, it loads as None, and the text is the same for every
+  call.
+- **C5 `seed(repo: Path) -> Seeded`**: the only function that touches the file system, `Path.home()` or the
+  environment. Never raises any of `SEED_ERRORS` (and doesn't catch a `KeyboardInterrupt` or any other exception).
   Writes at most one file, only where nothing was. Leaves an existing file, folder or symlink at the path untouched.
-- **C6 `report_init(repo: Path, out: TextIO) -> None`**: calls `seed` and prints `init`'s line from section 5, or
-  nothing.
-- **C7 `doctor_rows(repo: Path) -> list[doctor.Check]`**: calls `seed` and returns `[Check("user config", "ok",
-  ...)]` when it wrote, else `[]`.
-- **C8 the file**: at `layers.user_config_path()`, mode `0o600` on POSIX, holding only `workspace.roots` or comments,
+- **C6 `report_init(repo: Path, out: TextIO) -> None`**: calls `seed` once and writes `init`'s line from section 5 to
+  `out` (one line, ending in a newline), or nothing for `present`.
+- **C7 `doctor_rows(repo: Path) -> list[doctor.Check]`**: calls `seed` once and returns, for `wrote`, exactly
+  `[Check(name="user config", status="ok", detail=<section 5 detail>, fix="")]`, else `[]`.
+- **C8 the printed texts**: `<path>` is the path as `~/<rest>` when it is under `Path.home()`, else `str(path)`;
+  `["<entry>"]` is `json.dumps([entry], ensure_ascii=False)`; each whole line or detail goes through
+  `doctor.printable` once. So the four texts are exactly:
+  - `init`, root: `wrote <path>: workspace.roots is <json>`
+  - `init`, comments only: `wrote <path>: no workspace.roots set (<reason>); add one to use --all views`
+  - `init`, failed: `note: <path or "the user config"> was not written: <reason>` (`the user config` when `path` is
+    None, pending Open Question 3)
+  - `doctor` detail: `created <path> (workspace.roots = <json>)` or `created <path> (no workspace.roots: <reason>)`
+- **C9 the file**: at `layers.user_config_path()`, mode `0o600` on POSIX, holding only `workspace.roots` or comments,
   and valid for `layers.load_user_settings`.
+
+`user_seed.py` imports `layers`, `pack`, `safeio`, `platform_compat`, `doctor` and `yaml`; none of them imports
+`user_seed`, so there is no cycle. Every name above other than the C1–C7 ones is private to the module.
 
 ### Contracts this module needs
 
@@ -328,6 +351,15 @@ def root_entry(parent: PurePath, home: PurePath) -> tuple[str | None, str]:
      it created, only when empty, with `rmdir` (never a recursive delete). **(recommended: honours "write nothing"
      and needs no change for W2)**
    - B: Accept the empty folder: it is not a file, and W2 makes the case go away.
+3. **`init`'s note when there is no path to name.** (API review.) D4 prints `note: <path> was not written: <reason>`,
+   but when `layers.user_config_path()` itself fails (no home folder, `RuntimeError`), there is no path (C2's `path` is
+   None). C8 says what `init` prints then.
+   - A: Print `note: the user config was not written: <reason>`, the same line with a fixed name in place of the
+     path. **(recommended: keeps D4's one note line and needs no path)**
+   - B: Print nothing when there is no path, like `present`.
+
+The answer to Open Question 1 changes C3's table (one more no-root reason) and the answer to Open Question 2 changes
+C5 (what `seed` may remove after a failure); C1, C2, C4, C6 and C7 stay as they are either way.
 
 ## Next step
 
