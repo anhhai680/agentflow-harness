@@ -16,7 +16,7 @@ import pytest
 import test_graph_cli as base
 import test_graph_workspace as wks
 
-from agentflow import flow, graph_build, graph_mcp, graph_pin, graph_report, pack
+from agentflow import flow, graph_build, graph_cli, graph_mcp, graph_pin, graph_report, pack
 from agentflow.config import load_config
 from agentflow.graph_impact import PATHS_MAX
 from agentflow.graph_model import NODE_KINDS
@@ -287,8 +287,8 @@ def test_tools_list_names_exactly_eight_read_only_tools(tmp_path):
 
 
 @pytest.mark.parametrize("arguments, message", [
-    ({"text": "x", "limit": 0}, flow._graph_number(1, 50)),
-    ({"text": "x", "limit": 51}, flow._graph_number(1, 50)),
+    ({"text": "x", "limit": 0}, graph_cli._graph_number(1, 50)),
+    ({"text": "x", "limit": 51}, graph_cli._graph_number(1, 50)),
 ])
 def test_integer_range_messages_equal_the_cli(arguments, message):
     value = arguments["limit"]
@@ -423,7 +423,7 @@ def test_an_internal_exception_is_a_fixed_line(indexed, monkeypatch, capsys):
     def boom(args):
         raise RuntimeError("secret detail")
 
-    monkeypatch.setattr(flow, "cmd_graph", boom)
+    monkeypatch.setattr(graph_cli, "cmd_graph", boom)
     replies, _ = converse(indexed, INIT, call("graph_show", {"target": "x"}), PING)
     result = replies[1]["result"]
     assert result == {"content": [{"type": "text", "text": "error: internal error in graph_show"}], "isError": True}
@@ -434,7 +434,7 @@ def test_a_system_exit_in_a_call_is_an_internal_error(indexed, monkeypatch):
     def leave(args):
         raise SystemExit(2)
 
-    monkeypatch.setattr(flow, "cmd_graph", leave)
+    monkeypatch.setattr(graph_cli, "cmd_graph", leave)
     assert tool_reply(indexed, "graph_status")["content"][0]["text"] == "error: internal error in graph_status"
 
 
@@ -445,7 +445,7 @@ def test_stray_output_stays_out_of_stdout(indexed, monkeypatch):
         print("three")
         return 0
 
-    monkeypatch.setattr(flow, "cmd_graph", chatty)
+    monkeypatch.setattr(graph_cli, "cmd_graph", chatty)
     out = io.BytesIO()
     graph_mcp.serve(indexed, None, io.BytesIO(line_of(INIT) + line_of(call("graph_status"))), out, io.StringIO())
     lines = out.getvalue().splitlines()
@@ -646,8 +646,8 @@ def test_mcp_graph_flow_json_continues_outside_a_run_not_inside(repo, tmp_path, 
     here = graph_workspace.member_id(pack.checkout_root(repo))
     links = graph_links.LinkSet(repo_rows(here, "backend"), {},
                                 (declared("backend", "b.cs", spec["key"], spec["grain"], here, "a.cs"),))
-    monkeypatch.setattr(flow, "_diagram_links", lambda root: (links, ""))
-    monkeypatch.setattr(flow, "_impact_links", lambda root, snapshot, at=None: (links, here, ""))
+    monkeypatch.setattr(graph_cli, "_diagram_links", lambda root: (links, ""))
+    monkeypatch.setattr(graph_cli, "_impact_links", lambda root, snapshot, at=None: (links, here, ""))
     sibling = graph_store.open_read(sibling_store)
     entered: list[str] = []
 
@@ -742,7 +742,7 @@ def test_outline_over_200_lines_is_cut(indexed, monkeypatch):
         print("\n".join(f"line {i}" for i in range(250)))
         return 0
 
-    monkeypatch.setattr(flow, "cmd_graph", chatty)
+    monkeypatch.setattr(graph_cli, "cmd_graph", chatty)
     text = text_of(graph_mcp.call_tool(indexed, None, "graph_flow", {"target": "x"}))
     lines = text.split("\n")
     assert len(lines) == 201 and lines[0] == "line 0" and lines[199] == "line 199" and lines[-1] == "cut: 50 more lines"
@@ -751,7 +751,7 @@ def test_outline_over_200_lines_is_cut(indexed, monkeypatch):
 
 
 def test_outline_of_exactly_200_lines_is_not_cut(indexed, monkeypatch):
-    monkeypatch.setattr(flow, "cmd_graph", lambda args, at=None: print("\n".join(["x"] * 200)) or 0)
+    monkeypatch.setattr(graph_cli, "cmd_graph", lambda args, at=None: print("\n".join(["x"] * 200)) or 0)
     text = text_of(graph_mcp.call_tool(indexed, None, "graph_card", {}))
     assert len(text.split("\n")) == 200 and "cut:" not in text
 
@@ -781,7 +781,7 @@ def test_flow_integer_ranges_equal_the_cli():
     for key, high in (("depth", 8), ("max_nodes", 300)):
         for bad in (0, high + 1):
             with pytest.raises(argparse.ArgumentTypeError) as exc:
-                flow._graph_number(1, high)(str(bad))
+                graph_cli._graph_number(1, high)(str(bad))
             assert graph_mcp.check_arguments("graph_flow", {"target": "x", key: bad}) == str(exc.value)
     assert vars(graph_mcp.check_arguments("graph_flow", {"target": "x"}))["depth"] == 4
     assert vars(graph_mcp.check_arguments("graph_flow", {"target": "x"}))["max_nodes"] == 60
@@ -948,7 +948,7 @@ def test_repo_naming_the_served_repo_is_the_same_as_none(ws):
     assert graph_mcp.resolve_repo(ws.lib, ws.lib_id) is None
     assert graph_mcp.resolve_repo(ws.lib, None) is None
     at = graph_mcp.resolve_repo(ws.lib, "app")
-    assert isinstance(at, flow.GraphAt) and at.member == ws.app_id and at.repo == ws.app
+    assert isinstance(at, graph_cli.GraphAt) and at.member == ws.app_id and at.repo == ws.app
     assert at.store == wks.store_of(ws.app) and at.base_branch == "" and at.label == "app"
 
 
@@ -956,10 +956,10 @@ def test_repo_off_the_served_repository_in_a_linked_worktree_is_still_served(ws,
     tree = tmp_path / "tree"
     wks.run_git(ws.lib, "worktree", "add", "-q", "-b", "side", str(tree))
     assert graph_mcp.resolve_repo(tree, ws.lib_id) is None
-    assert isinstance(graph_mcp.resolve_repo(tree, "app"), flow.GraphAt)
+    assert isinstance(graph_mcp.resolve_repo(tree, "app"), graph_cli.GraphAt)
 
 
 def test_repo_share_is_read_fail_closed_at_each_call(ws):
-    assert isinstance(graph_mcp.resolve_repo(ws.lib, "app"), flow.GraphAt)
+    assert isinstance(graph_mcp.resolve_repo(ws.lib, "app"), graph_cli.GraphAt)
     break_share_none(ws, None)
     assert graph_mcp.resolve_repo(ws.lib, "app") == graph_mcp.NO_REPO

@@ -61,7 +61,7 @@ This task is atomic: the tests, `flow.py`, `graph_mcp.py` and the new module bre
 - Consumes: `agentflow.cli_context._find_repo`, `_human_errors`, `_load_cfg`, `_workspace_or_error` (issue-224 C1; `cli_context.py:22,39,49,65`).
 - Produces: `agentflow.graph_cli` with the 24 names of spec §1 (C1); `flow._graph_path`, `flow._graph_number`, `flow.cmd_graph`, `flow.cmd_graph_mcp` are the same objects as the `graph_cli` names (C3).
 
-- [ ] **Step 1: Retarget the tests (the failing test)**
+- [x] **Step 1: Retarget the tests (the failing test)**
 
 Exactly these edits, nothing else (spec §5):
 
@@ -79,16 +79,16 @@ Exactly these edits, nothing else (spec §5):
 
 `test_graph_cli.py:1684,1703` (`flow.cmd_graph(...)`) stay: `flow.cmd_graph is graph_cli.cmd_graph` after Step 4.
 
-- [ ] **Step 2: Run the retargeted tests and see them fail**
+- [x] **Step 2: Run the retargeted tests and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_mcp.py agentflow/tests/test_graph_cli.py --import-mode=prepend -q -x`
 Expected: FAIL at collection with `ImportError: cannot import name 'graph_cli' from 'agentflow'`.
 
-- [ ] **Step 3: Create `agentflow/graph_cli.py`**
+- [x] **Step 3: Create `agentflow/graph_cli.py`**
 
 Header exactly as the spec's "Code style" block (module docstring, `from __future__ import annotations`, `argparse`, `json`, `os`, `re`, `shlex`, `sys`, `from dataclasses import dataclass`, `from pathlib import Path`, `from agentflow.cli_context import _find_repo, _human_errors, _load_cfg, _workspace_or_error`). No uv script header and no `sys.path` code: only `flow.py` is run as a script. Then copy, unedited and in this order, `flow.py:1245-1271` (`_graph_path`, `_graph_number`) and `flow.py:1677-2336` (`_graph_json` through `cmd_graph_mcp`, `@dataclass(frozen=True)` on `GraphAt` and `PROPOSAL_ID` included), with two blank lines between top-level definitions. The research grep confirmed these imports are exactly what the bodies use; ruff in Step 8 is the final word.
 
-- [ ] **Step 4: Cut the block from `flow.py` and import the four names**
+- [x] **Step 4: Cut the block from `flow.py` and import the four names**
 
 Delete `flow.py:1245-1272` and `:1677-2338` (keep two blank lines between `_continue_flags` and `_since_date`, and between `build_parser` and `cmd_workspace_list`). Delete `import shlex` (`:17`) and `from dataclasses import dataclass` (`:23`). After the `cli_context` import (`:29-30`) and before `__all__` (`:31`), add:
 
@@ -98,13 +98,13 @@ from agentflow.graph_cli import _graph_number, _graph_path, cmd_graph, cmd_graph
 
 Leave the `cli_context` import and `__all__` unchanged (all nine names are still used in `flow.py`). `build_parser` is not touched.
 
-- [ ] **Step 5: Retarget `graph_mcp.py` and run the one-time move comparison**
+- [x] **Step 5: Retarget `graph_mcp.py` and run the one-time move comparison**
 
 In `graph_mcp.py`: `:29` (under `TYPE_CHECKING`), `:147`, `:187`, `:364` become `from agentflow import graph_cli`; at `:322` replace `flow` with `graph_cli` in the multi-name import (keep it alphabetical: `graph_cli, graph_impact, graph_links, graph_pin, graph_workspace, pack`). Each `flow.` qualifier at `:155`, `:236`, `:290`, `:316`, `:355`, `:379` becomes `graph_cli.`; `:379` stays a qualified call (`graph_cli.cmd_graph(checked)` / `graph_cli.cmd_graph(checked, at)`). The docstring at `:5` says `graph_cli.cmd_graph`. Nothing else changes.
 
 Then the one-time comparison (spec "Testing strategy"; report its output in the task summary, don't commit it): write a throwaway script under `/tmp` (not in the repo) that parses `git show f15efeff:agentflow/flow.py` and the new `agentflow/graph_cli.py` with `ast`, and for each of the 24 names takes the source segment (from the first decorator's line for `GraphAt`, `ast.get_source_segment` otherwise) and checks: it appears exactly once in `graph_cli.py`, its text equals the fork commit's, and the name is no longer defined at top level in the new `flow.py`. Run it with `uv run --no-project python /tmp/<script>.py`. Expected: 24 matches, 0 differences, 0 left in `flow.py`.
 
-- [ ] **Step 6: Run the graph tests and see them pass**
+- [x] **Step 6: Run the graph tests and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_mcp.py agentflow/tests/test_graph_cli.py --import-mode=prepend -q`
 Expected: all pass.
@@ -115,7 +115,7 @@ Expected: all pass, with no test file edited.
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py agentflow/tests/test_feature_map.py agentflow/tests/test_layout.py --import-mode=prepend -q`
 Expected: all pass (`graph_cli.py` reached from `flow.py`, stdlib + `yaml` only, no new suppression marker, `flow.py --help` still runs as a script).
 
-- [ ] **Step 7: Check the import direction and leftovers (C2, C3)**
+- [x] **Step 7: Check the import direction and leftovers (C2, C3)**
 
 Run: `grep -n -E 'from agentflow import .*\bflow\b|agentflow\.flow' agentflow/graph_cli.py agentflow/graph_mcp.py`
 Expected: no output.
@@ -132,12 +132,12 @@ Expected: exits 0.
 Run: `wc -l agentflow/flow.py agentflow/graph_cli.py`
 Expected: `flow.py` near 1,695 (about 690 shorter than 2,387); `graph_cli.py` under 1,000 (≈ 710). Note both numbers for Task 2.
 
-- [ ] **Step 8: Lint**
+- [x] **Step 8: Lint**
 
 Run: `uvx ruff@0.17.4 check .`
 Expected: `All checks passed!` (fix any F401/F821/I001 by adjusting imports only, never a moved body).
 
-- [ ] **Step 9: Commit** (the runner commits in an agentflow run)
+- [x] **Step 9: Commit** (the runner commits in an agentflow run)
 
 ```bash
 git add agentflow/graph_cli.py agentflow/flow.py agentflow/graph_mcp.py agentflow/tests/test_graph_mcp.py agentflow/tests/test_graph_cli.py

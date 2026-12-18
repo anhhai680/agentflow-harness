@@ -2,7 +2,7 @@
 
 Two layers. `serve` is newline-delimited JSON-RPC 2.0 over a binary stdin and stdout, pinned to one MCP revision.
 `call_tool` checks a tool's arguments with the CLI's own validators, builds the Namespace the CLI parser would build
-and runs `flow.cmd_graph` with stdout captured, so a tool and `agentflow graph ...` share one code path: the same
+and runs `graph_cli.cmd_graph` with stdout captured, so a tool and `agentflow graph ...` share one code path: the same
 gates, the same pinned snapshot inside a run and the same freshness. Every tool takes `format` (`outline`: the CLI's
 text, cut at `REPLY_MAX_LINES`; `json`: its `--json` stdout, byte for byte) and `repo` (another indexed member of
 the user's workspace, read with no pack of its own: `resolve_repo`).
@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO, TextIO
 
 if TYPE_CHECKING:
-    from agentflow import flow
+    from agentflow import graph_cli
 
 PROTOCOL_VERSION = "2025-11-25"  # the MCP revision checked on 2026-12-04; 2026-07-28 (stateless) is not implemented
 SERVER_NAME = "agentflow-graph"
@@ -144,7 +144,7 @@ _BY_NAME = {tool["name"]: tool for tool in TOOLS}
 
 def _integer(arguments: dict, key: str, low: int, high: int, default: int | None) -> int | None | str:
     """The value as the CLI's `_graph_number(low, high)` reads it, the default when absent, or the message."""
-    from agentflow import flow
+    from agentflow import graph_cli
 
     if key not in arguments:
         return default
@@ -152,7 +152,7 @@ def _integer(arguments: dict, key: str, low: int, high: int, default: int | None
     if type(value) is not int:
         return f"{key} must be a whole number"
     try:
-        return flow._graph_number(low, high)(str(value))
+        return graph_cli._graph_number(low, high)(str(value))
     except argparse.ArgumentTypeError as exc:
         return str(exc)
 
@@ -184,7 +184,7 @@ def _direction(arguments: dict) -> str:
 def check_arguments(name: str, arguments: dict) -> argparse.Namespace | str:
     """The Namespace the CLI parser would build for this tool, or the one-line message of the first bad argument.
     `format` becomes the Namespace's `json`; `format` and `repo` are never in it (`call_tool` reads `repo` itself)."""
-    from agentflow import flow
+    from agentflow import graph_cli
 
     tool = _BY_NAME[name]
     allowed = tuple(tool["inputSchema"]["properties"])
@@ -233,7 +233,7 @@ def check_arguments(name: str, arguments: dict) -> argparse.Namespace | str:
             if not isinstance(item, str) or len(item) > ARG_MAX:
                 return f"each path must be a string of at most {ARG_MAX} characters"
             try:
-                clean.append(flow._graph_path(item))
+                clean.append(graph_cli._graph_path(item))
             except argparse.ArgumentTypeError as exc:
                 return str(exc)
         space.update(base=strings["base"], path=clean or None)
@@ -287,7 +287,7 @@ def check_arguments(name: str, arguments: dict) -> argparse.Namespace | str:
                 if not isinstance(item, str) or len(item) > ARG_MAX:
                     return f"each expand must be a string of at most {ARG_MAX} characters"
                 try:
-                    clean.append(flow._graph_path(item))
+                    clean.append(graph_cli._graph_path(item))
                 except argparse.ArgumentTypeError as exc:
                     return str(exc)
             space["expand"] = clean
@@ -313,13 +313,13 @@ def _text(text: str, error: bool) -> dict:
     return {"content": [{"type": "text", "text": text}], "isError": error}
 
 
-def resolve_repo(served: Path, value: str | None) -> flow.GraphAt | None | str:
+def resolve_repo(served: Path, value: str | None) -> graph_cli.GraphAt | None | str:
     """What a tool's `repo` names: None for the served repository (no `repo`, or its own id or label), a `GraphAt` for
     another indexed member of the user's workspace, or the one fixed refusal text (`RUN_REPO` or `NO_REPO`), which
     never holds the value. Inside a run (`AGENTFLOW_GRAPH_SNAPSHOT` or `AGENTFLOW_RUN` present, even empty) the check
     comes first and nothing of the workspace is read. A sibling is read with no pack of its own: its store is the
     path `graph_workspace.placements()` names, which must be a regular file (not a symlink) that `refusal_at` allows."""
-    from agentflow import flow, graph_impact, graph_links, graph_pin, graph_workspace, pack
+    from agentflow import graph_cli, graph_impact, graph_links, graph_pin, graph_workspace, pack
 
     if value is None:
         return None
@@ -352,7 +352,7 @@ def resolve_repo(served: Path, value: str | None) -> flow.GraphAt | None | str:
         if graph_workspace.refusal_at(member, store) is not None:
             return NO_REPO
         label = graph_impact.label(graph_links.RepoRow(member.id, member.label, "", "", ""))
-        return flow.GraphAt(member.path, store, member.id, label, "")
+        return graph_cli.GraphAt(member.path, store, member.id, label, "")
     except Exception:  # fails closed: nothing about the workspace is told to the client
         return NO_REPO
 
@@ -361,7 +361,7 @@ def call_tool(repo: Path, config: str | None, name: str, arguments: object) -> d
     """{"content": [{"type": "text", "text": ...}], "isError": bool}: the CLI's output for this tool, `--json` for
     `format` json (byte for byte), else its text cut at `REPLY_MAX_LINES` lines. `repo` was resolved at start;
     `cmd_graph` finds the same checkout from the working directory, or reads the member `arguments["repo"]` names."""
-    from agentflow import flow
+    from agentflow import graph_cli
 
     if name not in _BY_NAME:
         raise UnknownTool
@@ -376,7 +376,7 @@ def call_tool(repo: Path, config: str | None, name: str, arguments: object) -> d
     buf = io.StringIO()
     try:
         with contextlib.redirect_stdout(buf):
-            code = flow.cmd_graph(checked) if at is None else flow.cmd_graph(checked, at)
+            code = graph_cli.cmd_graph(checked) if at is None else graph_cli.cmd_graph(checked, at)
     except (Exception, SystemExit):
         traceback.print_exc(file=sys.stderr)
         return _text(f"error: internal error in {name}", True)

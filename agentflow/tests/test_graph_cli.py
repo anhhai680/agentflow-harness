@@ -16,7 +16,7 @@ from conftest import SPARSE_PACK, run_git
 from test_graph_build import need_grammars, spy_on_parser
 
 from agentflow import (
-    cli_context, flow,
+    cli_context, flow, graph_cli,
     graph_build,
     graph_links,
     graph_parse,
@@ -1664,8 +1664,8 @@ def test_no_index_exits_1(repo, capsys):
 
 
 def test_card_label_is_empty_in_a_run_and_with_workspace_graph_off(repo, monkeypatch):
-    assert flow._card_label(repo, None) == ""  # workspace.graph is off
-    assert flow._card_label(repo, repo / "graph.sqlite") == ""  # a run's snapshot: no member is looked up
+    assert graph_cli._card_label(repo, None) == ""  # workspace.graph is off
+    assert graph_cli._card_label(repo, repo / "graph.sqlite") == ""  # a run's snapshot: no member is looked up
 
 
 def test_cmd_graph_with_at_loads_no_pack(indexed, tmp_path, monkeypatch, capsys):
@@ -1674,11 +1674,11 @@ def test_cmd_graph_with_at_loads_no_pack(indexed, tmp_path, monkeypatch, capsys)
     def boom(*a, **k):
         raise AssertionError("a pack or the repository was looked up")
 
-    for owner, name in ((flow, "_find_repo"), (flow, "_load_cfg"), (cli_context, "_find_repo"),
+    for owner, name in ((flow, "_find_repo"), (flow, "_load_cfg"), (graph_cli, "_find_repo"), (graph_cli, "_load_cfg"), (cli_context, "_find_repo"),
                         (cli_context, "_load_cfg"), (config, "load_config"), (graph_workspace, "settings_for")):
         monkeypatch.setattr(owner, name, boom)
     monkeypatch.chdir(tmp_path)  # nothing here is a repository
-    at = flow.GraphAt(repo=indexed, store=store_of(indexed), member="toy-12345678", label="toy", base_branch="")
+    at = graph_cli.GraphAt(repo=indexed, store=store_of(indexed), member="toy-12345678", label="toy", base_branch="")
 
     def run(*argv: str) -> tuple[int, str]:
         code = flow.cmd_graph(flow.build_parser().parse_args(["graph", *argv]), at)
@@ -1699,7 +1699,7 @@ def test_cmd_graph_with_at_loads_no_pack(indexed, tmp_path, monkeypatch, capsys)
 
 
 def test_cmd_graph_with_at_and_a_missing_store_is_no_index(indexed, tmp_path, monkeypatch, capsys):
-    at = flow.GraphAt(repo=indexed, store=tmp_path / "none.sqlite", member="toy-12345678", label="toy", base_branch="")
+    at = graph_cli.GraphAt(repo=indexed, store=tmp_path / "none.sqlite", member="toy-12345678", label="toy", base_branch="")
     code = flow.cmd_graph(flow.build_parser().parse_args(["graph", "card"]), at)
     assert (code, capsys.readouterr().out.strip()) == (1, graph_report.NO_INDEX.strip())
 
