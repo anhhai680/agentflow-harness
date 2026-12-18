@@ -513,6 +513,7 @@ items:
     status: done
     issue: 224
   - id: issue-225
+    spec: docs/specs/agentflow-issue-225.md
     title: "GitHub issue #225"
     status: ready
     issue: 225
