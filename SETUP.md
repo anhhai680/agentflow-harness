@@ -118,11 +118,11 @@ Machine
   3. Logins you'll run yourself: <! gh auth login | ! claude | none needed>
 
 Repository <repo> (base branch <base>, starter <starter>)
-  4. agentflow init --starter <starter> [--baseline]     → writes .agentflow/config.yaml, plus an empty backlog.yml when the repository has no specs folder
+  4. agentflow init --starter <starter> [--baseline]     → writes .agentflow/config.yaml, plus an empty backlog.yml when the repository has no specs folder, and the user config (~/.config/agentflow/config.yaml) once if there is none
   5. Add the bug-lane rule "Bash(<test cmd> *)" to <.claude/settings.json | .claude/settings.local.json>
   6. [Codex] add [profiles.agentflow] to ~/.codex/config.toml; set agents.codex.enabled: true
   7. Gates: <show them to you at the end | confirm automatically if the baseline is green>
-  8. [Budget] set defaults.run_budget_usd: <N> in ~/.config/agentflow/config.yaml
+  8. [Budget] add defaults.run_budget_usd: <N> to ~/.config/agentflow/config.yaml (it exists after init; keep what is there)
 
 Check
   9. agentflow doctor · agentflow validate (0 warnings, or only the expected "not on the backlog" ones: ask the user) · agentflow explain feature --module <id> · agentflow run feature --module <id> --dry-run
@@ -220,7 +220,7 @@ Edit only that one line. `init` wrote the pack as plain YAML, so change the valu
 
 ### 4.7 Personal budget (only if Q10 = 2)
 
-Write `defaults.run_budget_usd` in the user config file, `$XDG_CONFIG_HOME/agentflow/config.yaml` (or `~/.config/agentflow/config.yaml`), merging with any keys already there:
+Add `defaults.run_budget_usd` to the user config file, `$XDG_CONFIG_HOME/agentflow/config.yaml` (or `~/.config/agentflow/config.yaml`). `agentflow init` has already created it when there was none (holding `workspace.roots`, or only comments), so read it first and keep what is there:
 
 ```yaml
 defaults:

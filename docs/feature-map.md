@@ -7,9 +7,9 @@ This file lists what an operator can do with agentflow, one entry per feature, i
 ### `setup`: Set up a repository
 Get a repository ready for agentflow, or find out what is missing before a run fails on it.
 - **Commands:** `agentflow init`, `agentflow doctor`
-- **Files:** `.agentflow/config.yaml`, `backlog.yml`
-- **See it work:** `bin/agentflow doctor` prints one `ok`, `warn` or `fail` row per check: the agent CLIs and their logins, `gh`, `origin`, the claims on `origin`, the state dir and each gate's programs. `agentflow init` itself writes a sparse `.agentflow/config.yaml` that names the starter and marks its gates unconfirmed, so this line describes that result instead of running it.
-- **Code:** [init.py](../agentflow/init.py), [detect.py](../agentflow/detect.py), [doctor.py](../agentflow/doctor.py)
+- **Files:** `.agentflow/config.yaml`, `backlog.yml`, the user config (created once when there is none)
+- **See it work:** `bin/agentflow doctor` prints one `ok`, `warn` or `fail` row per check: the agent CLIs and their logins, `gh`, `origin`, the claims on `origin`, the state dir and each gate's programs; when there was no user config it creates one and shows a `user config` row first (`created ~/.config/agentflow/config.yaml (workspace.roots = ["~/code"])`), and never touches a file that is there. `agentflow init` itself writes a sparse `.agentflow/config.yaml` that names the starter and marks its gates unconfirmed, and the same user config with a `wrote <path>: workspace.roots is […]` line, so this line describes that result instead of running it.
+- **Code:** [init.py](../agentflow/init.py), [detect.py](../agentflow/detect.py), [doctor.py](../agentflow/doctor.py), [user_seed.py](../agentflow/user_seed.py)
 
 ### `pack-check`: Check the pack
 Check a pack after every edit, and see which layer each setting comes from.

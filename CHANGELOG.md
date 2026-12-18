@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.89] - 2026-12-18
+
+### Added
+
+- `agentflow init` and a single-repository `agentflow doctor` create the user config (`~/.config/agentflow/config.yaml`) once when there is none, with `workspace.roots` set to the repository's parent folder (or only comments when no entry can name it), print what they wrote, and never touch a file that is there (issue 230).
+
 ## [3.88] - 2026-12-17
 
 ### Changed

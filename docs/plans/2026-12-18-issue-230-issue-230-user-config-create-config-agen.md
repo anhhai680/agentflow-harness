@@ -321,17 +321,17 @@ Expected: all pass. `wc -l agentflow/init.py` is under 1000; `uvx ruff@0.17.4 ch
 - Modify: `ARCHITECTURES.md` (§5.1 module reference: a `user_seed.py` row)
 - Modify: `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py`
 
-- [ ] **Step 1: Edit the docs** as spec section 7 says: `init` and `doctor` create the file once when nothing is at the
+- [x] **Step 1: Edit the docs** as spec section 7 says: `init` and `doctor` create the file once when nothing is at the
   path, with the checkout's parent as the root (or comments only, and the three reasons); they never touch an existing
   file; the sibling `not set up` warnings are expected and `workspace.exclude` / `workspace.repos` narrow them (D2).
   `SETUP.md` says the file exists after `init` and the key is added to it, keeping what is there.
-- [ ] **Step 2: Changelog and version.** One `Added` line under `## [Unreleased]`; then rename it to
+- [x] **Step 2: Changelog and version.** One `Added` line under `## [Unreleased]`; then rename it to
   `## [3.89] - <today>` (or the next minor past `main`'s) with a fresh empty `## [Unreleased]` above; set
   `pyproject.toml` `version` and `pack.ENGINE_VERSION` to the same number. No `pack_fix.py` entry (no prompt changed).
-- [ ] **Step 3: Verify**
+- [x] **Step 3: Verify**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_feature_map.py agentflow/tests/test_packaging.py agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q`
 Expected: all pass. Then `bin/agentflow validate` prints `0 warnings`, `git diff --exit-code -- agentflow/tests/fixtures/explain/`
 exits 0, and `uvx ruff@0.17.4 check .` prints `All checks passed!`.
 
-- [ ] **Step 4: Commit** (the runner commits): `Document the user config seed and bump the version to 3.89`
+- [x] **Step 4: Commit** (the runner commits): `Document the user config seed and bump the version to 3.89`
