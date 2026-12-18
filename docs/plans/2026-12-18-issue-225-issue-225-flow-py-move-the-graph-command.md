@@ -161,19 +161,19 @@ git commit -m "Move flow.py's graph commands into graph_cli.py"
 - Consumes: Task 1's `agentflow/graph_cli.py` and the new `wc -l agentflow/flow.py` count.
 - Produces: nothing code uses.
 
-- [ ] **Step 1: `ARCHITECTURES.md` §5.1**
+- [x] **Step 1: `ARCHITECTURES.md` §5.1**
 
 Under the `cli_context.py` row (`:266`), add a row `| | \`graph_cli.py\` | ... |` saying: the `agentflow graph` commands (`cmd_graph`, `cmd_graph_mcp`) and their helpers, `GraphAt` and the parser validators `_graph_path` / `_graph_number`; dispatched by `flow.py`'s parser and reused by `graph_mcp.py`; imports `cli_context`, never `flow`. In the `graph_mcp.py` row (`:403`), `flow.cmd_graph` → `graph_cli.cmd_graph` and `flow.GraphAt` → `graph_cli.GraphAt`. Leave the `flow.py` row (`:265`) as is: `graph` is still one of its commands.
 
-- [ ] **Step 2: `docs/large-files.md`**
+- [x] **Step 2: `docs/large-files.md`**
 
 Set `flow.py`'s LOC to the `wc -l agentflow/flow.py` count from Task 1. Extend the line-3 note: `flow.py` recounted on 2026-12-18 at commit `<sha of Task 1's commit>`, after issue 225 moved its graph commands into `graph_cli.py`. Re-sort the table by LOC (largest first) and renumber `#`: at ≈ 1,695 `flow.py` falls below `gitops.py` (1801) and near `config_edit.py` (1699), so place it by the real count. No row for `graph_cli.py` (under 1,000).
 
-- [ ] **Step 3: Changelog and version**
+- [x] **Step 3: Changelog and version**
 
 Add under `## [Unreleased]` a `### Changed` line: `` `agentflow graph` commands moved from `flow.py` into `graph_cli.py`; `graph_mcp.py` no longer imports `flow`. No change to any command, flag or output (#225). `` Then bump per CLAUDE.md "Changelog and versions": `pyproject.toml` `version` and `agentflow/pack.py` `ENGINE_VERSION` both to `3.89` (check `git show origin/main:pyproject.toml` first and go past `main` if it moved), rename `## [Unreleased]` to `## [3.89] - 2026-12-18` and add a fresh empty `## [Unreleased]` above it. Don't touch `.agentflow/config.yaml`'s `version:` or `engine:`.
 
-- [ ] **Step 4: Verify**
+- [x] **Step 4: Verify**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_feature_map.py agentflow/tests/test_invariants.py --import-mode=prepend -q`
 Expected: all pass.
@@ -181,7 +181,7 @@ Expected: all pass.
 Run: `uvx ruff@0.17.4 check .`
 Expected: `All checks passed!`
 
-- [ ] **Step 5: Commit** (the runner commits in an agentflow run)
+- [x] **Step 5: Commit** (the runner commits in an agentflow run)
 
 ```bash
 git add ARCHITECTURES.md docs/large-files.md CHANGELOG.md pyproject.toml agentflow/pack.py

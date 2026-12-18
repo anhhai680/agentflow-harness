@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.89] - 2026-12-18
+
+### Changed
+
+- `agentflow graph` commands moved from `flow.py` into `graph_cli.py`; `graph_mcp.py` no longer imports `flow`. No change to any command, flag or output (#225).
+
 ## [3.88] - 2026-12-17
 
 ### Changed
