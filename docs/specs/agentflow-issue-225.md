@@ -300,6 +300,16 @@ from agentflow.cli_context import _find_repo, _human_errors, _load_cfg, _workspa
 None. The run's idea questions q1–q5 were answered before this draft (D1–D5), and D6 follows from them and from the
 issue.
 
+**Resolved (2026-12-18, API review)**
+
+1. Checked C1–C3 against `flow.py` at the fork commit: `cmd_graph(args: argparse.Namespace, at: GraphAt | None = None)
+   -> int` (`:2246`), `cmd_graph_mcp(args: argparse.Namespace) -> int` (`:2319`), `GraphAt`'s five fields as a frozen
+   dataclass (`:1682`), `_graph_path(text: str) -> str` and `_graph_number(low: int, high: int)` with its inner
+   `parse(text: str) -> int` and their `ArgumentTypeError` messages (`:1245`, `:1259`) all match. The four
+   `cli_context` names the module needs exist with the signatures issue-224's C1 fixes (`cli_context.py:22,39,49,65`).
+   No other spec's "Contracts this module needs" names issue-225 yet, and the module has no route, message or stored
+   model, so no error body, envelope or compatibility convention applies. Nothing needed changing.
+
 ## Next step
 
 A human approves this spec (`Status: proposed` → `approved`), then `writing-plans`.
