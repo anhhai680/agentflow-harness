@@ -93,7 +93,7 @@ path: build and review with `security-and-hardening` and the `security-auditor` 
   str]`; `render(root: str | None) -> str`; `seed(repo: Path) -> Seeded`; `doctor_rows(repo: Path) -> list[doctor.Check]`;
   private `_shown(path: Path) -> str` (C8 `<path>`) used by Task 2.
 
-- [ ] **Step 1: Write the failing tests** in `agentflow/tests/test_user_seed.py`
+- [x] **Step 1: Write the failing tests** in `agentflow/tests/test_user_seed.py`
 
 Pure rules (no fixture needed):
 ```python
@@ -171,12 +171,12 @@ def test_user_seed_uses_no_raw_os_call():  # ast over agentflow/user_seed.py: no
     # platform_compat, doctor}
 ```
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_user_seed.py --import-mode=prepend -q`
 Expected: FAIL at collection, `ModuleNotFoundError: No module named 'agentflow.user_seed'`.
 
-- [ ] **Step 3: Implement `agentflow/user_seed.py`**
+- [x] **Step 3: Implement `agentflow/user_seed.py`**
 
 - `root_entry`: the section 2 table in order (home, filesystem root, `home.is_relative_to(parent)`, under home →
   `"~/" + parent.relative_to(home).as_posix()`, `parent.as_posix().startswith("/")` → `parent.as_posix()`, else the last
@@ -210,18 +210,18 @@ HINT = ("# No workspace.roots is set. To use --all views, add the folder that ho
 - `doctor_rows(repo)`: `seed` once; `wrote` → `[doctor.Check("user config", "ok", doctor.printable(_doctor_detail(s)), "")]`,
   else `[]`.
 
-- [ ] **Step 4: Wire `cmd_doctor`, net zero lines**
+- [x] **Step 4: Wire `cmd_doctor`, net zero lines**
 
 `flow.py:138` `from agentflow import doctor` → `from agentflow import doctor, user_seed`;
 `flow.py:153` → `checks = [*user_seed.doctor_rows(repo), *extra, *doctor.run_checks(cfg, repo)]`.
 
-- [ ] **Step 5: Run the tests and see them pass**
+- [x] **Step 5: Run the tests and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_user_seed.py agentflow/tests/test_doctor.py agentflow/tests/test_invariants.py agentflow/tests/test_portability.py --import-mode=prepend -q`
 Expected: all pass. Then `git diff --numstat -- agentflow/flow.py agentflow/doctor.py` shows `2	2	agentflow/flow.py`
 only, and `uvx ruff@0.17.4 check .` prints `All checks passed!`.
 
-- [ ] **Step 6: Commit** (the runner commits): `Add user_seed and seed the user config from doctor`
+- [x] **Step 6: Commit** (the runner commits): `Add user_seed and seed the user config from doctor`
 
 ### Task 2: `init`'s line, commands that never seed, the W1 stub
 

@@ -135,7 +135,7 @@ def cmd_config_show(args: argparse.Namespace) -> int:
 
 def cmd_doctor(args: argparse.Namespace) -> int:
     """Check the tools and logins a run needs; exit 1 when any check fails."""
-    from agentflow import doctor
+    from agentflow import doctor, user_seed
     from agentflow.config import ConfigError
     from agentflow.pack import PackError
 
@@ -150,7 +150,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     except (PackError, RuntimeError) as exc:
         print(f"error {exc}")
         return 1
-    checks = [*extra, *doctor.run_checks(cfg, repo)]
+    checks = [*user_seed.doctor_rows(repo), *extra, *doctor.run_checks(cfg, repo)]
     print(doctor.render(checks))
     return 1 if any(c.status == "fail" for c in checks) else 0
 
