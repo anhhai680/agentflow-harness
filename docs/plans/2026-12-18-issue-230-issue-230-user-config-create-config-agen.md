@@ -238,7 +238,7 @@ only, and `uvx ruff@0.17.4 check .` prints `All checks passed!`.
 - Consumes: Task 1's `seed`, `Seeded`, `_shown`, `render`, `root_entry`.
 - Produces: `report_init(repo: Path, out: TextIO) -> None`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 In `test_user_seed_commands.py` (reuse `test_init.py`'s `toy_repo` shape: copy the fixture or import `run_init`/`toy_repo`
 from `test_init`, whichever the suite already does elsewhere):
@@ -292,22 +292,22 @@ In `test_init.py`, the first half of `test_init_has_no_workspace_note_inside_the
 `wrote` line: one line of `plain` starts with `f"wrote {user_seed._shown(layers.user_config_path())}: workspace.roots is "`,
 and `"workspace" not in plain.split("next steps:")[1]` stays.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_user_seed_commands.py agentflow/tests/test_init.py --import-mode=prepend -q`
 Expected: FAIL with `AttributeError: module 'agentflow.user_seed' has no attribute 'report_init'` and the missing
 `wrote` line.
 
-- [ ] **Step 3: Implement `report_init(repo, out)`** in `user_seed.py`: `seed` once; `line = _init_line(s)`; when not
+- [x] **Step 3: Implement `report_init(repo, out)`** in `user_seed.py`: `seed` once; `line = _init_line(s)`; when not
   None, `print(doctor.printable(line), file=out)`. `_init_line` returns the four C8 texts above, None for `present`.
   Then add the import and the call `user_seed.report_init(repo, out)` right after `init.py:798`.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_user_seed.py agentflow/tests/test_user_seed_commands.py agentflow/tests/test_init.py agentflow/tests/test_plug_and_play.py agentflow/tests/test_workspace_cli.py agentflow/tests/test_platform_compat.py --import-mode=prepend -q`
 Expected: all pass. `wc -l agentflow/init.py` is under 1000; `uvx ruff@0.17.4 check .` prints `All checks passed!`.
 
-- [ ] **Step 5: Commit** (the runner commits): `Seed the user config from init and print what was written`
+- [x] **Step 5: Commit** (the runner commits): `Seed the user config from init and print what was written`
 
 ### Task 3: Docs, changelog and version
 

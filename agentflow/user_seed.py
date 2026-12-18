@@ -13,7 +13,7 @@ import json
 import os
 from dataclasses import dataclass
 from pathlib import Path, PurePath
-from typing import Literal
+from typing import Literal, TextIO
 
 import yaml
 
@@ -147,6 +147,27 @@ def _doctor_detail(seeded: Seeded) -> str:
     if seeded.root is not None:
         return f"created {where} (workspace.roots = {json.dumps([seeded.root], ensure_ascii=False)})"
     return f"created {where} (no workspace.roots: {seeded.reason})"
+
+
+def _init_line(seeded: Seeded) -> str | None:
+    """The line `init` prints for this outcome (before `printable`), or None when it prints nothing."""
+    if seeded.outcome == "present":
+        return None
+    if seeded.outcome == "failed":
+        where = _shown(seeded.path) if seeded.path is not None else "the user config"
+        return f"note: {where} was not written: {seeded.reason}"
+    assert seeded.path is not None
+    where = _shown(seeded.path)
+    if seeded.root is not None:
+        return f"wrote {where}: workspace.roots is {json.dumps([seeded.root], ensure_ascii=False)}"
+    return f"wrote {where}: no workspace.roots set ({seeded.reason}); add one to use --all views"
+
+
+def report_init(repo: Path, out: TextIO) -> None:
+    """Seed the user config for `init`, and write one line to `out` saying what happened (nothing when it was there)."""
+    line = _init_line(seed(repo))
+    if line is not None:
+        print(doctor.printable(line), file=out)
 
 
 def doctor_rows(repo: Path) -> list[doctor.Check]:
