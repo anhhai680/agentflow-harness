@@ -76,14 +76,15 @@ entry with a reason:
 |---|---|
 | `parent == home` | no root: `the repository's folder is your home folder` |
 | `parent == parent.parent` (a filesystem or drive root) | no root: `the repository's folder is a filesystem root` |
+| `home.is_relative_to(parent)` (`parent` holds the home folder, for example `/Users`) (D9) | no root: `the repository's folder holds your home folder` |
 | `parent` is under `home` | `"~/" + parent.relative_to(home).as_posix()` |
 | `parent` is outside `home` and `parent.as_posix()` starts with `/` | `parent.as_posix()` |
 | anything else (for example `D:\src` outside home) | no root: `workspace.roots can't name the repository's folder` |
 
 Then the rendered file is checked once in-process: `yaml.safe_load(text)["workspace"]` must pass
 `layers.workspace_settings` and give back exactly `(entry,)` as `roots`. If it does not (a control character in the
-path, say), the file is the comments-only one with the third reason. No backslash or drive-letter entry is ever
-written. See Open Question 1 for a parent that holds the home folder.
+path, say), the file is the comments-only one with the last row's reason. No backslash or drive-letter entry is ever
+written.
 
 ### 3. The file's content (D5)
 
@@ -107,8 +108,10 @@ written. See Open Question 1 for a parent that holds the home folder.
   folder.
 - An error from `make_owner_only` after a successful write is caught and the outcome stays `wrote`: the file exists
   and was created `0o600` on POSIX.
-- `safeio.write_new` runs `ensure_dir(path.parent)` (a `mkdir`) before it reaches the seam, so on the W1 stub it can
-  leave an empty `agentflow/` folder. See Open Question 2.
+- `safeio.write_new` runs `ensure_dir(path.parent)` (a `mkdir`) before it reaches the seam, so on the W1 stub it
+  would leave an empty `agentflow/` folder (and `.config/` when missing). So `seed` records the missing parent folders
+  before the write and, after any failure, removes the ones it created with `rmdir`, only when empty, deepest first;
+  an `rmdir` error is ignored (D10). The module checks no `sys.platform`.
 
 ### 5. What each command prints (D3, D4)
 
@@ -183,6 +186,9 @@ disk.
 - **C5 `seed(repo: Path) -> Seeded`**: the only function that touches the file system, `Path.home()` or the
   environment. Never raises any of `SEED_ERRORS` (and doesn't catch a `KeyboardInterrupt` or any other exception).
   Writes at most one file, only where nothing was. Leaves an existing file, folder or symlink at the path untouched.
+  Before the write it records which of the file's parent folders do not exist; after any failure of the write it
+  removes only those it created, only when empty, deepest first, with `rmdir` (never a recursive delete), and ignores
+  an `rmdir` error (D10). After a successful write it removes nothing.
 - **C6 `report_init(repo: Path, out: TextIO) -> None`**: calls `seed` once and writes `init`'s line from section 5 to
   `out` (one line, ending in a newline), or nothing for `present`.
 - **C7 `doctor_rows(repo: Path) -> list[doctor.Check]`**: calls `seed` once and returns, for `wrote`, exactly
@@ -193,7 +199,7 @@ disk.
   - `init`, root: `wrote <path>: workspace.roots is <json>`
   - `init`, comments only: `wrote <path>: no workspace.roots set (<reason>); add one to use --all views`
   - `init`, failed: `note: <path or "the user config"> was not written: <reason>` (`the user config` when `path` is
-    None, pending Open Question 3)
+    None, D11)
   - `doctor` detail: `created <path> (workspace.roots = <json>)` or `created <path> (no workspace.roots: <reason>)`
 - **C9 the file**: at `layers.user_config_path()`, mode `0o600` on POSIX, holding only `workspace.roots` or comments,
   and valid for `layers.load_user_settings`.
@@ -268,7 +274,8 @@ def root_entry(parent: PurePath, home: PurePath) -> tuple[str | None, str]:
   the second run; `status`, `explain`, `run --dry-run` and `dashboard` (the route that serves the page, not a server
   left running) create no file.
 - **W1 stub:** in a subprocess with `sys.platform = "win32"`, as `test_platform_compat.py` does, `init` and `doctor`
-  run to their normal end and write no file.
+  run to their normal end and write no file and leave no new folder. A folder that existed before is kept, a non-empty
+  one the seed created is kept, and an `rmdir` error is ignored (D10).
 - **Seam rules:** an AST check that `user_seed.py` uses no name rule 5 lists and no `os.chmod`. `test_invariants.py`
   shows the module is reached from `flow.py` and adds no suppression marker.
 - Tests that need a symlink or a POSIX mode carry `skipif(sys.platform == "win32", reason=...)`.
@@ -302,7 +309,10 @@ def root_entry(parent: PurePath, home: PurePath) -> tuple[str | None, str]:
 - [ ] `status`, `explain`, `run --dry-run` and `dashboard` never create the file.
 - [ ] With `safeio.write_new` (or `platform_compat.open_dir_nofollow`) raising `PlatformUnsupported`, `user_seed.seed`,
       `init` and `doctor` return their normal result, print no traceback and write no file.
-- [ ] Under `sys.platform == "win32"` (subprocess), `init` and `doctor` run to their normal end and write no file.
+- [ ] Under `sys.platform == "win32"` (subprocess), `init` and `doctor` run to their normal end and write no file
+      and leave no empty `agentflow/` folder (or `.config/` folder the seed made) behind.
+- [ ] A repository whose parent holds the home folder (`/Users/shared-app`) gets a comments-only file with the reason
+      `the repository's folder holds your home folder`.
 - [ ] `D:\src\app` outside home gives a comments-only file; a path under home gives `~/…` with forward slashes.
 - [ ] `user_seed.py` contains no rule 5 form and no `os.chmod`.
 - [ ] Symlink and mode tests carry a `skipif` with a reason on Windows.
@@ -334,34 +344,25 @@ def root_entry(parent: PurePath, home: PurePath) -> tuple[str | None, str]:
 | D6 | "Any other caught error" in D4 covers every member of `SEED_ERRORS` except `PlatformUnsupported` and the "already there" errors (`FileExistsError`, `SymlinkRefused`), so no home folder (`RuntimeError`) prints the note too. Derived from D4 and the idea question's list of failures, which names "no home folder". |
 | D7 | `cmd_doctor` changes in place with net zero lines and the doctor row is built in `user_seed.py`, so neither `flow.py` nor `doctor.py` grows. Derived from the issue's "no file over 1,000 lines grows" and CLAUDE.md's size rule. |
 | D8 | The comments-only text never holds a path, and a root is written only after the rendered YAML round-trips through `layers.workspace_settings`. Derived from the issue's "a path that `workspace_settings` would reject" and the rule that repository bytes are untrusted. |
+| D9 | A parent folder that holds the home folder (`home.is_relative_to(parent)`, for example `/Users` or `/home`) is not a safe root: the file is comments-only with the reason `the repository's folder holds your home folder`, and the operator adds a root by hand. It widens the issue's two unsafe cases (home folder, filesystem root) by one, because such a root makes every `--all` view and the workspace scan walk into every folder of home. (Q1, answer A) |
+| D10 | `seed` records which of the file's parent folders are missing before the write. After any failure it removes only those it created, only when empty, deepest first, with `rmdir` (never a recursive delete); an `rmdir` error is ignored. This keeps the issue's "write nothing" on the W1 `win32` stub, where `safeio.write_new` runs `ensure_dir` before `PlatformUnsupported`, with no platform check in `user_seed.py` and no change for W2. (Q2, answer A) |
+| D11 | When `layers.user_config_path()` itself fails (no home folder), `init` prints `note: the user config was not written: <reason>`: D4's note line with a fixed name in place of the path. `doctor` shows no row. (Q3, answer A) |
 
 ## Open Questions
 
-1. **A parent folder that holds the home folder.** A repository at `/Users/shared-app` (or `/home/app`) gives the
-   root `/Users` (or `/home`), which holds the user's home folder, so a scan reaches into every folder of home up to
-   `workspace.depth`. The issue names only "the home folder" and "a filesystem root" as unsafe.
-   - A: Treat a parent that holds the home folder (`home.is_relative_to(parent)`) as no safe root too, with the reason
-     `the repository's folder holds your home folder`. **(recommended: the safe option)**
-   - B: Keep the issue's two cases only, and write `/Users` as the root.
-2. **The empty `agentflow/` folder on the W1 `win32` stub.** `safeio.write_new` creates the folder (`ensure_dir`)
-   before it reaches `open_dir_nofollow`, which raises `PlatformUnsupported`. So on native Windows today the seed
-   would leave an empty `~/.config/agentflow/` folder, although the issue's acceptance says `init` and `doctor`
-   "write nothing" there.
-   - A: The seed notes which of the file's missing folders it is about to create and, after a failure, removes those
-     it created, only when empty, with `rmdir` (never a recursive delete). **(recommended: honours "write nothing"
-     and needs no change for W2)**
-   - B: Accept the empty folder: it is not a file, and W2 makes the case go away.
-3. **`init`'s note when there is no path to name.** (API review.) D4 prints `note: <path> was not written: <reason>`,
-   but when `layers.user_config_path()` itself fails (no home folder, `RuntimeError`), there is no path (C2's `path` is
-   None). C8 says what `init` prints then.
-   - A: Print `note: the user config was not written: <reason>`, the same line with a fixed name in place of the
-     path. **(recommended: keeps D4's one note line and needs no path)**
-   - B: Print nothing when there is no path, like `present`.
+None.
 
-The answer to Open Question 1 changes C3's table (one more no-root reason) and the answer to Open Question 2 changes
-C5 (what `seed` may remove after a failure); C1, C2, C4, C6 and C7 stay as they are either way.
+**Resolved (2026-12-18, each as recommended)**
+
+- **Q1 — A parent folder that holds the home folder.** A parent with `home.is_relative_to(parent)` is not a safe root:
+  C3 returns no root with the reason `the repository's folder holds your home folder` (D9; section 2 table, C3).
+- **Q2 — The empty `agentflow/` folder on the W1 `win32` stub.** `seed` records the file's missing parent folders
+  before the write and, after any failure, removes only those it created, only when empty, deepest first, with
+  `rmdir`; an `rmdir` error is ignored (D10; section 4, C5, success criteria).
+- **Q3 — `init`'s note when there is no path to name.** `init` prints `note: the user config was not written:
+  <reason>` when `path` is None (D11; C8).
 
 ## Next step
 
-A human answers the Open Questions and approves this spec (`Status: proposed` → `approved`), then `writing-plans`,
+A human approves this spec (`Status: proposed` → `approved`), then `writing-plans`,
 with `security-and-hardening` (the change touches `init.py`).
