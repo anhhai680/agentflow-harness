@@ -534,5 +534,5 @@ items:
     plan: docs/plans/2026-12-19-issue-237-issue-237-platform-support-w2-a-native-w.md
     spec: docs/specs/agentflow-issue-237.md
     title: "GitHub issue #237"
-    status: ready
+    status: done
     issue: 237
