@@ -107,23 +107,33 @@ names as the POSIX branch does. `PlatformUnsupported` stays a C1 name, defined i
   PID. The backend keeps the job handle, keyed by the child's PID, until `kill_tree` or until the process is reaped.
   If any step of `track` fails, it terminates the suspended child and raises `OSError`. A suspended child is never
   left behind (D22).
-- **`terminate_tree` / `kill_tree`.** `terminate_tree` sends `CTRL_BREAK_EVENT` to the group (`os.kill(pid,
-  signal.CTRL_BREAK_EVENT)`, allowed in a backend by rule 5). When the runner has no console (a detached runner),
-  the event can't be delivered. Then `terminate_tree` does nothing more, and the caller's `kill_tree` after its grace
-  ends the tree (D23). `kill_tree` is `TerminateJobObject` on the job this process holds, or on the job opened by
-  name (for `cancel`, D14). `ProcessLookupError` when no such job or process exists, as C1 requires.
+- **`terminate_tree` / `kill_tree`.** Both first find the tree's job: the handle this process holds for `pid`, else
+  the job opened by name (for `cancel`, D14). No such job (`ERROR_FILE_NOT_FOUND` on the open) raises
+  `ProcessLookupError`; access denied raises `PermissionError`; both propagate, as C1 requires. `terminate_tree` then
+  sends `CTRL_BREAK_EVENT` to the group (`os.kill(pid, signal.CTRL_BREAK_EVENT)`, allowed in a backend by rule 5).
+  When the runner has no console (a detached runner), the event can't be delivered: the `OSError` from the delivery
+  is swallowed, `terminate_tree` does nothing more, and the caller's `kill_tree` after its grace ends the tree
+  (D23). `kill_tree` is `TerminateJobObject` on that job, and closes and forgets a handle this process held.
 - **`detach_options`.** `{"creationflags": CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS}`, with no job.
-- **`pid_alive`.** `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)`: "no such process" is False, access denied is
-  True, and otherwise `GetExitCodeProcess` gives `STILL_ACTIVE`. Never `os.kill(pid, 0)`.
-- **`tree_check`.** The three reason texts of C1, unchanged and in the same order. `REASON_GONE` when the process
-  can't be opened. `REASON_OUR_GROUP` when `pid` is this process or `runner_pid`, or shares a job with this process.
-  `REASON_NOT_LEADER` when `pid`'s named job can't be opened or `IsProcessInJob` says `pid` isn't in it. Otherwise
-  None.
+- **`pid_alive`.** `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)`: `ERROR_INVALID_PARAMETER` (no such process) is
+  False, `ERROR_ACCESS_DENIED` is True, any other failure raises its `OSError` (C1: it propagates). Once open,
+  `GetExitCodeProcess` gives True only for `STILL_ACTIVE`. Never `os.kill(pid, 0)`.
+- **`tree_check`.** The three reason texts of C1 (`REASON_GONE`, `REASON_OUR_GROUP`, `REASON_NOT_LEADER`), unchanged,
+  checked in this order:
+  1. `REASON_GONE` when `pid` can't be opened, or opening its named job (the name is Q1) is access denied.
+  2. `REASON_OUR_GROUP` when `pid` is this process or `runner_pid`, or when this process or `runner_pid` is in
+     `pid`'s named job (`IsProcessInJob`), so ending that job would end the caller or the runner.
+  3. `REASON_NOT_LEADER` when `pid`'s named job doesn't exist, or `IsProcessInJob` says `pid` isn't in it.
+
+  Otherwise None. A `runner_pid` that can't be opened is left out of step 2, as C1 says for a runner whose tree
+  can't be looked up.
 - **`process_info` (D24).** On Windows it returns `(start time from GetProcessTimes, None)`: the command line isn't
   read (D16). C1's return type widens to `tuple[float, str | None] | None`, where a `None` command means "this platform
   can't read command lines". `run_control._why_not` skips the marker test only when the command is `None`. On POSIX
   `ps` always gives a string, so nothing changes there. On Windows, identity is job membership (`tree_check`) plus the
-  start time (D16).
+  start time (D16). The start time is the creation `FILETIME` converted to epoch seconds. Any failure returns None
+  (`_why_not` then says "ps could not describe it", as today); it never raises. `run_control._ps`'s annotation widens
+  with it.
 - **`rss_mb`.** `GetProcessMemoryInfo` (`WorkingSetSize`), with "`pid` is in the tree `group` leads" tested by job
   membership instead of the group. None on any failure. It never raises.
 - **The safe opens (`open_nofollow`, `open_dir_nofollow`, `open_nonblock`, `open_in`, `open_dir_in`, `stat_in`).**
@@ -136,7 +146,13 @@ names as the POSIX branch does. `PlatformUnsupported` stays a C1 name, defined i
   `OSError(errno.ELOOP)` (so `safeio` still raises `SymlinkRefused`), a component that isn't a folder is `ENOTDIR`,
   a device or a non-disk handle is `OSError(errno.ENXIO)`, missing is `FileNotFoundError` and existing with
   `O_EXCL` is `FileExistsError`. `nonblock` is accepted and has no other effect: no FIFO can be opened. `open_nonblock`
-  follows reparse points, as POSIX follows symlinks, but still refuses devices and non-disk handles.
+  follows reparse points, as POSIX follows symlinks, but still refuses devices and non-disk handles. The returned fd
+  is in binary mode (the bytes written are the bytes on disk: `open_osfhandle` gets no `O_TEXT`) and is not
+  inheritable (the handle is created with no inheritance), which is what `O_CLOEXEC` gives on POSIX. Flag bits outside
+  C1's set (`O_BINARY`, `O_NOINHERIT`) are ignored. The flag translation is `open_disposition` (C5).
+  `stat_in` refuses device names like the opens, then is `os.stat(<folder>\name, follow_symlinks=False)`: like POSIX
+  it doesn't refuse a reparse point at `name`, and its `st_dev`/`st_ino` (volume serial, file index) keep
+  `pack_fix`'s identity check working.
 - **Folder-relative names (`create_new_in`, `unlink_in`, `open_in`, `open_dir_in`, `stat_in`, `replace_in`).**
   Windows has no `dir_fd`. The backend gets the held folder's path from its handle (`GetFinalPathNameByHandleW`),
   joins `name`, and acts by full path with the reparse-point refusals above. The folder stays open while it does.
@@ -144,16 +160,22 @@ names as the POSIX branch does. `PlatformUnsupported` stays a C1 name, defined i
 - **`fsync_dir`.** A no-op. Rated degraded.
 - **`owner_only` / `make_owner_only`.** `GetNamedSecurityInfoW(path)` reads the owner SID and the DACL.
   `owner_only` is True only when the owner is the current user's SID (from the process token) and every allow ACE
-  that grants read goes to the owner, SYSTEM (`S-1-5-18`) or Administrators (`S-1-5-32-544`). A null DACL is False.
-  The decision over the parsed ACE list is a pure rule (D21). `make_owner_only` sets a protected DACL (no inherited
-  ACEs) with one full-control ACE for the owner. A folder's ACE also carries container and object inheritance. `info`
-  is unused on Windows.
+  that grants read or write (C1: "only they can read or write it") goes to the owner, SYSTEM (`S-1-5-18`) or
+  Administrators (`S-1-5-32-544`). A null DACL is False. The decision over the parsed ACE list is the pure rule
+  `owner_only_aces` (C5, D21), which fixes the access bits and ACE types. When the security information can't be read,
+  `owner_only` returns False (it refuses, and never raises), as the POSIX comparison never raises. `make_owner_only`
+  sets the owner to the current user's SID and a protected DACL (no inherited ACEs) with one full-control ACE for that
+  SID. A folder's ACE also carries container and object inheritance. Its failures raise `OSError`, as `os.chmod` does.
+  So `owner_only` is True for a path right after `make_owner_only`, even in an elevated shell, where a new file's
+  owner is Administrators. `info` is unused on Windows.
 - **`hangup_signals`.** `()`. Rated degraded.
 - **`shell_command` (D25).** `([sh, "-c", command], False)`. `sh` is `<git root>\usr\bin\sh.exe`, else
   `<git root>\bin\sh.exe`, where `<git root>` is the parent of the folder that holds `git.exe` (`shutil.which("git")`,
-  then up one level from `cmd\` or `bin\`). The lookup is done once per process and cached. With no `sh`, it raises
+  then up one level from `cmd\` or `bin\`; the candidates are `sh_candidates`, C5). The lookup is done once per
+  process and cached, a failed one too. With no `git` or no `sh`, it raises
   `PlatformUnsupported("no sh.exe found next to git; install Git for Windows")`. It is not an `OSError`, so no gate
-  treats it as a gate failure and starts the fix loop.
+  treats it as a gate failure and starts the fix loop. The backend also exports no new C1 name for the lookup:
+  the run-start refusal (section 5) calls `platform_compat.shell_command("")` and catches `PlatformUnsupported`.
 
 ### 4. Keep-awake (D9)
 
@@ -164,21 +186,29 @@ can name it. `inhibitor_argv` stays as it is: Windows has no inhibitor process.
 
 ### 5. Never silent: `platform_degraded` (D1)
 
-On `win32`, every run appends exactly one `platform_degraded` event when it starts, before its first step:
+On `win32`, every run appends exactly one `platform_degraded` event when it starts, before its first step. It goes
+through the existing `EventLog.append(type, by="runner", **data)`, so the line in `events.jsonl` is:
 
 ```json
-{"kind": "platform_degraded", "guarantees": {"create_new_in": "degraded", "unlink_in": "degraded", "open_in": "degraded",
+{"seq": 3, "ts": "2026-12-19T14:19:00Z", "type": "platform_degraded", "by": "runner",
+ "guarantees": {"create_new_in": "degraded", "unlink_in": "degraded", "open_in": "degraded",
  "open_dir_in": "degraded", "stat_in": "degraded", "replace_in": "degraded", "fsync_dir": "degraded",
  "tree_check": "degraded", "process_info": "degraded", "hangup_signals": "degraded"}}
 ```
 
-The keys are the C1 names that 208 §5, D11, D16 and D17 rate degraded. The list is the tuple `DEGRADED` in
-`platform_windows_rules.py`. W3's `doctor` report reads the same tuple. On POSIX no event is appended. A run that is
-resumed doesn't append it again (one per run). Where the run-start code appends it is the plan's choice, under the
-size rule (`pipeline.py`, `agents.py` and `gates.py` are already over 1,000 lines and must not grow).
+The keys are the C1 names that 208 §5, D11, D16 and D17 rate degraded, in the order of the tuple `DEGRADED` in
+`platform_windows_rules.py`, and every value is the string `"degraded"`. W3's `doctor` report reads the same tuple.
+The event is audit only: `state.py` derives no field from it, and a reader ignores a key it doesn't know. On POSIX no
+event is appended. It is appended by the code that creates the run, right after the run exists, so `resume`,
+`retry` and a detached runner never append it again (one per run). Where that code lives is the plan's choice,
+under the size rule (`pipeline.py`, `agents.py` and `gates.py` are already over 1,000 lines and must not grow).
 
-The same run-start code refuses a run on `win32` when `shell_command`'s `sh` lookup finds nothing (D3, D25). The run
-stops before its first step and shows the message from section 3.
+On `win32`, a start is refused when the `sh` lookup finds nothing (D3, D25): the refusal check calls
+`platform_compat.shell_command("")` and, on `PlatformUnsupported`, refuses with its message as the line. It reuses
+the existing start refusal (`pipeline.start_refusal` → `StartRefused(line)`): the CLI prints the line to stderr and
+exits 2, and no run, worktree, branch or claim is created. So every caller of `start_refusal` refuses alike: `run`,
+`run --dry-run`, `explain` (which says a run would be refused), the module queue and the dashboard's start. On
+POSIX the check isn't made. The plan places it so `pipeline.py` doesn't grow.
 
 ### 6. Rule 5 and the stub test
 
@@ -227,25 +257,59 @@ required checks after the PR merges (D19).
 
 - **C1 (208), unchanged names.** `platform_windows.__all__ == platform_compat.__all__ == platform_posix.__all__`,
   the same 26 names in the same order. No name is added. Each Windows function raises the error types and `errno`
-  values section 3 gives, never catches what a call site catches, and validates nothing.
-- **C1 refinement (D24).** `process_info(pid) -> tuple[float, str | None] | None`. The command is `None` only on a
-  platform that can't read it (Windows). `run_control._why_not` skips the marker test then. POSIX always returns a
-  string.
-- **C4: the `platform_degraded` event.** Kind `platform_degraded`, body `{"guarantees": {<C1 name>: "degraded",
-  …}}`, exactly once per run on `win32`, before the run's first step, never on POSIX. The keys are
-  `platform_windows_rules.DEGRADED`.
-- **C5: `platform_windows_rules`** (pure, every platform). It exports `DEGRADED` (tuple of C1 names),
-  `refused_device(path: str) -> bool`, `owner_only_aces(owner_sid: str, user_sid: str, aces: list[tuple[str, str,
-  int]]) -> bool` (each ACE is type, SID, access mask), `sh_candidates(git_exe: str) -> list[str]` and
-  `open_disposition(flags: int) -> tuple[int, int]`. The plan may rename them. They read no file, clock or process.
-- **C2 (208), extended.** `PLATFORM_BACKENDS` lists `platform_posix.py` and every `platform_windows*.py`.
+  values section 3 gives, never catches what a call site catches, and validates nothing. Signatures, defaults and
+  keyword-only markers are C1's, character for character. On Windows `PlatformUnsupported` is raised only by
+  `shell_command` (no `sh`); it keeps C1's base class (`Exception`, D13) and carries no `errno`.
+- **C1 refinement (D24).** `process_info(pid: int) -> tuple[float, str | None] | None`. The command is `None` only on
+  a platform that can't read it (Windows). `run_control._why_not` skips the marker test then, and only then. POSIX
+  always returns a string. Additive for every caller: `_why_not` is the only reader of the command
+  (`run_control._ps` delegates and widens its annotation).
+- **C4: the `platform_degraded` event** (section 5). Appended with `EventLog.append("platform_degraded",
+  guarantees=…)`, so `type` is `"platform_degraded"`, `by` is `"runner"`, and the one data key is `guarantees`: an
+  object whose keys are `platform_windows_rules.DEGRADED` in order and whose values are all `"degraded"`. Exactly
+  once per run on `win32`, by the code that creates the run, before its first step; never on POSIX; never on
+  `resume` or `retry`. Audit only: no state field is derived from it. A reader ignores unknown keys, so W3 may add
+  keys or values (for example `"unavailable"`) without a version change.
+- **C5: `platform_windows_rules`** (pure, imports on every platform; reads no file, clock, environment or process,
+  and makes no `ctypes` call; path handling with `ntpath` only). Its names:
+  - `DEGRADED: tuple[str, ...]`: `("create_new_in", "unlink_in", "open_in", "open_dir_in", "stat_in",
+    "replace_in", "fsync_dir", "tree_check", "process_info", "hangup_signals")`. Each is in
+    `platform_compat.__all__` (a test asserts it). This name is fixed: W3's `doctor` imports it.
+  - `refused_device(path: str) -> bool`: `path` is absolute (the caller made it so). True when, with `/` read as
+    `\`, it starts with `\\.\`; or starts with `\\?\` and isn't followed by a drive (`X:\`) or `UNC\`; or is a UNC
+    path whose share is `pipe` or `mailslot`; or any component, cut at its first `.` and stripped of trailing spaces,
+    equals (case-insensitive) `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM0`–`COM9` or `LPT0`–`LPT9`
+    (including the superscript-digit forms `COM¹`–`COM³` and `LPT¹`–`LPT³`). Otherwise False.
+  - `owner_only_aces(owner_sid: str, user_sid: str, aces: list[tuple[int, str, int]] | None) -> bool`: each ACE is
+    `(ace_type, sid, access_mask)` with SIDs in string form (`S-1-…`); `None` is a null DACL. True only when
+    `aces` isn't None, `owner_sid == user_sid`, every ACE type is `ACCESS_ALLOWED_ACE_TYPE` (0) or
+    `ACCESS_DENIED_ACE_TYPE` (1) (any other type, callback and object ACEs included, is False), and every allowed
+    ACE whose mask has any bit of `READ_WRITE_BITS` (`FILE_READ_DATA` 0x1, `FILE_WRITE_DATA` 0x2, `FILE_APPEND_DATA`
+    0x4, `WRITE_DAC` 0x40000, `WRITE_OWNER` 0x80000, `GENERIC_ALL` 0x10000000, `GENERIC_WRITE` 0x40000000,
+    `GENERIC_READ` 0x80000000) has `owner_sid`, `S-1-5-18` or `S-1-5-32-544` as its SID. Denied ACEs only narrow
+    access, so they never make it False.
+  - `sh_candidates(git_exe: str) -> list[str]`: for the full path of `git.exe`, `[<root>\usr\bin\sh.exe,
+    <root>\bin\sh.exe]` in that order when the folder holding it is named `cmd` or `bin` (case-insensitive), where
+    `<root>` is that folder's parent; otherwise `[]`. The caller checks which candidate exists.
+  - `open_disposition(flags: int) -> tuple[int, int]`: `(desired_access, creation_disposition)` for C1's flag set.
+    Access: `O_RDONLY` → `GENERIC_READ`, `O_WRONLY` → `GENERIC_WRITE`, `O_RDWR` → both. Disposition:
+    `O_CREAT|O_EXCL` → `CREATE_NEW`, `O_CREAT|O_TRUNC` → `CREATE_ALWAYS`, `O_CREAT` → `OPEN_ALWAYS`, `O_TRUNC` →
+    `TRUNCATE_EXISTING`, otherwise `OPEN_EXISTING`. `O_APPEND` goes to `open_osfhandle`, not here; other bits are
+    ignored. The `O_*` values are read from `os` at call time, so the rule is tested on every platform.
+
+  Only `DEGRADED` is used outside the backend. The plan may rename the other four, keeping their shapes.
+- **C2 (208), extended.** `PLATFORM_BACKENDS` lists `platform_posix.py` and every `platform_windows*.py`. A new
+  invariant in `test_invariants.py`: in engine code, every call that passes `**platform_compat.spawn_options()` is
+  followed in the same function by `platform_compat.track(…)` (section 6, D22).
 
 ### Contracts this module needs
 
 - The stdlib only: `msvcrt`, `ctypes` (`kernel32`, `advapi32`, `psapi` through `ctypes.WinDLL`), `subprocess`, `os`,
-  `signal`, `errno`, `shutil`, `stat`.
+  `signal`, `errno`, `shutil`, `stat`, `ntpath`.
 - C1's call sites as they are, except `run_control._why_not`'s marker test (D24).
-- `events.EventLog` to append `platform_degraded`.
+- `events.EventLog.append(type, by="runner", **data)` to append `platform_degraded`, unchanged.
+- `pipeline.start_refusal(cfg, repo, params) -> str | None` and `StartRefused(line)` (exit 2, nothing created), unchanged,
+  for the `sh` refusal (section 5).
 
 ## Commands
 
@@ -404,6 +468,26 @@ D1–D17 are in `docs/specs/agentflow-issue-208.md#Decisions` and hold here unch
 
   Evidence: `docs/specs/agentflow-issue-208.md#Decisions` (D14), C1 "Names (W1)", `agentflow/platform_posix.py:53-133`,
   `agentflow/run_control.py:214-296`.
+
+**Resolved (2026-12-19, API review)**
+
+- Checked section 3's per-name behaviour against C1 (208 "Contracts this module provides", W1), section 5's event
+  against `events.EventLog.append`, and the start refusal against `pipeline.start_refusal`/`StartRefused`. No other
+  spec's "Contracts this module needs" names `issue-237`, so no consumer expectation constrains these contracts.
+  Q1 stays open for the grilling step; the job name is the only contract detail left to it.
+- Made exact, with no new decision: the error of each Windows name (`terminate_tree`/`kill_tree`'s
+  `ProcessLookupError`/`PermissionError`, `pid_alive`'s error codes, `tree_check`'s three steps, `process_info`
+  never raising), the fd's binary and non-inheritable mode, `stat_in`'s identity fields, C5's exact signatures and
+  rules (`owner_only_aces` takes an integer ACE type and `None` for a null DACL; it was a `str` type), and the new
+  spawn-then-`track` invariant listed under C2.
+- Corrected: the event field is `type` (what `EventLog.append` writes), not `kind`.
+- Two contract details refine recorded decisions; the records are not edited:
+  - **D5 (208)** names only read. `owner_only` now also refuses an ACE that grants write to anyone but the owner,
+    SYSTEM and Administrators, because C1 defines `owner_only` as "only they can read or write it". `make_owner_only`
+    also sets the owner to the current user, so its result passes `owner_only` in an elevated shell.
+  - **D25** says the run "stops before its first step". The refusal now reuses the existing start refusal
+    (`StartRefused`, exit 2), so no run is created at all, and `run --dry-run`, `explain`, the queue and the
+    dashboard refuse alike.
 
 ## Next step
 
