@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from agentflow import gates, platform_compat
+from agentflow import gates, lanes, platform_compat
 from agentflow.flow import main
 from agentflow.hitl import approve
 from conftest import run_git
@@ -26,6 +26,33 @@ DONE = {"status": "done", "summary": "did it"}
 def pipe(flow_repo):
     flow_repo.configure(PIPE)
     return flow_repo
+
+
+def _tail(path: Path, chars: int = 2000) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")[-chars:]
+    except OSError as error:
+        return f"<unreadable: {error}>"
+
+
+def held_report(run) -> str:
+    """Why an agent call was held: the events that say it, and the stderr and stream of each of its calls."""
+    kinds = {"agent_started", "agent_exited", "run_held", "step_stopped", "platform_degraded"}
+    lines = [f"{e['type']}: { {k: v for k, v in e.items() if k not in ('type', 'ts')} }"
+             for e in run.events.read() if e["type"] in kinds]
+    for path in sorted((run.dir / "transcripts").glob("*")):
+        lines.append(f"--- {path.name} (tail)\n{_tail(path)}")
+    return "the fake agent's call was held instead of finishing:\n" + "\n".join(lines)
+
+
+@pytest.fixture(autouse=True)
+def fail_on_hold(monkeypatch):
+    """A held call backs off for minutes with no cap, so a call that dies here would hang the job until its timeout
+    with nothing in the log. Fail at once, with the reason."""
+    def fail(self, until):
+        raise AssertionError(held_report(self.run))
+
+    monkeypatch.setattr(lanes.Executor, "_wait_until", fail)
 
 
 def test_init_writes_a_pack_on_a_packless_repo(tmp_path, monkeypatch):

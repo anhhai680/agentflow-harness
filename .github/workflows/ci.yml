@@ -48,7 +48,7 @@ jobs:
   # continue-on-error; a human makes it a required check after merge (D19).
   windows:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 20  # the subset takes about a minute; a hang must not hold a runner for an hour
     steps:
       # Before the checkout, so fixture files keep their LF endings.
       - name: Configure git
