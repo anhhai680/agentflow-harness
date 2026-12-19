@@ -858,10 +858,10 @@ def test_approving_while_a_runner_is_live_only_records(repo, run, cfg, macos_cal
 
 
 def test_resuming_while_a_runner_is_live_records_nothing_and_is_refused(repo, run, cfg, capsys, monkeypatch):
-    from agentflow import flow
+    from agentflow import run_cli
     from agentflow.events import RunLock
 
-    monkeypatch.setattr(flow, "_preflight", lambda cfg: None)  # no agent CLI is needed to be refused
+    monkeypatch.setattr(run_cli, "_preflight", lambda cfg: None)  # no agent CLI is needed to be refused
     lock = RunLock(run.dir)
     assert lock.acquire()
     try:

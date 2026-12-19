@@ -7,7 +7,7 @@ import urllib.parse
 
 import pytest
 
-from agentflow import flow, intake, pack, vuln
+from agentflow import flow, intake, pack, run_cli, vuln
 from agentflow.config import Gate, load_config
 from agentflow.gates import run_gates
 from agentflow.forge_github import GhError
@@ -329,7 +329,7 @@ def test_cli_prints_the_warning_before_started(flow_repo, gh_alerts, monkeypatch
 
     monkeypatch.setenv("FAKE_GH_PR_LIST", json.dumps([{"number": 7, "title": "Bump requests to 2.32.0", "url": "u"}]))
     monkeypatch.setattr(pipeline, "advance", lambda run, cfg, opts=None: "paused")
-    monkeypatch.setattr(flow, "_survive_hangup", lambda run: None)
+    monkeypatch.setattr(run_cli, "_survive_hangup", lambda run: None)
     assert flow.main(["run", "vuln", "--alert", "42", "--config", str(flow_repo.cfg.path)]) == 0
     out = capsys.readouterr().out
     warning = "warning: Dependabot PR #7 is open for requests; this run's PR will supersede it"

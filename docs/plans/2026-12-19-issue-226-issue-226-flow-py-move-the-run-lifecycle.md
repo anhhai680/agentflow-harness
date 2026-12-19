@@ -62,7 +62,7 @@ This task is atomic: the retargeted tests, `flow.py` and the new module break ea
 - Consumes: `agentflow.cli_context._find_repo() -> Path`, `_load_cfg(args)`, `_by(args) -> str`, `_human_errors()` (issue-224 C1; `cli_context.py:22,39,45,49`).
 - Produces: `agentflow.run_cli` with the 21 names of spec §1 (C1); `flow.PARAM_FLAGS`, `flow._parse_models`, `flow._preflight`, `flow._run_cfg` and the six `flow.cmd_*` are the same objects as the `run_cli` names, and the other eleven moved names are no longer attributes of `flow` (C3).
 
-- [ ] **Step 1: Retarget the tests (the failing test)**
+- [x] **Step 1: Retarget the tests (the failing test)**
 
 Exactly these edits, nothing else (spec §4). In each local import below, `flow` has no other use in that function, so it is replaced, not kept:
 
@@ -83,12 +83,12 @@ Exactly these edits, nothing else (spec §4). In each local import below, `flow`
 
 Unchanged on purpose: `test_next_queue.py:563,573,894,985` (`"agentflow.flow._preflight"`, they drive only `queue`, D5), `test_ask_cli.py:215` (`flow._load_cfg`, drives `ask`) and `test_guards.py:364` (`flow._find_repo`, drives `validate`). Tests that drive commands through `main([...])` don't change.
 
-- [ ] **Step 2: Run the retargeted tests and see them fail**
+- [x] **Step 2: Run the retargeted tests and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_hitl.py agentflow/tests/test_pr_sync.py agentflow/tests/test_vuln.py agentflow/tests/test_control_cmds.py agentflow/tests/test_next_queue.py agentflow/tests/test_pipeline.py --import-mode=prepend -q -x`
 Expected: FAIL with `ImportError: cannot import name 'run_cli' from 'agentflow'` (at collection for `test_vuln.py`, inside the test for the others).
 
-- [ ] **Step 3: Create `agentflow/run_cli.py`**
+- [x] **Step 3: Create `agentflow/run_cli.py`**
 
 Header exactly as the spec's "Code style" block (module docstring, `from __future__ import annotations`, `argparse`, `json`, `os`, `shutil`, `signal`, `sys`, `from agentflow.cli_context import _by, _find_repo, _human_errors, _load_cfg`). No uv script header and no `sys.path` code: only `flow.py` is run as a script. Then copy, unedited and in this order, with two blank lines between top-level definitions:
 1. `flow.py:195-218` (`_print_usage_note`);
@@ -97,7 +97,7 @@ Header exactly as the spec's "Code style" block (module docstring, `from __futur
 
 The research grep confirmed these top-level imports are exactly what the bodies use; ruff in Step 8 is the final word.
 
-- [ ] **Step 4: Cut the block from `flow.py` and import the ten names**
+- [x] **Step 4: Cut the block from `flow.py` and import the ten names**
 
 Delete `flow.py:195-220`, `:376-731` and `:1124-1137`, leaving two blank lines between `_print_usage_wait` and `_money`, between `cmd_inbox` and `_VERDICT_MARK`, and between `cmd_archive` and `cmd_attach`. Delete `import shutil` (`:17`) and `import signal` (`:18`). After the `graph_cli` import (`:29`) and before `__all__` (`:30`), add:
 
@@ -108,12 +108,12 @@ from agentflow.run_cli import (PARAM_FLAGS, _parse_models, _preflight, _run_cfg,
 
 Leave the `cli_context` import and `__all__` unchanged (all nine `cli_context` names are still used in `flow.py`). `build_parser` is not touched.
 
-- [ ] **Step 5: Run the one-time move comparison**
+- [x] **Step 5: Run the one-time move comparison**
 
 Spec "Testing strategy"; report its output in the task summary, don't commit it. Write a throwaway script under `/tmp` (not in the repo) that parses `git show 1dc9fb8e:agentflow/flow.py` and the new `agentflow/run_cli.py` with `ast`, and for each of the 21 names takes the source segment (`ast.get_source_segment` of the `FunctionDef`, or of the `Assign` for `PARAM_FLAGS`) and checks: it appears exactly once at top level in `run_cli.py`, its text equals the fork commit's, and the name is no longer defined at top level in the new `flow.py` (an imported-back name is an `ImportFrom`, not a definition). Run it with `uv run --no-project python /tmp/<script>.py`.
 Expected: 21 matches, 0 differences, 0 left defined in `flow.py`.
 
-- [ ] **Step 6: Run the tests and see them pass**
+- [x] **Step 6: Run the tests and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_hitl.py agentflow/tests/test_pr_sync.py agentflow/tests/test_vuln.py agentflow/tests/test_control_cmds.py agentflow/tests/test_next_queue.py agentflow/tests/test_pipeline.py --import-mode=prepend -q`
 Expected: all pass.
@@ -124,7 +124,7 @@ Expected: all pass, with no test file edited.
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py agentflow/tests/test_feature_map.py agentflow/tests/test_layout.py agentflow/tests/test_explain_golden.py --import-mode=prepend -q`
 Expected: all pass (`run_cli.py` reached from `flow.py`, stdlib + `yaml` only, no new suppression marker, `flow.py` still runs as a script, `explain` output byte-identical).
 
-- [ ] **Step 7: Check the import direction and leftovers (C2, C3)**
+- [x] **Step 7: Check the import direction and leftovers (C2, C3)**
 
 Run: `grep -n -E 'from agentflow import .*\bflow\b|agentflow\.flow' agentflow/run_cli.py`
 Expected: no output.
@@ -141,12 +141,12 @@ Expected: exits 0.
 Run: `wc -l agentflow/flow.py agentflow/run_cli.py`
 Expected: `flow.py` about 390 lines shorter than 1,695 (≈ 1,300); `run_cli.py` under 1,000 (≈ 420). Note both numbers for Task 2.
 
-- [ ] **Step 8: Lint**
+- [x] **Step 8: Lint**
 
 Run: `uvx ruff@0.17.4 check .`
 Expected: `All checks passed!` (fix any F401/F821/I001 by adjusting imports only, never a moved body).
 
-- [ ] **Step 9: Commit** (the runner commits in an agentflow run)
+- [x] **Step 9: Commit** (the runner commits in an agentflow run)
 
 ```bash
 git add agentflow/run_cli.py agentflow/flow.py agentflow/tests/test_hitl.py agentflow/tests/test_pr_sync.py agentflow/tests/test_vuln.py agentflow/tests/test_control_cmds.py agentflow/tests/test_next_queue.py agentflow/tests/test_pipeline.py
