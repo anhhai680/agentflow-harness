@@ -101,14 +101,16 @@ names as the POSIX branch does. `PlatformUnsupported` stays a C1 name, defined i
   `BlockingIOError(errno.EAGAIN, …)`, and any other `OSError` keeps its own `errno`. `unlock` is `LK_UNLCK` after the
   same seek. Closing the fd releases the lock (C1).
 - **`spawn_options` / `track`.** `spawn_options()` returns `{"creationflags": CREATE_SUSPENDED |
-  CREATE_NEW_PROCESS_GROUP}`. `track(proc)` creates the named job (the name is Q1), sets
+  CREATE_NEW_PROCESS_GROUP}`. `track(proc)` creates the job named `Local\agentflow-<leader pid>` (D26), where the
+  leader is the child's own PID. If the name already exists (`ERROR_ALREADY_EXISTS`), whether stale or pre-created by
+  another process in the session, `track` fails the spawn under D22 rather than share a job. It sets
   `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, assigns the process, then resumes its main thread (D15). `Popen` closes the
   thread handle, so `track` finds the thread by a `CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD)` walk for the child's
   PID. The backend keeps the job handle, keyed by the child's PID, until `kill_tree` or until the process is reaped.
   If any step of `track` fails, it terminates the suspended child and raises `OSError`. A suspended child is never
   left behind (D22).
 - **`terminate_tree` / `kill_tree`.** Both first find the tree's job: the handle this process holds for `pid`, else
-  the job opened by name (for `cancel`, D14). No such job (`ERROR_FILE_NOT_FOUND` on the open) raises
+  the job opened by name, `Local\agentflow-<pid>` (for `cancel`, D14 as amended by D26). No such job (`ERROR_FILE_NOT_FOUND` on the open) raises
   `ProcessLookupError`; access denied raises `PermissionError`; both propagate, as C1 requires. `terminate_tree` then
   sends `CTRL_BREAK_EVENT` to the group (`os.kill(pid, signal.CTRL_BREAK_EVENT)`, allowed in a backend by rule 5).
   When the runner has no console (a detached runner), the event can't be delivered: the `OSError` from the delivery
@@ -120,7 +122,7 @@ names as the POSIX branch does. `PlatformUnsupported` stays a C1 name, defined i
   `GetExitCodeProcess` gives True only for `STILL_ACTIVE`. Never `os.kill(pid, 0)`.
 - **`tree_check`.** The three reason texts of C1 (`REASON_GONE`, `REASON_OUR_GROUP`, `REASON_NOT_LEADER`), unchanged,
   checked in this order:
-  1. `REASON_GONE` when `pid` can't be opened, or opening its named job (the name is Q1) is access denied.
+  1. `REASON_GONE` when `pid` can't be opened, or opening its named job (`Local\agentflow-<pid>`, D26) is access denied.
   2. `REASON_OUR_GROUP` when `pid` is this process or `runner_pid`, or when this process or `runner_pid` is in
      `pid`'s named job (`IsProcessInJob`), so ending that job would end the caller or the runner.
   3. `REASON_NOT_LEADER` when `pid`'s named job doesn't exist, or `IsProcessInJob` says `pid` isn't in it.
@@ -446,35 +448,24 @@ D1–D17 are in `docs/specs/agentflow-issue-208.md#Decisions` and hold here unch
 | D23 | `terminate_tree` is a best-effort `CTRL_BREAK_EVENT`: when it can't be delivered (no console), it does nothing more, and the caller's `kill_tree` after its grace ends the tree. Termination stays full because `kill_tree` is `TerminateJobObject`. Derived from D4. |
 | D24 | C1's `process_info` returns `tuple[float, str \| None] \| None`. Windows gives `None` as the command, because it doesn't read the command line (D16). `run_control._why_not` skips the marker test only for a `None` command, so identity on Windows is job membership plus the start time. POSIX always returns a string, so nothing changes there. This is the one call-site change W2 makes. Derived from D16. |
 | D25 | `shell_command` on Windows returns `([sh, "-c", command], False)` with Git for Windows' `sh` (`usr\bin\sh.exe`, then `bin\sh.exe`, beside `git`'s root), cached per process. With no `sh` it raises `PlatformUnsupported` with an install hint (not an `OSError`, so no gate's fix loop starts). The run-start code refuses a run on `win32` with that message before its first step. Derived from D3 and D13. |
+| D26 | The Windows job is named by the tree's leader PID only: `Local\agentflow-<leader pid>`. This amends D14's name (`Local\agentflow-<run>-<pid>`), not its mechanism: `cancel` still opens the job by name, so it works when the runner is hung or dead. No seam call carries a run id, and every C1 call that ends or checks a tree already has the leader PID, so no C1 signature and no call site in `agents.py` or `gates.py` changes. `track` fails the spawn under D22 when the name already exists (`ERROR_ALREADY_EXISTS`), so a job is never shared. A reused PID is caught by `cancel`'s `IsProcessInJob` and start-time checks (D16). Refines D14 (208); the record isn't edited. (grill q1, answer A) |
 
 ## Open Questions
 
-- **Q1 — What names the job, given that no seam call carries a run id?** D14 names each job
-  `Local\agentflow-<run>-<pid>`, so that `cancel` (a separate process) can open it by name. But C1's
-  `spawn_options()`, `track(proc)`, `terminate_tree(pid)`, `kill_tree(pid)`, `rss_mb(pid, group, …)` and
-  `tree_check(pid, runner_pid)` carry no run id. The runner process has no `AGENTFLOW_RUN` in its own environment (it
-  sets it only for agents, `agents.py:799`, and `flow.py:870` treats it as "inside a run"). `doctor`'s probe and the
-  graph worker spawn outside any run. Options:
-  - **A (recommended):** name the job by the tree's leader PID only, `Local\agentflow-<leader pid>`. Every C1 call
-    that ends or checks a tree already has that PID, so no signature or call site changes. PID reuse is caught by
-    `cancel`'s start-time check (D16). If the name already exists when `track` creates the job (`ERROR_ALREADY_EXISTS`),
-    `track` fails the spawn under D22 rather than share a job. This amends D14's name, not its mechanism.
-  - **B:** keep `<run>` in the name and add an optional `run: str | None = None` keyword to `spawn_options`,
-    `terminate_tree`, `kill_tree`, `tree_check` and `rss_mb` in every backend (POSIX ignores it). This changes C1's
-    signatures, `platform_posix.py` and the call sites in `agents.py` and `gates.py`, both already over 1,000 lines.
-  - **C:** use `Local\agentflow-<spawning process pid>-<leader pid>`. `cancel` gets the spawning PID from
-    `runner.lock` (as it does for `tree_check`), and the backend remembers it per PID for the `kill_tree` that
-    follows. Call order then carries hidden state between seam calls.
+None. Q1 (the job name) is resolved as D26.
 
-  Evidence: `docs/specs/agentflow-issue-208.md#Decisions` (D14), C1 "Names (W1)", `agentflow/platform_posix.py:53-133`,
-  `agentflow/run_control.py:214-296`.
+**Resolved (2026-12-19, grilling, each as recommended)**
+
+- **Q1 — What names the job, given that no seam call carries a run id?** Name it by the leader PID only,
+  `Local\agentflow-<leader pid>` (D26; section 3 `track`, `terminate_tree` / `kill_tree` and `tree_check`). This amends D14's
+  name, not its mechanism; no C1 signature or call site changes, and `track` fails the spawn under D22 on an existing name.
 
 **Resolved (2026-12-19, API review)**
 
 - Checked section 3's per-name behaviour against C1 (208 "Contracts this module provides", W1), section 5's event
   against `events.EventLog.append`, and the start refusal against `pipeline.start_refusal`/`StartRefused`. No other
   spec's "Contracts this module needs" names `issue-237`, so no consumer expectation constrains these contracts.
-  Q1 stays open for the grilling step; the job name is the only contract detail left to it.
+  Q1 was left to the grilling step; the job name is the only contract detail it settled (D26).
 - Made exact, with no new decision: the error of each Windows name (`terminate_tree`/`kill_tree`'s
   `ProcessLookupError`/`PermissionError`, `pid_alive`'s error codes, `tree_check`'s three steps, `process_info`
   never raising), the fd's binary and non-inheritable mode, `stat_in`'s identity fields, C5's exact signatures and
@@ -491,6 +482,6 @@ D1–D17 are in `docs/specs/agentflow-issue-208.md#Decisions` and hold here unch
 
 ## Next step
 
-Grill the open question, then a human approves this spec (`Status: proposed` → `approved`). Then `writing-plans` for
+A human approves this spec (`Status: proposed` → `approved`). Then `writing-plans` for
 W2. W2 touches `safeio.py`'s behaviour, `agents.py`'s spawns and `guards.py`'s environment on Windows, so the plan
 adds `security-and-hardening`, and the review uses the `security-auditor` agent.
