@@ -531,6 +531,7 @@ items:
     status: done
     issue: 226
   - id: issue-227
+    plan: docs/plans/2026-12-19-issue-227-issue-227-flow-py-move-the-read-only-com.md
     spec: docs/specs/agentflow-issue-227.md
     title: "GitHub issue #227"
     status: ready
