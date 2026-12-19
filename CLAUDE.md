@@ -21,6 +21,8 @@ Where to read more (by section, using `grep -n '^## '`):
 
 The quality bar is the pack's `gate_sets` plus the invariants below.
 
+Many hard rules in this file are also enforced: deny rules and hooks in `.claude/settings.json` (scripts in `.claude/hooks/`), and CI's `policy` job (`.github/scripts/policy_checks.py`, tested by `test_dev_guards.py`). Each rule keeps its sentence here, because auto mode and Project threads read this file.
+
 ## Commands
 
 The runtime needs Python 3.12+ and `uv`. `bin/agentflow` runs `agentflow/flow.py` as a `uv` script (PyYAML comes from the script header). `pyproject.toml` packages the engine as a tool with an `agentflow` console script, and its version must equal `pack.ENGINE_VERSION`.
@@ -126,4 +128,4 @@ Lanes: **feature** runs the whole table; **bug** runs `systematic-debugging`, a 
 A commit message is one imperative sentence and ends with the `Co-Authored-By` trailer from `project.commit_trailer`. Never add a `Constraints-Approved-By` trailer: only a human adds one, and the pack's `reject_trailers` refuses it.
 
 ## Code Structure & Size Limits
-A source file may not cross 1,000 lines, and a file already over (listed in `docs/large-files.md`) may not grow. The `check-loc` hook blocks a Write or Edit that breaks this. Codex and edits made through Bash don't go through the hook, so follow the rule there yourself. Put new code in a new module instead of a large one, aiming for 300–500 lines.
+A source file may not cross 1,000 lines, and a file already over (listed in `docs/large-files.md`) may not grow. The `check-loc` hook blocks a Write or Edit that breaks this. Codex and edits made through Bash don't go through the hook, so follow the rule there yourself; CI's `policy` job checks every PR. Put new code in a new module instead of a large one, aiming for 300–500 lines.
