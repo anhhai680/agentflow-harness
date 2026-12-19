@@ -165,8 +165,14 @@ The module has no route, message or stored data model. Its contracts are between
   - `_print_retro_due(cfg, repo: Path) -> None` and `_print_usage_wait(cfg) -> None`: one line or nothing, never an
     error.
   - `_table(rows: list[list[str]]) -> list[str]`: each row's cells padded to the column's width, joined by two spaces,
-    right-stripped.
+    right-stripped. Callers pass a non-empty list whose rows all have the first row's length (a header row included),
+    as today; an empty list raises `IndexError`, unchanged.
   - `_print_run_detail(run) -> None`: the lines of `status <run>`.
+  - `_watch(args: argparse.Namespace, build) -> int`: `build` is a callable `(cfg, repo: Path) -> str`; the loop
+    returns `0` on `KeyboardInterrupt` and `1` with an `error: …` line on a `_human_errors()` error.
+  - The other private names keep today's signatures: `_money(value: float | None) -> str`, `_spend(state: dict) -> str`,
+    `_print_last_pass(repo: Path) -> None`, `_user_file_shown() -> str`, `_dashboard_notes(plan) -> None`. Only
+    `views_cli` itself calls them.
 - **C2: the import direction.** `views_cli` never imports `agentflow.flow`.
 - **C3: `flow`'s names.** `flow._print_retro_due`, `flow._print_usage_wait`, `flow._table` and the seven `flow.cmd_*` of
   section 3 are the same objects as the `views_cli` names. The other moved names are no longer attributes of `flow`.
@@ -292,6 +298,14 @@ from agentflow.cli_context import _find_repo, _human_errors, _load_cfg
 None. The run's idea questions q1 and q2 were answered before this draft (D1, D2), and D3–D5 follow from them and from
 the issue. A reviewer who would rather keep `flow.py`'s row in `docs/large-files.md` (D5), or reword the section comment
 in this change (D4), should say so before approval.
+
+**Resolved (2026-12-19, API review)**
+
+1. Checked C1–C3 and "Contracts this module needs" against `flow.py` at the fork (every moved `def` line and
+   signature), against issue-226's C1–C3 (same shape: module names, import direction, `flow`'s re-imported names) and
+   issue-224's C1–C2. The module has no route, message or stored model, and no other spec lists a contract it needs
+   from issue-227. Nothing needed deciding; C1 now also states `_table`'s input precondition, `_watch`'s `build`
+   callable and exit codes, and the remaining private signatures, all as they are today.
 
 ## Next step
 
