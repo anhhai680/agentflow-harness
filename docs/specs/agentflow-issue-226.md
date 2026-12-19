@@ -295,6 +295,19 @@ None. The run's idea questions q1 and q2 were answered before this draft (D1, D2
 the issue. A reviewer who would rather put `_parse_models` in `cli_context.py` than in `run_cli.py` (D3) should say so
 before approval.
 
+**Resolved (2026-12-19, API review)**
+
+1. The module has no route, message or stored model; its contracts are the 21 Python names (C1), the import
+   direction (C2) and `flow`'s imported-back names (C3). Checked C1 against `flow.py` at the fork commit: the six
+   `cmd_*` are `(args: argparse.Namespace) -> int` (`:409,481,507,661,704,1124`), `_preflight(cfg) -> str | None`
+   (`:540`), `_run_cfg(run, args: argparse.Namespace)` returns `pin_hosts(run, load_config(run_config_path(...)))`
+   (`:531`), `_parse_models(pairs: list[str], phases: dict) -> dict[str, str]` (`:720`), and `PARAM_FLAGS` is the
+   ten-name tuple (`:528`). The section 1 table lists exactly 21 names. The moved bodies call only `_by`, `_find_repo`,
+   `_human_errors` and `_load_cfg` from `cli_context`, which exist as issue-224's C1 fixes them (`cli_context.py:22,39,
+   45,49`), so section 2's import line is right. No other spec yet names `issue-226` in its "Contracts this module
+   needs" (#227 and #228 have no spec), and C2–C3 reuse the wording issue-224 and issue-225 decided. Nothing needed
+   changing.
+
 ## Next step
 
 A human approves this spec (`Status: proposed` → `approved`), then `writing-plans`.
