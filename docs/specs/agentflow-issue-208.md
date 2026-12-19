@@ -438,6 +438,8 @@ in W1. Where a change would add a line, the plan finds a matching line to remove
 
 ## Success criteria (W2 and W3, later items; from the issue's acceptance list)
 
+W2's own spec, which cites this one and records W2's plan decisions, is `docs/specs/agentflow-issue-237.md`.
+
 - [ ] On native Windows with Python 3.12 and `uv`, `validate`, `explain feature --module <id>` and
       `run feature … --dry-run` succeed on the `python` fixture pack.
 - [ ] A full fake-agent run completes on Windows: event append, run lock, gates, commit and `finish`.

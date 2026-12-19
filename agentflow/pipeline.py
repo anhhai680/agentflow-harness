@@ -63,7 +63,7 @@ from agentflow.autonomy import (
     runner_settles,
 )
 from agentflow import (
-    auto_merge, backlog_writes, claim_sync, claims_boards, constraint, doubt, finding_issues, git_auth, governor, graph_pin, integrations, integrations_run, layers, overlays, pack, preflight, route_lane, run_env, safeio, slots, speculation,
+    auto_merge, backlog_writes, claim_sync, claims_boards, constraint, doubt, finding_issues, git_auth, governor, graph_pin, integrations, integrations_run, layers, overlays, pack, platform_run, preflight, route_lane, run_env, safeio, slots, speculation,
     work_source, worktree_cleanup_run, cross_review,
 )
 from agentflow.commit_checks import runner_head
@@ -182,7 +182,7 @@ def start_refusal(cfg: Config, repo: Path, params: dict) -> str | None:
         found = integrations_run.parked(cfg, repo)
     except layers.LayerError as exc:
         return str(exc)
-    return found.line if found is not None else None
+    return found.line if found is not None else platform_run.sh_refusal()
 
 
 def start(cfg: Config, repo: Path, pipeline: str, params: dict, opts: RunOptions) -> Run:
