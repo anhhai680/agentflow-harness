@@ -543,7 +543,7 @@ Commit: `Add Windows owner-only files on ACLs and retire the W1 stub`
 - Produces: `run_control._ps(pid: int) -> tuple[float, str | None] | None`. `_why_not` tests the marker only when `info[1] is not None`.
 - Produces in `keepawake`: `holding(platform: str | None = None)`, `ES_CONTINUOUS = 0x80000000`, `ES_SYSTEM_REQUIRED = 0x1`, and `_execution_state(flags: int) -> bool`, which resolves `ctypes.WinDLL("kernel32", use_last_error=True).SetThreadExecutionState` at call time and returns whether the result is nonzero. `describe("win32") == "SetThreadExecutionState"`. On `win32`, `holding` calls `_execution_state(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` on entry and `_execution_state(ES_CONTINUOUS)` in `finally`, each inside `contextlib.suppress(Exception)`, and starts no inhibitor process. `AGENTFLOW_NO_KEEPAWAKE` turns it off as before. `inhibitor_argv` is unchanged.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 In `test_control_cmds.py`, use the conftest `run` fixture and patch `run_control._alive` → True, `run_control.platform_compat.tree_check` → None, and `run_control._ps`:
 
@@ -575,16 +575,16 @@ def test_set_thread_execution_state_really_works():
     assert keepawake._execution_state(keepawake.ES_CONTINUOUS) is True
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_control_cmds.py agentflow/tests/test_keepawake.py --import-mode=prepend -q -k "why_not or windows or describe or execution_state"`
 Expected: FAIL (`TypeError: argument of type 'NoneType' is not iterable`; `holding()` takes no argument).
 
-- [ ] **Step 3: Implement** both changes. `keepawake.py`'s docstring gains the Windows bullet.
+- [x] **Step 3: Implement** both changes. `keepawake.py`'s docstring gains the Windows bullet.
 
-- [ ] **Step 4: Verify**: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_control_cmds.py agentflow/tests/test_keepawake.py --import-mode=prepend -q` → PASS (the real-call test is skipped).
+- [x] **Step 4: Verify**: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_control_cmds.py agentflow/tests/test_keepawake.py --import-mode=prepend -q` → PASS (the real-call test is skipped).
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 Commit: `Let cancel verify by start time where command lines are unread and keep Windows awake`

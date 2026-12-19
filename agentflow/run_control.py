@@ -198,8 +198,9 @@ def _alive(pid: int) -> bool:
     return platform_compat.pid_alive(pid)
 
 
-def _ps(pid: int) -> tuple[float, str] | None:
-    """`(start time as epoch seconds, command line)` of `pid`, or None when the platform cannot say."""
+def _ps(pid: int) -> tuple[float, str | None] | None:
+    """`(start time as epoch seconds, command line)` of `pid`, or None when the platform cannot say. The command
+    line is None where the platform cannot read one (Windows): the start time still identifies the process."""
     return platform_compat.process_info(pid)
 
 
@@ -230,7 +231,7 @@ def _why_not(run: Run, row: dict, commands: dict[str, list[str]]) -> str | None:
     if info is None:
         return "ps could not describe it"
     marker = Path(command[-1]).name
-    if marker not in info[1]:
+    if info[1] is not None and marker not in info[1]:
         return f"its command does not run {marker}"
     recorded = parse_iso(row.get("started_at"))
     if recorded is None:

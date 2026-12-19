@@ -638,3 +638,39 @@ def test_a_foreground_runner_survives_the_hangup_signals_the_seam_names(monkeypa
     finally:
         for signum, handler in before.items():
             signal.signal(signum, handler)
+
+
+# ---------------------------------------------------------------- cancel where command lines are unread (D24)
+
+ROW = {"pid": 4242, "agent": "claude", "started_at": "2026-12-19T14:00:00Z"}
+COMMANDS = {"claude": ["python", "fake_agent.py"]}
+
+
+def _at(seconds_after_recorded: float) -> float:
+    from agentflow.events import parse_iso
+
+    return parse_iso(ROW["started_at"]).timestamp() + seconds_after_recorded
+
+
+def _why_not_with(run, monkeypatch, info):
+    from agentflow import run_control
+
+    monkeypatch.setattr(run_control, "_alive", lambda pid: True)
+    monkeypatch.setattr(run_control.platform_compat, "tree_check", lambda pid, runner: None)
+    monkeypatch.setattr(run_control, "_ps", lambda pid: info)
+    return run_control._why_not(run, ROW, COMMANDS)
+
+
+def test_why_not_skips_the_marker_for_a_platform_without_command_lines(run, monkeypatch):
+    assert _why_not_with(run, monkeypatch, (_at(0), None)) is None
+
+
+def test_why_not_still_refuses_a_reused_pid_without_a_command_line(run, monkeypatch):
+    from agentflow.run_control import START_SLACK_S
+
+    why = _why_not_with(run, monkeypatch, (_at(START_SLACK_S + 60), None))
+    assert why == "it started after the agent was recorded (the PID was reused)"
+
+
+def test_why_not_still_checks_the_marker_when_the_command_is_text(run, monkeypatch):
+    assert _why_not_with(run, monkeypatch, (_at(0), "python other.py")) == "its command does not run fake_agent.py"
