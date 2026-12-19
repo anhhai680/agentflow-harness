@@ -35,6 +35,17 @@ JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
 JobObjectExtendedLimitInformation = 9
 TH32CS_SNAPTHREAD = 0x4
 
+TOKEN_QUERY = 0x8
+TokenUser = 1
+SE_FILE_OBJECT = 1
+OWNER_SECURITY_INFORMATION = 0x1
+DACL_SECURITY_INFORMATION = 0x4
+PROTECTED_DACL_SECURITY_INFORMATION = 0x80000000
+ACL_REVISION = 2
+FILE_ALL_ACCESS = 0x1F01FF
+CONTAINER_INHERIT_ACE = 0x2
+OBJECT_INHERIT_ACE = 0x1
+
 ERROR_FILE_NOT_FOUND = 2
 ERROR_ACCESS_DENIED = 5
 ERROR_INVALID_PARAMETER = 87
@@ -177,8 +188,24 @@ _KERNEL32: dict[str, tuple[object, list[object]]] = {
     "Thread32Next": (_BOOL, [_HANDLE, ctypes.POINTER(THREADENTRY32)]),
     "OpenThread": (_HANDLE, [_DWORD, _BOOL, _DWORD]),
     "ResumeThread": (_DWORD, [_HANDLE]),
+    "LocalFree": (_VOID_P, [_VOID_P]),
 }
-_ADVAPI32: dict[str, tuple[object, list[object]]] = {}
+_ADVAPI32: dict[str, tuple[object, list[object]]] = {
+    # the owner-only ACL check (platform_windows_acl); the `*SecurityInfoW` calls return the error code itself
+    "OpenProcessToken": (_BOOL, [_HANDLE, _DWORD, ctypes.POINTER(_HANDLE)]),
+    "GetTokenInformation": (_BOOL, [_HANDLE, ctypes.c_int, _VOID_P, _DWORD, ctypes.POINTER(_DWORD)]),
+    "ConvertSidToStringSidW": (_BOOL, [_VOID_P, ctypes.POINTER(_VOID_P)]),
+    "ConvertStringSidToSidW": (_BOOL, [_LPCWSTR, ctypes.POINTER(_VOID_P)]),
+    "GetLengthSid":(_DWORD, [_VOID_P]),
+    "GetNamedSecurityInfoW": (_DWORD, [
+        _LPCWSTR, ctypes.c_int, _DWORD, ctypes.POINTER(_VOID_P), ctypes.POINTER(_VOID_P),
+        ctypes.POINTER(_VOID_P), ctypes.POINTER(_VOID_P), ctypes.POINTER(_VOID_P),
+    ]),
+    "SetNamedSecurityInfoW": (_DWORD, [_LPWSTR, ctypes.c_int, _DWORD, _VOID_P, _VOID_P, _VOID_P, _VOID_P]),
+    "GetAce": (_BOOL, [_VOID_P, _DWORD, ctypes.POINTER(_VOID_P)]),
+    "InitializeAcl": (_BOOL, [_VOID_P, _DWORD, _DWORD]),
+    "AddAccessAllowedAceEx": (_BOOL, [_VOID_P, _DWORD, _DWORD, _DWORD, _VOID_P]),
+}
 _PSAPI: dict[str, tuple[object, list[object]]] = {
     "GetProcessMemoryInfo": (_BOOL, [_HANDLE, ctypes.POINTER(PROCESS_MEMORY_COUNTERS), _DWORD]),
 }

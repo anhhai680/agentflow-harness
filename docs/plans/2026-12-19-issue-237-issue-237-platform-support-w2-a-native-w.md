@@ -498,7 +498,7 @@ Commit: `Add Windows process trees on named job objects behind the platform seam
 
 Behaviour is §3's `owner_only`/`make_owner_only` bullet. `owner_only` returns `owner_only_aces(owner, _current_user_sid(), aces)` with `owner, aces = _read_aces(path)`; any exception while reading gives False. `make_owner_only` builds an ACL with one `ACCESS_ALLOWED` ACE, mask `0x1F01FF` (`FILE_ALL_ACCESS`), for the user's SID, with ACE flags `0x3` (container and object inherit) when `directory`. It then calls `SetNamedSecurityInfoW(path, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, …)`. A nonzero return raises `win_error(code, str(path))`.
 
-- [ ] **Step 1: Write the failing tests** (`win32`-only)
+- [x] **Step 1: Write the failing tests** (`win32`-only)
 
 ```python
 @pytest.mark.parametrize("directory", [False, True])
@@ -511,18 +511,18 @@ def test_owner_only_is_false_when_security_cannot_be_read(tmp_path): ...   # a m
 def test_make_owner_only_raises_oserror_for_a_missing_path(tmp_path): ...
 ```
 
-- [ ] **Step 2: Run on POSIX**: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_platform_windows_acl.py --import-mode=prepend -q -rs` → all skipped with the reason.
+- [x] **Step 2: Run on POSIX**: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_platform_windows_acl.py --import-mode=prepend -q -rs` → all skipped with the reason.
 
-- [ ] **Step 3: Implement** the module, wire the two names into the entry, and delete the stub.
+- [x] **Step 3: Implement** the module, wire the two names into the entry, and delete the stub.
 
-- [ ] **Step 4: Verify**
+- [x] **Step 4: Verify**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_platform_windows_acl.py agentflow/tests/test_platform_compat.py agentflow/tests/test_invariants.py agentflow/tests/test_portability.py --import-mode=prepend -q` → PASS (the ACL tests are skipped).
 Run: `grep -rn "_not_built\|not supported yet" agentflow --include=*.py` → no output.
 
 Security check: `owner_only` fails closed on every error path and never raises. A null DACL, an object or callback ACE, or a non-user owner is False (C5). `make_owner_only` sets `PROTECTED_DACL_SECURITY_INFORMATION`, so no inherited ACE survives.
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 Commit: `Add Windows owner-only files on ACLs and retire the W1 stub`

@@ -15,8 +15,8 @@ from __future__ import annotations
 
 import os
 import shutil
-from typing import NoReturn
 
+from agentflow.platform_windows_acl import make_owner_only, owner_only
 from agentflow.platform_windows_files import (
     create_new_in,
     fsync_dir,
@@ -42,20 +42,12 @@ __all__ = [
     "fsync_dir", "owner_only", "make_owner_only", "hangup_signals", "shell_command",
 ]
 
-UNSUPPORTED = "native Windows is not supported yet (issue #208); run agentflow under WSL"
 NO_SH = "no sh.exe found next to git; install Git for Windows"
 
 
 class PlatformUnsupported(Exception):
     """Not an `OSError`: call sites that catch one as "someone else holds the lock" must not swallow it (D13)."""
 
-
-def _not_built(*_args: object, **_kwargs: object) -> NoReturn:
-    """Stands in for each name whose family is not built yet; each later task replaces its names."""
-    raise PlatformUnsupported(UNSUPPORTED)
-
-
-owner_only = make_owner_only = _not_built
 
 _sh_lookup: list[str | None] = []  # empty until the lookup ran; then one item, None when there is no `sh.exe`
 
