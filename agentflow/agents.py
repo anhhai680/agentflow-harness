@@ -744,7 +744,7 @@ def refused_flag(stderr_tail: str) -> str | None:
 
 def _signal_group(proc: subprocess.Popen, sig: int) -> None:
     try:
-        (platform_compat.kill_tree if sig == signal.SIGKILL else platform_compat.terminate_tree)(proc.pid)
+        (platform_compat.kill_tree if sig == getattr(signal, "SIGKILL", -9) else platform_compat.terminate_tree)(proc.pid)
     except ProcessLookupError:
         return
     except PermissionError as refused:
@@ -766,7 +766,7 @@ def _terminate(proc: subprocess.Popen) -> None:
     try:
         proc.wait(timeout=KILL_GRACE_S)
     except subprocess.TimeoutExpired:
-        _signal_group(proc, signal.SIGKILL)
+        _signal_group(proc, getattr(signal, "SIGKILL", -9))  # Windows has no SIGKILL
 
 
 # --------------------------------------------------------------------------- adapters

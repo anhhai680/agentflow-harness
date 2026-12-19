@@ -5,14 +5,11 @@ validation items."""
 from __future__ import annotations
 
 import dataclasses
-import fcntl
 import json
 import math
 import os
-import pty
 import subprocess
 import sys
-import termios
 import time
 from pathlib import Path
 
@@ -117,7 +114,12 @@ def test_symlinked_runner_log_is_refused(flow_repo, tmp_path):
     assert target.read_text(encoding="utf-8") == "keep\n"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a pseudo-terminal and SIGHUP: Windows has neither")
 def test_a_closed_terminal_leaves_the_runner_working(pipe):
+    import fcntl
+    import pty
+    import termios
+
     pipe.script({"define/debug": [{"sleep": 2, "result": DONE}]})
     run = begin(pipe, "bug", {"task": "lỗi"}, to_phase="define")
     flow_py = Path(main.__code__.co_filename)
@@ -250,6 +252,8 @@ def test_finish_refuses_commits_the_runner_did_not_make(pipe, git):
 # --------------------------------------------------------------------------- gates (Important 4)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="`$!` in Git for Windows' sh is an MSYS pid, and os.kill(pid, 0) "
+                    "terminates a Windows process; the tree kill is tested in test_platform_windows_procs.py")
 def test_gate_times_out_and_its_group_is_killed(tmp_git, tmp_path):
     pid_file = tmp_path / "child.pid"
     cfg = cfg_with({"slow": f"sleep 30 & echo $! > {pid_file}; wait"})

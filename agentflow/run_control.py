@@ -198,8 +198,9 @@ def _alive(pid: int) -> bool:
     return platform_compat.pid_alive(pid)
 
 
-def _ps(pid: int) -> tuple[float, str] | None:
-    """`(start time as epoch seconds, command line)` of `pid`, or None when the platform cannot say."""
+def _ps(pid: int) -> tuple[float, str | None] | None:
+    """`(start time as epoch seconds, command line)` of `pid`, or None when the platform cannot say. The command
+    line is None where the platform cannot read one (Windows): the start time still identifies the process."""
     return platform_compat.process_info(pid)
 
 
@@ -230,7 +231,7 @@ def _why_not(run: Run, row: dict, commands: dict[str, list[str]]) -> str | None:
     if info is None:
         return "ps could not describe it"
     marker = Path(command[-1]).name
-    if marker not in info[1]:
+    if info[1] is not None and marker not in info[1]:
         return f"its command does not run {marker}"
     recorded = parse_iso(row.get("started_at"))
     if recorded is None:
@@ -288,9 +289,12 @@ def _own_cfg(run: Run, cfg: Config | None) -> Config | None:
             return None
 
 
+KILL = getattr(signal, "SIGKILL", -9)  # Windows has no SIGKILL; the value only picks kill_tree over terminate_tree
+
+
 def _signal(pid: int, sig: int) -> bool:
     try:
-        (platform_compat.kill_tree if sig == signal.SIGKILL else platform_compat.terminate_tree)(pid)
+        (platform_compat.kill_tree if sig == KILL else platform_compat.terminate_tree)(pid)
     except ProcessLookupError:
         return False
     return True
@@ -331,7 +335,7 @@ def _settle(run: Run, signalled: list[int], commands: dict[str, list[str]], grac
         time.sleep(POLL_S)
     for pid in signalled:
         if pid in rows and _why_not(run, rows[pid], commands) is None:
-            _signal(pid, signal.SIGKILL)
+            _signal(pid, KILL)
 
 
 def wait_for_agents(run: Run, cfg: Config, key: str, timeout_s: float, grace_s: float = KILL_GRACE_S) -> list[int]:

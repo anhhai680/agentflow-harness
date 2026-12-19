@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import pack
+from . import pack, platform_run
 from .config import ASK_PIPELINE, KNOWN_EFFORT_LEVELS, PR_SYNC_PIPELINE, RETRO_PIPELINE, Config, check_lane
 from .events import EventError, EventLog, RunLock, lock_state, nfc, now_iso
 
@@ -1400,7 +1400,7 @@ class Run:
         run.emit("run_started", run_id=run_id, pipeline=pipeline, params=params,
                  budget_usd=cfg.defaults.run_budget_hard_usd, soft_budget_usd=cfg.defaults.run_budget_usd,
                  forge=getattr(hosts, "forge", "github"), tracker=getattr(hosts, "tracker", "github"), **extra)
-        return run
+        return platform_run.note_degraded(run)
 
     @classmethod
     def load(cls, repo: Path, run_id: str) -> Run:

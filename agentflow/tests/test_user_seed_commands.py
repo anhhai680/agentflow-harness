@@ -1,11 +1,10 @@
-"""`user_seed` seen from the commands: what `init` prints and writes, what never seeds, and the win32 stub (issue #230)."""
+"""`user_seed` seen from the commands: what `init` prints and writes, and what never seeds (issue #230)."""
 
 from __future__ import annotations
 
 import io
 import json
 import os
-import subprocess
 import sys
 import threading
 import urllib.error
@@ -19,7 +18,6 @@ from agentflow import dashboard, doctor, flow, layers, platform_compat, safeio, 
 from conftest import run_git
 from test_init import fakebin as fakebin, run_init, toy_repo as toy_repo  # fixtures these tests share
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
 POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
 
 
@@ -200,45 +198,3 @@ def test_the_dashboard_never_seeds(flow_repo):
         server.close()
         thread.join(timeout=5)
     assert not layers.user_config_path().exists()
-
-
-# --- the win32 stub (issue #208 W1) -----------------------------------------------------------------------------
-# Under the stub `init` and `doctor` themselves raise PlatformUnsupported (init.py's provisional write, doctor's
-# spawn), which stays with W2; so only the seed's part is run here.
-
-_WIN32_CHILD = """
-import io, json, os, subprocess, sys, tempfile, threading  # stdlib modules that look at sys.platform
-from pathlib import Path
-import yaml
-sys.path.insert(0, {root!r})
-sys.modules["fcntl"] = None
-sys.platform = "win32"
-from agentflow import user_seed
-repo = Path({repo!r})
-assert user_seed.seed(repo).outcome == "present"
-buf = io.StringIO()
-user_seed.report_init(repo, buf)
-assert buf.getvalue() == "", buf.getvalue()
-assert user_seed.doctor_rows(repo) == []
-print("ok")
-"""
-
-
-def _run_stub_child(repo: Path, config_home: Path) -> None:
-    code = _WIN32_CHILD.format(root=str(REPO_ROOT), repo=str(repo))
-    done = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, cwd=REPO_ROOT,
-                          timeout=60, check=False, env={**os.environ, "XDG_CONFIG_HOME": str(config_home)})
-    assert done.returncode == 0, done.stderr
-    assert done.stdout.strip() == "ok"
-
-
-def test_w1_stub_writes_nothing_and_leaves_no_folder(toy_repo, tmp_path):
-    _run_stub_child(toy_repo, tmp_path / "new" / "cfg")
-    assert not (tmp_path / "new").exists()
-
-
-def test_w1_stub_keeps_a_folder_that_was_there(toy_repo, tmp_path):
-    cfg = tmp_path / "cfgdir"
-    cfg.mkdir()
-    _run_stub_child(toy_repo, cfg)
-    assert cfg.is_dir() and not (cfg / "agentflow").exists()

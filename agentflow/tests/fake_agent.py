@@ -92,7 +92,11 @@ def system_prompt(argv: list[str]) -> str | None:
 
 def stdin_is_devnull() -> bool:
     info = os.fstat(0)
-    return stat.S_ISCHR(info.st_mode) and info.st_rdev == os.stat(os.devnull).st_rdev
+    if not stat.S_ISCHR(info.st_mode):
+        return False
+    if sys.platform == "win32":  # `os.stat_result` has no `st_rdev` there; the runner gives `NUL` as the character device
+        return True
+    return info.st_rdev == os.stat(os.devnull).st_rdev
 
 
 def next_act(step: str) -> dict:

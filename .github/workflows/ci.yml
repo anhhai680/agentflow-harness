@@ -43,3 +43,42 @@ jobs:
       # -n auto (pytest-xdist) runs the tests on every core of the runner.
       - name: pytest
         run: uv run --no-project --python 3.12 --with pyyaml --with pytest --with pytest-xdist pytest agentflow/tests --import-mode=prepend -q -n auto
+
+  # Native Windows (issue #237, experimental): the issue #208 §6 subset and one full fake-agent run. No
+  # continue-on-error; a human makes it a required check after merge (D19).
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20  # the subset takes about a minute; a hang must not hold a runner for an hour
+    steps:
+      # Before the checkout, so fixture files keep their LF endings.
+      - name: Configure git
+        run: |
+          git config --global core.autocrlf false
+          git config --global user.name "ci"
+          git config --global user.email "ci@example.com"
+          git config --global init.defaultBranch main
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: pytest (Windows subset)
+        run: >-
+          uv run --no-project --python 3.12 --with pyyaml --with pytest pytest
+          agentflow/tests/test_platform_compat.py agentflow/tests/test_platform_windows_rules.py
+          agentflow/tests/test_platform_windows_api.py agentflow/tests/test_platform_windows_files.py
+          agentflow/tests/test_platform_windows_procs.py agentflow/tests/test_platform_windows_acl.py
+          agentflow/tests/test_events.py
+          agentflow/tests/test_state.py::test_stalled_lock
+          agentflow/tests/test_state.py::test_dead_pid_lock_is_reclaimed
+          agentflow/tests/test_state.py::test_release_leaves_a_lock_it_does_not_own
+          agentflow/tests/test_state.py::test_a_new_lock_never_exists_without_its_pid
+          agentflow/tests/test_state.py::test_threads_racing_for_the_lock_have_one_winner
+          agentflow/tests/test_state.py::test_processes_racing_for_the_lock_have_one_winner
+          agentflow/tests/test_hardening.py::test_symlinked_runner_log_is_refused
+          agentflow/tests/test_hardening.py::test_symlinked_gate_log_is_refused
+          agentflow/tests/test_hardening.py::test_symlinked_test_command_log_is_refused
+          agentflow/tests/test_hardening.py::test_gate_times_out_and_its_group_is_killed
+          agentflow/tests/test_keepawake.py::test_set_thread_execution_state_really_works
+          agentflow/tests/test_windows_e2e.py
+          --import-mode=prepend -q -rs

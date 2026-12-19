@@ -379,7 +379,11 @@ def test_fixtures_are_not_counted(tmp_path):
 
 # --------------------------------------------------------------------------- rule 5: the platform seam
 
-PLATFORM_BACKENDS = frozenset({"platform_posix.py"})
+PLATFORM_BACKENDS = frozenset({
+    "platform_posix.py", "platform_windows.py", "platform_windows_api.py", "platform_windows_files.py",
+    "platform_windows_jobs.py", "platform_windows_procs.py", "platform_windows_acl.py",
+    "platform_windows_rules.py",
+})
 POSIX_OS_NAMES = frozenset({"kill", "killpg", "getsid", "getpgid", "getpgrp", "getuid", "geteuid",
                             "O_NOFOLLOW", "O_NONBLOCK", "O_DIRECTORY"})
 
@@ -472,13 +476,82 @@ def test_rule5_ignores_lookalikes():
     assert _rule5_hits({"m.py": src}) == []
 
 
+def test_every_windows_backend_file_is_listed():
+    on_disk = {p.name for p in ENGINE.glob("platform_windows*.py")}
+    assert on_disk <= PLATFORM_BACKENDS
+
+
 def test_rule5_skips_the_backend_and_the_worker():
     src = "import fcntl\n"
-    assert _rule5_hits({"agentflow/platform_posix.py": src, "agentflow/graph_worker.py": src}) == []
+    files = {f"agentflow/{name}": src for name in PLATFORM_BACKENDS} | {"agentflow/graph_worker.py": src}
+    assert _rule5_hits(files) == []
     assert len(_rule5_hits({"agentflow/platform_compat.py": src})) == 1
 
 
+def _is_platform_call(node: ast.AST, attr: str) -> bool:
+    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+            and node.func.attr == attr and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "platform_compat")
+
+
+def _spawn_track_hits(sources: dict[str, str]) -> list[str]:
+    """A spawn with `spawn_options()` must have a `track(...)` after it in the same function."""
+    hits: list[str] = []
+    funcs = (ast.FunctionDef, ast.AsyncFunctionDef)
+    for name, text in sorted(sources.items()):
+        tree = ast.parse(text)
+        owner: dict[int, ast.AST | None] = {}
+
+        def walk(node: ast.AST, fn: ast.AST | None) -> None:
+            for child in ast.iter_child_nodes(node):
+                owner[id(child)] = fn
+                walk(child, child if isinstance(child, funcs) else fn)
+
+        walk(tree, None)
+        for node in ast.walk(tree):
+            if not _is_platform_call(node, "spawn_options"):
+                continue
+            fn = owner.get(id(node))
+            tracked = fn is not None and any(
+                _is_platform_call(n, "track") and n.lineno > node.lineno for n in ast.walk(fn))
+            if not tracked:
+                hits.append(f"{name}:{node.lineno}: a spawn with platform_compat.spawn_options() has no "
+                            "platform_compat.track(...) after it in the same function (D22)")
+    return hits
+
+
+SPAWN = "def f():\n    p = Popen(a, **platform_compat.spawn_options())\n"
+
+
+def test_spawn_track_rule_fires_without_track():
+    hits = _spawn_track_hits({"m.py": SPAWN})
+    assert len(hits) == 1 and hits[0].startswith("m.py:2:") and "(D22)" in hits[0]
+
+
+def test_spawn_track_rule_fires_when_track_is_in_another_function():
+    assert len(_spawn_track_hits({"m.py": SPAWN + "def g(p):\n    platform_compat.track(p)\n"})) == 1
+
+
+def test_spawn_track_rule_fires_when_track_comes_first():
+    src = "def f():\n    platform_compat.track(p)\n    p = Popen(a, **platform_compat.spawn_options())\n"
+    assert len(_spawn_track_hits({"m.py": src})) == 1
+
+
+def test_spawn_track_rule_fires_at_module_level():
+    assert len(_spawn_track_hits({"m.py": "p = Popen(a, **platform_compat.spawn_options())\n"
+                                          "platform_compat.track(p)\n"})) == 1
+
+
+def test_spawn_track_rule_passes_with_track():
+    assert _spawn_track_hits({"m.py": SPAWN + "    platform_compat.track(p)\n"}) == []
+
+
 # --------------------------------------------------------------------------- the real tree
+
+def test_every_engine_spawn_is_tracked():
+    hits = _spawn_track_hits(_sources(ENGINE))
+    assert not hits, "\n\n".join(hits)
+
 
 def test_the_engine_process_imports_only_the_stdlib_and_yaml():
     sources = _sources(ENGINE)

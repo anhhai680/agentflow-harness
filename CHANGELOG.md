@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.92] - 2026-12-19
+
+### Added
+
+- Native Windows backend behind `platform_compat` (experimental): `init`, `validate`, `explain`, `run` and `cancel` work without WSL.
+
 ## [3.91] - 2026-12-19
 
 ### Added
