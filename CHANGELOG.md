@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.92] - 2026-12-19
+
+### Changed
+
+- The read-only commands (`status`, `inbox`, `agents`, `metrics`, `scorecard`, `lessons`, `dashboard`), the `--watch` loop and their printers moved from `flow.py` into `views_cli.py`, bringing `flow.py` under 1,000 lines. No change to any command, flag, table, output or exit code (#227).
+
 ## [3.91] - 2026-12-19
 
 ### Added

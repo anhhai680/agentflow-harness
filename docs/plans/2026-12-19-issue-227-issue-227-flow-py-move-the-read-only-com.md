@@ -164,19 +164,19 @@ git commit -m "Move flow.py's read-only commands and their printers into views_c
 - Consumes: Task 1's `agentflow/views_cli.py` and the new `wc -l agentflow/flow.py` count.
 - Produces: nothing that code uses.
 
-- [ ] **Step 1: `ARCHITECTURES.md` §5.1**
+- [x] **Step 1: `ARCHITECTURES.md` §5.1**
 
 Under the `run_cli.py` row (`:268`), add a row `| | \`views_cli.py\` | ... |` that says the following. The read-only commands (`cmd_status`, `cmd_inbox`, `cmd_agents`, `cmd_metrics`, `cmd_scorecard`, `cmd_lessons`, `cmd_dashboard`), the `--watch` loop `_watch` and their printers (`_print_run_detail`, `_print_last_pass`, `_table`, `_spend`); they print what `views`, `metrics`, `scorecard` and `hitl` compute. Dispatched by `flow.py`'s parser, with `_print_retro_due`, `_print_usage_wait` and `_table` reused by `next` and `workspace list`; imports `cli_context`, never `flow`. Leave the `flow.py` row (`:265`) as it is.
 
-- [ ] **Step 2: `docs/large-files.md`**
+- [x] **Step 2: `docs/large-files.md`**
 
 Delete the `flow.py` row (`:24`, rank 18), and renumber `agents.py`, `graph_map.js`, `graph_http_script.py`, `vuln.py` and `gates.py` from 19–23 to 18–22, keeping their order and counts. On line 3, shorten the issue-226 clause's closing parenthetical, `(\`flow.py\` 1299 lines at the issue-226 build; the commit is this change's own)`, to `(1299 lines)`. Before the sentence's final period, add one more clause: `, and again on 2026-12-19, after issue 227 moved its read-only commands into \`views_cli.py\` (\`flow.py\` <N> lines, under 1,000, so it has no row; the commit is this change's own)`, where `<N>` is Task 1's count. Add no row for `views_cli.py`.
 
-- [ ] **Step 3: Changelog and version**
+- [x] **Step 3: Changelog and version**
 
 Under `## [Unreleased]`, add a `### Changed` line: `` The read-only commands (`status`, `inbox`, `agents`, `metrics`, `scorecard`, `lessons`, `dashboard`), the `--watch` loop and their printers moved from `flow.py` into `views_cli.py`, bringing `flow.py` under 1,000 lines. No change to any command, flag, table, output or exit code (#227). `` Then bump the version per CLAUDE.md "Changelog and versions". Check `git show origin/main:pyproject.toml` first, and go past `main` if it has moved. Set `pyproject.toml` `version` and `agentflow/pack.py` `ENGINE_VERSION` both to `3.92`. Rename `## [Unreleased]` to `## [3.92] - 2026-12-19` and add a fresh, empty `## [Unreleased]` above it. Don't touch `.agentflow/config.yaml`'s `version:` or `engine:`.
 
-- [ ] **Step 4: Verify**
+- [x] **Step 4: Verify**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_feature_map.py agentflow/tests/test_invariants.py --import-mode=prepend -q`
 Expected: all pass.
@@ -184,7 +184,7 @@ Expected: all pass.
 Run: `uvx ruff@0.17.4 check .`
 Expected: `All checks passed!`
 
-- [ ] **Step 5: Commit** (in an agentflow run, the runner commits)
+- [x] **Step 5: Commit** (in an agentflow run, the runner commits)
 
 ```bash
 git add ARCHITECTURES.md docs/large-files.md CHANGELOG.md pyproject.toml agentflow/pack.py
