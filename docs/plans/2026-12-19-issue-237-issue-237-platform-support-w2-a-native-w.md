@@ -773,20 +773,20 @@ Commit: `Add a native Windows CI job with an end-to-end fake-agent run`
 - Modify: `CHANGELOG.md`, `pyproject.toml:7`, `agentflow/pack.py:27`
 - Check: `docs/specs/agentflow-issue-208.md:441` (the pointer to this spec is already there, D18)
 
-- [ ] **Step 1: Edit the docs**
+- [x] **Step 1: Edit the docs**
   - §5 diagram: `platform["platform_compat.py → platform_posix.py | platform_windows.py<br/>locks, process trees, safe opens"]`.
   - §5.1: the `platform_compat.py` row says it picks `platform_posix` (macOS, Linux) or `platform_windows` (native Windows, experimental), and drops "every call raises one clear 'unsupported' error". Add one row for `platform_windows.py` (the entry; `PlatformUnsupported` only for a missing `sh`), one for the family files (`_files`, `_jobs`, `_procs`, `_acl`, `_api`), one for `platform_windows_rules.py` (pure, `DEGRADED`), and one for `platform_run.py` (`platform_degraded` at run creation, and the `sh` start refusal).
   - §9: one line: "On Windows the safe opens refuse reparse points in every path component, devices and non-disk handles; each degraded guarantee is recorded in the run's `platform_degraded` event."
   - `CHANGELOG.md`, under `## [Unreleased]` → `### Added`: ``- Native Windows backend behind `platform_compat` (experimental): `init`, `validate`, `explain`, `run` and `cancel` work without WSL.``
   - Version: `3.89` → `3.90` in both files (or the next minor past `main`'s). Rename `## [Unreleased]` to `## [3.90] - 2026-12-19` and add an empty `## [Unreleased]` above it.
 
-- [ ] **Step 2: Verify**
+- [x] **Step 2: Verify**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_feature_map.py agentflow/tests/test_invariants.py agentflow/tests/test_portability.py --import-mode=prepend -q` → PASS.
 Run: `bin/agentflow validate` → `0 warnings`.
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 3: Commit**: `Document the Windows backend and bump the version to 3.90`
+- [x] **Step 3: Commit**: `Document the Windows backend and bump the version to 3.90`
 
 ---
 
