@@ -172,24 +172,48 @@ No config key, so no Settings field and no playbook §14 line.
 
 ### Contracts this module provides
 
-- **C6: `platform_report`.**
+- **C6: `platform_report`** (imports `platform_run`, `platform_compat` and the stdlib only; imports on every
+  platform). Its public names are `Row`, `Guarantee`, `ROWS`, `report` and `rows`; nothing else is read outside it.
   - `Row = tuple[str, Literal["ok", "warn", "fail"], str, str]`: `(name, status, detail, fix)`, `doctor.Check`'s
-    field order.
-  - `report(guarantees: Mapping[str, str], sh: str | None, refusal: str | None) -> list[Row]`: pure. Exactly ten rows:
-    the label row, then the nine rows of section 2 in that order. Levels follow section 1. `refusal` not None makes
-    the `gate shell` row `fail` whatever `sh` is; else `sh` must be a string.
-  - `rows() -> list[Row]`: `[]` when `platform_run.ON_WINDOWS` is False; else `report(...)` over
-    `platform_run.guarantees()` and the `sh` lookup of section 3. A `PlatformUnsupported` from the lookup becomes the
-    `gate shell` `fail` row, never an exception, so `doctor` always prints its table.
-- **`doctor` output.** On `win32`, the ten rows sit immediately before `keep awake`. On POSIX the output is
-  byte-for-byte what it is today.
+    field order, so `doctor.Check(*row)` builds the check. `fix` is `""` on every `ok` row (`Check`'s default;
+    `render` shows no fix for `ok` anyway).
+  - `Guarantee(NamedTuple)`: `name: str`, `c1: tuple[str, ...]`, `degraded: str`, `fix: str`, `full: str`, in that
+    order (section 4's fields): the row name, its C1 names, the reason shown when it is weaker, the fix shown then,
+    and the reason shown when it is `full`. For `gate shell`, `degraded` is `""` (its weaker text is the refusal),
+    `fix` is section 3's install hint and `full` is "runs gate and condition commands".
+  - `ROWS: tuple[Guarantee, ...]`: the nine rows of section 2, in its order. The union of their `c1` is
+    `set(platform_compat.__all__) - {"PlatformUnsupported"}` with no name in two rows (a test checks it).
+  - `report(guarantees: Mapping[str, str], sh: str | None, refusal: str | None) -> list[Row]`: pure. Exactly ten
+    rows: the label row `("platform", "warn", "Windows support: experimental", <section 2's label fix>)`, then one
+    row per `ROWS` entry in order. Every guarantee row's detail is `f"{level}: {reason}"` with `level` one of
+    `full`, `degraded`, `unavailable`.
+    - A guarantee row other than `gate shell` takes its level from `guarantees` by section 1: a name whose value is
+      neither `"degraded"` nor `"unavailable"`, and a key that is in no row's `c1`, count for nothing. The reason is
+      `full` (status `ok`, fix `""`) or `degraded` (status `warn` for `degraded`, `fail` for `unavailable`, fix
+      `Guarantee.fix` in both cases).
+    - `gate shell` ignores `guarantees` (its `shell_command` key included). `refusal` not None: `("gate shell",
+      "fail", f"unavailable: {refusal}", <install hint>)`, whatever `sh` is. Else `sh` not None: `("gate shell",
+      "ok", f"full: {sh} runs gate and condition commands", "")`. Both None: `ValueError` (a caller bug; `rows()`
+      never passes it).
+  - `rows() -> list[Row]`: `[]` when `platform_run.ON_WINDOWS` is False, with no lookup made. Else it calls
+    `platform_compat.shell_command("")`; a returned list gives `sh = argv[0]`, and `PlatformUnsupported` gives
+    `refusal = str(exc)` (the text `platform_run.sh_refusal()` gives a refused run). Then `report(
+    platform_run.guarantees(), sh, refusal)`. `ON_WINDOWS`, `guarantees` and `shell_command` are read as module
+    attributes at call time (`platform_run.ON_WINDOWS`, `platform_compat.shell_command`), never bound at import,
+    so a test patches each in one place. It catches `PlatformUnsupported` only: so `doctor` always prints its table
+    when `sh` is missing, and any other error is a bug that propagates.
+- **`doctor` output.** On `win32`, the ten rows of `rows()`, each as `Check(*row)`, sit immediately before `keep
+  awake`, in `cmd_doctor`'s table and in `init`'s doctor table alike (both through `run_checks`). Their `fail` rows
+  count in `render`'s summary line and in `cmd_doctor`'s exit 1 like any other. On POSIX `rows()` is `[]` and the
+  output is byte-for-byte what it is today. `doctor` has no JSON form, so the rendered text is the whole surface.
 
 ### Contracts this module needs
 
 - `platform_run.guarantees() -> dict[str, str]` and `platform_run.ON_WINDOWS`, unchanged (237 C4).
 - `platform_windows_rules.DEGRADED`, unchanged (237 C5).
-- `platform_compat.shell_command(command) -> tuple[list[str], bool]` and `PlatformUnsupported`, unchanged (208 C1,
-  237 D25).
+- `platform_compat.shell_command(command: str) -> tuple[str | list[str], bool]` and `PlatformUnsupported`,
+  unchanged (208 C1, 237 D25). On `win32` it returns `([<sh path>, "-c", command], False)` or raises
+  `PlatformUnsupported(platform_windows.NO_SH)`; the report relies only on the list form and the exception.
 - `doctor.Check`, `doctor.run_checks`, `doctor.render` and `flow.cmd_doctor`'s exit rule, unchanged.
 
 ## Commands
@@ -300,6 +324,23 @@ D1–D17 are in `docs/specs/agentflow-issue-208.md#Decisions` and D18–D26 in
 ## Open Questions
 
 None. The five idea questions were answered by a human, each as recommended (D27–D31).
+
+**Resolved (2026-12-20, API review)**
+
+- Checked: this module has no route, message or data model; its one interface is C6. Its needs are checked against
+  237's C4 and C5 and against the code at `fce0fb5d` (`platform_run.guarantees`/`ON_WINDOWS`,
+  `platform_windows.shell_command` and `NO_SH`, `platform_compat.__all__`, `doctor.Check`/`render`,
+  `flow.cmd_doctor`; `--detach` exists on `run` and `resume`). No other spec's "Contracts this module needs" names
+  `issue-238`, so no consumer expectation constrains C6. No error-body, list, cursor, permission or idempotency
+  convention applies (no route, nothing persisted). No question needed asking.
+- Made exact, with no new decision: `ROWS` and its `Guarantee` shape are public (the mapping test reads them);
+  every row's detail is `"<level>: <reason>"` and an `ok` row's fix is `""`; an `unavailable` row other than `gate
+  shell` reuses its degraded reason and fix with status `fail`; unknown values and keys in `guarantees` count for
+  nothing, and `gate shell` ignores `guarantees`; `report` raises `ValueError` when `sh` and `refusal` are both None;
+  `rows()` makes no lookup off Windows, reads its three seams at call time and catches `PlatformUnsupported` only;
+  the rows also reach `init`'s doctor table and count in `render`'s summary.
+- Corrected: `platform_compat.shell_command` returns `tuple[str | list[str], bool]` (C1's type), not
+  `tuple[list[str], bool]`; the report uses only the `win32` list form. No decision record changes.
 
 ## Next step
 
