@@ -36,7 +36,8 @@ from typing import Any, Literal, TextIO
 import yaml
 
 from agentflow import (
-    backlog_file, detect, doctor, integrations, integrations_run, layers, pack, platform_compat, repo_set, safeio)
+    backlog_file, detect, doctor, integrations, integrations_run, layers, pack, platform_compat, repo_set, safeio,
+    user_seed)
 from agentflow.config import Config, ConfigError, Gate
 from agentflow.detect import Detected
 from agentflow.gates import GateResult, resolve, run_gates
@@ -796,6 +797,7 @@ def init(repo: Path, *, starter: str | None, run_baseline: bool, out: TextIO) ->
 
     print(f"\nwrote {target}", file=out)
     _write_empty_backlog(repo, found, out)
+    user_seed.report_init(repo, out)
     print("", file=out)
     _print_detection(found, notes, out)
     print("\ndoctor:", file=out)

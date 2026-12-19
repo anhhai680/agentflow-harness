@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from agentflow import backlog_file, detect, doctor, flow, init, layers, pack
+from agentflow import backlog_file, detect, doctor, flow, init, layers, pack, user_seed
 from agentflow.config import Gate, load_config
 from conftest import PYTHON_CONFIG, run_git
 
@@ -824,7 +824,7 @@ def test_init_notes_a_repository_outside_the_workspace(toy_repo, tmp_path):
 
 def test_init_has_no_workspace_note_inside_the_workspace_or_without_one(toy_repo, tmp_path):
     _, plain = run_init(toy_repo)
-    assert "workspace" not in plain.split("next steps:")[1]
+    assert "workspace" not in plain.split("next steps:")[1] and plain.count(f"\nwrote {user_seed._shown(layers.user_config_path())}: workspace.roots is ") == 1
     (toy_repo / ".agentflow" / "config.yaml").unlink()
     _workspace_file({"roots": [str(toy_repo.parent)]})
     _, inside = run_init(toy_repo)
