@@ -12,6 +12,7 @@ absent). The model's claim is never a source: only the stream is.
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -88,8 +89,21 @@ def _blocks(line: dict, role: str, kind: str) -> list[dict]:
     return [b for b in content if isinstance(b, dict) and b.get("type") == kind]
 
 
-def read_commands(streams: Iterable[BinaryIO]) -> Commands:
-    """The Bash calls and the last edit of the streams, in one order. `streams` are read in the order given."""
+def _runner_owned(tool_input: object, runner_dirs: Sequence[str]) -> bool:
+    """True when an edit call's target is an absolute path strictly inside one of `runner_dirs` (the result and progress
+    files the runner owns, outside the verified tree). The path is only normalised as text, never resolved."""
+    if not runner_dirs or not isinstance(tool_input, dict):
+        return False
+    path = tool_input.get("file_path", tool_input.get("notebook_path"))
+    if not isinstance(path, str) or not os.path.isabs(path):
+        return False
+    path = os.path.normpath(path)
+    return any(path.startswith(os.path.normpath(d).rstrip(os.sep) + os.sep) for d in runner_dirs if os.path.isabs(d))
+
+
+def read_commands(streams: Iterable[BinaryIO], runner_dirs: Sequence[str] = ()) -> Commands:
+    """The Bash calls and the last edit of the streams, in one order. `streams` are read in the order given. An edit
+    inside one of `runner_dirs` is not an edit of the verified tree and does not stale a command."""
     order = 0
     last_edit = -1
     calls: list[list] = []  # [order, command, ok]
@@ -119,7 +133,8 @@ def read_commands(streams: Iterable[BinaryIO]) -> Commands:
                 order += 1
                 name, tool_input = block.get("name"), block.get("input")
                 if name in EDIT_TOOLS:
-                    last_edit = order
+                    if not _runner_owned(tool_input, runner_dirs):
+                        last_edit = order
                 elif name == "Bash" and isinstance(tool_input, dict) and isinstance(tool_input.get("command"), str):
                     call = [order, tool_input["command"], None]
                     calls.append(call)

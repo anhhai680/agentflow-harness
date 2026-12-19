@@ -7,6 +7,9 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+### Fixed
+
+- Verify proof no longer counts the agent's own write of its result or progress file (in the runner's workspace, outside the worktree) as an edit that stales every claimed command (#234).
 ## [3.90] - 2026-12-19
 
 ### Changed
