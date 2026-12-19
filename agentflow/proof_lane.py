@@ -86,7 +86,7 @@ class ProofLane:
                     streams.append(stack.enter_context(self.run.transcript_path(sr.key, attempt).open("rb")))
                 except OSError:
                     continue
-            return verify_proof.read_commands(streams)
+            return verify_proof.read_commands(streams, (str(self.run.agent_dir),))
 
     def check_proof(self, sr: _StepRun) -> str | None:
         """The reminder text when one is due (it is sent once per step run), else None after recording `verify_proof`."""
