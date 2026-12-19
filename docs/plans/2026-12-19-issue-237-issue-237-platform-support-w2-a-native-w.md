@@ -677,7 +677,7 @@ Commit: `Record degraded guarantees on every Windows run and refuse a start with
 **Interfaces:**
 - Consumes: everything above. The fixtures `flow_repo`, `pipe` and `begin`/`go` (from `test_pipeline`), `fake`, `run`, the pack-less toy repos under `agentflow/tests/fixtures/repos/`, and `agentflow.flow.main`.
 
-- [ ] **Step 1: Write the tests**
+- [x] **Step 1: Write the tests**
 
 `test_events.py` (every platform):
 
@@ -704,7 +704,7 @@ def test_shell_command_uses_git_for_windows_sh(tmp_path): ...
     # after creating x, it is 0
 ```
 
-- [ ] **Step 2: Add the job** to `.github/workflows/ci.yml` after `test`:
+- [x] **Step 2: Add the job** to `.github/workflows/ci.yml` after `test`:
 
 ```yaml
   # Native Windows (issue #237, experimental): the issue #208 §6 subset and one full fake-agent run. No
@@ -748,7 +748,7 @@ def test_shell_command_uses_git_for_windows_sh(tmp_path): ...
 
 `core.autocrlf false` comes before the checkout, so fixture files keep LF endings. The repository tracks no symlinks.
 
-- [ ] **Step 3: Verify on POSIX**
+- [x] **Step 3: Verify on POSIX**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_events.py agentflow/tests/test_windows_e2e.py agentflow/tests/test_hardening.py --import-mode=prepend -q -rs`
 Expected: `test_events.py` PASSES, the e2e tests are skipped with their reason, and `test_hardening.py` passes as before.
@@ -757,7 +757,7 @@ Check by reading the diff: every `skipif(sys.platform == "win32"` and `skipif(sy
 
 The `windows` job is the first place the `ctypes` code runs (spec Risks). A red job after the push is fixed in code by ship's CI step, which may not edit `.github/workflows/**`. So the selection above must be right in this commit, and a selected test that turns out to be POSIX-only gets a reasoned skip rather than leaving the selection.
 
-- [ ] **Step 4: Lint and commit**
+- [x] **Step 4: Lint and commit**
 
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 Commit: `Add a native Windows CI job with an end-to-end fake-agent run`

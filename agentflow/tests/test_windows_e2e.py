@@ -1,0 +1,72 @@
+"""Native Windows, end to end (issue #237): the `windows` CI job's own tests. Every test here runs only on Windows.
+
+`init` on a pack-less toy repository, `validate`, `explain` and a dry run on the fixture pack, one full run of the
+fake agent that finishes, and the `sh` that gates run under. The rest of the suite runs on POSIX only."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+from agentflow import gates, platform_compat
+from agentflow.flow import main
+from agentflow.hitl import approve
+from conftest import run_git
+from test_pipeline import PIPE, PLAN, PLAN_PATH, begin, go
+from test_plug_and_play import toy
+
+pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="the native Windows end-to-end run")
+
+DONE = {"status": "done", "summary": "did it"}
+
+
+@pytest.fixture
+def pipe(flow_repo):
+    flow_repo.configure(PIPE)
+    return flow_repo
+
+
+def test_init_writes_a_pack_on_a_packless_repo(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    repo = toy("docs", tmp_path)
+    assert not (repo / ".agentflow").exists()
+    assert main(["-C", str(repo), "init"]) == 0
+    assert (repo / ".agentflow" / "config.yaml").is_file()
+
+
+def test_validate_explain_and_dry_run_on_the_python_pack(pack_repo_python, monkeypatch, capsys):
+    monkeypatch.chdir(pack_repo_python)
+    assert main(["validate"]) == 0
+    assert "0 warnings" in capsys.readouterr().out
+    assert main(["explain", "feature", "--module", "demo"]) == 0
+    assert main(["run", "feature", "--module", "demo", "--dry-run"]) == 0
+    assert "verify" in capsys.readouterr().out
+
+
+def test_a_full_fake_agent_run_finishes(pipe):
+    pipe.script({"plan/plan": [{"write": {PLAN_PATH: PLAN}, "result": DONE}]})
+    run = begin(pipe, from_phase="plan", to_phase="verify")
+    for phase in ("plan", "build", "verify"):
+        assert go(pipe, run) == "awaiting_approval" and run.state["waiting"]["phase"] == phase
+        approve(run, phase, by="me")
+    assert go(pipe, run) == "done"
+    state = run.refresh()
+    assert state["status"] == "done" and len(pipe.events(run, "run_finished")) == 1
+
+    worktree = Path(state["worktree"])
+    assert int(run_git(worktree, "rev-list", "--count", f"{state['base_sha']}..HEAD").strip()) >= 1
+    assert PLAN_PATH in run_git(worktree, "ls-tree", "-r", "--name-only", "HEAD").split()  # the runner committed it
+    ran = [g for results in state["gates"].values() for g in results]
+    assert ran and all(g["passed"] for g in ran if not g["skipped"])
+    (degraded,) = pipe.events(run, "platform_degraded")
+    assert degraded["guarantees"]
+
+
+def test_shell_command_uses_git_for_windows_sh(tmp_path):
+    argv, shell = platform_compat.shell_command("test -f x")
+    assert argv[0].lower().endswith("sh.exe") and not shell
+    assert gates._shell("test -f x", tmp_path, 30)[0] == 1
+    (tmp_path / "x").write_text("", encoding="utf-8")
+    assert gates._shell("test -f x", tmp_path, 30)[0] == 0
