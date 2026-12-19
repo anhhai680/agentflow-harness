@@ -1,5 +1,5 @@
 """The rules of a reconcile round: what the runner decides, from events and file contents, in a `needs_approval: true`
-phase whose review found blocking problems (`docs/agentflow-doubt-review-proposal.md`, sections 3 to 6).
+phase whose review found blocking problems (`docs/proposals/agentflow-doubt-review-proposal.md`, sections 3 to 6).
 
 - **Numbering** (`numbered`): each blocking finding of a round gets an id, `R<round>-F<n>`. An id is unique within a human
   round of a phase (the numbering restarts at 1 after one), and the events that name it are scoped to that round, so a

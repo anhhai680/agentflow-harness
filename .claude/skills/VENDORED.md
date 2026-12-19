@@ -19,25 +19,25 @@ All three sources are MIT-licensed; their notices are in `LICENSES/`.
 | `codebase-design` | mattpocock `engineering/` | auto | — |
 | `improve-codebase-architecture` | mattpocock `engineering/` | user-only | Reads the design docs' decision logs as well as ADRs |
 | `writing-for-agents` | mattpocock `productivity/` | user-only | — |
-| `spec-driven-development` | agent-skills | auto | Plan/task phases handed to `writing-plans`; no `tasks/` folder; the two `/build` mentions removed (no such command here) |
+| `spec-driven-development` | agent-skills | auto | Plan/task phases handed to `writing-plans`; no `tasks/` folder; the two `/build` mentions removed (no such command here); a "This repo" note puts specs in `docs/specs/`; the stop-after-spec gate stated without caps |
 | `api-and-interface-design` | agent-skills | auto | Deprecation bullet made generic (expand-then-contract) |
 | `constraint-driven-development` | agent-skills | user-only | Commands and skill names mapped to the kept skills |
 | `doubt-driven-development` | agent-skills | user-only | `/review` and dropped skills mapped to `requesting-code-review`, `systematic-debugging`, context7 |
 | `security-and-hardening` | agent-skills | auto | `debugging-and-error-recovery` → `systematic-debugging` |
 | `frontend-ui-engineering` | agent-skills | auto | — |
 | `writing-plans` | superpowers | auto | Saves to `docs/plans/`; task = one testable slice/commit; recommend inline for ≤ 3 tasks; a new package's File Structure uses `codebase-design` |
-| `executing-plans` | superpowers | auto | `superpowers:` prefixes removed; dropped `using-superpowers` reference |
-| `subagent-driven-development` | superpowers | auto | Prefixes removed; "brainstorm first" → `spec-driven-development` |
-| `test-driven-development` | superpowers | auto | `writing-skills` → `writing-for-agents` |
-| `systematic-debugging` | superpowers | auto | Prefixes removed; dropped `CREATION-LOG.md` and `test-*.md` (authoring artifacts) |
-| `verification-before-completion` | superpowers | auto | — |
+| `executing-plans` | superpowers | auto | `superpowers:` prefixes removed; dropped `using-superpowers` reference; narration line has no numeric cap |
+| `subagent-driven-development` | superpowers | auto | Prefixes removed; "brainstorm first" → `spec-driven-development`; narration line has no numeric cap |
+| `test-driven-development` | superpowers | auto | `writing-skills` → `writing-for-agents`; emphasis ("Violating the letter…", "MANDATORY", "Delete means delete") restated plainly, rules kept |
+| `systematic-debugging` | superpowers | auto | Prefixes removed; dropped `CREATION-LOG.md` and `test-*.md` (authoring artifacts); core principle and phase rule restated without caps |
+| `verification-before-completion` | superpowers | auto | Emphasis and "tired" lines removed; "When To Apply" in one sentence; every check kept |
 | `requesting-code-review` | superpowers | auto | Plan path example → `docs/plans/` |
-| `receiving-code-review` | superpowers | auto | — |
+| `receiving-code-review` | superpowers | auto | Banned-phrase lists replaced by one positive line each |
 | `using-git-worktrees` | superpowers | user-only | — |
 | `finishing-a-development-branch` | superpowers | auto | This repo's base branch, commit rules and verify gates |
 | `next-step` | **local** (not vendored) | auto + `/next-step` | Canonical handoff map; lanes read `docs/plans/` and `docs/agentflow-*-proposal.md` |
 
-Since agent-skills 0.6.19 each skill carries its own copy of the shared checklists in `references/shared/`, and its links point there. Also vendored: `.claude/references/{security-checklist,orchestration-patterns,accessibility-checklist}.md` and `.claude/agents/security-auditor.md` from agent-skills, unchanged except for one dangling `docs/agents.md` link in the agent, which now points at `orchestration-patterns.md`. The agent's link is the reason `.claude/references/` stays; keep its files equal to the skills' `references/shared/` copies.
+Since agent-skills 0.6.19 each skill carries its own copy of the shared checklists in `references/shared/`, and its links point there. Also vendored: `.claude/references/{security-checklist,orchestration-patterns,accessibility-checklist}.md` and `.claude/agents/security-auditor.md` from agent-skills, unchanged except in the agent: one dangling `docs/agents.md` link now points at `orchestration-patterns.md`, and its "Invoke via" line names the security overlay instead of `/ship` and personas this repo lacks. The agent's link is the reason `.claude/references/` stays; keep its files equal to the skills' `references/shared/` copies.
 
 Workspace note: `subagent-driven-development` and `executing-plans` keep their scratch ledger in `.superpowers/sdd/<plan>/`, and the script writes a `.gitignore` there.
 

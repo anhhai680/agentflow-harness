@@ -3,7 +3,7 @@
 This document is the map for contributors and new developers. It explains how agentflow is put together, how a run moves through it, and where each piece of behaviour lives. It summarises the design without replacing it. For the authoritative detail, follow the links:
 
 - [`CLAUDE.md`](CLAUDE.md): commands, invariants and a module-by-module description.
-- [`docs/agentflow-harness-proposal.md`](docs/agentflow-harness-proposal.md): the current design (§1b engine/pack, §1c plug and play, §5 rollout).
+- [`docs/proposals/agentflow-harness-proposal.md`](docs/proposals/agentflow-harness-proposal.md): the current design (§1b engine/pack, §1c plug and play, §5 rollout).
 - [`docs/agentflow-playbook.md`](docs/agentflow-playbook.md): how to operate runs (§10 cheat sheet, §11 safety model, §14 pack reference, §15 lessons and retros).
 - [`docs/specs/`](docs/specs/): one proposal per module (conformance, cost, doubt review, dashboard UX, …).
 

@@ -12,11 +12,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Where to read more (by section, using `grep -n '^## '`):
 - `ARCHITECTURES.md`: the contributor's map. Module map (§5), run lifecycle (§6), HITL (§7), state (§8), safety (§9). **Read it before a change that spans modules.**
-- `docs/agentflow-harness-proposal.md`: the overall design (`approved`): engine/pack split §1b, plug and play §1c, backlog §1d, rollout slices §5.
-- `docs/specs/agentflow-<module>-proposal.md` (and `agentflow-issue-N.md`, `agentflow-knowledge-graph-k*.md`): one spec per module, each with a `Status:` line. A module's spec is its source of truth. The doubt review's is `docs/agentflow-doubt-review-proposal.md`.
+- `docs/proposals/agentflow-harness-proposal.md`: the overall design (`approved`): engine/pack split §1b, plug and play §1c, backlog §1d, rollout slices §5.
+- `docs/specs/agentflow-<module>-proposal.md` (and `agentflow-issue-N.md`, `agentflow-knowledge-graph-k*.md`): one spec per module, each with a `Status:` line. A module's spec is its source of truth. The doubt review's is `docs/proposals/agentflow-doubt-review-proposal.md`.
 - `docs/feature-map.md`: what an operator can do, one entry per feature, with commands, tabs and code. `test_feature_map.py` checks it.
 - `docs/agentflow-playbook.md`: operating runs. §10 cheat sheet, §12 troubleshooting, §13 other repositories, §14 pack reference (one line per config key), §15 lessons and retros, §16 backlog, §17 workspace, §18 knowledge graph, §19 Azure DevOps, §20 GitHub Enterprise.
-- `docs/plans/`: implementation plans (`YYYY-MM-DD-agentflow-harness-<slice>.md`). Completed plans are records and aren't edited.
+- `docs/plans/`: implementation plans (`YYYY-MM-DD-<feature>.md`). Completed plans are records and aren't edited.
 - `SETUP.md`: a guided install script for an agent ("Follow SETUP.md and set up agentflow"), including updating an install.
 
 The quality bar is the pack's `gate_sets` plus the invariants below.
@@ -110,7 +110,7 @@ The workflow skills are vendored in `.claude/skills/` (see `.claude/skills/VENDO
 
 | Stage | Skill |
 |---|---|
-| Define | `grilling` (decisions), `spec-driven-development` (a proposal in `docs/agentflow-<module>-proposal.md`), `api-and-interface-design` (contracts), `domain-modeling` (recording decisions) |
+| Define | `grilling` (decisions), `spec-driven-development` (a spec in `docs/specs/agentflow-<module>.md`), `api-and-interface-design` (contracts), `domain-modeling` (recording decisions) |
 | Plan | `writing-plans`, which writes `docs/plans/YYYY-MM-DD-<feature>.md` |
 | Build | `subagent-driven-development`, or `executing-plans` for ≤ 3 tasks, with `test-driven-development` inside both |
 | Verify | `verification-before-completion` |

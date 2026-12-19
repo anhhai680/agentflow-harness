@@ -17,7 +17,7 @@ Run these and read nothing else unless one points somewhere:
 git status --short
 git branch --show-current
 ls -t docs/plans/*.md 2>/dev/null | head -1
-ls -t docs/agentflow-*-proposal.md 2>/dev/null | head -3
+ls -t docs/specs/agentflow-*.md 2>/dev/null | head -3
 ```
 
 ## 2. Pick the lane and stage (first match wins)
@@ -25,7 +25,7 @@ ls -t docs/agentflow-*-proposal.md 2>/dev/null | head -3
 1. An error or failing test is in the conversation → **bug** lane → `systematic-debugging`.
 2. The newest plan in `docs/plans/` has unchecked `- [ ]` tasks → **feature** lane, Build → continue with the plan's execution method (`executing-plans` or `subagent-driven-development`).
 3. The newest plan is fully checked and its branch isn't merged → **feature** lane, Verify → `verification-before-completion`, then Ship with `finishing-a-development-branch`.
-4. A proposal (`docs/agentflow-<module>-proposal.md`) says `Status: approved` but has no plan in `docs/plans/` → **feature** lane → `writing-plans`.
+4. A spec (`docs/specs/agentflow-<module>.md`) says `Status: approved` but has no plan in `docs/plans/` → **feature** lane → `writing-plans`.
 5. Uncommitted changes only in `docs/*.md` → **design-doc** lane → finish the proposal edits (resolve its Open Questions, keep its sections consistent), then commit when the user asks.
 6. Nothing in flight → ask what the user wants to do. Use `grilling` for a decision and `spec-driven-development` for something to build (both are Define).
 

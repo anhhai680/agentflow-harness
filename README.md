@@ -90,7 +90,7 @@ If a tool answers `no index yet` or finds nothing you expect, see the knowledge 
 |---|---|
 | [ARCHITECTURES.md](ARCHITECTURES.md) | how the engine is built: module map, run lifecycle, state, safety model, diagrams. Start here to contribute |
 | [docs/agentflow-playbook.md](docs/agentflow-playbook.md) | operating runs: the cheat sheet (§10), troubleshooting (§12), other repositories (§13), every config key (§14), lessons and retros (§15), the backlog (§16), several repositories (§17), the knowledge graph and its MCP server (§18) |
-| [docs/agentflow-harness-proposal.md](docs/agentflow-harness-proposal.md) | the design and its rollout slices |
+| [docs/proposals/agentflow-harness-proposal.md](docs/proposals/agentflow-harness-proposal.md) | the design and its rollout slices |
 | [docs/specs/](docs/specs/) and the `docs/agentflow-*-proposal.md` files | one proposal per module (backlog file, conformance, cost, dashboard UX and settings, workspace, vuln fix, knowledge graph K1–K8, doubt review, …) |
 | [docs/plans/](docs/plans/) | implementation plans, kept as records |
 | [CLAUDE.md](CLAUDE.md) / [AGENTS.md](AGENTS.md) | rules for coding agents working in this repository |

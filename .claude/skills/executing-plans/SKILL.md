@@ -21,8 +21,8 @@ the final reviewer is the second pair of eyes.
 prove each step with a test you watched fail and then pass, and leave a
 record that survives your own forgetting.
 
-**Narration:** between tool calls, narrate at most one short line — the
-ledger and the tool results carry the record.
+**Narration:** keep text between tool calls brief — the ledger and the
+tool results carry the record.
 
 **Continuous execution:** Do not pause to check in with your human partner
 between tasks. They chose inline execution to spend less, not to answer
