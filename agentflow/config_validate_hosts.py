@@ -54,7 +54,7 @@ class _HostChecks:
             if ob.lanes and not any(lane in ob.lanes for lane in route_lanes):
                 continue
             for evidence in ob.require:
-                if evidence.kind == "step":
+                if evidence.kind in ("step", "done"):
                     needed_steps.setdefault(evidence.arg, ob.id)
                 elif evidence.kind == "approval":
                     needed_phases.setdefault(evidence.arg, ob.id)
