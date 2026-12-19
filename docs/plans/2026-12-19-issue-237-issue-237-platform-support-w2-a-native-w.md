@@ -329,7 +329,7 @@ Behaviour is §3's `lock`/`unlock`, safe-open, folder-relative and `fsync_dir` b
 - **Folder-relative names** join `name` to `GetFinalPathNameByHandleW(msvcrt.get_osfhandle(folder_fd))` (normalized, DOS volume name), check the joined path with `refused_device`, and act through `_open_chain`, `os.unlink`, `os.stat(…, follow_symlinks=False)` or `os.replace`. `name` is not validated (C1).
 - **`lock`** retries `LK_NBLCK` every 0.05 s when `blocking`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 `test_platform_windows_api.py` (every platform):
 
@@ -377,21 +377,21 @@ def test_fsync_dir_is_a_no_op(tmp_path): ...
 
 Write each body from its comment. The assertions named in the comments are the required ones.
 
-- [ ] **Step 2: Run and see what fails**
+- [x] **Step 2: Run and see what fails**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_platform_windows_api.py agentflow/tests/test_platform_windows_files.py --import-mode=prepend -q -rs`
 Expected: the `_api` tests FAIL (module missing). The `_files` tests are SKIPPED with reason `real Windows file calls`; they fail for real only on `windows-latest` (Task 8's job), so no local run can show their red step.
 
-- [ ] **Step 3: Implement** both modules as above. `msvcrt` is imported inside each function that uses it, and `ctypes.WinDLL`/`ctypes.get_last_error` are looked up inside functions. In `platform_windows.py`, import the 12 names from `platform_windows_files` and drop them from the `_not_built` binding.
+- [x] **Step 3: Implement** both modules as above. `msvcrt` is imported inside each function that uses it, and `ctypes.WinDLL`/`ctypes.get_last_error` are looked up inside functions. In `platform_windows.py`, import the 12 names from `platform_windows_files` and drop them from the `_not_built` binding.
 
-- [ ] **Step 4: Verify**
+- [x] **Step 4: Verify**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_platform_windows_api.py agentflow/tests/test_platform_windows_files.py agentflow/tests/test_platform_compat.py agentflow/tests/test_invariants.py agentflow/tests/test_portability.py --import-mode=prepend -q`
 Expected: PASS (the `_files` tests are skipped). Rule 2 passes: `_files` is reached through the entry, and `_api` through `_files`.
 
 Security check (`security-and-hardening`): in review, confirm that every path reaching `CreateFileW` passed `refused_device` first; that no handle is created inheritable; that a parent handle is never opened with `FILE_SHARE_DELETE`; and that every early return closes the handles it opened (`closing` or `try…finally`).
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 Commit: `Add Windows locks and safe opens behind the platform seam`

@@ -17,6 +17,20 @@ import os
 import shutil
 from typing import NoReturn
 
+from agentflow.platform_windows_files import (
+    create_new_in,
+    fsync_dir,
+    lock,
+    open_dir_in,
+    open_dir_nofollow,
+    open_in,
+    open_nofollow,
+    open_nonblock,
+    replace_in,
+    stat_in,
+    unlink_in,
+    unlock,
+)
 from agentflow.platform_windows_rules import sh_candidates
 
 __all__ = [
@@ -39,10 +53,8 @@ def _not_built(*_args: object, **_kwargs: object) -> NoReturn:
     raise PlatformUnsupported(UNSUPPORTED)
 
 
-lock = unlock = spawn_options = detach_options = track = terminate_tree = kill_tree = _not_built
-pid_alive = tree_check = process_info = rss_mb = open_nofollow = open_nonblock = _not_built
-open_dir_nofollow = open_dir_in = open_in = create_new_in = unlink_in = stat_in = replace_in = _not_built
-fsync_dir = owner_only = make_owner_only = _not_built
+spawn_options = detach_options = track = terminate_tree = kill_tree = _not_built
+pid_alive = tree_check = process_info = rss_mb = owner_only = make_owner_only = _not_built
 
 _sh_lookup: list[str | None] = []  # empty until the lookup ran; then one item, None when there is no `sh.exe`
 
