@@ -155,13 +155,26 @@ def _gates(cfg: Config, events: list[dict], set_name: str, final_tree: str,
     return _Item(True, seqs, "; ".join(notes))
 
 
-def _step(cfg: Config, events: list[dict], step_id: str, changes: list[dict]) -> _Item:
+def _skipped_on_base(events: list[dict], phase: str | None) -> dict | None:
+    """The `phase_skipped` event of `phase` that the runner took from a `skip_if` (not mark-done, not "all steps
+    skipped"; older logs have no `via`) and no model guessed: the artifact is on the base branch."""
+    return _last([e for e in events if e.get("type") == "phase_skipped" and phase and e.get("phase") == phase
+                  and e.get("via") == "skip_if" and e.get("decided_by") != "agent"])
+
+
+def _step(cfg: Config, events: list[dict], step_id: str, changes: list[dict], *, fresh: bool = True) -> _Item:
+    """`step:<id>` (`fresh`: it finished after the last code change) or `done:<id>` (it finished, whenever, or its
+    phase was skipped because the artifact is on base). Both take the findings rule: no blocking finding left, or a
+    human approved the phase after them."""
     phase = step_phase(cfg, step_id)
     finish = _last([e for e in events if e.get("type") == "step_finished" and e.get("status") == "done"
                     and str(e.get("key") or "").split("/")[-1] == step_id])
     if finish is None:
+        skipped = None if fresh else _skipped_on_base(events, phase)
+        if skipped is not None:
+            return _Item(True, [skipped["seq"]], ON_BASE)
         return _Item(False, note=f"step {step_id} never finished", phase=phase)
-    change = _stale_by(changes, finish)
+    change = _stale_by(changes, finish) if fresh else 0
     if change:
         return _Item(False, note=f"step {step_id} finished at {finish['seq']}, before the last code change at {change}",
                      phase=phase)
@@ -219,9 +232,7 @@ def _approval(events: list[dict], phase: str, security: bool = False) -> _Item:
         return _Item(False, [ramped["seq"]], ramp_refused_note(phase))
     if ramped is not None:
         return _Item(True, [ramped["seq"]], RAMP_APPROVAL)
-    skipped = _last([e for e in events if e.get("type") == "phase_skipped" and e.get("phase") == phase
-                     and e.get("via") == "skip_if"  # not mark-done, not "all steps skipped"; older logs have no `via`
-                     and e.get("decided_by") != "agent"])  # a model's guess is no proof the artifact is on base
+    skipped = _skipped_on_base(events, phase)  # a model's guess is no proof the artifact is on base
     if skipped is not None:
         return _Item(True, [skipped["seq"]], ON_BASE)
     return _Item(False, note=f"no human approved {phase}", phase=phase)
@@ -343,6 +354,8 @@ def _item(cfg: Config, events: list[dict], evidence: Evidence, final_tree: str, 
         return _gates(cfg, events, evidence.arg, final_tree, hashes)
     if evidence.kind == "step":
         return _step(cfg, events, evidence.arg, changes)
+    if evidence.kind == "done":
+        return _step(cfg, events, evidence.arg, changes, fresh=False)
     if evidence.kind == "approval":
         return _approval(events, evidence.arg, security)
     if evidence.kind == "expect" and evidence.arg == "red_then_green":

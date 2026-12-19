@@ -537,7 +537,7 @@ class VulnPolicy:
 FLOOR_ID = "engine_floor"  # the obligation code adds after the layers merge: no layer can remove or replace it
 ADVISORY_FLOOR_ID = "advisory_cleared"  # the vuln lane's floor, added the same way, just before FLOOR_ID
 FLOOR_IDS = (ADVISORY_FLOOR_ID, FLOOR_ID)
-EVIDENCE_KINDS = ("gates", "step", "approval", "expect", "proof")
+EVIDENCE_KINDS = ("gates", "step", "done", "approval", "expect", "proof")
 ENFORCE_MODES = ("report", "block")
 EXPECT_EVIDENCE = ("red_then_green", ADVISORY_CLEARED)
 PROOF_EVIDENCE = ("verify",)

@@ -7,6 +7,16 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.90] - 2026-12-19
+
+### Added
+
+- `done:<id>` obligation evidence: the step finished clean, with no freshness check against later code changes. A route profile may not skip a step it names (#235).
+
+### Fixed
+
+- The pack's `plan_approved` obligation could never hold on a feature run, because build commits after `plan` and made `step:plan` stale; it requires `done:plan` (#235).
+
 ## [3.89] - 2026-12-18
 
 ### Changed
