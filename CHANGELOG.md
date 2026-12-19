@@ -11,6 +11,7 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ### Added
 
+- `parallel.risk_veto` (default `true`): set `false` to let the plan's `**Parallel group:**` marks, not the plan sizer's `risk` flag, decide which tasks are built in a wave; a risky member is still reviewed in a session of its own.
 - `done:<id>` obligation evidence: the step finished clean, with no freshness check against later code changes. A route profile may not skip a step it names (#235).
 
 ### Fixed

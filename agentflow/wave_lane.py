@@ -272,9 +272,7 @@ class WaveLane:
             return None
         impl_step = self._impl_step(step, small)
         model = resolve_model(self.cfg, phase, impl_step, impl_step.role or "build", self.overrides)[0]
-        sized = self._sized_answers({f"{prefix}/task-{t.n}/implement" for t in tasks})
-        risky = {t.n for t in tasks
-                 if (answers := sized.get(f"{prefix}/task-{t.n}/implement")) is not None and sizing.flags(answers)["risk"]}
+        risky = self._risky_numbers(prefix, tasks) if self.cfg.parallel.risk_veto else set()
         security = {t.n for t in tasks if overlays.touches_security(self.cfg, waves.declared_paths(t))}
         committed = {t.n for t in tasks if not t.open or self._committed(f"{prefix}/task-{t.n}")}
         members, demotions = waves.form_wave(
@@ -292,6 +290,13 @@ class WaveLane:
         self.run.emit("effort_decided", key=f"{key}/implement", level=effort, source="wave",
                       reason=f"the highest level of tasks {', '.join(str(m) for m in members)}")
         return self._open_wave(prefix, task.n)
+
+    def _risky_numbers(self, prefix: str, tasks: list[sources.PlanTask]) -> set[int]:
+        """The tasks the plan sizer flagged `risk` (`unsure` counts): they are kept out of waves while
+        `parallel.risk_veto` holds, and are reviewed in a session of their own when it does not."""
+        sized = self._sized_answers({f"{prefix}/task-{t.n}/implement" for t in tasks})
+        return {t.n for t in tasks
+                if (answers := sized.get(f"{prefix}/task-{t.n}/implement")) is not None and sizing.flags(answers)["risk"]}
 
     def _wave_effort(self, prefix: str, members: list[int], events: list[dict], part: str) -> str:
         """The highest of the members' levels (`effort_decided`) for their `part` step (`implement`, `review`), in
@@ -589,11 +594,13 @@ class WaveLane:
 
     def _wave_reviewed(self, prefix: str, kept: list[sources.PlanTask]) -> list[sources.PlanTask]:
         """The kept members still to review whose review the run's route profile keeps; a dropped review is recorded
-        (`review_skipped`) as `_run_task` records it."""
+        (`review_skipped`) as `_run_task` records it. With `parallel.risk_veto` off, a member the sizer flagged `risk`
+        is built in the wave but left out here: `_run_task` reviews it in a fresh session of its own."""
         members = []
+        own_review = set() if self.cfg.parallel.risk_veto else self._risky_numbers(prefix, kept)
         for task in kept:
             tkey = f"{prefix}/task-{task.n}"
-            if self._committed(tkey) or self._parked(tkey):
+            if self._committed(tkey) or self._parked(tkey) or task.n in own_review:
                 continue
             dropped = self._route_drops_review(tkey, None, prefix)
             if dropped:
