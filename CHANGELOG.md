@@ -12,10 +12,13 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 ### Added
 
 - `parallel.risk_veto` (default `true`): set `false` to let the plan's `**Parallel group:**` marks, not the plan sizer's `risk` flag, decide which tasks are built in a wave; a risky member is still reviewed in a session of its own.
+- `done:<id>` obligation evidence: the step finished clean, with no freshness check against later code changes. A route profile may not skip a step it names (#235).
 
 ### Fixed
 
+- The pack's `plan_approved` obligation could never hold on a feature run, because build commits after `plan` and made `step:plan` stale; it requires `done:plan` (#235).
 - Verify proof no longer counts the agent's own write of its result or progress file (in the runner's workspace, outside the worktree) as an edit that stales every claimed command (#234).
+
 ## [3.90] - 2026-12-19
 
 ### Changed

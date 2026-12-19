@@ -113,6 +113,7 @@ policy:
 |---|---|
 | `gates:<set>` | Every gate in `gate_sets.<set>` has a passing (or `skipped`, with its reason shown) `gate_result` whose `tree` equals the final tree |
 | `step:<id>` | The step's last `step_finished{status: done}` comes after the last code change, and its last `step_findings` holds no blocking finding. A human's approval of the holding phase after those findings counts too, and is shown as `human override`. |
+| `done:<id>` | As `step:<id>` with no freshness check: the step's last `step_finished{status: done}` exists whenever it came, and the same findings rule holds. A `phase_skipped` of the step's phase with `via: skip_if` (not by an agent) counts as `on base`. For a step that finishes before the build commits, such as `plan` (issue #235). |
 | `approval:<phase>` | A `phase_approved{phase}` whose `by` is not the runner, or the phase skipped by its `skip_if` because its artifact was already on the base branch. That second case is shown as `on base`. |
 | `expect:red_then_green` | `expectation_checked` events show red, then green, with the green one after the last code change |
 
