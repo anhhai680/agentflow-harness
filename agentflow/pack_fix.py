@@ -502,7 +502,8 @@ def _apply_one(fix: Fix) -> str | None:
         out = platform_compat.create_new_in(folder, temp, stat.S_IMODE(info.st_mode))
         try:
             try:
-                os.fchmod(out, stat.S_IMODE(info.st_mode))
+                if hasattr(os, "fchmod"):  # absent on Windows before 3.13, where create_new_in applied the mode
+                    os.fchmod(out, stat.S_IMODE(info.st_mode))
                 view = memoryview(fix.after)
                 while view:
                     view = view[os.write(out, view):]

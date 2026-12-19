@@ -561,6 +561,15 @@ def test_rewrite_keeps_the_file_mode(pack_repo_python):
     assert [p.name for p in prompts(pack_repo_python).iterdir() if p.name.startswith(".")] == []
 
 
+def test_rewrite_completes_without_os_fchmod(pack_repo_python, monkeypatch):
+    # Windows before Python 3.13 has no os.fchmod; the mode was already given to create_new_in.
+    monkeypatch.delattr(os, "fchmod")
+    path = put(pack_repo_python, "_result.md", OLD_RESULT + "\nPack wording.\n")
+    applied, skipped = pack_fix.apply(found(pack_repo_python).fixes)
+    assert len(applied) == 1 and skipped == []
+    assert STATUS.old not in path.read_text()
+
+
 def test_a_write_error_is_skipped_not_raised(pack_repo_python):
     put(pack_repo_python, "task.md", engine("task.md"))
     fixes = found(pack_repo_python).fixes
