@@ -188,7 +188,7 @@ Commit: `Add the Windows backend files to rule 5 and check every tracked spawn`
   - `_sh() -> str | None` runs once per process. It finds `git` with `shutil.which("git")` and takes the first `sh_candidates(git)` entry that `os.path.isfile` accepts. Its result is cached in a module global with a sentinel, None included, so a failed lookup is cached too (`functools.cache` would work as well, since None is a return value, not an exception).
   - Until Tasks 3–5: `_not_built(*_args, **_kwargs) -> NoReturn`, raising `PlatformUnsupported(UNSUPPORTED)` with the facade's current text, bound to the 23 other C1 names (Build order).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 `test_platform_windows_rules.py` (every platform):
 
@@ -275,24 +275,24 @@ def test_win32_facade_picks_the_windows_backend() -> None:
 
 Delete `test_win32_stub`, `_WIN32_CHILD`, `UNSUPPORTED`, the old `test_platform_unsupported_is_not_an_oserror` and the top-level `from agentflow import platform_posix` (any POSIX test that used it imports it locally). Every remaining POSIX test gets `@posix_only`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_platform_windows_rules.py agentflow/tests/test_platform_compat.py --import-mode=prepend -q`
 Expected: FAIL (`ModuleNotFoundError: agentflow.platform_windows_rules` / `agentflow.platform_windows`).
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
   - `platform_windows_rules.py`: the rules exactly as C5 states them. `refused_device` first replaces `/` with `\`, then uses `ntpath.splitdrive` for the `\\?\` and UNC forms. Each component is cut at its first `.` and has trailing spaces stripped before the comparison against the reserved set, which includes `COM0`–`COM9`, `LPT0`–`LPT9` and `COM¹ COM² COM³ LPT¹ LPT² LPT³`. Imports only `ntpath` and `os`; `os` is used only for the `O_*` values inside `open_disposition`.
   - `platform_windows.py`: as in Interfaces, with a docstring that names the families, says Windows is experimental (D8), and points at `platform_windows_rules.DEGRADED` for what is degraded.
   - `platform_compat.py`: the `else:` branch becomes `from agentflow.platform_windows import (...)` with the same 26 names, sorted as in the POSIX branch. `UNSUPPORTED`, `_unsupported` and `NoReturn` leave the facade. The docstring's `win32` bullet becomes: "`win32`: `agentflow.platform_windows` (issue #237, experimental), on stdlib `msvcrt` and `ctypes`."
   - Remove `test_user_seed_commands.py:205-245` and any import left unused.
 
-- [ ] **Step 4: Verify**
+- [x] **Step 4: Verify**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_platform_windows_rules.py agentflow/tests/test_platform_compat.py agentflow/tests/test_user_seed_commands.py agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q`
 Expected: PASS, including rule 2 (`platform_windows` and `platform_windows_rules` are reached from `flow.py` through the facade's import, which rule 2 scans with `ast`).
 Run: `git diff --quiet -- agentflow/platform_posix.py agentflow/tests/fixtures/explain` → exit 0.
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 Commit: `Add the Windows backend's pure rules and entry module and switch the facade to it`
