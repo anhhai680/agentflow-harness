@@ -287,15 +287,15 @@ Run: `bin/agentflow validate` → `0 warnings`.
 **Files:**
 - Modify: `CHANGELOG.md`, `pyproject.toml:7`, `agentflow/pack.py:27`
 
-- [ ] **Step 1: Changelog.** Under `## [Unreleased]` → `### Added`: "`doctor` on native Windows reports each platform guarantee as full, degraded or unavailable, under a 'Windows support: experimental' row; the docs cover Windows (WSL recommended)." Then rename `## [Unreleased]` to `## [3.93] - <today>` with a fresh empty `## [Unreleased]` above it.
-- [ ] **Step 2: Version.** `3.92` → `3.93` in `pyproject.toml` (`[project] version`) and `ENGINE_VERSION` in `agentflow/pack.py`. If `main` already has `3.93` or later (`git show origin/main:agentflow/pack.py | grep ENGINE_VERSION`), use the next minor past it in both files and the heading. Leave `.agentflow/config.yaml` `version:` alone.
-- [ ] **Step 3: Verify**
+- [x] **Step 1: Changelog.** Under `## [Unreleased]` → `### Added`: "`doctor` on native Windows reports each platform guarantee as full, degraded or unavailable, under a 'Windows support: experimental' row; the docs cover Windows (WSL recommended)." Then rename `## [Unreleased]` to `## [3.93] - <today>` with a fresh empty `## [Unreleased]` above it.
+- [x] **Step 2: Version.** `3.92` → `3.93` in `pyproject.toml` (`[project] version`) and `ENGINE_VERSION` in `agentflow/pack.py`. If `main` already has `3.93` or later (`git show origin/main:agentflow/pack.py | grep ENGINE_VERSION`), use the next minor past it in both files and the heading. Leave `.agentflow/config.yaml` `version:` alone.
+- [x] **Step 3: Verify**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py --import-mode=prepend -q` → pass.
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 Run: `wc -l agentflow/doctor.py` → `1340` or fewer.
 
-- [ ] **Step 4: Commit** (the runner commits): "Bump the version to 3.93 for the Windows doctor report".
+- [x] **Step 4: Commit** (the runner commits): "Bump the version to 3.93 for the Windows doctor report".
 
 ---
 
