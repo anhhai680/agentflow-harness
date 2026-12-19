@@ -1781,17 +1781,17 @@ def test_run_says_nothing_for_a_reason_that_comes_only_from_waiters(qrepo, monke
 
 
 def test_run_says_nothing_when_the_window_is_clear_or_observed(qrepo, monkeypatch, capsys):
-    from agentflow import flow
+    from agentflow import run_cli
 
     qrepo.install_pack()
     assert _run_says(qrepo, monkeypatch, capsys) == ["error: stopped here"]
     prime(0.8)
     qrepo.configure({"usage": {"governor": "observe"}})
-    flow._print_usage_note(qrepo.cfg)
+    run_cli._print_usage_note(qrepo.cfg)
     assert capsys.readouterr().out == ""
     monkeypatch.setattr(governor, "account_of", lambda cfg: 1 / 0)
     qrepo.configure()
-    flow._print_usage_note(qrepo.cfg)  # a governor that fails stops nothing and says nothing
+    run_cli._print_usage_note(qrepo.cfg)  # a governor that fails stops nothing and says nothing
     assert capsys.readouterr().out == ""
 
 
