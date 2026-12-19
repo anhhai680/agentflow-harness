@@ -89,7 +89,7 @@ Part A builds the module (Steps 1–5); Part B wires it into `doctor` (Steps 6�
 | `hangup` | `hangup_signals` | `no SIGHUP: closing the console can end a foreground runner` | `` start long runs with `agentflow run --detach` (or `resume --detach`) `` | `the runner ignores SIGHUP, so closing the terminal does not end it` |
 | `gate shell` | `shell_command` | `""` | INSTALL_SH | `runs gate and condition commands` |
 
-- [ ] **Step 1: Write the failing tests** in `agentflow/tests/test_platform_report.py` (module docstring: "`platform_report`: the Windows guarantee rows `doctor` prints (issue #238, C6)"). Imports: `pytest`, `from agentflow import platform_compat, platform_report, platform_run`, `from agentflow.platform_report import LABEL, ROWS, report, rows`, `from agentflow.platform_windows_rules import DEGRADED`. Constants: `SH = "C:\\Program Files\\Git\\usr\\bin\\sh.exe"`, `REFUSAL = "no sh.exe found next to git; install Git for Windows"`. Tests and their assertions:
+- [x] **Step 1: Write the failing tests** in `agentflow/tests/test_platform_report.py` (module docstring: "`platform_report`: the Windows guarantee rows `doctor` prints (issue #238, C6)"). Imports: `pytest`, `from agentflow import platform_compat, platform_report, platform_run`, `from agentflow.platform_report import LABEL, ROWS, report, rows`, `from agentflow.platform_windows_rules import DEGRADED`. Constants: `SH = "C:\\Program Files\\Git\\usr\\bin\\sh.exe"`, `REFUSAL = "no sh.exe found next to git; install Git for Windows"`. Tests and their assertions:
 
 ```python
 def test_every_c1_name_is_in_exactly_one_row():
@@ -162,18 +162,18 @@ def test_rows_with_a_string_shell_form_is_a_caller_bug(monkeypatch): ...  # retu
 
 `_boom` is a module-level `def _boom(command): raise AssertionError("looked up")` (no assigned lambda: E731).
 
-- [ ] **Step 2: Run them to verify they fail**
+- [x] **Step 2: Run them to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_platform_report.py --import-mode=prepend -q`
 Expected: collection error, `ImportError: cannot import name 'platform_report'`.
 
-- [ ] **Step 3: Implement `agentflow/platform_report.py`**
+- [x] **Step 3: Implement `agentflow/platform_report.py`**
 
 Module docstring: what it is (issue #238, C6, D27–D33), that it is pure but for `rows()`, and that it never imports `doctor`. The constants and `ROWS` above, verbatim. `report`: the per-row rule is C6's — for a row other than `gate shell`, `values = {guarantees.get(n) for n in g.c1}`; `"unavailable"` in values → `(name, "fail", f"unavailable: {g.degraded}", g.fix)`, elif `"degraded"` → `(name, "warn", f"degraded: {g.degraded}", g.fix)`, else `(name, "ok", f"full: {g.full}", "")`. `gate shell` (matched by `g.name == "gate shell"`): `refusal` first, then `sh` (`f"full: {sh} {g.full}"`), both None → `ValueError("report needs sh or refusal")`. `rows()`: `if not platform_run.ON_WINDOWS: return []`; call `platform_compat.shell_command("")` in a `try` that catches only `platform_compat.PlatformUnsupported` (`refusal = str(exc)`, `sh = None`); on return, `sh = argv[0] if isinstance(argv, list) else None` (a `str` form is impossible on `win32`, so `report` raises `ValueError` for it); then `return report(platform_run.guarantees(), sh, refusal)`.
 
-- [ ] **Step 4: Add `agentflow/tests/test_platform_report.py` to the windows job's list** in `.github/workflows/ci.yml` (one line, after `agentflow/tests/test_platform_windows_acl.py`).
+- [x] **Step 4: Add `agentflow/tests/test_platform_report.py` to the windows job's list** in `.github/workflows/ci.yml` (one line, after `agentflow/tests/test_platform_windows_acl.py`).
 
-- [ ] **Step 5: Run the module's tests and lint**
+- [x] **Step 5: Run the module's tests and lint**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_platform_report.py --import-mode=prepend -q`
 Expected: all pass.
@@ -192,7 +192,7 @@ Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 - Consumes: `platform_report.rows() -> list[Row]`, `platform_report.ROWS`, `doctor.Check`, `doctor.run_checks(cfg, repo) -> list[Check]`, `flow.main(argv) -> int`, conftest's `tmp_cfg` and `run_git(cwd, *args)`.
 - Produces: `doctor` output per C6's "doctor output" bullet.
 
-- [ ] **Step 6: Write the failing doctor tests** (append to `test_platform_report.py`; also import `keepawake`, `doctor`, `flow`, `from agentflow.config import load_config`, `from conftest import run_git`). A fixture keeps them platform-independent and free of real tools:
+- [x] **Step 6: Write the failing doctor tests** (append to `test_platform_report.py`; also import `keepawake`, `doctor`, `flow`, `from agentflow.config import load_config`, `from conftest import run_git`). A fixture keeps them platform-independent and free of real tools:
 
 ```python
 @pytest.fixture
@@ -215,21 +215,21 @@ Tests:
 - `test_a_missing_sh_adds_exactly_one_failure(doctor_repo, monkeypatch)`: count `status == "fail"` with `shell_command` returning, then raising `PlatformUnsupported(REFUSAL)`; `assert missing == found + 1`, and the `gate shell` check is the new `fail`.
 - `test_cli_doctor_exits_1_and_names_git_for_windows(doctor_repo, monkeypatch, capsys)`: `monkeypatch.chdir(repo)`, `shell_command` raising; `assert flow.main(["doctor", "--config", str(path)]) == 1`; `out = capsys.readouterr().out`; `"https://gitforwindows.org" in out`, `REFUSAL in out`, `"Windows support: experimental" in out`.
 
-- [ ] **Step 7: Run them to verify they fail**
+- [x] **Step 7: Run them to verify they fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_platform_report.py --import-mode=prepend -q`
 Expected: the four doctor tests FAIL (`ValueError: 'platform' is not in list` / no `gate shell` row / exit without the hint); Part A's tests pass.
 
-- [ ] **Step 8: Edit `doctor.py`**: `:1282` becomes exactly `    checks.extend([*(Check(*row) for row in platform_report.rows()), _keepawake_check()])`; the import and docstring edits above, each within its existing line(s).
+- [x] **Step 8: Edit `doctor.py`**: `:1282` becomes exactly `    checks.extend([*(Check(*row) for row in platform_report.rows()), _keepawake_check()])`; the import and docstring edits above, each within its existing line(s).
 
-- [ ] **Step 9: Run the tests, the unchanged doctor tests, invariants and the line count**
+- [x] **Step 9: Run the tests, the unchanged doctor tests, invariants and the line count**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_platform_report.py agentflow/tests/test_doctor.py agentflow/tests/test_doctor_ghe.py agentflow/tests/test_switches.py agentflow/tests/test_user_seed.py --import-mode=prepend -q`
 Expected: all pass, with `test_doctor.py` etc. unmodified.
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q` → pass.
 Run: `wc -l agentflow/doctor.py` → `1340` or fewer.
 
-- [ ] **Step 10: Add the `win32` case** to `agentflow/tests/test_windows_e2e.py` (the file's `pytestmark` already skips off `win32`; add `platform_report, platform_run` to its `from agentflow import …`):
+- [x] **Step 10: Add the `win32` case** to `agentflow/tests/test_windows_e2e.py` (the file's `pytestmark` already skips off `win32`; add `platform_report, platform_run` to its `from agentflow import …`):
 
 ```python
 def test_doctor_reports_the_real_windows_guarantees():
@@ -249,7 +249,7 @@ It runs only in the windows CI job (it is skipped locally on macOS/Linux; confir
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_windows_e2e.py --import-mode=prepend -q -rs` → all skipped (not errors).
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 
-- [ ] **Step 11: Commit** (the runner commits): "Add platform_report and show the Windows guarantee rows in doctor".
+- [x] **Step 11: Commit** (the runner commits): "Add platform_report and show the Windows guarantee rows in doctor".
 
 ---
 
