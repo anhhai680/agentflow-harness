@@ -160,9 +160,10 @@ def _held_parents(path: str | Path) -> Iterator[str]:
 
 
 def _crt_flags(flags: int, access: int) -> int:
+    binary = getattr(os, "O_BINARY", 0)  # without it the CRT fd is text mode and mangles `\n` and 0x1A
     if flags & os.O_APPEND:
-        return os.O_APPEND
-    return os.O_RDONLY if access & GENERIC_WRITE == 0 else 0
+        return os.O_APPEND | binary
+    return (os.O_RDONLY if access & GENERIC_WRITE == 0 else 0) | binary
 
 
 def _open_chain(path: str | Path, flags: int, mode: int, *, follow: bool) -> int:
@@ -202,7 +203,7 @@ def _open_folder(path: str | Path) -> int:
         handle = _create(text, _FOLDER_ACCESS, _SHARE_ALL, OPEN_EXISTING, attributes)
         try:
             _require_folder(handle, text)
-            return msvcrt.open_osfhandle(handle, os.O_RDONLY)
+            return msvcrt.open_osfhandle(handle, os.O_RDONLY | getattr(os, "O_BINARY", 0))
         except BaseException:
             api.kernel32().CloseHandle(handle)
             raise
