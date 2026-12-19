@@ -108,5 +108,5 @@ Map findings to the OWASP Top 10 for LLM Applications where relevant.
 ## Composition
 
 - **Invoke directly when:** the user wants a security-focused pass on a specific change, file, or system component.
-- **Invoke via:** `/ship` (parallel fan-out alongside `code-reviewer` and `test-engineer`), or any future `/audit` command.
+- **Invoke via:** the Review stage of the security overlay (`CLAUDE.md` → "Invariants that changes must keep"; `next-step`'s handoff map).
 - **Do not invoke from another persona.** If a code review flags something that warrants a deeper security pass, the main session or the user starts that pass — not the reviewer. See [orchestration-patterns.md](../references/orchestration-patterns.md).

@@ -12,14 +12,16 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Where to read more (by section, using `grep -n '^## '`):
 - `ARCHITECTURES.md`: the contributor's map. Module map (§5), run lifecycle (§6), HITL (§7), state (§8), safety (§9). **Read it before a change that spans modules.**
-- `docs/agentflow-harness-proposal.md`: the overall design (`approved`): engine/pack split §1b, plug and play §1c, backlog §1d, rollout slices §5.
-- `docs/specs/agentflow-<module>-proposal.md` (and `agentflow-issue-N.md`, `agentflow-knowledge-graph-k*.md`): one spec per module, each with a `Status:` line. A module's spec is its source of truth. The doubt review's is `docs/agentflow-doubt-review-proposal.md`.
+- `docs/proposals/agentflow-harness-proposal.md`: the overall design (`approved`): engine/pack split §1b, plug and play §1c, backlog §1d, rollout slices §5.
+- `docs/specs/agentflow-<module>-proposal.md` (and `agentflow-issue-N.md`, `agentflow-knowledge-graph-k*.md`): one spec per module, each with a `Status:` line. A module's spec is its source of truth. The doubt review's is `docs/proposals/agentflow-doubt-review-proposal.md`.
 - `docs/feature-map.md`: what an operator can do, one entry per feature, with commands, tabs and code. `test_feature_map.py` checks it.
 - `docs/agentflow-playbook.md`: operating runs. §10 cheat sheet, §12 troubleshooting, §13 other repositories, §14 pack reference (one line per config key), §15 lessons and retros, §16 backlog, §17 workspace, §18 knowledge graph, §19 Azure DevOps, §20 GitHub Enterprise.
-- `docs/plans/`: implementation plans (`YYYY-MM-DD-agentflow-harness-<slice>.md`). Completed plans are records and aren't edited.
+- `docs/plans/`: implementation plans (`YYYY-MM-DD-<feature>.md`). Completed plans are records and aren't edited.
 - `SETUP.md`: a guided install script for an agent ("Follow SETUP.md and set up agentflow"), including updating an install.
 
 The quality bar is the pack's `gate_sets` plus the invariants below.
+
+Many hard rules in this file are also enforced: deny rules and hooks in `.claude/settings.json` (scripts in `.claude/hooks/`), and CI's `policy` job (`.github/scripts/policy_checks.py`, tested by `test_dev_guards.py`). Each rule keeps its sentence here, because auto mode and Project threads read this file.
 
 ## Commands
 
@@ -27,11 +29,11 @@ The runtime needs Python 3.12+ and `uv`. `bin/agentflow` runs `agentflow/flow.py
 
 ```bash
 # Tests. --no-project keeps uv from picking up any project file; --import-mode=prepend is required
-uv run --no-project --with pyyaml --with pytest pytest agentflow/tests --import-mode=prepend -q                      # full suite: 25-60 min
+uv run --no-project --with pyyaml --with pytest pytest agentflow/tests --import-mode=prepend -q                      # full suite: CI only, never locally
 uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_pack.py --import-mode=prepend -q         # one file
 uv run --no-project --with pyyaml --with pytest pytest "agentflow/tests/test_pack.py::test_name" --import-mode=prepend -q
 
-# The pack's gates: `portability` gates build, `engine_tests` (the full suite) gates verify
+# The pack's gates: `portability` gates build; `verify` runs the affected tests and takes CI's `test` job as the full suite (`verify.evidence: ci`)
 uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q
 
 uvx ruff@0.17.4 check .                        # lint; CI runs this exact command (rules in pyproject.toml); keep the pin equal to .github/workflows/ci.yml
@@ -47,7 +49,7 @@ agentflow -C <path> <cmd>                      # like `git -C`; `status|inbox|ag
 
 Other commands (`sync-prs`, `retro`, `lessons`, `scorecard`, `graph …`, `ask`, `workspace list`, `init`) are listed in `docs/feature-map.md` and playbook §10. The `graph` subcommands that build or diagram the index refuse to run inside a run (`AGENTFLOW_GRAPH_SNAPSHOT` or `AGENTFLOW_RUN` set); only `graph build` may download the parser's packages.
 
-The full suite is slow. While you work, run the test files you touched; run the full suite before you finish. CI (`.github/workflows/ci.yml`) runs it on Python 3.12 with a git identity configured, because tests build throwaway repos and commit in them.
+The full suite takes 25–60 minutes, so it runs in CI only: never run it locally, by hand or as a run's gate. While you work and before you finish, run the test files your change touches and the `portability` gate. CI's `test` job (`.github/workflows/ci.yml`) runs the full suite on every PR, on Python 3.12 with a git identity configured, because tests build throwaway repos and commit in them.
 
 **Lint is required.** Before you commit, push or call work done, you MUST run `uvx ruff@0.17.4 check .` locally and see `All checks passed!`. CI fails the PR on any error, and tests don't catch lint (an assigned `lambda` in a test, E731, has already broken CI once). This applies to `agentflow/tests/` too. Fix the code instead of adding a `noqa` or loosening `pyproject.toml`. Run it again after any follow-up edit, even a small one. `test_invariants.py` counts `# noqa`, `# type: ignore` and `# pragma: no cover` per file against `agentflow/tests/fixtures/invariants/baseline.json`, so a new one fails the `portability` gate; only a human lowers the baseline.
 
@@ -110,7 +112,7 @@ The workflow skills are vendored in `.claude/skills/` (see `.claude/skills/VENDO
 
 | Stage | Skill |
 |---|---|
-| Define | `grilling` (decisions), `spec-driven-development` (a proposal in `docs/agentflow-<module>-proposal.md`), `api-and-interface-design` (contracts), `domain-modeling` (recording decisions) |
+| Define | `grilling` (decisions), `spec-driven-development` (a spec in `docs/specs/agentflow-<module>.md`), `api-and-interface-design` (contracts), `domain-modeling` (recording decisions) |
 | Plan | `writing-plans`, which writes `docs/plans/YYYY-MM-DD-<feature>.md` |
 | Build | `subagent-driven-development`, or `executing-plans` for ≤ 3 tasks, with `test-driven-development` inside both |
 | Verify | `verification-before-completion` |
@@ -126,5 +128,4 @@ Lanes: **feature** runs the whole table; **bug** runs `systematic-debugging`, a 
 A commit message is one imperative sentence and ends with the `Co-Authored-By` trailer from `project.commit_trailer`. Never add a `Constraints-Approved-By` trailer: only a human adds one, and the pack's `reject_trailers` refuses it.
 
 ## Code Structure & Size Limits
-- **Maximum File Size:** Keep every source code file strictly under 1,000 lines of code (aim for 300–500 lines).
-- **Modularity:** Before writing a large feature, break it into small, single-responsibility modules, helpers, or components rather than creating monolithic files.
+A source file may not cross 1,000 lines, and a file already over (listed in `docs/large-files.md`) may not grow. The `check-loc` hook blocks a Write or Edit that breaks this. Codex and edits made through Bash don't go through the hook, so follow the rule there yourself; CI's `policy` job checks every PR. Put new code in a new module instead of a large one, aiming for 300–500 lines.

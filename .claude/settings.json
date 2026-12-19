@@ -15,7 +15,9 @@
     ],
     "ask": [
       "Bash(git push*)",
-      "Bash(gh pr *)"
+      "Bash(gh pr *)",
+      "Bash(gh issue create*)",
+      "Bash(gh label create*)"
     ],
     "deny": [
       "Bash(git push --force*)",
@@ -28,7 +30,10 @@
       "Read(./.env.development)",
       "Read(./.env.staging)",
       "Read(./.env.production)",
-      "Read(./.env.test)"
+      "Read(./.env.test)",
+      "Edit(/agentflow/tests/fixtures/explain/**)",
+      "Edit(/agentflow/tests/fixtures/invariants/**)",
+      "Edit(/agentflow/graph_worker.py.lock)"
     ]
   },
   "hooks": {
@@ -39,6 +44,37 @@
           {
             "type": "command",
             "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/check-loc.py"
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/file_guard.py"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/bash_guard.py",
+            "timeout": 180
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PROJECT_DIR}/.claude/hooks/after_edit.py",
+            "timeout": 150
           }
         ]
       }

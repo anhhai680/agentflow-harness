@@ -64,6 +64,8 @@ Build order: identity → billing, notifications → reporting
 
 **Then recurse per module.** Run Specify → Plan → Tasks → Implement for each module in dependency order. Each module gets its own spec, scoped to that module's objective, boundaries, and success criteria. Save the approved map as `spec/capability-map.md` and each module's spec alongside it in `spec/`, named by module id (`spec/SPEC-identity.md`, `spec/SPEC-billing.md`) — the root stays uncluttered, and the map, not filename guessing, is the index of what exists.
 
+> **This repo:** specs live in `docs/specs/`, one per module, named `agentflow-<module>.md` (the pack's `project.docs`). Put the capability map and every module spec there, not in `spec/`; a delta spec goes there too, named after its change.
+
 ### Phase 1: Specify
 
 Start with a high-level vision. Ask the human clarifying questions until requirements are concrete.
@@ -170,11 +172,11 @@ REFRAMED SUCCESS CRITERIA:
 
 This lets you loop, retry, and problem-solve toward a clear goal rather than guessing what "faster" means.
 
-**Stop after writing the spec (CRITICAL).** Once the spec is saved:
+**Stop after writing the spec.** Once the spec is saved:
 
 1. Summarize it and list any Open Questions.
 2. Ask the human to approve it or request changes.
-3. **STOP YOUR TURN IMMEDIATELY.** Do NOT start Phase 2, invoke `writing-plans`, or write code in this turn. Planning starts only after the human approves the spec in a later turn.
+3. End your turn there. Planning (`writing-plans`) and code start only after the human approves the spec in a later turn, because that approval is the gate this workflow exists for.
 
 ### Phase 2: Plan
 
