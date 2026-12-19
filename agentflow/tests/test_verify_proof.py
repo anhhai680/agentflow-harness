@@ -78,6 +78,37 @@ def test_every_edit_tool_stales_a_command():
     assert read(bash("t1", "make test")).last_edit == -1
 
 
+def test_write_of_the_result_file_does_not_stale_a_command(tmp_path):
+    """Issue #234: verify's mandatory Write of its result file (in the runner's agent_dir, outside the worktree)
+    must not count as an edit of the verified tree, while a Write inside the worktree still does."""
+    from types import SimpleNamespace
+
+    from agentflow.proof_lane import ProofLane
+
+    agent_dir = tmp_path / "workspaces" / "run1"
+    worktree = tmp_path / "worktrees" / "run1"
+    transcript = tmp_path / "transcript.jsonl"
+    sr = SimpleNamespace(key="verify")
+    run = SimpleNamespace(agent_dir=agent_dir, transcript_path=lambda key, attempt: transcript)
+    lane = SimpleNamespace(run=run)
+    sessions = [(1, vp.CLAUDE_AGENT)]
+
+    def judge(*edits: tuple[str, str]) -> tuple[str, str]:
+        stream = bash("t1", "make test")
+        for n, (tool, path) in enumerate(edits):
+            stream += use(f"e{n}", tool, {"file_path": path}) + result(f"e{n}")
+        transcript.write_bytes(stream)
+        commands = ProofLane._commands(lane, sr, sessions)
+        return vp.judge_command("make test", True, commands)
+
+    assert judge(("Write", str(agent_dir / "out" / "verify__verify.json"))) == (vp.BACKED, "")
+    assert judge(("Write", str(agent_dir / "progress.md"))) == (vp.BACKED, "")
+    assert judge(("Edit", str(worktree / "a.py"))) == (vp.UNPROVEN, vp.EDITED_AFTER)
+    # a sibling folder that only shares the prefix, and a '..' escape, are not the agent_dir
+    assert judge(("Write", str(agent_dir) + "-x/a.py")) == (vp.UNPROVEN, vp.EDITED_AFTER)
+    assert judge(("Write", str(agent_dir / ".." / "run1-x" / "a.py"))) == (vp.UNPROVEN, vp.EDITED_AFTER)
+
+
 def test_subagent_call_counts():
     commands = read(bash("t1", "make test", parent="toolu_parent"))
     assert vp.judge_command("make test", True, commands) == (vp.BACKED, "")
