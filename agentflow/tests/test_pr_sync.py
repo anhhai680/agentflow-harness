@@ -753,7 +753,7 @@ def test_approve_earns_fresh_rounds_and_continues(flow_repo, gh, monkeypatch, tm
 
 
 def test_approve_detach_continues_through_pr_sync_run(flow_repo, gh, monkeypatch, tmp_path, notified):
-    from agentflow import flow
+    from agentflow import run_cli
 
     _run, record = blocked(flow_repo, gh, monkeypatch, tmp_path)
     key = record.state["waiting"]["key"]
@@ -763,7 +763,7 @@ def test_approve_detach_continues_through_pr_sync_run(flow_repo, gh, monkeypatch
         raise AssertionError("a pr_sync record is never advanced by the pipeline")
 
     monkeypatch.setattr(pipeline, "advance", advance)
-    monkeypatch.setattr(flow, "_preflight", lambda _cfg: None)
+    monkeypatch.setattr(run_cli, "_preflight", lambda _cfg: None)
     monkeypatch.setattr(pr_sync_run, "resume_record", lambda _cfg, rec, **_k: called.append(rec.id) or "done")
     assert main(["approve", record.id, key, "--no-continue"]) == 0
     assert called == []  # a held approval continues nothing

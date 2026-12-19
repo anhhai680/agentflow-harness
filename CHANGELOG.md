@@ -7,7 +7,7 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
-## [3.90] - 2026-12-19
+## [3.91] - 2026-12-19
 
 ### Added
 
@@ -16,6 +16,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 ### Fixed
 
 - The pack's `plan_approved` obligation could never hold on a feature run, because build commits after `plan` and made `step:plan` stale; it requires `done:plan` (#235).
+
+## [3.90] - 2026-12-19
+
+### Changed
+
+- The run lifecycle commands (`run`, `answer`, `approve`, `reject`, `resume`, `retry`) and their shared tail moved from `flow.py` into `run_cli.py`. No change to any command, flag, output or event (#226).
 
 ## [3.89] - 2026-12-18
 
