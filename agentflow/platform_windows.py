@@ -31,6 +31,8 @@ from agentflow.platform_windows_files import (
     unlink_in,
     unlock,
 )
+from agentflow.platform_windows_jobs import kill_tree, terminate_tree, track, tree_check
+from agentflow.platform_windows_procs import detach_options, pid_alive, process_info, rss_mb, spawn_options
 from agentflow.platform_windows_rules import sh_candidates
 
 __all__ = [
@@ -53,8 +55,7 @@ def _not_built(*_args: object, **_kwargs: object) -> NoReturn:
     raise PlatformUnsupported(UNSUPPORTED)
 
 
-spawn_options = detach_options = track = terminate_tree = kill_tree = _not_built
-pid_alive = tree_check = process_info = rss_mb = owner_only = make_owner_only = _not_built
+owner_only = make_owner_only = _not_built
 
 _sh_lookup: list[str | None] = []  # empty until the lookup ran; then one item, None when there is no `sh.exe`
 

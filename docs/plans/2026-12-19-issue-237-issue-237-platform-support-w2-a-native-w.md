@@ -419,7 +419,7 @@ Behaviour is §3's bullets for these names. These details the spec leaves to the
 - **`pid_alive`**: `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE)`, retried with `PROCESS_QUERY_LIMITED_INFORMATION` alone on `ERROR_ACCESS_DENIED`. It is True when `GetExitCodeProcess == STILL_ACTIVE` and, if `SYNCHRONIZE` was granted, `WaitForSingleObject(h, 0) != WAIT_OBJECT_0` (the spec's Risks allow this check). Error codes follow §3.
 - **`in_tree(pid, group)`**: the job for `group` (`_HELD` or by name), then `IsProcessInJob`. False on any failure. `rss_mb` returns None unless `in_tree(pid, group)` is True. It ignores `env` and `timeout_s`, which are kept for C1.
 
-- [ ] **Step 1: Write the failing tests.** Two tests run on every platform. The rest are marked per test with `win32_only = pytest.mark.skipif(sys.platform != "win32", reason="real Windows process calls")`. Reuse `test_platform_compat.py`'s `spawn` fixture pattern (kill and reap at teardown). A grandchild writes its PID to a file so the test can check it is gone.
+- [x] **Step 1: Write the failing tests.** Two tests run on every platform. The rest are marked per test with `win32_only = pytest.mark.skipif(sys.platform != "win32", reason="real Windows process calls")`. Reuse `test_platform_compat.py`'s `spawn` fixture pattern (kill and reap at teardown). A grandchild writes its PID to a file so the test can check it is gone.
 
 ```python
 def test_spawn_options_are_suspended_in_a_new_group():
@@ -462,21 +462,21 @@ def test_terminate_and_kill_tree_raise_processlookuperror_with_no_job(): ...   #
 
 Write each body from its comment. The assertions named in the comments are the required ones.
 
-- [ ] **Step 2: Run on POSIX**
+- [x] **Step 2: Run on POSIX**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_platform_windows_procs.py --import-mode=prepend -q -rs`
 Expected: the two option tests FAIL (module missing); the rest are skipped with their reason.
 
-- [ ] **Step 3: Implement** both modules as above. Add their `ctypes` declarations to `_api`. In `platform_windows.py`, import `spawn_options`, `detach_options`, `track`, `terminate_tree`, `kill_tree`, `pid_alive`, `tree_check`, `process_info` and `rss_mb` from the two modules and drop them from `_not_built`.
+- [x] **Step 3: Implement** both modules as above. Add their `ctypes` declarations to `_api`. In `platform_windows.py`, import `spawn_options`, `detach_options`, `track`, `terminate_tree`, `kill_tree`, `pid_alive`, `tree_check`, `process_info` and `rss_mb` from the two modules and drop them from `_not_built`.
 
-- [ ] **Step 4: Verify**
+- [x] **Step 4: Verify**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_platform_windows_procs.py agentflow/tests/test_platform_compat.py agentflow/tests/test_invariants.py agentflow/tests/test_portability.py --import-mode=prepend -q`
 Expected: the option tests PASS, the `win32` tests are skipped, rule 5 passes (the files are in `PLATFORM_BACKENDS` from Task 1), and rule 2 passes. `wc -l agentflow/platform_windows_*.py` shows every file under 500.
 
 Security check: in review, confirm that `track` can't return with the child suspended (every path either resumes or terminates it); that `kill_tree` and `terminate_tree` act only on a job found for that PID and never fall back to `TerminateProcess` on a bare PID; and that `tree_check` returns a reason whenever a step can't be decided.
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 Commit: `Add Windows process trees on named job objects behind the platform seam`

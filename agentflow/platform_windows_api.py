@@ -159,9 +159,29 @@ _KERNEL32: dict[str, tuple[object, list[object]]] = {
     "GetFileType": (_DWORD, [_HANDLE]),
     "GetFileInformationByHandle": (_BOOL, [_HANDLE, ctypes.POINTER(BY_HANDLE_FILE_INFORMATION)]),
     "GetFinalPathNameByHandleW": (_DWORD, [_HANDLE, _LPWSTR, _DWORD, _DWORD]),
+    # processes and Job Objects (platform_windows_jobs, platform_windows_procs)
+    "GetCurrentProcess": (_HANDLE, []),
+    "OpenProcess": (_HANDLE, [_DWORD, _BOOL, _DWORD]),
+    "GetExitCodeProcess": (_BOOL, [_HANDLE, ctypes.POINTER(_DWORD)]),
+    "GetProcessTimes": (_BOOL, [_HANDLE] + [ctypes.POINTER(FILETIME)] * 4),
+    "TerminateProcess": (_BOOL, [_HANDLE, ctypes.c_uint]),
+    "WaitForSingleObject": (_DWORD, [_HANDLE, _DWORD]),
+    "CreateJobObjectW": (_HANDLE, [_VOID_P, _LPCWSTR]),
+    "OpenJobObjectW": (_HANDLE, [_DWORD, _BOOL, _LPCWSTR]),
+    "SetInformationJobObject": (_BOOL, [_HANDLE, ctypes.c_int, _VOID_P, _DWORD]),
+    "AssignProcessToJobObject": (_BOOL, [_HANDLE, _HANDLE]),
+    "TerminateJobObject": (_BOOL, [_HANDLE, ctypes.c_uint]),
+    "IsProcessInJob": (_BOOL, [_HANDLE, _HANDLE, ctypes.POINTER(_BOOL)]),
+    "CreateToolhelp32Snapshot": (_HANDLE, [_DWORD, _DWORD]),
+    "Thread32First": (_BOOL, [_HANDLE, ctypes.POINTER(THREADENTRY32)]),
+    "Thread32Next": (_BOOL, [_HANDLE, ctypes.POINTER(THREADENTRY32)]),
+    "OpenThread": (_HANDLE, [_DWORD, _BOOL, _DWORD]),
+    "ResumeThread": (_DWORD, [_HANDLE]),
 }
 _ADVAPI32: dict[str, tuple[object, list[object]]] = {}
-_PSAPI: dict[str, tuple[object, list[object]]] = {}
+_PSAPI: dict[str, tuple[object, list[object]]] = {
+    "GetProcessMemoryInfo": (_BOOL, [_HANDLE, ctypes.POINTER(PROCESS_MEMORY_COUNTERS), _DWORD]),
+}
 
 
 def _load(name: str, declarations: dict[str, tuple[object, list[object]]]) -> ctypes.WinDLL:
