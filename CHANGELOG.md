@@ -16,6 +16,7 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 ### Fixed
 
 - The pack's `plan_approved` obligation could never hold on a feature run, because build commits after `plan` and made `step:plan` stale; it requires `done:plan` (#235).
+- Verify proof no longer counts the agent's own write of its result or progress file (in the runner's workspace, outside the worktree) as an edit that stales every claimed command (#234).
 
 ## [3.90] - 2026-12-19
 
