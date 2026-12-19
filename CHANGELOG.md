@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.90] - 2026-12-19
+
+### Changed
+
+- The run lifecycle commands (`run`, `answer`, `approve`, `reject`, `resume`, `retry`) and their shared tail moved from `flow.py` into `run_cli.py`. No change to any command, flag, output or event (#226).
+
 ## [3.89] - 2026-12-18
 
 ### Changed

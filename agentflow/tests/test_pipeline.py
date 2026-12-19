@@ -110,13 +110,13 @@ def test_old_run_counts_as_github(pipe):
 def test_resume_keeps_the_recorded_pair(pipe):
     import argparse
 
-    from agentflow import flow
+    from agentflow import run_cli
     from agentflow.integrations import GITHUB_ONLY
 
     run = begin(pipe)
     pipe.configure({**PIPE, "tracker": {"kind": "azure_boards"}})  # the pack changes after the run began
     assert pipe.cfg.hosts.tracker == "azure_boards"
-    resumed = flow._run_cfg(run, argparse.Namespace(config=str(pipe.cfg.path)))  # what `resume` loads
+    resumed = run_cli._run_cfg(run, argparse.Namespace(config=str(pipe.cfg.path)))  # what `resume` loads
     assert resumed.hosts == GITHUB_ONLY
 
 

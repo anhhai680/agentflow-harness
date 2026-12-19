@@ -627,12 +627,12 @@ def test_config_show_takes_config_like_the_other_commands(sparse_repo, monkeypat
 def test_a_foreground_runner_survives_the_hangup_signals_the_seam_names(monkeypatch, tmp_path):
     from types import SimpleNamespace
 
-    from agentflow import flow, platform_compat
+    from agentflow import platform_compat, run_cli
 
     before = {s: signal.getsignal(s) for s in (signal.SIGHUP, signal.SIGUSR1)}
     monkeypatch.setattr(platform_compat, "hangup_signals", lambda: (signal.SIGUSR1,))
     try:
-        flow._survive_hangup(SimpleNamespace(dir=tmp_path))
+        run_cli._survive_hangup(SimpleNamespace(dir=tmp_path))
         assert callable(signal.getsignal(signal.SIGUSR1)) and signal.getsignal(signal.SIGUSR1) != before[signal.SIGUSR1]
         assert signal.getsignal(signal.SIGHUP) == before[signal.SIGHUP]  # only what the seam lists is handled
     finally:
