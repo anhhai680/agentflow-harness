@@ -100,6 +100,28 @@ def test_feature_run_needs_a_module(command, blocked):
     assert (bash_guard.check_agentflow_run(hooklib.split_commands(command)[0]) is not None) == blocked
 
 
+UV_PYTEST = "uv run --no-project --with pyyaml --with pytest pytest"
+
+
+@pytest.mark.parametrize("command,cwd,blocked", [
+    (f"{UV_PYTEST} agentflow/tests --import-mode=prepend -q", "", True),
+    (f"{UV_PYTEST} ./agentflow/tests/ -q -n auto", "", True),
+    (f"{UV_PYTEST} --import-mode=prepend", "", True),             # no path from the root collects everything
+    ("python3 -m pytest .", "agentflow/tests", True),
+    ("pytest", "agentflow", True),
+    (f"{UV_PYTEST} agentflow/tests/test_pack.py --import-mode=prepend -q", "", False),
+    (f"{UV_PYTEST} agentflow/tests/test_pack.py::test_x -k agentflow/tests", "", False),
+    ("pytest test_pack.py", "agentflow/tests", False),
+    ("grep -rn pytest .", "", False),
+    ("python3 pytest_helper.py .", "", False),
+])
+def test_full_suite_runs_in_ci_only(tmp_path, command, cwd, blocked):
+    (tmp_path / "agentflow" / "tests").mkdir(parents=True)
+    tokens = hooklib.split_commands(command)[0]
+    problem = bash_guard.check_full_suite(tokens, str(tmp_path / cwd), str(tmp_path))
+    assert (problem is not None) == blocked
+
+
 def test_worktree_target_skips_options():
     assert bash_guard.worktree_target(["add", "-b", "topic", "--detach", "../wt", "HEAD"]) == "../wt"
     assert bash_guard.worktree_target(["list"]) is None

@@ -29,11 +29,11 @@ The runtime needs Python 3.12+ and `uv`. `bin/agentflow` runs `agentflow/flow.py
 
 ```bash
 # Tests. --no-project keeps uv from picking up any project file; --import-mode=prepend is required
-uv run --no-project --with pyyaml --with pytest pytest agentflow/tests --import-mode=prepend -q                      # full suite: 25-60 min
+uv run --no-project --with pyyaml --with pytest pytest agentflow/tests --import-mode=prepend -q                      # full suite: CI only, never locally
 uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_pack.py --import-mode=prepend -q         # one file
 uv run --no-project --with pyyaml --with pytest pytest "agentflow/tests/test_pack.py::test_name" --import-mode=prepend -q
 
-# The pack's gates: `portability` gates build, `engine_tests` (the full suite) gates verify
+# The pack's gates: `portability` gates build; `verify` runs the affected tests and takes CI's `test` job as the full suite (`verify.evidence: ci`)
 uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q
 
 uvx ruff@0.17.4 check .                        # lint; CI runs this exact command (rules in pyproject.toml); keep the pin equal to .github/workflows/ci.yml
@@ -49,7 +49,7 @@ agentflow -C <path> <cmd>                      # like `git -C`; `status|inbox|ag
 
 Other commands (`sync-prs`, `retro`, `lessons`, `scorecard`, `graph …`, `ask`, `workspace list`, `init`) are listed in `docs/feature-map.md` and playbook §10. The `graph` subcommands that build or diagram the index refuse to run inside a run (`AGENTFLOW_GRAPH_SNAPSHOT` or `AGENTFLOW_RUN` set); only `graph build` may download the parser's packages.
 
-The full suite is slow. While you work, run the test files you touched; run the full suite before you finish. CI (`.github/workflows/ci.yml`) runs it on Python 3.12 with a git identity configured, because tests build throwaway repos and commit in them.
+The full suite takes 25–60 minutes, so it runs in CI only: never run it locally, by hand or as a run's gate. While you work and before you finish, run the test files your change touches and the `portability` gate. CI's `test` job (`.github/workflows/ci.yml`) runs the full suite on every PR, on Python 3.12 with a git identity configured, because tests build throwaway repos and commit in them.
 
 **Lint is required.** Before you commit, push or call work done, you MUST run `uvx ruff@0.17.4 check .` locally and see `All checks passed!`. CI fails the PR on any error, and tests don't catch lint (an assigned `lambda` in a test, E731, has already broken CI once). This applies to `agentflow/tests/` too. Fix the code instead of adding a `noqa` or loosening `pyproject.toml`. Run it again after any follow-up edit, even a small one. `test_invariants.py` counts `# noqa`, `# type: ignore` and `# pragma: no cover` per file against `agentflow/tests/fixtures/invariants/baseline.json`, so a new one fails the `portability` gate; only a human lowers the baseline.
 

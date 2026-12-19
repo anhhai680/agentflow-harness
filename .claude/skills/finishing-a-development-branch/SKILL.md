@@ -15,6 +15,8 @@ description: Use when implementation is complete, all tests pass, and you need t
 
 Run the project's full test suite (`npm test` / `cargo test` / `pytest` / `go test ./...`).
 
+**This repo:** the full suite runs in CI only (CI's `test` job, on every PR), never locally. Wherever this skill says to run the tests, run the test files the branch touches, the `portability` gate and `uvx ruff@0.17.4 check .`.
+
 **If tests fail**, report the failures and stop — the menu comes after a green suite:
 
 ```
@@ -50,7 +52,7 @@ plan, the conversation, or the branch's upstream. If it is not already
 known, ask: "This branch split from <your best guess> - is that correct?"
 Confirm before merging: merging into the wrong base is expensive to undo.
 
-**This repo:** `main` is the base branch and the PR target. Commits follow `CLAUDE.md` (one imperative sentence plus the co-author trailer), and nothing is committed, merged or pushed until the user picks an option. Step 1's green suite is the pack's `gate_sets.verify` (the full `agentflow/tests` suite).
+**This repo:** `main` is the base branch and the PR target. Commits follow `CLAUDE.md` (one imperative sentence plus the co-author trailer), and nothing is committed, merged or pushed until the user picks an option. Step 1's green suite is the branch's own tests plus the `portability` gate; the full suite is CI's `test` job.
 
 ## Step 4: Present Options
 

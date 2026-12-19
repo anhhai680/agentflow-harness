@@ -13,6 +13,10 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 - Hooks in `.claude/hooks/` and a CI `policy` job (`.github/scripts/policy_checks.py`) enforce CLAUDE.md's hard rules: the version bump, the golden `explain` files, feature ids, the file-size limit, commit trailers, force pushes and private names.
 
+### Changed
+
+- The full suite runs in CI only: `CLAUDE.md`, `finishing-a-development-branch`, `executing-plans` and the subagent implementer prompt now say to run the affected tests locally, and a hook blocks a local full-suite run.
+
 ### Fixed
 
 - Stale paths and pushy wording in `AGENTS.md`, `CLAUDE.md` and the vendored skills, found by a prompt audit.

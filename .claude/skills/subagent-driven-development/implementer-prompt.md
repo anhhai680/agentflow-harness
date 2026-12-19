@@ -45,7 +45,8 @@ Subagent (general-purpose):
     It's always OK to pause and clarify. Don't guess or make assumptions.
 
     While iterating, run the focused test for what you're changing; run the
-    full suite once before committing, not after every edit.
+    test files your task touches once before committing, not after every edit.
+    Never run the whole suite: CI runs it.
 
     ## You Do Not Dispatch Subagents
 

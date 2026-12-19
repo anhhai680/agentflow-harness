@@ -26,15 +26,15 @@ All three sources are MIT-licensed; their notices are in `LICENSES/`.
 | `security-and-hardening` | agent-skills | auto | `debugging-and-error-recovery` → `systematic-debugging` |
 | `frontend-ui-engineering` | agent-skills | auto | — |
 | `writing-plans` | superpowers | auto | Saves to `docs/plans/`; task = one testable slice/commit; recommend inline for ≤ 3 tasks; a new package's File Structure uses `codebase-design` |
-| `executing-plans` | superpowers | auto | `superpowers:` prefixes removed; dropped `using-superpowers` reference; narration line has no numeric cap |
-| `subagent-driven-development` | superpowers | auto | Prefixes removed; "brainstorm first" → `spec-driven-development`; narration line has no numeric cap |
+| `executing-plans` | superpowers | auto | `superpowers:` prefixes removed; dropped `using-superpowers` reference; narration line has no numeric cap; the full suite runs in CI only |
+| `subagent-driven-development` | superpowers | auto | Prefixes removed; "brainstorm first" → `spec-driven-development`; narration line has no numeric cap; the implementer runs its task's tests, never the whole suite |
 | `test-driven-development` | superpowers | auto | `writing-skills` → `writing-for-agents`; emphasis ("Violating the letter…", "MANDATORY", "Delete means delete") restated plainly, rules kept |
 | `systematic-debugging` | superpowers | auto | Prefixes removed; dropped `CREATION-LOG.md` and `test-*.md` (authoring artifacts); core principle and phase rule restated without caps |
 | `verification-before-completion` | superpowers | auto | Emphasis and "tired" lines removed; "When To Apply" in one sentence; every check kept |
 | `requesting-code-review` | superpowers | auto | Plan path example → `docs/plans/` |
 | `receiving-code-review` | superpowers | auto | Banned-phrase lists replaced by one positive line each |
 | `using-git-worktrees` | superpowers | user-only | — |
-| `finishing-a-development-branch` | superpowers | auto | This repo's base branch, commit rules and verify gates |
+| `finishing-a-development-branch` | superpowers | auto | This repo's base branch, commit rules and verify gates; the full suite runs in CI only |
 | `next-step` | **local** (not vendored) | auto + `/next-step` | Canonical handoff map; lanes read `docs/plans/` and `docs/agentflow-*-proposal.md` |
 
 Since agent-skills 0.6.19 each skill carries its own copy of the shared checklists in `references/shared/`, and its links point there. Also vendored: `.claude/references/{security-checklist,orchestration-patterns,accessibility-checklist}.md` and `.claude/agents/security-auditor.md` from agent-skills, unchanged except in the agent: one dangling `docs/agents.md` link now points at `orchestration-patterns.md`, and its "Invoke via" line names the security overlay instead of `/ship` and personas this repo lacks. The agent's link is the reason `.claude/references/` stays; keep its files equal to the skills' `references/shared/` copies.

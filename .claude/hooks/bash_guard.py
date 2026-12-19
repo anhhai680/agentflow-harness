@@ -9,6 +9,7 @@ Blocks (exit 2, stderr goes to Claude):
 - `gitleaks` without `--redact`.
 - `git worktree add` into a folder of this repository that git doesn't ignore.
 - `agentflow run feature --issue N` with no `--module` (it can't find its plan or write backlog.yml).
+- A pytest run of the full suite (all of `agentflow/tests`, or a folder above it): CI runs it, never a local session.
 - A commit, PR or issue whose text names a term from the private-names file (see hooklib).
 
 Inside an agentflow run the runner's own guards apply, so this hook does nothing there.
@@ -167,6 +168,45 @@ def check_agentflow_run(tokens):
     return None
 
 
+PYTEST_OPTS_WITH_VALUE = {"-k", "-m", "-p", "-n", "-c", "-o", "-W", "--rootdir", "--junitxml", "--deselect",
+                          "--ignore", "--basetemp", "--import-mode", "--maxfail", "--durations", "--confcutdir"}
+
+
+def pytest_targets(tokens):
+    """The paths a pytest command line names, or None when it isn't pytest."""
+    runner = hooklib.program(tokens)
+    launched = runner in ("pytest", "py.test", "uv", "uvx", "pipx") or runner.startswith("python")
+    start = next((i for i, t in enumerate(tokens) if os.path.basename(t) in ("pytest", "py.test")
+                  and (i == 0 or tokens[i - 1] != "--with")), None)
+    if start is None or not launched or (runner.startswith("python") and tokens[start - 1] != "-m"):
+        return None
+    targets, i = [], start + 1
+    while i < len(tokens):
+        a = tokens[i]
+        if a in PYTEST_OPTS_WITH_VALUE:
+            i += 2
+            continue
+        if not a.startswith("-"):
+            targets.append(a.split("::", 1)[0])
+        i += 1
+    return targets
+
+
+def check_full_suite(tokens, cwd, project):
+    """The full suite runs in CI only: refuse a pytest run of all of agentflow/tests (or above it)."""
+    targets = pytest_targets(tokens)
+    if targets is None:
+        return None
+    project = os.path.realpath(project)
+    whole = {project, os.path.join(project, "agentflow"), os.path.join(project, "agentflow", "tests")}
+    paths = [os.path.realpath(os.path.join(cwd, t)) for t in targets] or [os.path.realpath(cwd)]
+    if any(p in whole for p in paths):
+        return ("The full suite runs in CI only, never locally (CLAUDE.md, Commands): run the test files your "
+                "change touches and the portability gate instead. If the user wants it run anyway, they can "
+                "type it themselves with `!`.")
+    return None
+
+
 def run_ruff(repo):
     """None when ruff passes or can't run; the failure text otherwise."""
     try:
@@ -225,7 +265,7 @@ def check_command(tokens, cwd, terms):
             return "Run gitleaks with --redact, so a matched secret never lands in the transcript; report the location, never the value."
     elif prog == "agentflow":
         return check_agentflow_run(tokens)
-    return None
+    return check_full_suite(tokens, cwd, hooklib.project_dir())
 
 
 def main():
