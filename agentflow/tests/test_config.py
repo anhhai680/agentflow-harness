@@ -3550,7 +3550,7 @@ def parallel_issues(tmp_cfg, parallel, patch=None) -> list[Issue]:
 
 def test_parallel_is_off_by_default(sparse_repo):
     cfg = load_config(pack.pack_config(sparse_repo))
-    assert cfg.parallel.max_subagents == 1 and cfg.parallel.serial_paths == []
+    assert cfg.parallel.max_subagents == 1 and cfg.parallel.serial_paths == [] and cfg.parallel.risk_veto is True
     assert cfg.skills_map["build_wave"] == "agentflow-build"
     assert cfg.route.profiles["L"].wave_review is False and cfg.route.profiles["M"].wave_review is True
     assert [i for i in validate(cfg, sparse_repo) if "parallel" in i.path or "wave" in i.path] == []
@@ -3563,7 +3563,8 @@ def test_parallel_is_off_by_default(sparse_repo):
     ({"max_subagents": "3"}, "parallel.max_subagents", "whole number"),
     ({"serial_paths": "x"}, "parallel.serial_paths", "list of non-empty"),
     ({"serial_paths": [""]}, "parallel.serial_paths", "list of non-empty"),
-    ({"foo": 1}, "parallel.foo", "max_subagents, serial_paths"),
+    ({"risk_veto": "no"}, "parallel.risk_veto", "true or false"),
+    ({"foo": 1}, "parallel.foo", "max_subagents, serial_paths, risk_veto"),
 ])
 def test_parallel_rejects_bad_values(tmp_cfg, parallel, path, text):
     found = [i for i in parallel_issues(tmp_cfg, parallel) if i.level == "error" and i.path == path]
@@ -3578,9 +3579,9 @@ def test_parallel_accepts_its_bounds(tmp_cfg, count):
 
 
 def test_a_bad_parallel_value_loads_as_off(tmp_cfg):
-    path = tmp_cfg(lambda data: data.update(parallel={"max_subagents": "3", "serial_paths": "x"}))
+    path = tmp_cfg(lambda data: data.update(parallel={"max_subagents": "3", "serial_paths": "x", "risk_veto": "no"}))
     cfg = load_config(path)
-    assert cfg.parallel.max_subagents == 1 and cfg.parallel.serial_paths == []
+    assert cfg.parallel.max_subagents == 1 and cfg.parallel.serial_paths == [] and cfg.parallel.risk_veto is True
 
 
 def slot_issues(tmp_cfg, patch) -> list[Issue]:

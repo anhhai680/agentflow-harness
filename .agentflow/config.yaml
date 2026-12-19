@@ -251,6 +251,9 @@ phases:                         # the main workflow, in order; --from/--to on th
     steps:
       - {id: plan, lanes: [feature], skill: writing-plans, role: plan, prompt: plan.md,
          output: "{plan_target}", commit: true, message: "Plan {module}"}
+      # a fresh session decides, before any build, which tasks are independent and marks them `**Parallel group:**`
+      - {id: parallel_eval, lanes: [feature], skill: writing-plans, role: plan, prompt: parallel_eval.md,
+         output: "{plan_target}", commit: true, message: "Mark the {module} plan's parallel groups"}
     resolve: true
   build:                                     # implementer and per-task reviewer on sonnet
     needs_approval: false
@@ -373,4 +376,4 @@ dashboard:
 vuln: {min_severity: medium}
 graph: {enabled: true}
 usage: {governor: observe}
-parallel: {max_subagents: 3}
+parallel: {max_subagents: 3, risk_veto: false}   # the plan phase's `parallel_eval` step decides what runs together; the sizer's `risk` no longer vetoes it

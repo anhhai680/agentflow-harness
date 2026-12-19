@@ -7,6 +7,10 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+### Added
+
+- `parallel.risk_veto` (default `true`): set `false` to let the plan's `**Parallel group:**` marks, not the plan sizer's `risk` flag, decide which tasks are built in a wave; a risky member is still reviewed in a session of its own.
+
 ## [3.90] - 2026-12-19
 
 ### Changed

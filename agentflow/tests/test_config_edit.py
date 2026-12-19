@@ -1598,11 +1598,14 @@ def test_the_form_sets_the_parallel_keys(shipped):
     assert fields[("parallel", "max_subagents")]["kind"] == "int" and fields[("parallel", "max_subagents")]["min"] == 1
     assert fields[("parallel", "max_subagents")]["max"] == 6
     assert fields[("parallel", "serial_paths")]["kind"] == "list"
-    proposal = form(shipped, (["parallel", "max_subagents"], 3), (["parallel", "serial_paths"], ["**/migrations/**", "uv.lock"]))
+    assert fields[("parallel", "risk_veto")]["kind"] == "bool"
+    proposal = form(shipped, (["parallel", "max_subagents"], 3), (["parallel", "serial_paths"], ["**/migrations/**", "uv.lock"]),
+                    (["parallel", "risk_veto"], False))
     assert not proposal.errors, proposal.errors
     config_edit.save(shipped, proposal)
     cfg = load_config(shipped)
     assert cfg.parallel.max_subagents == 3 and cfg.parallel.serial_paths == ["**/migrations/**", "uv.lock"]
+    assert cfg.parallel.risk_veto is False
     for bad in (0, 7, True, "3"):
         with pytest.raises(EditError):
             form(shipped, (["parallel", "max_subagents"], bad))
