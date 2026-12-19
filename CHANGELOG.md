@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.93] - 2026-12-20
+
+### Added
+
+- `doctor` on native Windows reports each platform guarantee as full, degraded or unavailable, under a "Windows support: experimental" row; the docs cover Windows (WSL recommended).
+
 ## [3.92] - 2026-12-19
 
 ### Added
