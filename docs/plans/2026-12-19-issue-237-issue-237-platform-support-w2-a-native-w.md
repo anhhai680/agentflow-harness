@@ -610,7 +610,7 @@ Commit: `Let cancel verify by start time where command lines are unread and keep
   - `note_degraded(run: R) -> R` (with `R = TypeVar("R")`, so `Run.create` still returns `Run` and `state` is never imported): when `ON_WINDOWS`, `run.emit("platform_degraded", guarantees=guarantees())`. Always returns `run`.
   - `sh_refusal() -> str | None`: None unless `ON_WINDOWS`. Otherwise it calls `platform_compat.shell_command("")`, returns `str(exc)` on `platform_compat.PlatformUnsupported`, and returns None if the call succeeds.
 
-- [ ] **Step 1: Write the failing tests** (POSIX; `monkeypatch.setattr(platform_run, "ON_WINDOWS", True)` where needed). Import the fixture and helpers with `from test_pipeline import begin, go, nothing_created, pipe`.
+- [x] **Step 1: Write the failing tests** (POSIX; `monkeypatch.setattr(platform_run, "ON_WINDOWS", True)` where needed). Import the fixture and helpers with `from test_pipeline import begin, go, nothing_created, pipe`.
 
 ```python
 def test_guarantees_names_each_degraded_name_in_order():
@@ -641,23 +641,23 @@ def test_posix_makes_no_sh_check(pipe, monkeypatch): ...
     # ON_WINDOWS False; shell_command patched to raise AssertionError; start_refusal(...) is None
 ```
 
-- [ ] **Step 2: Run and see them fail**
+- [x] **Step 2: Run and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_platform_run.py --import-mode=prepend -q`
 Expected: FAIL (`agentflow.platform_run` missing).
 
-- [ ] **Step 3: Implement** `platform_run.py`, then the two one-line hooks:
+- [x] **Step 3: Implement** `platform_run.py`, then the two one-line hooks:
   - `state.py`: `from . import pack` → `from . import pack, platform_run`. In `Run.create`, `return run` → `return platform_run.note_degraded(run)`.
   - `pipeline.py`: add `platform_run,` after `pack,` on line 66 (the same physical line). Line 185 → `return found.line if found is not None else platform_run.sh_refusal()`. If you touch the `start_refusal` docstring, keep its line count.
 
-- [ ] **Step 4: Verify**
+- [x] **Step 4: Verify**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_platform_run.py agentflow/tests/test_pipeline.py agentflow/tests/test_invariants.py agentflow/tests/test_portability.py --import-mode=prepend -q` → PASS.
 Run: `wc -l agentflow/pipeline.py agentflow/state.py` → at most `1347` and `1571`.
 
 Security check: the refusal comes before any run, worktree, branch or claim exists (`start_refusal` is `start`'s first statement, `pipeline.py:199`). `platform_degraded` adds no state field (C4), so no POSIX state output changes.
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 Commit: `Record degraded guarantees on every Windows run and refuse a start without sh`
