@@ -241,7 +241,7 @@ NEVER_RESOLVED = ("budget_exceeded", "phase_approval", "checkpoint", "condition"
                   "finding_untracked")  # a person decides what to do with a finding no issue could be filed for
 PREFLIGHT_KEYS = ("enabled",)
 WATCHDOG_KEYS = ("no_progress_min", "read_only_idle_min")
-PARALLEL_KEYS = ("max_subagents", "serial_paths")
+PARALLEL_KEYS = ("max_subagents", "serial_paths", "risk_veto")
 PARALLEL_MAX = 6  # `parallel.max_subagents` above this is a typo, not a plan: a wave's members are one session's sub-agents
 SLOTS_KEYS = ("count",)
 SLOTS_MAX = 16  # `slots.count` above this is a typo, not a plan: each slot is a whole stack of ports and databases
@@ -404,6 +404,7 @@ class Watchdog:
 class Parallel:
     max_subagents: int = 1  # plan tasks one build session may build at once as sub-agents (a wave); 1 = off
     serial_paths: list[str] = field(default_factory=list)  # globs of paths a task of a wave may never touch
+    risk_veto: bool = True  # a task the plan sizer flagged `risk` never joins a wave; false leaves that call to the plan's groups
 
 
 @dataclass
@@ -537,7 +538,7 @@ class VulnPolicy:
 FLOOR_ID = "engine_floor"  # the obligation code adds after the layers merge: no layer can remove or replace it
 ADVISORY_FLOOR_ID = "advisory_cleared"  # the vuln lane's floor, added the same way, just before FLOOR_ID
 FLOOR_IDS = (ADVISORY_FLOOR_ID, FLOOR_ID)
-EVIDENCE_KINDS = ("gates", "step", "approval", "expect", "proof")
+EVIDENCE_KINDS = ("gates", "step", "done", "approval", "expect", "proof")
 ENFORCE_MODES = ("report", "block")
 EXPECT_EVIDENCE = ("red_then_green", ADVISORY_CLEARED)
 PROOF_EVIDENCE = ("verify",)
@@ -1764,9 +1765,11 @@ def _build_parallel(raw: dict) -> Parallel:
     block = _optional(raw, "parallel", "", dict, {})
     subagents = block.get("max_subagents", 1)
     paths = block.get("serial_paths", [])
+    veto = block.get("risk_veto", True)
     return Parallel(
         max_subagents=subagents if isinstance(subagents, int) and not isinstance(subagents, bool) else 1,
         serial_paths=[item for item in paths if isinstance(item, str) and item] if isinstance(paths, list) else [],
+        risk_veto=veto if isinstance(veto, bool) else True,
     )
 
 

@@ -176,6 +176,7 @@ _SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str, dict]]]] = [
         (("parallel", "max_subagents"), "Plan tasks a wave builds at once (1 = off, at most 6)",
          {"kind": "int", "min": 1, "max": 6}),
         (("parallel", "serial_paths"), "Paths that never go in a wave", {"kind": "list"}),
+        (("parallel", "risk_veto"), "A task the plan sizer flagged risky never joins a wave", {"kind": "bool"}),
     ]),
     ("Several runs at once", "Slots give each live run its own number for ports and databases ({slot}); the queue "
                              "leaves some for you.", [

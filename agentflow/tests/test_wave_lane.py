@@ -313,6 +313,20 @@ def test_a_risky_task_never_joins_and_keeps_its_own_review(waves):
     assert {IMPL.format(n=3), REVIEW.format(n=3)} <= set(steps(waves.calls()))
 
 
+def test_without_the_risk_veto_a_risky_member_is_built_in_the_wave_but_reviewed_alone(waves):
+    waves.configure({**BIG, "parallel": {"max_subagents": 2, "risk_veto": False}, "effort": {"sizing": True}})
+    run = begin_build(waves, wave_plan())
+    waves.script({PLAN_SIZE.format(i=1): [plan_answer({1: {}, 2: {}, 3: {"risk": "yes"}})], WAVE: [wave_act()]})
+    assert build(waves, run) == ("done", True)
+    events = run.events.read()
+    assert demoted(events) == []
+    [started] = [e for e in events if e["type"] == "wave_started"]
+    assert started["tasks"] == [2, 3]
+    calls = steps(waves.calls())
+    assert WAVE in calls and RWAVE not in calls  # the review wave needs two members: the risky one is left out
+    assert {REVIEW.format(n=2), REVIEW.format(n=3)} <= set(calls)
+
+
 def test_max_subagents_1_changes_nothing(flow_repo):
     flow_repo.configure(BIG)
     run = begin_build(flow_repo, wave_plan())

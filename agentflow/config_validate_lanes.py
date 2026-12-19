@@ -471,8 +471,8 @@ class _LaneChecks:
                 self.error(f"watchdog.{key}", "unknown watchdog key")
 
     def parallel(self) -> None:
-        """`parallel`: `max_subagents` is a whole number from 1 (off) to `PARALLEL_MAX`, and `serial_paths` a list of
-        non-empty globs; any other key is a typo. Read from the text, so a value the dataclass smoothed over is still
+        """`parallel`: `max_subagents` is a whole number from 1 (off) to `PARALLEL_MAX`, `serial_paths` a list of
+        non-empty globs and `risk_veto` a boolean; any other key is a typo. Read from the text, so a value the dataclass smoothed over is still
         named. Waves are on only above 1, and then two things that make them a no-op or a wrong fit are warned."""
         raw = self.cfg.raw.get("parallel")
         block = raw if isinstance(raw, dict) else {}
@@ -483,6 +483,8 @@ class _LaneChecks:
         paths = block.get("serial_paths", [])
         if not isinstance(paths, list) or not all(isinstance(item, str) and item.strip() for item in paths):
             self.error("parallel.serial_paths", "serial_paths must be a list of non-empty path globs")
+        if not isinstance(block.get("risk_veto", True), bool):
+            self.error("parallel.risk_veto", "risk_veto must be true or false")
         for key in block:
             if key not in PARALLEL_KEYS:
                 self.error(f"parallel.{key}", f"unknown parallel key; known: {', '.join(PARALLEL_KEYS)}")
@@ -696,10 +698,10 @@ class _LaneChecks:
                 at = f"{where}.require[{i}]"
                 evidence = parse_evidence(text) if isinstance(text, str) else None
                 if evidence is None:
-                    self.error(at, f"'{text}' is not evidence: use gates:<set>, step:<id>, approval:<phase>, expect:red_then_green or expect:advisory_cleared")
+                    self.error(at, f"'{text}' is not evidence: use gates:<set>, step:<id>, done:<id>, approval:<phase>, expect:red_then_green or expect:advisory_cleared")
                 elif evidence.kind == "gates" and evidence.arg not in cfg.gate_sets:
                     self.error(at, f"'{evidence.arg}' is not a gate set{off}")
-                elif evidence.kind == "step" and applicable and not any(evidence.arg in lane_steps[lane] for lane in applicable):
+                elif evidence.kind in ("step", "done") and applicable and not any(evidence.arg in lane_steps[lane] for lane in applicable):
                     self.error(at, f"no step '{evidence.arg}' in the workflow of {', '.join(applicable)}{off}")
                 elif evidence.kind == "approval" and applicable:
                     phase = cfg.phases.get(evidence.arg)

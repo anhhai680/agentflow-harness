@@ -69,6 +69,7 @@ preflight:
 parallel:
   max_subagents: 1    # plan tasks one build session builds at once (a wave); 1 = off, at most 6; waves need the claude agent
   serial_paths: []    # globs of paths that never go in a wave (migrations, lockfiles, `package.json`, generated clients)
+  risk_veto: true     # a task the plan sizer flagged `risk` is never built in a wave; false leaves it to the plan's `Parallel group` marks (the security overlay still applies)
 
 slots:
   count: 1        # live runs that each get their own {slot} (0 … count-1) in defaults.env and gate commands; 1 = off, at most 16
