@@ -9,6 +9,9 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [3.89] - 2026-12-18
 
+### Changed
+
+- `agentflow graph` commands moved from `flow.py` into `graph_cli.py`; `graph_mcp.py` no longer imports `flow`. No change to any command, flag or output (#225).
 ### Added
 
 - `agentflow init` and a single-repository `agentflow doctor` create the user config (`~/.config/agentflow/config.yaml`) once when there is none, with `workspace.roots` set to the repository's parent folder (or only comments when no entry can name it), print what they wrote, and never touch a file that is there (issue 230).

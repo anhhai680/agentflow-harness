@@ -512,6 +512,12 @@ items:
     title: "GitHub issue #224"
     status: done
     issue: 224
+  - id: issue-225
+    plan: docs/plans/2026-12-18-issue-225-issue-225-flow-py-move-the-graph-command.md
+    spec: docs/specs/agentflow-issue-225.md
+    title: "GitHub issue #225"
+    status: done
+    issue: 225
   - id: issue-230
     plan: docs/plans/2026-12-18-issue-230-issue-230-user-config-create-config-agen.md
     spec: docs/specs/agentflow-issue-230.md
