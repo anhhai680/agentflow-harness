@@ -170,21 +170,21 @@ git commit -m "Move flow.py's run lifecycle commands into run_cli.py"
 - Consumes: Task 1's `agentflow/run_cli.py` and the new `wc -l agentflow/flow.py` count.
 - Produces: nothing code uses.
 
-- [ ] **Step 1: `ARCHITECTURES.md` §5.1 and §6.2**
+- [x] **Step 1: `ARCHITECTURES.md` §5.1 and §6.2**
 
 Under the `graph_cli.py` row (`:267`), add a row `| | \`run_cli.py\` | ... |` saying: the run lifecycle commands (`cmd_run`, `cmd_answer`, `cmd_approve`, `cmd_reject`, `cmd_resume`, `cmd_retry`) and their shared tail `_continue` (`_run_cfg`, `_preflight`, `_report`, `_spawn_resume`, `_survive_hangup`); dispatched by `flow.py`'s parser, with `_preflight` and `_run_cfg` reused by `queue`, `retro` and `attach`; imports `cli_context`, never `flow`. Leave the `flow.py` row as is.
 
 In §6.2 "The phase loop", insert one sentence before the paragraph at `:477` ("Host switches bracket the loop. …"), as its own paragraph: `run_cli`'s `cmd_run` starts a run with `pipeline.start` and `advance`, and every command that continues one after a human acts (`answer`, `approve`, `reject`, `resume`, `retry`) goes through `run_cli._continue`, which ends in `advance` (or, for a `pr_sync` record, `pr_sync_run.resume_record`).
 
-- [ ] **Step 2: `docs/large-files.md`**
+- [x] **Step 2: `docs/large-files.md`**
 
 Set `flow.py`'s LOC to Task 1's `wc -l agentflow/flow.py` count. Extend the line-3 note: `flow.py` recounted on 2026-12-19 at commit `<sha of Task 1's commit>`, after issue 226 moved its run lifecycle commands into `run_cli.py`. Re-sort the table by LOC (largest first) and renumber `#`: at ≈ 1,300 `flow.py` falls from row 9 to near `module_queue.py` (1311) and `agents.py` (1273), so place it by the real count. No row for `run_cli.py` (under 1,000).
 
-- [ ] **Step 3: Changelog and version**
+- [x] **Step 3: Changelog and version**
 
 Add under `## [Unreleased]` a `### Changed` line: `` The run lifecycle commands (`run`, `answer`, `approve`, `reject`, `resume`, `retry`) and their shared tail moved from `flow.py` into `run_cli.py`. No change to any command, flag, output or event (#226). `` Then bump per CLAUDE.md "Changelog and versions": `pyproject.toml` `version` and `agentflow/pack.py` `ENGINE_VERSION` both to `3.90` (check `git show origin/main:pyproject.toml` first and go past `main` if it moved), rename `## [Unreleased]` to `## [3.90] - 2026-12-19` and add a fresh empty `## [Unreleased]` above it. Don't touch `.agentflow/config.yaml`'s `version:` or `engine:`.
 
-- [ ] **Step 4: Verify**
+- [x] **Step 4: Verify**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_feature_map.py agentflow/tests/test_invariants.py --import-mode=prepend -q`
 Expected: all pass.
@@ -192,7 +192,7 @@ Expected: all pass.
 Run: `uvx ruff@0.17.4 check .`
 Expected: `All checks passed!`
 
-- [ ] **Step 5: Commit** (the runner commits in an agentflow run)
+- [x] **Step 5: Commit** (the runner commits in an agentflow run)
 
 ```bash
 git add ARCHITECTURES.md docs/large-files.md CHANGELOG.md pyproject.toml agentflow/pack.py
