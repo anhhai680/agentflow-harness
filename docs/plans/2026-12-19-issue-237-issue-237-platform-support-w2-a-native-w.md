@@ -106,7 +106,7 @@ Placing `note_degraded` in `Run.create` covers every creator of a run (`pipeline
 - Produces: `PLATFORM_BACKENDS = frozenset({"platform_posix.py", "platform_windows.py", "platform_windows_api.py", "platform_windows_files.py", "platform_windows_jobs.py", "platform_windows_procs.py", "platform_windows_acl.py", "platform_windows_rules.py"})`. Task 4 relies on it: `_jobs` calls `os.kill(pid, signal.CTRL_BREAK_EVENT)`, which rule 5 flags anywhere else.
 - Produces: `_spawn_track_hits(sources: dict[str, str]) -> list[str]`. For every `ast.Call` whose `func` is the attribute `platform_compat.spawn_options`, the innermost enclosing `FunctionDef`/`AsyncFunctionDef` must contain an `ast.Call` to `platform_compat.track` with a greater `lineno`. A call at module level counts as having no `track`. Hit text: `f"{name}:{line}: a spawn with platform_compat.spawn_options() has no platform_compat.track(...) after it in the same function (D22)"`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_every_windows_backend_file_is_listed():
@@ -140,19 +140,19 @@ def test_every_engine_spawn_is_tracked():
     assert not hits, "\n\n".join(hits)
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_invariants.py --import-mode=prepend -q -k "rule5 or spawn_track or windows_backend or engine_spawn"`
 Expected: FAIL (`_spawn_track_hits` is not defined; the skip test fails on `platform_windows*.py`).
 
-- [ ] **Step 3: Implement** the `PLATFORM_BACKENDS` value above and `_spawn_track_hits`, next to rule 5.
+- [x] **Step 3: Implement** the `PLATFORM_BACKENDS` value above and `_spawn_track_hits`, next to rule 5.
 
-- [ ] **Step 4: Run the portability gate**
+- [x] **Step 4: Run the portability gate**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q`
 Expected: PASS. The five engine spawns (`agents.py:875`, `gates.py:246`, `graph_parse.py:185`, `bug_eval.py:130`, `doctor.py:93`) already call `track` right after, so `test_every_engine_spawn_is_tracked` passes with no engine change.
 
-- [ ] **Step 5: Lint and commit**
+- [x] **Step 5: Lint and commit**
 
 Run: `uvx ruff@0.17.4 check .` → `All checks passed!`
 Commit: `Add the Windows backend files to rule 5 and check every tracked spawn`
