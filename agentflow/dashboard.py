@@ -166,7 +166,7 @@ from agentflow import (
     backlog,
     backlog_file,
     config_edit,
-    dashboard_profile, doctor,
+    dashboard_power, dashboard_profile, doctor,
     folders,
     graph_view,
     hitl,
@@ -557,7 +557,7 @@ class DashboardServer(ThreadingHTTPServer):
         self.spawn = spawn
         self.spawn_run = spawn_run or module_queue.spawn_run
         self.starts: list[threading.Thread] = []
-        self.stopping = threading.Event()
+        self.stopping, self.battery = threading.Event(), dashboard_power.BatteryFlag()  # the flag reads nothing until `_bring_up`
         port = self.server_address[1]
         self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
         self.origins = {f"http://{host}" for host in self.hosts}
@@ -884,7 +884,7 @@ def refresh_round(server: DashboardServer) -> None:
 def _refresh_loop(server: DashboardServer) -> None:
     while not server.stopping.is_set():
         refresh_round(server)
-        server.stopping.wait(REFRESH_EVERY_S)
+        server.stopping.wait(server.battery.scaled(REFRESH_EVERY_S))
 
 
 def graph_refresh_round(server: DashboardServer) -> bool:
@@ -927,7 +927,7 @@ def _bring_up(server: DashboardServer, announce: Callable[[str], object], covers
     announce(f"agentflow dashboard: {dashboard_url(server.server_address[1], server.token)}\n{covers}"
              "Keep this URL private: the token lets anyone with it approve checkpoints. Ctrl-C stops the server.")
     with dashboard_profile.profiling(dashboard_profile.profile_path()):  # AGENTFLOW_DASHBOARD_PROFILE, when set
-        for loop in (_remind_loop, _refresh_loop, _graph_refresh_loop, *((_rescan_loop,) if server.workspace else ())):
+        for loop in (_remind_loop, _refresh_loop, _graph_refresh_loop, dashboard_power.run, *((_rescan_loop,) if server.workspace else ())):
             threading.Thread(target=loop, args=(server,), daemon=True).start()
         try:
             server.serve_forever()
@@ -1171,7 +1171,7 @@ class _Handler(BaseHTTPRequestHandler):
                      else {"enabled": False, "repos": False})
             on = live_switches()
             self._json(200, {"name": "agentflow-harness", "version": pack.ENGINE_VERSION,
-                             "board_refresh_s": refresh, "done_shown": shown,
+                             "board_refresh_s": self.server.battery.scaled(refresh), "done_shown": shown,
                              "inbox_legacy": isinstance(settings, dict) and settings.get("inbox_legacy") is True,
                              "graph": graph,
                              "hosts": ({"forge": ctx.cfg.hosts.forge, "tracker": ctx.cfg.hosts.tracker}
@@ -1775,7 +1775,7 @@ class _Handler(BaseHTTPRequestHandler):
             if sent:
                 self.wfile.flush()
                 pinged = time.monotonic()
-            self.server.stopping.wait(SSE_POLL_S)
+            self.server.stopping.wait(self.server.battery.scaled(SSE_POLL_S))
 
     def _streamed(self, snap: Snapshot, merged: bool) -> list[RepoContext]:
         """The contexts a pass over `snap` streams, in map order: `merged`, every usable and every `missing` one;

@@ -74,8 +74,8 @@ See what is waiting on you, then answer a question, approve a phase or send it b
 Open the local dashboard and see every card, from an idea to a merged PR, in its column.
 - **Commands:** `agentflow dashboard`
 - **Dashboard:** the Board tab (`tab:board`), with the Backlog column, one column per phase and Done
-- **See it work:** start the dashboard (it keeps running, so it isn't a command to run unattended); it prints a local URL with a token, and the Board tab shows the backlog items and the runs as cards that move across the phases as a run advances.
-- **Code:** [dashboard.py](../agentflow/dashboard.py), [backlog.py](../agentflow/backlog.py), [board.js](../agentflow/dashboard_ui/board.js)
+- **See it work:** start the dashboard (it keeps running, so it isn't a command to run unattended); it prints a local URL with a token, and the Board tab shows the backlog items and the runs as cards that move across the phases as a run advances. On battery the dashboard polls its event stream and refreshes the Board half as often (it checks the power source every minute; there is no setting).
+- **Code:** [dashboard.py](../agentflow/dashboard.py), [dashboard_power.py](../agentflow/dashboard_power.py), [backlog.py](../agentflow/backlog.py), [board.js](../agentflow/dashboard_ui/board.js)
 
 ### `dashboard-profile`: Profile the dashboard's CPU
 Find what the dashboard spends its CPU on while it idles: one `cProfile` over every server thread, written when it stops.

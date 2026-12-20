@@ -179,7 +179,7 @@ Expected: `All checks passed!`
   - `DashboardServer.battery: BatteryFlag`, created in `__init__` and started by `_bring_up` only. A server that tests serve directly (`make_server` + `serve_forever`) never reads the power source and keeps today's timings.
   - Hook lines: `server.stopping.wait(server.battery.scaled(REFRESH_EVERY_S))`, `self.server.stopping.wait(self.server.battery.scaled(SSE_POLL_S))` (evaluated on every pass), and `"board_refresh_s": self.server.battery.scaled(refresh)`, applied after `info_numbers`' clamp, so 60 → 120 on battery. No other `/api/info` key changes.
 
-- [ ] **Step 1: Write the failing tests** in `agentflow/tests/test_dashboard_power.py`. Build a local server fixture as `test_dashboard.py:86-103` does (`make_server` + a `serve_forever` thread, `close()` on teardown), with `TOKEN = "k3y-" + "x" * 40`. A `Recording(threading.Event)` subclass, `Recording(set_on_wait: int | None = None)`, appends each `wait` timeout to `.waits` and sets itself on its `set_on_wait`-th wait. Set the flag in a test with `server.battery = BatteryFlag(lambda: PowerStatus("battery", 50)); server.battery.check()`.
+- [x] **Step 1: Write the failing tests** in `agentflow/tests/test_dashboard_power.py`. Build a local server fixture as `test_dashboard.py:86-103` does (`make_server` + a `serve_forever` thread, `close()` on teardown), with `TOKEN = "k3y-" + "x" * 40`. A `Recording(threading.Event)` subclass, `Recording(set_on_wait: int | None = None)`, appends each `wait` timeout to `.waits` and sets itself on its `set_on_wait`-th wait. Set the flag in a test with `server.battery = BatteryFlag(lambda: PowerStatus("battery", 50)); server.battery.check()`.
 
 ```python
 @pytest.mark.parametrize(("source", "on"), [("ac", False), ("unknown", False), ("battery", True)])
@@ -239,21 +239,21 @@ def test_the_page_rereads_info_within_a_minute():
     # the setInterval whose body calls loadInfo() has a period ≤ 60000 (today 30000)
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_power.py --import-mode=prepend -q`
 Expected: FAIL (`ModuleNotFoundError: agentflow.dashboard_power`)
 
-- [ ] **Step 3: Implement `agentflow/dashboard_power.py`** and the `dashboard.py` hook lines from the Interfaces. Store the flag as a plain `bool` attribute: one assignment, read by other threads, needs no lock. Start the thread in `_bring_up` next to `_refresh_loop` (`threading.Thread(target=dashboard_power.watch, args=(server.battery, server.stopping), daemon=True).start()`), inside Task 1's `with` so the profile covers it. Do not start it per stream or per request.
+- [x] **Step 3: Implement `agentflow/dashboard_power.py`** and the `dashboard.py` hook lines from the Interfaces. Store the flag as a plain `bool` attribute: one assignment, read by other threads, needs no lock. Start the thread in `_bring_up` next to `_refresh_loop` (`threading.Thread(target=dashboard_power.watch, args=(server.battery, server.stopping), daemon=True).start()`), inside Task 1's `with` so the profile covers it. Do not start it per stream or per request.
 
-- [ ] **Step 4: Run the new tests and the existing dashboard tests that touch these lines**
+- [x] **Step 4: Run the new tests and the existing dashboard tests that touch these lines**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_power.py agentflow/tests/test_dashboard_profile.py --import-mode=prepend -q`
 Expected: PASS
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard.py -k "sse or stream or info or refresh_round" --import-mode=prepend -q`
 Expected: PASS (unchanged behaviour off battery)
 
-- [ ] **Step 5: Docs and the version bump**
+- [x] **Step 5: Docs and the version bump**
   - `docs/feature-map.md` `board` entry: one sentence. On battery, the dashboard polls its event stream and refreshes the Board half as often (it checks the power source every minute; no setting). Add `[dashboard_power.py](../agentflow/dashboard_power.py)` to its **Code:** line.
   - `docs/agentflow-playbook.md` §12: in Task 1's row, add that on battery the stream poll, the 60 s refresh and the page's Board refresh double by themselves.
   - `ARCHITECTURES.md` §5: a row for `dashboard_power.py`.
@@ -261,14 +261,14 @@ Expected: PASS (unchanged behaviour off battery)
   - `CHANGELOG.md`: `### Changed`: "On battery the dashboard polls its event stream, runs its background refresh and refreshes the Board half as often; it checks the power source every minute." Then rename `## [Unreleased]` to `## [3.95] - <today>` and add a fresh empty `## [Unreleased]` above it.
   - `pyproject.toml` `[project] version` and `agentflow/pack.py` `ENGINE_VERSION`: `"3.95"` (or the next number past `main`'s).
 
-- [ ] **Step 6: Verify**
+- [x] **Step 6: Verify**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_power.py agentflow/tests/test_packaging.py agentflow/tests/test_feature_map.py agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q`
 Expected: PASS
 Run: `uvx ruff@0.17.4 check .`
 Expected: `All checks passed!`
 
-- [ ] **Step 7: Commit** (the runner commits): "Halve the dashboard's polling and refresh rates on battery"
+- [x] **Step 7: Commit** (the runner commits): "Halve the dashboard's polling and refresh rates on battery"
 
 ---
 

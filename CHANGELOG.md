@@ -7,9 +7,15 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.95] - 2026-12-20
+
 ### Added
 
 - `AGENTFLOW_DASHBOARD_PROFILE=<file>` profiles every dashboard thread with `cProfile` and writes the stats when the server stops.
+
+### Changed
+
+- On battery the dashboard polls its event stream, runs its background refresh and refreshes the Board half as often; it checks the power source every minute.
 
 ## [3.94] - 2026-12-20
 

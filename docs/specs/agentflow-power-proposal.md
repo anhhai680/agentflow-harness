@@ -225,8 +225,9 @@ P2 ships separately, after P1:
    The fixes (a)–(d) wait for the recorded profile and a follow-up run (Q9).
 3. **On battery**, the server applies the same `power_status.read_status()` once a minute and doubles `SSE_POLL_S`,
    `REFRESH_EVERY_S` and the page's `board_refresh_s`. The ping, quiet and reminder timings stay as they are. With
-   (d) the factors multiply: no active run, on battery, polls every 2 s. An open page re-reads `/api/info` every
-   60 s and so picks up the doubled `board_refresh_s` (Q8). This needs no setting.
+   (d) the factors multiply: no active run, on battery, polls every 2 s. An open page already re-reads `/api/info`
+   every 30 s (`main.js:262-270`) and applies a changed `board_refresh_s`, so it picks up the doubled value (Q8)
+   with no JS change. This needs no setting.
 
 Order of work (Q9): the first P2 plan builds steps 1's hook and step 3 only; fixes (a)–(d) wait, as Deferred tasks,
 for a human to record the profile here. A follow-up run builds the ones it names.
@@ -296,7 +297,8 @@ P2 doesn't change any of these names, signatures or texts.
 - While the flag is set, `SSE_POLL_S`, `REFRESH_EVERY_S` and `board_refresh_s` double (Q7); `SSE_PING_S`,
   `QUIET_EVERY_S` and `REMIND_EVERY_S` don't. With (d)'s 1 s idle poll the factors multiply (2 s). How an open
   page learns that the flag changed is Q8: `/api/info` serves `board_refresh_s` already doubled while on battery, and
-  the page re-reads `/api/info` every 60 s and applies a changed value.
+  the page already re-reads `/api/info` every 30 s (`main.js:262-270`) and applies a changed value, so P2 needs no
+  JS change.
 
 **P2-C3. What P2 keeps.** P2 adds no route and no SSE message type. It changes no `/api/*` response shape (Q8 adds no
 field: only the value of `/api/info.board_refresh_s` varies with the battery flag), and no event cursor. For one run, each stream sends the same messages in the same order as today. The
@@ -312,7 +314,8 @@ top 10).
   fixed environment, not `run_env.base` (issue-248 D11).
 - P2: the dashboard server's `stopping` event (`dashboard.py:1782`), `SSE_POLL_S` and `REFRESH_EVERY_S`
   (`dashboard.py:254-255`), `info_numbers` and `/api/info`'s `board_refresh_s` (`dashboard.py:487`, `:1178`), the
-  page's `boardRefreshMs` (`main.js:8`, set once from `/api/info` at `main.js:235`), and C3's `read_status`.
+  page's `boardRefreshMs` (`main.js:8`, set from `/api/info` at `main.js:235`, which the page re-reads every 30 s at
+  `main.js:262-270`), and C3's `read_status`.
 
 ## Project structure
 
@@ -412,8 +415,9 @@ docs don't settle. No decision record covers them. All four are resolved below; 
 **Resolved (2026-12-20, API review, the recommended options q5–q8: A)**
 
 - **Q8 — How an open page learns the battery flag changed.** While on battery, `/api/info` serves `board_refresh_s`
-  already doubled, with no new field. The page reads `/api/info` again every 60 s and applies a changed value
-  (today it reads it once, at load, `main.js:235`). No new message type: the SSE stream is unchanged (P2-C3).
+  already doubled, with no new field. The page already re-reads `/api/info` every 30 s (`main.js:262-270`) and
+  applies a changed value (`main.js:235`), so P2 needs no JS change. No new message type: the SSE stream is
+  unchanged (P2-C3).
 - **Q5 — Threads the profile covers.** Every request handler, every SSE stream, and the server's own background
   loops (`refresh_round`, reminders, the graph refresh), recorded by one process-wide `cProfile.Profile` from start to
   stop into the one file (P2-C1, §6.1). One profiler, not one per thread: Python 3.12+ `cProfile` is process-wide, and
@@ -432,7 +436,7 @@ docs don't settle. No decision record covers them. All four are resolved below; 
   `AGENTFLOW_DASHBOARD_PROFILE`, which P2-C1 adds, and 10 minutes with a tab open and two active runs). So the P2
   plan covers only the parts that don't depend on it: P2-C1 (the profile hook, every thread in one process-wide
   stats file, with its feature-map entry, playbook §12 line and test) and P2-C2 (the battery thread, the doubled
-  `SSE_POLL_S`, `REFRESH_EVERY_S` and `board_refresh_s`, and the page re-reading `/api/info` every 60 s). Fixes
+  `SSE_POLL_S`, `REFRESH_EVERY_S` and `board_refresh_s`; the page already re-reads `/api/info` every 30 s). Fixes
   (a)–(d) are Deferred tasks in the plan until a human records the profile's top 10 (and, for (c), the event types
   that still refetch) in §6.1. A follow-up run then plans and builds the fixes the profile names. The first run
   does not meet success criterion 6 (under 5% CPU); the follow-up does.
