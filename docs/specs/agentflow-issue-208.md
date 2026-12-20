@@ -440,6 +440,8 @@ in W1. Where a change would add a line, the plan finds a matching line to remove
 
 W2's own spec, which cites this one and records W2's plan decisions, is `docs/specs/agentflow-issue-237.md`.
 
+W3's own spec, the `doctor` guarantee report and the Windows docs, is `docs/specs/agentflow-issue-238.md`.
+
 - [ ] On native Windows with Python 3.12 and `uv`, `validate`, `explain feature --module <id>` and
       `run feature … --dry-run` succeed on the `python` fixture pack.
 - [ ] A full fake-agent run completes on Windows: event append, run lock, gates, commit and `finish`.

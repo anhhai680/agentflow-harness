@@ -34,7 +34,7 @@ Run these checks quietly and keep the results for the plan. None of them changes
 
 | What | How | Note |
 |---|---|---|
-| OS and shell | `uname -s`, `echo $SHELL` | macOS → offer `brew` installs; Linux → the official install scripts |
+| OS and shell | `uname -s`, `echo $SHELL` | macOS → offer `brew` installs; Linux → the official install scripts. `uname -s` printing `MINGW*`, `MSYS*` or `CYGWIN*` (Git Bash) means native Windows (see Q2a); inside WSL it prints `Linux` and the Linux path applies unchanged |
 | Python 3.12+ | `python3 --version` | `uv` can provide Python itself, so a missing system Python isn't a blocker |
 | `uv` | `uv --version` | required |
 | `git` | `git --version` | required |
@@ -74,11 +74,16 @@ If the target is `<harness>` itself, it already has a pack (`.agentflow/config.y
 
 Option 2 deletes files. If the user picks it, name `.agentflow/` explicitly in the plan.
 
+**Q2a. Native Windows or WSL** (ask only if Step 1 found native Windows)
+> This is native Windows. 1) Use WSL (recommended: every guarantee in full), or 2) Native Windows (experimental)?
+
+If the user picks WSL, tell them to open their WSL shell and start this guide there, and stop. If they pick native Windows, the native path applies: install `uv`, `gh` and Git for Windows from their official installers (https://docs.astral.sh/uv/, https://cli.github.com, https://gitforwindows.org); install agentflow only as a `uv` tool (Q4 and the plan don't offer the symlink to `bin/agentflow`); and Step 5 expects the `platform` row and the nine guarantee rows in `doctor`, with `gate shell` `ok`.
+
 **Q3. Missing prerequisites** (ask only if something required is missing)
 > `<tools>` aren't installed. Should I install them with `<brew | the official installer>`? 1) Yes (recommended), 2) No, I'll install them myself.
 
 **Q4. How to install the engine**
-> How should I install agentflow? 1) As a `uv` tool, so `agentflow` works from any directory (recommended), or 2) as a symlink to this checkout's `bin/agentflow`, so edits to the engine take effect right away (for people working on the engine).
+> How should I install agentflow? 1) As a `uv` tool, so `agentflow` works from any directory (recommended), or 2) as a symlink to this checkout's `bin/agentflow`, so edits to the engine take effect right away (for people working on the engine). On native Windows, don't offer option 2: the `uv` tool is the only way to install.
 
 **Q5. Agents**
 > Which agents should runs use? 1) Claude Code only (recommended), or 2) Claude Code plus Codex (experimental; I'll add a Codex profile and enable it).
@@ -114,7 +119,7 @@ Here's the plan. Nothing has changed yet.
 
 Machine
   1. Install <uv | gh | claude | …> with <command>
-  2. Install agentflow: uv tool install --from <harness> agentflow   (or: symlink <harness>/bin/agentflow → ~/.local/bin/agentflow)
+  2. Install agentflow: uv tool install --from <harness> agentflow   (or: symlink <harness>/bin/agentflow → ~/.local/bin/agentflow; never on native Windows)
   3. Logins you'll run yourself: <! gh auth login | ! claude | none needed>
 
 Repository <repo> (base branch <base>, starter <starter>)
@@ -144,8 +149,9 @@ Run the steps in order. After each one, check that it worked before you move on.
 
 ### 4.1 Prerequisites
 
-- **uv**: on macOS, `brew install uv`; otherwise `curl -LsSf https://astral.sh/uv/install.sh | sh`. Check with `uv --version`.
-- **gh**: on macOS, `brew install gh`; on Linux, follow the instructions at https://cli.github.com. Then the user runs `! gh auth login`. Check with `gh auth status`.
+- **uv**: on macOS, `brew install uv`; on native Windows, the official installer at https://docs.astral.sh/uv/; otherwise `curl -LsSf https://astral.sh/uv/install.sh | sh`. Check with `uv --version`.
+- **Git for Windows** (native Windows only): from https://gitforwindows.org, with `git` on `PATH`. Its `sh` runs gate and condition commands, and a run is refused without it.
+- **gh**: on macOS, `brew install gh`; on Linux and native Windows, follow the instructions at https://cli.github.com. Then the user runs `! gh auth login`. Check with `gh auth status`.
 - **Claude Code**: `npm install -g @anthropic-ai/claude-code` (or the installer the user prefers). Then the user runs `! claude` once to sign in. Check with `claude auth status`.
 - **Codex** (only if Q5 = 2): `npm install -g @openai/codex`, then the user runs `! codex login`. Check with `codex login status`.
 - If `~/.local/bin` isn't on `PATH`, run `uv tool update-shell` and tell the user to open a new shell. For the rest of this session, call the command by its full path (`~/.local/bin/agentflow`).
@@ -159,7 +165,7 @@ uv tool install --from <harness> agentflow              # first install
 uv tool install --reinstall --from <harness> agentflow  # if agentflow was already installed
 ```
 
-Option 2 (the symlink, for working on the engine):
+Option 2 (the symlink, for working on the engine; not on native Windows, which has no `bin/agentflow` and installs only as a `uv` tool):
 
 ```bash
 mkdir -p ~/.local/bin && ln -sf "<harness>/bin/agentflow" ~/.local/bin/agentflow
@@ -241,6 +247,8 @@ agentflow validate                                     # must end with "0 warnin
 agentflow explain feature --module setup-check         # which phases and steps would run, with no agent calls
 agentflow run feature --module setup-check --dry-run   # the agent and gate commands; creates nothing
 ```
+
+On native Windows, `doctor` also prints a `platform` row (`Windows support: experimental`, a `warn`) and the nine guarantee rows (`locks`, `process trees`, `safe opens`, `folder-relative files`, `directory fsync`, `owner-only files`, `cancel identity`, `hangup`, `gate shell`); expect `gate shell` `ok`. A `fail` there means Git for Windows' `sh` is missing.
 
 How to read the results:
 

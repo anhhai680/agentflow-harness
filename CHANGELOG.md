@@ -7,17 +7,16 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
-## [3.93] - 2026-12-19
+## [3.93] - 2026-12-20
+
+### Added
+
+- `doctor` on native Windows reports each platform guarantee as full, degraded or unavailable, under a "Windows support: experimental" row; the docs cover Windows (WSL recommended).
+- Native Windows backend behind `platform_compat` (experimental): `init`, `validate`, `explain`, `run` and `cancel` work without WSL.
 
 ### Changed
 
 - The read-only commands (`status`, `inbox`, `agents`, `metrics`, `scorecard`, `lessons`, `dashboard`), the `--watch` loop and their printers moved from `flow.py` into `views_cli.py`, bringing `flow.py` under 1,000 lines. No change to any command, flag, table, output or exit code (#227).
-
-## [3.92] - 2026-12-19
-
-### Added
-
-- Native Windows backend behind `platform_compat` (experimental): `init`, `validate`, `explain`, `run` and `cancel` work without WSL.
 
 ## [3.91] - 2026-12-19
 
