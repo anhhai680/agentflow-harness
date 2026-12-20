@@ -100,8 +100,9 @@ are pure functions over text or a fake tree, so tests use fixtures and never rea
   elsewhere in the file leaves the power keys readable (D9).
 - No file → the defaults, silently. A file that can't be read or parsed, or a `power` value that isn't a mapping →
   the defaults, and one stderr line naming the file. A key `policy_from` can't use → its default, and one stderr
-  line naming the key, for example `agentflow: power.battery_floor_pct in ~/.config/agentflow/config.yaml must be a
-  whole number from 5 to 50; using 10`. Each line is written once per file version (the cache key), not every poll.
+  line naming the key and the file's full path, for example `agentflow: power.battery_floor_pct in
+  /home/me/.config/agentflow/config.yaml must be a whole number from 5 to 50; using 10`. Each line is written once
+  per file version (the cache key), not every poll. The exact lines are in C4.
 - It never raises.
 
 ### 4. The watcher: `agentflow/keepawake.py`
@@ -169,27 +170,185 @@ In the same change (CLAUDE.md "Every new or changed config key"):
 
 ## Contracts
 
+This module has no HTTP route, no dashboard message and no event: its surface is Python interfaces, two config keys,
+stderr lines and the `doctor` detail text. No other spec's "Contracts this module needs" names `issue-248` (checked
+2026-12-20), so no consumer constrains these beyond today's callers: `pipeline.py:381` and `pr_sync_run.py:262`
+(`with keepawake.holding():`, unchanged) and `doctor._keepawake_check`.
+
 ### Contracts this module provides
 
-- **C1** `power_rules.should_hold(status, policy) -> tuple[bool, str]`: pure and total; it never raises.
-- **C2** `power_rules.policy_from(block) -> tuple[PowerPolicy, list[str]]`, `FLOOR_MIN`, `FLOOR_MAX`,
-  `DEFAULT_POLICY`: pure; the one place the range and defaults are written in Python.
-- **C3** `power_status.read_status(platform=None) -> PowerStatus`: never raises; any failure is `unknown`; at most
-  one `pmset` call, with a 5 s timeout; no shell, no network, no repository bytes.
-- **C4** `power_settings.current() -> PowerPolicy`: never raises; reads no pack; parses the user file at most once
-  per version.
-- **C5** `keepawake.holding(platform=None, *, policy=None, status=None)`: today's contract (never raises for the
-  inhibitor's sake, never outlives the block or the runner), plus: it holds only while `should_hold` says yes, and
-  re-checks every `POWER_POLL_S`.
-- **C6** `keepawake.describe_policy(platform=None) -> str`: one line for `doctor`.
+**C1, C2. `agentflow/power_rules.py`** (pure: no file, clock, process, environment or stderr):
+
+```python
+Source = Literal["ac", "battery", "unknown"]
+
+@dataclass(frozen=True)
+class PowerStatus:
+    source: Source
+    percent: int | None            # 0–100; None when the OS doesn't say
+
+@dataclass(frozen=True)
+class PowerPolicy:
+    keep_awake_on_battery: bool
+    battery_floor_pct: int
+
+FLOOR_MIN = 5
+FLOOR_MAX = 50
+DEFAULT_POLICY = PowerPolicy(keep_awake_on_battery=False, battery_floor_pct=10)
+KEY_RULES: dict[str, str] = {      # dotted key -> the rule's wording, shared by validate and power_settings
+    "power.keep_awake_on_battery": "must be true or false",
+    "power.battery_floor_pct": f"must be a whole number from {FLOOR_MIN} to {FLOOR_MAX}",
+}
+
+def should_hold(status: PowerStatus, policy: PowerPolicy) -> tuple[bool, str]: ...
+def policy_from(block: object) -> tuple[PowerPolicy, list[str]]: ...
+```
+
+- **C1** `should_hold` is total and never raises. With `p = status.percent` and `f = policy.battery_floor_pct`, the
+  first matching row wins, and the reason is exactly this text:
+
+  | # | when | hold | reason |
+  |---|---|---|---|
+  | 1 | `source == "ac"` | `True` | `on AC power` |
+  | 2 | `source != "battery"` (`unknown`, or any other value) | `True` | `power source unknown` |
+  | 3 | `not keep_awake_on_battery` | `False` | `on battery; keep-awake on battery is off` |
+  | 4 | `p is None` | `False` | `on battery; the level is unknown` |
+  | 5 | `p <= f` | `False` | `battery at {p}%, at or below the {f}% floor` |
+  | 6 | otherwise | `True` | `on battery at {p}%; releases at {f}%` |
+
+- **C2** `policy_from(block)` returns the policy and the keys it could not use, never raises, and ignores any other
+  key in `block`:
+  - `None` → `(DEFAULT_POLICY, [])`. Any other non-`dict` → `(DEFAULT_POLICY, ["power"])`.
+  - A `dict`: each of `keep_awake_on_battery` and `battery_floor_pct` that is absent or `None` takes its default
+    silently (`null` deletes a key, as in every layer). A switch whose `type` is not `bool`, or a floor that is not
+    an `int` (a `bool` is not one) in `FLOOR_MIN..FLOOR_MAX`, takes its default and adds its dotted key to the list.
+    The list is in the order `power.keep_awake_on_battery`, `power.battery_floor_pct`.
+
+**C3. `agentflow/power_status.py`** (the OS seam). Every function here never raises; any failure is `unknown`:
+
+```python
+SYSFS_ATTRS = ("type", "online", "status", "scope", "capacity",
+               "energy_now", "energy_full", "charge_now", "charge_full")
+
+def read_status(platform: str | None = None) -> PowerStatus: ...
+def parse_pmset(text: str) -> PowerStatus: ...                       # pure
+def read_supplies(sys_root: Path = Path("/sys")) -> list[dict[str, str]]: ...
+def status_from_supplies(supplies: Sequence[Mapping[str, str]]) -> PowerStatus: ...   # pure
+def status_from_windows(ac_line_status: int, battery_flag: int,
+                        battery_life_percent: int) -> PowerStatus: ...  # pure
+```
+
+- `read_status`: `platform` is `sys.platform` when `None`. `"darwin"` runs `pmset -g batt` once (§2: `shutil.which`
+  path, `timeout=5`, `stdin=DEVNULL`, `stderr=DEVNULL`, env exactly `{"PATH": "/usr/bin:/bin", "LC_ALL": "C"}`, no
+  shell) and passes its stdout, decoded as UTF-8 with `errors="replace"`, to `parse_pmset`. A name starting with
+  `"linux"` is `status_from_supplies(read_supplies())`. `"win32"` calls `GetSystemPowerStatus` and passes its three
+  fields to `status_from_windows`. Anything else, or any exception, a timeout or a non-zero exit, is
+  `PowerStatus("unknown", None)`. No network, no repository bytes.
+- `parse_pmset` reads only the first 4,096 characters, by §2's rules.
+- `read_supplies` lists `sys_root/class/power_supply` in sorted order, takes at most the first 16 entries, skips an
+  entry whose `os.path.realpath` is not under `os.path.realpath(sys_root)`, and returns one `dict` per kept entry
+  holding only the `SYSFS_ATTRS` files that exist and are readable: at most 64 bytes each, decoded with
+  `errors="replace"`, stripped. Tests pass a temporary `sys_root`; production never passes one.
+- `status_from_supplies` applies §2's Linux rules (D7, D8, D10) to those dicts; `status_from_windows` applies §2's
+  Windows rules. Both clamp a level to 0–100.
+
+**C4. `agentflow/power_settings.py`**:
+
+```python
+def current() -> PowerPolicy: ...
+```
+
+- It never raises, reads no pack and runs no process, and is safe to call from several watcher threads at once: a
+  module `threading.Lock` guards its cache, which keeps only the latest entry, keyed by
+  `(str(path), st_mtime_ns, st_size)` of `layers.user_config_path()`. A cached version is never parsed again, and
+  its stderr lines are written once, when it is first parsed.
+- The base is the engine defaults' `power` block (read once per process; `DEFAULT_POLICY` if that read fails). The
+  user file's `power` keys replace it key by key, and `power_rules.policy_from` turns the result into the policy.
+- No user file (`user_config_path()` raises `RuntimeError`, or `stat` raises `FileNotFoundError` or
+  `NotADirectoryError`), an empty file, or one with no `power` key → the defaults, silently.
+- Otherwise the defaults, and exactly one stderr line, `agentflow: {path} {reason}; using the default power
+  settings`, where `{reason}` is one of these fixed texts (never the exception's text or the file's bytes):
+  `cannot be read` (any other `OSError`), `is larger than {layers.MAX_CONFIG_BYTES} bytes` (`read_config_text`
+  returns `None`), `is not valid YAML` (`UnicodeDecodeError`, `yaml.YAMLError`, `layers.ConfigRefused`,
+  `RecursionError`), `is not a mapping` (the top level), `has a power value that is not a mapping` (`policy_from`
+  reports `"power"`).
+- For each dotted key `policy_from` reports, one stderr line: `agentflow: {key} in {path} {KEY_RULES[key]}; using
+  {default}`, where `{default}` is `false` or `10` (the YAML spelling of the default). For example `agentflow:
+  power.battery_floor_pct in /home/me/.config/agentflow/config.yaml must be a whole number from 5 to 50; using 10`.
+- Lines are written with `print(..., file=sys.stderr, flush=True)`; an `OSError` writing one is ignored.
+
+**C5. `agentflow/keepawake.py`, `holding`** (the names `inhibitor_argv`, `describe`, `OFF_ENV`, `WHY`,
+`ES_CONTINUOUS`, `ES_SYSTEM_REQUIRED` and `_execution_state` keep their signatures and behaviour):
+
+```python
+POWER_POLL_S: float = 60
+WATCHER_NAME = "agentflow-keepawake"
+
+@contextlib.contextmanager
+def holding(platform: str | None = None, *,
+            policy: Callable[[], PowerPolicy] | None = None,    # None: power_settings.current
+            status: Callable[[], PowerStatus] | None = None,    # None: lambda: power_status.read_status(platform)
+            ) -> Iterator[None]: ...
+```
+
+- `OFF_ENV` set to `1`, `true` or `yes` (as today) → no thread, no read, no line.
+- No inhibitor on this platform (`describe(platform) is None`) → no thread, no read, no line, as today (D15).
+- Otherwise one daemon thread named `WATCHER_NAME` starts and the block is entered at once. `POWER_POLL_S` is read
+  once, on entry (tests set it small). The thread decides with `should_hold(status(), policy())`, a `status` call
+  that raises counting as `PowerStatus("unknown", None)` and a `policy` call that raises as `DEFAULT_POLICY`; then it
+  waits `POWER_POLL_S` on a `threading.Event` and decides again.
+- It acts only when the decision changes (the first decision counts as a change from "not held"): to hold, it
+  starts the inhibitor as today (`Popen(inhibitor_argv(os.getpid(), platform), …, **platform_compat.detach_options())`,
+  or `_execution_state(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)` on `win32`); to let go, it stops it (`terminate()` then
+  `wait(timeout=5)`, or `_execution_state(ES_CONTINUOUS)`). A start that fails is ignored and is not retried until the
+  decision changes again, as today (no retry).
+- Lines (stderr, as in C4): `agentflow: keep-awake held: {reason}` and `agentflow: keep-awake released: {reason}`,
+  one per change of decision; the first decision writes one only when it is "released".
+- Leaving the block, by return or exception, sets the event and joins the thread with no timeout; the thread stops
+  any inhibitor it started before it ends. The block's own exception propagates unchanged. Nothing in the thread
+  raises out of it (each round's exceptions are suppressed), so the block never fails for keep-awake's sake.
+
+**C6. `keepawake.describe_policy`** (the `doctor` detail):
+
+```python
+def describe_policy(platform: str | None = None, *,
+                    policy: Callable[[], PowerPolicy] | None = None,
+                    status: Callable[[], PowerStatus] | None = None) -> str: ...
+```
+
+- It never raises (a raising callable counts as in C5). `{tool}` is `describe(platform)`, or `no inhibitor`.
+- With `OFF_ENV` set it reads nothing and returns `{tool}; keep-awake is off ({OFF_ENV} is set)` (D16).
+- Otherwise exactly `{tool}; on battery: {plan}; now: {now}`, where `{plan}` is `off (the machine may sleep on
+  battery)` or `on until {f}%`, and `{now}` is `AC power`, `power source unknown`, `battery {p}%` or `battery, level
+  unknown`, followed for a battery only by ` (holding)` or ` (not holding)` from `should_hold`. For example
+  `caffeinate; on battery: on until 10%; now: battery 33% (holding)`.
+- `doctor._keepawake_check`: with `describe()` truthy, `Check("keep awake", "ok", describe_policy())`; without one,
+  today's `warn` row, detail and fix byte for byte.
+
+**C7. The keys** (§6), as seen by `validate` and the Settings form:
+
+- `validate` (a `power()` check in `_HostChecks`, called beside `dashboard()`), on the merged config's `power`
+  block, as errors: a non-mapping `power` → `power: must be a mapping`; then each key present and not `None` that
+  `policy_from` rejects → `{key}: {KEY_RULES[key]}`. And `personal_in_pack` for both dotted keys.
+- Settings form: `agentflow/config_edit_user.py` holds `_LINES`, `_MODELS` and `_USER_SECTIONS`, and `config_edit`
+  imports them; `USER_FIELD_KEYS` and every other name `config_edit` exports keep their values. A **Power** section,
+  after "Across repositories": note `Read by every running run within a minute; no restart.`, rows
+  `(("power", "keep_awake_on_battery"), "Keep the machine awake on battery while a run works", {"kind": "bool"})`
+  and `(("power", "battery_floor_pct"), "With keep-awake on battery: let go at or below this battery level (%)",
+  {"kind": "int", "min": FLOOR_MIN, "max": FLOOR_MAX})`.
 
 ### Contracts this module needs
 
-- `layers.user_config_path()`, `layers.read_config_text()`, `layers.parse_config()` (the user file, read as
-  `pack._raw_state_dir` reads its one key).
-- `layers.USER_KEYS` and `check_user`: the user file may hold the two keys.
-- `config_validate_hosts.personal_in_pack(path)`: the pack-side warning.
-- `keepawake.inhibitor_argv(pid, platform)` and `_execution_state(flags)`: unchanged.
+- `layers.user_config_path() -> Path` (raises `RuntimeError` with no home directory), `layers.read_config_text(path)
+  -> str | None` (`None` above `MAX_CONFIG_BYTES`; raises `OSError`, `UnicodeDecodeError`) and
+  `layers.parse_config(text) -> Any` (raises `yaml.YAMLError`, `layers.ConfigRefused`, a `ValueError`): the user
+  file, read as `pack._raw_state_dir` (`pack.py:92`) reads its one key.
+- `layers.USER_KEYS` gains `"power.keep_awake_on_battery"` and `"power.battery_floor_pct"`. `layers.check_user`
+  checks keys, not values, so a bad value never makes `load_user_settings` refuse the file; an unknown `power.*` key
+  is refused there as `not a personal setting` but ignored by `power_settings` (D9).
+- `_HostChecks.personal_in_pack(path)` (`config_validate_hosts.py:442`): the pack-side warning.
+- `keepawake.inhibitor_argv(pid, platform)`, `_execution_state(flags)` and `platform_compat.detach_options()`:
+  unchanged. Not `run_env.base` (D11).
 
 ## Commands
 
@@ -249,9 +408,12 @@ pyproject.toml, agentflow/pack.py (version), docs/specs/agentflow-power-proposal
   battery starts it; the block's end stops the thread and the inhibitor; a raising status or policy never raises
   out of the block; `AGENTFLOW_NO_KEEPAWAKE=1` starts neither the thread nor a read. On `win32` every
   `_execution_state` call is made from the watcher thread, never the caller's. The existing cases keep passing
-  (positional `holding("win32")`). One stderr line per change, none while the decision is unchanged.
+  (positional `holding("win32")`). One stderr line per change, none while the decision is unchanged. No inhibitor
+  on the platform → no thread and no read (D15). `describe_policy`: each `{plan}`/`{now}` text of C6, and with
+  `AGENTFLOW_NO_KEEPAWAKE` set it calls neither callable (D16).
 - **`test_doctor.py`:** the `keep awake` row's detail carries the policy and the state, with
-  `power_settings.current` and `power_status.read_status` stubbed; the status stays `ok`/`warn` as today.
+  `AGENTFLOW_NO_KEEPAWAKE` unset and `power_settings.current` and `power_status.read_status` stubbed; the status
+  stays `ok`/`warn` as today, and the `warn` row's detail and fix are unchanged.
 - **`test_config_edit.py`:** the Power section and its two fields are in the user catalog; a save writes both keys
   to the user file; a floor of 4, 0 and 51 and a non-bool switch are refused; the moved sections produce the same
   catalog as before for every other section.
@@ -320,12 +482,28 @@ D1–D5 are in `docs/specs/agentflow-power-proposal.md#Decisions` and hold here 
 | D12 | The range (5–50) and defaults live once, in `power_rules` (`FLOOR_MIN`, `FLOOR_MAX`, `DEFAULT_POLICY`); `validate`, the Settings field and `power_settings` import them, and a test checks `DEFAULT_POLICY` against `defaults/config.yaml`. |
 | D13 | `holding()` keeps `platform` as its first positional parameter and adds `policy` and `status` as keyword-only (the power spec's sketch put `policy` first, which would break today's `holding("win32")` callers and tests). The first check writes a stderr line only when it does not hold; later checks write one only on a change. |
 | D14 | The watcher thread owns the inhibitor on every platform, not only on Windows: one owner for start and stop, so there is no race between the caller and the watcher, and the block's end joins the thread, which stops the inhibitor on its way out. |
+| D15 | Where there is no inhibitor (`describe(platform)` is `None`: no `caffeinate`, no `systemd-inhibit`, another OS), `holding()` starts no watcher and reads nothing, as today it does nothing there. A watcher there could hold nothing, and its "held" lines would be false. (API review, derived from Assumption 1 and today's contract) |
+| D16 | With `AGENTFLOW_NO_KEEPAWAKE` set, `describe_policy()` reads no settings and no power status and says keep-awake is off, so `doctor` doesn't describe a policy no run applies, and no test reads the machine's power source (Assumption 2). The `doctor` status stays `ok`/`warn` as today. (API review, derived) |
 
 ## Open Questions
 
 None. The power spec settles D1–D5 and q1–q4, and a human answered this issue's three idea questions (each as
 recommended: D6–D8). D9–D14 are derived from those answers, the power spec's Boundaries and the code at `4a9a3899`;
 a reviewer who disagrees with one should raise it before the plan.
+
+**Resolved (2026-12-20, API review)**
+
+1. Checked every interface against the code at `4606b841` (`keepawake.py`, `layers.py:26/68/225/246/403`,
+   `pack.py:92`, `config_validate_hosts.py:411-451`, `config_edit.py:1167-1229`, `doctor.py:1137`) and the power
+   spec's Design 1–3 and Contracts. The module has no route, message or event; no other spec's "Contracts this module
+   needs" names `issue-248`; there is no decision record (ADR) to change. Made exact in "Contracts", without changing
+   a decision: the dataclasses and constants, `should_hold`'s reasons in row order, `policy_from`'s handling of
+   `None`, a non-mapping and `null` keys, `KEY_RULES` (one wording for `validate` and the stderr lines), the pure
+   parser seams of `power_status` (`parse_pmset`, `read_supplies(sys_root)`, `status_from_supplies`,
+   `status_from_windows`), `power_settings`' fixed stderr lines, lock and one-entry cache, `holding()`'s thread
+   name, act-on-change rule and lines, `describe_policy`'s grammar and keyword seams, `validate`'s messages, and the
+   Settings rows. Two derived details are recorded as D15 (no inhibitor → no watcher) and D16 (`describe_policy`
+   under `AGENTFLOW_NO_KEEPAWAKE`). Nothing needed a human's answer.
 
 ## Next step
 
