@@ -49,8 +49,10 @@ def _import_root() -> str:
 
 
 def _limit_memory() -> None:
-    import resource  # after `_import_root`: see the module docstring
-
+    try:
+        import resource  # after `_import_root`: see the module docstring
+    except ImportError:  # Windows has no `resource`: go without the cap; the parent's watchdog and timeouts still bound the worker
+        return
     try:
         resource.setrlimit(resource.RLIMIT_AS, (ADDRESS_SPACE, ADDRESS_SPACE))
     except (ValueError, OSError):  # macOS refuses; the parent's resident-size watchdog covers it there

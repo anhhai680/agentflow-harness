@@ -23,6 +23,12 @@ def _graph_path(text: str) -> str:
     It is only compared with stored paths, never opened."""
     import posixpath
 
+    from agentflow import winpaths
+
+    windows = winpaths.is_windows()
+    text = winpaths.forward_slashes(text, windows=windows)  # on Windows `agentflow\graph_cli.py` is a path too
+    if windows and len(text) > 1 and text[1] == ":":  # a drive: absolute
+        raise argparse.ArgumentTypeError(f"not a path inside the repository: {text!r}")
     if not text or text.startswith("/") or "\\" in text or any(ord(ch) < 32 or ord(ch) == 127 for ch in text) \
             or ".." in text.split("/"):
         raise argparse.ArgumentTypeError(f"not a path inside the repository: {text!r}")
@@ -707,3 +713,110 @@ def cmd_graph_mcp(args: argparse.Namespace) -> int:
     except (BrokenPipeError, ValueError):
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())  # the interpreter's exit flush stays quiet
     return code
+
+
+def add_graph(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
+    """Declare `graph` and its subcommands on `sub` (flow.py's `build_parser` calls it, last); return the `graph` parser."""
+    from agentflow.graph_model import NODE_KINDS
+    from agentflow.graph_walk import DIRECTIONS
+
+    gph = sub.add_parser("graph", help="the knowledge graph of the base branch's code and docs: build, status, query, show, why, "
+                                       "flow, card")
+    gph_sub = gph.add_subparsers(dest="graph_command", required=True)
+
+    def _graph_arg(parser: argparse.ArgumentParser, with_json: bool = True) -> None:
+        if with_json:
+            parser.add_argument("--json", action="store_true", help="print the data as JSON")
+        parser.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
+        parser.set_defaults(func=cmd_graph)
+
+    gph_build = gph_sub.add_parser("build", help="index the base branch's commit; later builds parse only what changed")
+    gph_build.add_argument("--full", action="store_true", help="index every file again, keeping nothing of the last build")
+    gph_build.add_argument("--all", dest="graph_all", action="store_true",
+                           help="build each indexed repository of your workspace, then link them (workspace.graph)")
+    _graph_arg(gph_build, with_json=False)
+    gph_status = gph_sub.add_parser("status", help="the indexed commit, its counts and its languages")
+    gph_status.add_argument("--all", dest="graph_all", action="store_true",
+                            help="each indexed repository of your workspace, then the links between them")
+    _graph_arg(gph_status)
+    gph_query = gph_sub.add_parser("query", help="search the index for nodes by name, path and text")
+    gph_query.add_argument("text", metavar="TEXT", help="the words to look for")
+    gph_query.add_argument("--kind", choices=NODE_KINDS, help="only nodes of this kind")
+    gph_query.add_argument("--limit", type=_graph_number(1, 50), default=10, metavar="N",
+                           help="most hits to show, 1 to 50 (default 10)")
+    _graph_arg(gph_query)
+    gph_show = gph_sub.add_parser("show", help="one node (by id or file path) and the nodes linked to it")
+    gph_show.add_argument("target", metavar="TARGET", help="a node id, or a file path")
+    gph_show.add_argument("--depth", type=_graph_number(1, 3), default=1, metavar="N",
+                          help="how many links away to follow, 1 to 3 (default 1)")
+    _graph_arg(gph_show)
+    gph_why = gph_sub.add_parser("why", help="what explains a file or a symbol: the docs, runs, items, specs, decisions and PRs")
+    gph_why.add_argument("target", metavar="TARGET", help="a file path or a node id (a symbol is taken as its file)")
+    _graph_arg(gph_why)
+    gph_impact = gph_sub.add_parser("impact", help="the users of a change: files here, and rows in the workspace's other repositories")
+    gph_impact.add_argument("--base", metavar="COMMIT",
+                            help="the full id of the commit to diff against (default: the commit the index was built at)")
+    gph_impact.add_argument("--path", action="append", type=_graph_path, metavar="PATH",
+                            help="a changed path, repeatable (default: the tracked paths that differ from --base)")
+    _graph_arg(gph_impact)
+    gph_flow = gph_sub.add_parser("flow", help="what a route, symbol or file calls, stores and renders (or, with --direction in, "
+                                               "what reaches it), as an outline")
+    gph_flow.add_argument("target", metavar="TARGET", help="a node id, a path, a name or an item id")
+    gph_flow.add_argument("--direction", choices=DIRECTIONS, default="out",
+                          help="out: what the target uses; in: what reaches it (default out)")
+    gph_flow.add_argument("--depth", type=_graph_number(1, 8), default=4, metavar="N",
+                          help="how many hops to follow, 1 to 8 (default 4)")
+    gph_flow.add_argument("--max-nodes", dest="max_nodes", type=_graph_number(1, 300), default=60, metavar="N",
+                          help="most nodes to show, 1 to 300 (default 60); the rest is counted as `more`")
+    gph_flow.add_argument("--all-edges", dest="all_edges", action="store_true",
+                          help="also follow the `inherits` and `references` edges a walk leaves out by default")
+    gph_flow.add_argument("--why", action="store_true", help="add each node's pointers to the docs, items and runs that explain it")
+    gph_flow.add_argument("--include-tests", dest="include_tests", action="store_true",
+                          help="list the tests that reach the walk (always listed with --direction in)")
+    _graph_arg(gph_flow)
+    gph_card = gph_sub.add_parser("card", help="the repository on one page: its entry points, entities, packages and tests")
+    _graph_arg(gph_card)
+    gph_diagram = gph_sub.add_parser("diagram", help="a Mermaid diagram of the index: repos, module, domain, flow or trace")
+    diagram_sub = gph_diagram.add_subparsers(dest="diagram_view", required=True)
+    for view, summary in (("repos", "the workspace's repositories and the links between them"),
+                          ("module", "a file or directory (or the whole repository), and what imports, tests and is imported by it"),
+                          ("domain", "the entities and tables of the repository, or one entity and what reaches it"),
+                          ("flow", "a route, symbol or file, and what it calls and imports, outward"),
+                          ("trace", "a backlog item, spec or run, down to the files its PRs touched")):
+        view_parser = diagram_sub.add_parser(view, help=summary)
+        if view in ("module", "domain"):
+            view_parser.add_argument("target", metavar="TARGET", nargs="?", default="",
+                                     help="a node id, a path, a name or an item id (default: the whole repository)"
+                                     if view == "module" else "an entity, table or node id (default: every entity)")
+        elif view != "repos":
+            view_parser.add_argument("target", metavar="TARGET", help="a node id, a path, a name or an item id")
+        if view == "module":
+            view_parser.add_argument("--expand", action="append", default=[], type=_graph_path, metavar="DIR",
+                                     help="open this directory into its own children (a directory target; at most 8 times)")
+        if view == "domain":
+            view_parser.add_argument("--why", action="store_true",
+                                     help="add each node's pointers to the docs, items and runs that explain it")
+        if view in ("module", "flow"):
+            view_parser.add_argument("--depth", type=_graph_number(1, 3 if view == "module" else 8),
+                                     default=1 if view == "module" else 4, metavar="N",
+                                     help="how many hops to follow, 1 to 3 (default 1)" if view == "module"
+                                     else "how many hops to follow, 1 to 8 (default 4)")
+        if view == "flow":
+            view_parser.add_argument("--direction", choices=DIRECTIONS, default="out",
+                                     help="out: what the target uses; in: what reaches it (default out)")
+        view_parser.add_argument("--max-nodes", dest="max_nodes", type=_graph_number(1, 300), default=60, metavar="N",
+                                 help="most nodes to draw, 1 to 300 (default 60); the rest is one 'and N more' node")
+        _graph_arg(view_parser)
+    gph_links = gph_sub.add_parser("links", help="the workspace.calls lines the index proposes: propose, confirm")
+    links_sub = gph_links.add_subparsers(dest="links_command", required=True)
+    links_propose = links_sub.add_parser("propose", help="the proposed `workspace.calls` lines, each with its evidence, "
+                                                         "and the cluster names that matched no repository")
+    links_propose.add_argument("--json", action="store_true", help="print the data as JSON")
+    links_propose.set_defaults(func=cmd_graph)
+    links_confirm = links_sub.add_parser("confirm", help="add the named proposals to your user config's workspace.calls")
+    links_confirm.add_argument("ids", metavar="N", nargs="+", help="a proposal's id, as `graph links propose` prints it")
+    links_confirm.set_defaults(func=cmd_graph)
+    gph_mcp = gph_sub.add_parser("mcp", help="serve the graph's read-only tools over MCP on stdio")
+    gph_mcp.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
+    gph_mcp.set_defaults(func=cmd_graph_mcp)
+    return gph

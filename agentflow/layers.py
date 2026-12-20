@@ -28,7 +28,7 @@ USER_KEYS = (  # dotted patterns of the settings that are personal; `*` matches 
     "defaults.task_budget_usd", "hitl.notify", "hitl.remind_after_h", "dashboard.port", "usage.*",
     "workspace.roots", "workspace.repos", "workspace.exclude", "workspace.depth", "workspace.max_active_runs",
     "workspace.digest", "workspace.graph", "workspace.graph_refresh", "workspace.default", "workspace.calls",
-    "dashboard.board_refresh_s", "dashboard.done_shown",
+    "dashboard.board_refresh_s", "dashboard.done_shown", "power.keep_awake_on_battery", "power.battery_floor_pct",
     "github.enabled", "github.token", "azure_devops.enabled", "azure_devops.connections",
     "github_enterprise.enabled", "github_enterprise.connections",
 )

@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import layers, pack, platform_compat, safeio
+from . import layers, pack, platform_compat, safeio, winpaths
 from .agent_pricing import camel as _camel, codex_usage, count as _count, entry_split as _entry_split, number as _number, price_row as _price_row, usd as _usd
 from .codex_argv import CODEX_READ_ONLY_NOTE, codex_argv
 from .config import AgentSpec, Config, ContextPolicy
@@ -74,9 +74,8 @@ GRAPH_SNAPSHOT_ENV = "AGENTFLOW_GRAPH_SNAPSHOT"  # the run's pinned graph snapsh
 GRAPH_READ = ("status", "query", "show", "why", "impact", "flow", "card")
 # also allowed with no argument at all (`graph impact` reads the changed paths itself; `graph card` takes none)
 GRAPH_BARE = ("status", "impact", "card")
-# A `graph_allow` command: an absolute path of these characters only, so no shell word splitting, quoting, expansion or
-# option reaches the rule; `_rule_unsafe` is checked too. Anything else gets no rule, and the call runs as it would.
-GRAPH_CMD = re.compile(r"/[A-Za-z0-9._/-]{1,4095}")
+# A `graph_allow` command: an absolute path (POSIX, or Windows' `C:/...`) of these characters only; `_rule_unsafe` too.
+GRAPH_CMD = re.compile(r"(?:/|[A-Za-z]:/)[A-Za-z0-9._/-]{1,4095}")
 # The Claude tools that change a file: the first main-thread call of one is the session's first edit (`first_edit_turn`).
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 # A result that says the CLI stopped itself at a cap (`--max-turns`, `--max-budget-usd`): its `subtype`, or else its own
@@ -1008,10 +1007,9 @@ def read_only_allow(add_dirs: list[Path]) -> list[str]:
 
 
 def graph_cmd_ok(cmd: object) -> bool:
-    """`cmd` is a command a session may be told to run and a rule may name: a plain absolute path (`GRAPH_CMD`, its
-    own `normpath`) with no permission-rule character (`_rule_unsafe`). `{graph_cmd}` and `graph_allow` both use it."""
-    return isinstance(cmd, str) and bool(GRAPH_CMD.fullmatch(cmd)) and not _rule_unsafe(cmd) \
-        and os.path.normpath(cmd) == cmd
+    """`cmd` is a command a session may be told to run and a rule may name: a plain absolute path (`GRAPH_CMD`, its own
+    `posixpath.normpath`, so the same on every OS) with no permission-rule character. `{graph_cmd}`, `graph_allow` use it."""
+    return isinstance(cmd, str) and bool(GRAPH_CMD.fullmatch(cmd)) and not _rule_unsafe(cmd) and winpaths.normpath(cmd) == cmd
 
 
 def _workspace_graph() -> bool:

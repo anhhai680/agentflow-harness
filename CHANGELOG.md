@@ -7,19 +7,29 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
-## [3.94] - 2026-12-20
+## [3.95] - 2026-12-20
 
 ### Added
 
-- Hooks in `.claude/hooks/` and a CI `policy` job (`.github/scripts/policy_checks.py`) enforce CLAUDE.md's hard rules: the version bump, the golden `explain` files, feature ids, the file-size limit, commit trailers, force pushes and private names.
+- `AGENTFLOW_DASHBOARD_PROFILE=<file>` profiles every dashboard thread with `cProfile` and writes the stats when the server stops.
 
 ### Changed
 
-- The full suite runs in CI only: `CLAUDE.md`, `finishing-a-development-branch`, `executing-plans` and the subagent implementer prompt now say to run the affected tests locally, and a hook blocks a local full-suite run.
+- On battery the dashboard polls its event stream, runs its background refresh and refreshes the Board half as often; it checks the power source every minute.
+- The argparse declarations of the `status`, `agents`, `inbox`, `metrics`, `scorecard`, `lessons`, `dashboard`, `answer`, `approve`, `reject`, `run`, `resume`, `retry` and `graph` commands moved from `flow.py` into their handlers' modules (`add_<command>` in `views_cli.py`, `run_cli.py` and `graph_cli.py`), with the ownership rule in `ARCHITECTURES.md` §5.1. `--help` and every flag are unchanged (#228).
 
 ### Fixed
 
-- Stale paths and pushy wording in `AGENTS.md`, `CLAUDE.md` and the vendored skills, found by a prompt audit.
+- On native Windows, a run now pins `agentflow.exe` as the graph command (`C:/…` form), so read-only sessions get their `graph` rules; `graph impact --path` takes backslash paths; and publishing the index or links file waits out a reader that holds it open (#247).
+
+## [3.94] - 2026-12-20
+
+### Changed
+
+- Keep-awake lets a laptop sleep on battery by default: `power.keep_awake_on_battery` (off) and `power.battery_floor_pct` (10) in *Settings → Your settings → Power*, checked every 60 s; `doctor` names the policy and the power state (#248).
+### Fixed
+
+- `graph build` on Windows: the stdlib parser worker no longer dies for lack of the POSIX-only `resource` module, and the store's file sync opens the file read-write, which Windows needs for `fsync` (#246).
 
 ## [3.93] - 2026-12-20
 

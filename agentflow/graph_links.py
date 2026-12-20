@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import quote
 
-from agentflow import graph_store, graph_topology, pack, platform_compat, safeio
+from agentflow import graph_store, graph_topology, pack, platform_compat, safeio, winpaths
 from agentflow.graph_link import ROWS_PER_PAIR, SAFE, Row, safe_path
 from agentflow.graph_model import CLUSTER_NAME
 
@@ -460,7 +460,7 @@ def _unlink(path: Path) -> None:
         pass
 
 
-def _fsync(path: Path, flags: int = os.O_RDONLY) -> None:
+def _fsync(path: Path, flags: int = os.O_RDWR) -> None:  # Windows refuses to fsync a read-only descriptor (#246)
     fd = os.open(path, flags)
     try:
         os.fsync(fd)
@@ -563,7 +563,7 @@ def save(path: Path, links: LinkSet, *, topology: bool = True) -> None:
         conn.close()
         conn = None
         _fsync(temp)
-        os.replace(temp, path)
+        winpaths.replace(temp, path)  # on Windows waits out a reader that holds the links file open
     except BaseException:
         if conn is not None:
             conn.close()

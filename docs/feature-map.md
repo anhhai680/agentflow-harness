@@ -74,8 +74,14 @@ See what is waiting on you, then answer a question, approve a phase or send it b
 Open the local dashboard and see every card, from an idea to a merged PR, in its column.
 - **Commands:** `agentflow dashboard`
 - **Dashboard:** the Board tab (`tab:board`), with the Backlog column, one column per phase and Done
-- **See it work:** start the dashboard (it keeps running, so it isn't a command to run unattended); it prints a local URL with a token, and the Board tab shows the backlog items and the runs as cards that move across the phases as a run advances.
-- **Code:** [dashboard.py](../agentflow/dashboard.py), [backlog.py](../agentflow/backlog.py), [board.js](../agentflow/dashboard_ui/board.js)
+- **See it work:** start the dashboard (it keeps running, so it isn't a command to run unattended); it prints a local URL with a token, and the Board tab shows the backlog items and the runs as cards that move across the phases as a run advances. On battery the dashboard polls its event stream and refreshes the Board half as often (it checks the power source every minute; there is no setting).
+- **Code:** [dashboard.py](../agentflow/dashboard.py), [dashboard_power.py](../agentflow/dashboard_power.py), [backlog.py](../agentflow/backlog.py), [board.js](../agentflow/dashboard_ui/board.js)
+
+### `dashboard-profile`: Profile the dashboard's CPU
+Find what the dashboard spends its CPU on while it idles: one `cProfile` over every server thread, written when it stops.
+- **Files:** the `AGENTFLOW_DASHBOARD_PROFILE` environment variable (a file path), and the stats file it names
+- **See it work:** `AGENTFLOW_DASHBOARD_PROFILE=dash.prof agentflow dashboard`, then Ctrl-C (it keeps running, so it isn't unattended); `python -m pstats dash.prof` shows the entries, and the file covers the request handlers, the live streams and the background loops.
+- **Code:** [dashboard_profile.py](../agentflow/dashboard_profile.py)
 
 ### `workflow-view`: See the workflow
 See the pack's phases and steps for each lane, and which ones a run has reached.
@@ -213,6 +219,12 @@ A run waits for a free slot when `workspace.max_active_runs` runs are already li
 - **Files:** the user config's `workspace.max_active_runs`, and the machine-wide usage window file in the state directory
 - **See it work:** `bin/agentflow status` shows a waiting run as `held (<reason>)` or `held until HH:MM (<reason>)`, and `bin/agentflow config show --effective slots` prints `slots.count`, which is 1 (off) by default.
 - **Code:** [governor.py](../agentflow/governor.py), [run_cap.py](../agentflow/run_cap.py), [slots.py](../agentflow/slots.py)
+
+### `keep-awake`: Keep the machine awake while a run works, and let a laptop sleep on battery
+The runner holds a sleep inhibitor while it works. On battery it lets go unless `power.keep_awake_on_battery` is on, and then at or below `power.battery_floor_pct`; it checks every 60 s.
+- **Files:** the user config's `power.keep_awake_on_battery` and `power.battery_floor_pct`
+- **See it work:** `bin/agentflow doctor`'s `keep awake` row (for example `caffeinate; on battery: off (the machine may sleep on battery); now: AC power`), and the runner's stderr `keep-awake released:` line on unplugging.
+- **Code:** [keepawake.py](../agentflow/keepawake.py), [power_rules.py](../agentflow/power_rules.py), [power_status.py](../agentflow/power_status.py), [power_settings.py](../agentflow/power_settings.py)
 
 ### `claims`: Stop two runners taking one card
 A run claims its backlog card with a ref on `origin`, so a second start on the same card is refused before any run exists, and a lost claim stops the run as `claim_lost`.

@@ -25,6 +25,8 @@ In short:
 - Both keys are personal settings: the user file and the Settings page's *Your settings → Power* section. A change
   applies to running runs within one poll, with no restart.
 
+Slice P1 is specified for implementation in `docs/specs/agentflow-issue-248.md`.
+
 ## Objective
 
 **Who benefits:** anyone who leaves agentflow running on a laptop. Today the default drains the battery to empty,
@@ -128,8 +130,8 @@ There is no hysteresis: on battery the level only falls, and plugging in holds a
 
 `read_status(platform=None) -> PowerStatus`. It never raises; any failure is `unknown`.
 
-- **macOS:** `pmset -g batt` (absolute path from `shutil.which`, `timeout=5`, `stdin=DEVNULL`, the base env from
-  `run_env`). `Now drawing from 'AC Power'` → `ac`, `'Battery Power'` → `battery`. Anything else → `unknown`. The
+- **macOS:** `pmset -g batt` (absolute path from `shutil.which`, `timeout=5`, `stdin=DEVNULL`, `stderr=DEVNULL`,
+  env exactly `{"PATH": "/usr/bin:/bin", "LC_ALL": "C"}`, not `run_env.base`: issue-248 D11). `Now drawing from 'AC Power'` → `ac`, `'Battery Power'` → `battery`. Anything else → `unknown`. The
   level is the first `(\d{1,3})%` of the `InternalBattery` line, clamped to 0–100. The output is OS output, but it
   is still parsed with anchored patterns and a length cap (the first 4 KiB).
 - **Linux:** no process. It reads `/sys/class/power_supply/*/type`, `online` and `status`, `capacity`
@@ -142,11 +144,14 @@ There is no hysteresis: on battery the level only falls, and plugging in holds a
 
 ### 3. Holding and letting go (`keepawake.py`)
 
-`holding()` takes the policy source and becomes a small supervisor:
+`holding()` takes the policy source and becomes a small supervisor (as shipped, issue-248 C5):
 
 ```python
 @contextlib.contextmanager
-def holding(policy: Callable[[], PowerPolicy] = power_settings.current, platform: str | None = None) -> Iterator[None]
+def holding(platform: str | None = None, *,
+            policy: Callable[[], PowerPolicy] | None = None,    # None: power_settings.current
+            status: Callable[[], PowerStatus] | None = None,    # None: power_status.read_status(platform)
+            ) -> Iterator[None]
 ```
 
 - On entry it checks `read_status()` and `should_hold()`, and starts the inhibitor when the answer is yes. That is
@@ -159,8 +164,8 @@ def holding(policy: Callable[[], PowerPolicy] = power_settings.current, platform
 - Each change writes one line to the runner's stderr, for example: `agentflow: keep-awake released: battery at 10%,
   at or below the 10% floor`. V1 adds no event type (q3, answer no).
 - `AGENTFLOW_NO_KEEPAWAKE=1` still turns all of this off: no watcher, no reads.
-- `pipeline.py:381` and `pr_sync_run.py:262` keep calling `keepawake.holding()` unchanged. The default argument
-  supplies the policy, so `pipeline.py`, a large file that may not grow, isn't touched.
+- `pipeline.py:381` and `pr_sync_run.py:262` keep calling `keepawake.holding()` unchanged. The `None` defaults
+  supply the policy and the reader, so `pipeline.py`, a large file that may not grow, isn't touched.
 
 `power_settings.current()` reads the two keys from the merged config: the engine defaults and the user file (§5).
 It caches by the user file's path, mtime and size, like `pack._raw_state_dir`, so a Settings change reaches a
@@ -206,6 +211,8 @@ Per CLAUDE.md, in the same change:
 P2 ships separately, after P1:
 
 1. **Measure.** `AGENTFLOW_DASHBOARD_PROFILE=<file>` runs the server under `cProfile` and writes the stats on exit.
+   One process-wide `cProfile.Profile` runs from start to stop and records every server thread (request handlers, SSE
+   streams, background loops), since `cProfile` is process-wide on Python 3.12+.
    Then profile 10 minutes with one tab open and two active runs, and record the top 10 cumulative entries in this
    spec.
 2. **Fix what the profile names.** The candidates, in the order F2 ranks them:
@@ -214,27 +221,101 @@ P2 ships separately, after P1:
      mtime showing when a run is new;
    - (c) a Board or run refresh only for event types that change a card;
    - (d) `SSE_POLL_S` raised to 1 s while no run in the workspace is active.
-3. **On battery**, the server applies the same `power_status.read_status()` once a minute and doubles its poll and
-   refresh intervals. This needs no setting.
+
+   The fixes (a)–(d) wait for the recorded profile and a follow-up run (Q9).
+3. **On battery**, the server applies the same `power_status.read_status()` once a minute and doubles `SSE_POLL_S`,
+   `REFRESH_EVERY_S` and the page's `board_refresh_s`. The ping, quiet and reminder timings stay as they are. With
+   (d) the factors multiply: no active run, on battery, polls every 2 s. An open page already re-reads `/api/info`
+   every 30 s (`main.js:262-270`) and applies a changed `board_refresh_s`, so it picks up the doubled value (Q8)
+   with no JS change. This needs no setting.
+
+Order of work (Q9): the first P2 plan builds steps 1's hook and step 3 only; fixes (a)–(d) wait, as Deferred tasks,
+for a human to record the profile here. A follow-up run builds the ones it names.
 
 Done when: with one tab open and two active runs, the dashboard averages under 5% CPU over 10 minutes on this
 machine.
 
 ## Contracts
 
+The module has no HTTP route, no stored model and no event type (q3). P1's surface is Python interfaces, two
+personal config keys, stderr lines and the `doctor` detail. P2 adds one environment variable and changes only
+timing. No other spec's "Contracts this module needs" names `power` or `issue-248` (checked 2026-12-20). So the only
+consumers are today's callers: `pipeline.py:381` and `pr_sync_run.py:262` (`with keepawake.holding():`), and
+`doctor._keepawake_check` (`doctor.py:1139-1141`).
+
 ### Contracts this module provides
 
-- `power_rules.should_hold(status, policy) -> tuple[bool, str]`: pure and total; it never raises.
-- `power_status.read_status(platform=None) -> PowerStatus`: never raises; any failure is `unknown`. It takes at
-  most one `pmset` call, which has a 5 s timeout.
-- `keepawake.holding(policy=..., platform=None)`: same contract as today (never raises for the inhibitor's sake,
-  never outlives the runner). The new part: it holds only while `should_hold` says yes.
-- `keepawake.describe_policy() -> str`: one line for `doctor`.
+**P1 (shipped in #251).** `docs/specs/agentflow-issue-248.md` §Contracts C1–C7 is the source of truth: the exact
+reason texts, the stderr lines, the `policy_from` rules and the Settings rows. In summary:
+
+```python
+# agentflow/power_rules.py (pure)
+Source = Literal["ac", "battery", "unknown"]
+class PowerStatus: source: Source; percent: int | None                 # frozen dataclass
+class PowerPolicy: keep_awake_on_battery: bool; battery_floor_pct: int # frozen dataclass
+FLOOR_MIN = 5; FLOOR_MAX = 50
+DEFAULT_POLICY = PowerPolicy(keep_awake_on_battery=False, battery_floor_pct=10)
+KEY_RULES: dict[str, str]
+def should_hold(status: PowerStatus, policy: PowerPolicy) -> tuple[bool, str]: ...   # C1, total
+def policy_from(block: object) -> tuple[PowerPolicy, list[str]]: ...                 # C2, never raises
+# agentflow/power_status.py (the OS seam; every function never raises, any failure is "unknown")
+def read_status(platform: str | None = None) -> PowerStatus: ...                    # C3, at most one pmset call, 5 s
+# agentflow/power_settings.py
+def current() -> PowerPolicy: ...                                                   # C4, thread-safe, cached by mtime/size
+# agentflow/keepawake.py
+POWER_POLL_S: float = 60
+def holding(platform: str | None = None, *, policy: Callable[[], PowerPolicy] | None = None,
+            status: Callable[[], PowerStatus] | None = None) -> Iterator[None]: ...  # C5, context manager
+def describe_policy(platform: str | None = None, *, policy: Callable[[], PowerPolicy] | None = None,
+                    status: Callable[[], PowerStatus] | None = None) -> str: ...     # C6, never raises
+```
+
+P2 doesn't change any of these names, signatures or texts.
+
+**P2-C1. `AGENTFLOW_DASHBOARD_PROFILE`** (an environment variable of `agentflow dashboard`, §6.1):
+
+- `agentflow dashboard` reads it once at start. Unset or empty: no profiler and no cost. Nothing is written, and the
+  server behaves byte for byte as without P2-C1.
+- Set: the value is a file path, taken as given (relative to the current directory). When the server stops, by
+  any path that sets its `stopping` event (Ctrl-C included), it creates or replaces that file with `cProfile` stats
+  that `pstats.Stats(path)` loads. The stats cover every server thread: each request handler, each SSE stream and the
+  server's own background loops (`refresh_round`, reminders, the graph refresh) are recorded by one process-wide
+  `cProfile.Profile`, enabled from the start of the loops to the stop. That is possible because Python 3.12+ `cProfile`
+  is process-wide, and a second profiler would raise `ValueError`. It is written to a temp file beside the path and
+  moved into place with `os.replace`, so a folder or a symlink at the path is never followed or deleted.
+- Profiling never changes a response, a header or the SSE stream. A failure to write the file prints exactly one
+  stderr line, `agentflow: cannot write the dashboard profile to {path}`, and leaves the exit status unchanged.
+- It stays after P2 as a documented operator feature (Q6). It gets a `docs/feature-map.md` entry, a line in
+  playbook §12 (troubleshooting) and a test, so the dashboard can be measured again later.
+
+**P2-C2. The battery slowdown** (§6.3, no setting):
+
+- One server thread, not one per stream, calls `power_status.read_status()` at start and then every 60 s. It waits
+  on the server's `stopping` event, so it ends with the server. It keeps one flag: on battery means
+  `source == "battery"`, and `ac` and `unknown` both count as not on battery (D3's "unknown → as today").
+- `AGENTFLOW_NO_KEEPAWAKE` doesn't affect the slowdown: that variable switches off the runner's inhibitor only.
+- While the flag is set, `SSE_POLL_S`, `REFRESH_EVERY_S` and `board_refresh_s` double (Q7); `SSE_PING_S`,
+  `QUIET_EVERY_S` and `REMIND_EVERY_S` don't. With (d)'s 1 s idle poll the factors multiply (2 s). How an open
+  page learns that the flag changed is Q8: `/api/info` serves `board_refresh_s` already doubled while on battery, and
+  the page already re-reads `/api/info` every 30 s (`main.js:262-270`) and applies a changed value, so P2 needs no
+  JS change.
+
+**P2-C3. What P2 keeps.** P2 adds no route and no SSE message type. It changes no `/api/*` response shape (Q8 adds no
+field: only the value of `/api/info.board_refresh_s` varies with the battery flag), and no event cursor. For one run, each stream sends the same messages in the same order as today. The
+fixes (a)–(d) change only when work happens. If the profile names (c), the list of event types that still make the
+page refetch the Board or a run is recorded in this spec with the profile, before the plan is written (like §6.1's
+top 10).
 
 ### Contracts this module needs
 
-- `layers` user-file loading: the two keys merge like any other `USER_KEYS` key.
-- `run_env` base environment for the `pmset` child.
+- P1: as `docs/specs/agentflow-issue-248.md` §"Contracts this module needs" says. That covers `layers.user_config_path`,
+  `read_config_text`, `parse_config` and `USER_KEYS`, plus `_HostChecks.personal_in_pack`,
+  `keepawake.inhibitor_argv` and `_execution_state`, and `platform_compat.detach_options`. The `pmset` child gets a
+  fixed environment, not `run_env.base` (issue-248 D11).
+- P2: the dashboard server's `stopping` event (`dashboard.py:1782`), `SSE_POLL_S` and `REFRESH_EVERY_S`
+  (`dashboard.py:254-255`), `info_numbers` and `/api/info`'s `board_refresh_s` (`dashboard.py:487`, `:1178`), the
+  page's `boardRefreshMs` (`main.js:8`, set from `/api/info` at `main.js:235`, which the page re-reads every 30 s at
+  `main.js:262-270`), and C3's `read_status`.
 
 ## Project structure
 
@@ -323,6 +404,42 @@ machine.
 - **q3. Should a release or re-hold be recorded as a `keep_awake` event in the run's `events.jsonl`?** **No.** A
   change writes one line to the runner's stderr, and no event type is added (§3).
 - **q4. Is the floor's range 5–50 right?** **Yes.** `validate` and the Settings field accept an int from 5 to 50.
+
+## Open Questions
+
+The API review (2026-12-20) found P1's contracts already exact: issue-248 C1–C7 matches the shipped code. It brought
+§2, §3 and §Contracts in line with that code: the `holding`/`describe_policy` signatures, and the `pmset`
+environment, which is not `run_env`. These questions are about P2's interfaces (§Contracts P2-C1, P2-C2), which the
+docs don't settle. No decision record covers them. All four are resolved below; none is left open.
+
+**Resolved (2026-12-20, API review, the recommended options q5–q8: A)**
+
+- **Q8 — How an open page learns the battery flag changed.** While on battery, `/api/info` serves `board_refresh_s`
+  already doubled, with no new field. The page already re-reads `/api/info` every 30 s (`main.js:262-270`) and
+  applies a changed value (`main.js:235`), so P2 needs no JS change. No new message type: the SSE stream is
+  unchanged (P2-C3).
+- **Q5 — Threads the profile covers.** Every request handler, every SSE stream, and the server's own background
+  loops (`refresh_round`, reminders, the graph refresh), recorded by one process-wide `cProfile.Profile` from start to
+  stop into the one file (P2-C1, §6.1). One profiler, not one per thread: Python 3.12+ `cProfile` is process-wide, and
+  a second profiler raises `ValueError`.
+- **Q6 — Whether `AGENTFLOW_DASHBOARD_PROFILE` stays.** Yes: it is a kept operator feature, not a measurement-only
+  hook. It gets a `docs/feature-map.md` entry, a playbook §12 troubleshooting line and a test, as the feature-map
+  invariant asks for operator-facing behaviour (P2-C1).
+- **Q7 — Which intervals double on battery.** `SSE_POLL_S` (0.25 s), `REFRESH_EVERY_S` (60 s, `refresh_round`) and the
+  page's `board_refresh_s` (default 2 s) double. `SSE_PING_S`, `QUIET_EVERY_S` and `REMIND_EVERY_S` keep their
+  timings. With (d), the factors multiply: a workspace with no active run, on battery, polls every 2 s (1 s × 2).
+  Written into §6.3 and P2-C2.
+
+**Resolved (2026-12-20, plan step, a human's answer: A)**
+
+- **Q9 — What the P2 plan covers while no profile is recorded.** A headless run can't take the §6.1 profile (it needs
+  `AGENTFLOW_DASHBOARD_PROFILE`, which P2-C1 adds, and 10 minutes with a tab open and two active runs). So the P2
+  plan covers only the parts that don't depend on it: P2-C1 (the profile hook, every thread in one process-wide
+  stats file, with its feature-map entry, playbook §12 line and test) and P2-C2 (the battery thread, the doubled
+  `SSE_POLL_S`, `REFRESH_EVERY_S` and `board_refresh_s`; the page already re-reads `/api/info` every 30 s). Fixes
+  (a)–(d) are Deferred tasks in the plan until a human records the profile's top 10 (and, for (c), the event types
+  that still refetch) in §6.1. A follow-up run then plans and builds the fixes the profile names. The first run
+  does not meet success criterion 6 (under 5% CPU); the follow-up does.
 
 ## Next step
 
