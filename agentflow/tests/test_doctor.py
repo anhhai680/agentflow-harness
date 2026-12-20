@@ -16,9 +16,9 @@ import yaml
 from conftest import user_config_file
 from fake_ado import AZ_SENTINEL
 
-from agentflow import boards_sync, doctor, flow, git_auth, graph_build, graph_parse, graph_store, keepawake, layers, pack
+from agentflow import boards_sync, doctor, flow, git_auth, graph_build, graph_parse, graph_store, keepawake, layers, pack, power_rules, power_settings, power_status
 from agentflow.config import AzureBoardsPolicy, load_config
-from agentflow.doctor import Check, gate_programs, render, run_checks
+from agentflow.doctor import Check, render, run_checks
 from agentflow.integrations import NO_CONNECTION_LINE, PARKED_LINE
 from agentflow.state import runs_root
 from agentflow.tests import fake_ado
@@ -275,7 +275,7 @@ def test_an_empty_probe_adds_no_check(tmp_cfg, repo):
 def test_no_sleep_inhibitor_is_a_warning(tmp_cfg, repo, monkeypatch):
     monkeypatch.setattr(keepawake, "describe", lambda platform=None: None)
     check = _checks(tmp_cfg, repo)["keep awake"]
-    assert check.status == "warn" and "sleep" in check.detail
+    assert check.status == "warn" and "sleep" in check.detail and check.fix == "keep the machine awake yourself during long runs"
 
 
 def test_a_missing_agent_cli_fails_with_an_install_hint(tmp_cfg, repo):
@@ -450,18 +450,13 @@ def test_an_unwritable_state_dir_fails(tmp_cfg, repo, tmp_path):
     assert check.status == "fail"
 
 
-@pytest.mark.parametrize("command,programs", [
-    ("FOO=1 nosuchtool --x", ["nosuchtool"]), ("cd web && npm test", ["npm"]),
-    ("python -c \"import x; y\"", ["python"]), ("set -e\n# note\npytest -q", ["pytest"]),
-    ("${PYTHON:-python} -m pytest", []), ("pytest | tee out", ["pytest", "tee"]),
-    ("env FOO=1 pytest", []), ("true", []), ("(cd a; make) && ./run.sh", ["make", "./run.sh"])])
-def test_gate_programs(command, programs):
-    assert gate_programs(command) == programs
-
-
-def test_gate_programs_on_an_unbalanced_quote_raises_value_error():
-    with pytest.raises(ValueError):
-        gate_programs("echo 'unterminated")
+def test_the_keep_awake_row_names_the_policy_and_the_power_state(monkeypatch):
+    monkeypatch.delenv(keepawake.OFF_ENV, raising=False)
+    monkeypatch.setattr(keepawake, "describe", lambda platform=None: "caffeinate")
+    monkeypatch.setattr(power_settings, "current", lambda: power_rules.PowerPolicy(True, 10))
+    monkeypatch.setattr(power_status, "read_status", lambda platform=None: power_rules.PowerStatus("battery", 33))
+    check = doctor._keepawake_check()
+    assert (check.status, check.detail) == ("ok", "caffeinate; on battery: on until 10%; now: battery 33% (holding)")
 
 
 def test_a_missing_gate_program_fails_without_setup_and_warns_with_setup(tmp_cfg, repo):

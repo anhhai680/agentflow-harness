@@ -23,6 +23,12 @@ def _graph_path(text: str) -> str:
     It is only compared with stored paths, never opened."""
     import posixpath
 
+    from agentflow import winpaths
+
+    windows = winpaths.is_windows()
+    text = winpaths.forward_slashes(text, windows=windows)  # on Windows `agentflow\graph_cli.py` is a path too
+    if windows and len(text) > 1 and text[1] == ":":  # a drive: absolute
+        raise argparse.ArgumentTypeError(f"not a path inside the repository: {text!r}")
     if not text or text.startswith("/") or "\\" in text or any(ord(ch) < 32 or ord(ch) == 127 for ch in text) \
             or ".." in text.split("/"):
         raise argparse.ArgumentTypeError(f"not a path inside the repository: {text!r}")

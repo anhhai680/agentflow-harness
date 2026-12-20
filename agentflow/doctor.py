@@ -1138,7 +1138,7 @@ def _keepawake_check() -> Check:
     """Whether a run can keep the machine awake (`keepawake`): a missing inhibitor is a warning, never a failure."""
     tool = keepawake.describe()
     if tool:
-        return Check("keep awake", "ok", f"`{tool}` keeps the machine awake while a run works")
+        return Check("keep awake", "ok", keepawake.describe_policy())
     return Check("keep awake", "warn", "no `caffeinate` or `systemd-inhibit`: the machine may sleep in the middle of a run",
                  "keep the machine awake yourself during long runs")
 

@@ -19,7 +19,7 @@ from agentflow.config_validate_steps import _StepChecks
 ROOT = Path(__file__).resolve().parents[2]
 FILES = sorted((ROOT / "agentflow").glob("config_validate*.py"))
 
-METHODS = {  # _Validator's 95 methods at 7f5171a2, in config.py order
+METHODS = {  # _Validator's 95 methods at 7f5171a2, in config.py order, plus `power` (keep awake on battery)
     "__init__", "add", "error", "condition", "conditions", "skill", "prompt", "steps", "unique_ids", "_walk",
     "templates", "brief_overrides", "prompt_drift", "brief", "step", "repeat", "branch", "gates", "small_plan", "batch",
     "project", "agent_rules", "paths", "work_source", "specs_source", "backlog_source", "_backlog_path",
@@ -29,7 +29,7 @@ METHODS = {  # _Validator's 95 methods at 7f5171a2, in config.py order
     "graph", "verify", "feature_map", "step_head_context", "issue_policy", "preflight", "guardrails", "watchdog",
     "parallel", "slots", "usage", "vuln", "issue_sync", "policy", "route", "_route_skip", "lessons", "lesson_checks",
     "approval", "autonomy", "keep_mergeable", "auto_merge", "ramp", "hitl", "early_pr_after", "precedent_mode",
-    "non_blocking_severities", "overlays", "dashboard", "workspace", "personal_in_pack", "integrations", "host_keys",
+    "non_blocking_severities", "overlays", "dashboard", "power", "workspace", "personal_in_pack", "integrations", "host_keys",
     "boards_keys", "boards_finding_type", "claim_ref_on_azure_repos", "boards_sync_keys", "boards_sync_lanes",
     "user_connections", "connection_for_repo", "keychain_tool", "az_tool", "github_token", "pat_values", "backlog",
 }
@@ -74,7 +74,7 @@ def test_mixin_methods_are_unique_and_validator_defines_three():
 
 
 def test_no_method_was_dropped():
-    assert len(METHODS) == 95
+    assert len(METHODS) == 96
     union = _methods(_Validator) | _methods(_StepChecks) | _methods(_LaneChecks) | _methods(_HostChecks)
     assert union == METHODS
 
