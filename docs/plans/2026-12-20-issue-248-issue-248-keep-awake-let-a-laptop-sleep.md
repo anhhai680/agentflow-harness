@@ -65,7 +65,7 @@ A pure move so Task 2 adds Power to a small file and `config_edit.py` shrinks.
 **Interfaces:**
 - Produces: `config_edit_user._USER_SECTIONS` (same type and rows as today), `config_edit_user.USER_FIELD_KEYS`, `_LINES`, `_MODELS`. `config_edit._USER_SECTIONS is config_edit_user._USER_SECTIONS`; `config_edit.USER_FIELD_KEYS` unchanged in value. `_PACK_FIELDS` and `_user_catalog` stay in `config_edit.py` (they read the pack form's `_SECTIONS`).
 
-- [ ] **Step 1: Write the failing test** in `test_config_edit.py` (next to `test_the_user_form_holds_the_allow_list_and_nothing_else`):
+- [x] **Step 1: Write the failing test** in `test_config_edit.py` (next to `test_the_user_form_holds_the_allow_list_and_nothing_else`):
 
 ```python
 def test_the_user_sections_live_in_config_edit_user():
@@ -78,10 +78,10 @@ def test_the_user_sections_live_in_config_edit_user():
         "Integrations"]
 ```
 
-- [ ] **Step 2: Run it and see it fail** — `uv run --no-project --with pyyaml --with pytest pytest "agentflow/tests/test_config_edit.py::test_the_user_sections_live_in_config_edit_user" --import-mode=prepend -q` → FAIL, `No module named 'agentflow.config_edit_user'`.
-- [ ] **Step 3: Move the block.** Cut lines 1165-1229 (the comment header through `USER_FIELD_KEYS`) verbatim into `config_edit_user.py` with a module docstring ("The Settings page's *Your settings* sections: the allow-list of keys written to the user file") and the imports it needs (`from agentflow import integrations, layers`). In `config_edit.py` add `from agentflow.config_edit_user import _USER_SECTIONS, USER_FIELD_KEYS` (import `_LINES`/`_MODELS` only if `config_edit.py` still uses them; ruff must pass). Leave `integrations` imported in `config_edit.py` only if still used there.
-- [ ] **Step 4: Run the file** — `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit.py --import-mode=prepend -q` → all pass (the catalog tests prove nothing else moved).
-- [ ] **Step 5: Gates and lint** — `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q` → pass; `uvx ruff@0.17.4 check .` → `All checks passed!`; `wc -l agentflow/config_edit.py` → below 1700.
+- [x] **Step 2: Run it and see it fail** — `uv run --no-project --with pyyaml --with pytest pytest "agentflow/tests/test_config_edit.py::test_the_user_sections_live_in_config_edit_user" --import-mode=prepend -q` → FAIL, `No module named 'agentflow.config_edit_user'`.
+- [x] **Step 3: Move the block.** Cut lines 1165-1229 (the comment header through `USER_FIELD_KEYS`) verbatim into `config_edit_user.py` with a module docstring ("The Settings page's *Your settings* sections: the allow-list of keys written to the user file") and the imports it needs (`from agentflow import integrations, layers`). In `config_edit.py` add `from agentflow.config_edit_user import _USER_SECTIONS, USER_FIELD_KEYS` (import `_LINES`/`_MODELS` only if `config_edit.py` still uses them; ruff must pass). Leave `integrations` imported in `config_edit.py` only if still used there.
+- [x] **Step 4: Run the file** — `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit.py --import-mode=prepend -q` → all pass (the catalog tests prove nothing else moved).
+- [x] **Step 5: Gates and lint** — `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q` → pass; `uvx ruff@0.17.4 check .` → `All checks passed!`; `wc -l agentflow/config_edit.py` → below 1700.
 
 ---
 
