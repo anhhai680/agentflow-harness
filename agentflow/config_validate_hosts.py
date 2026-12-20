@@ -9,8 +9,8 @@ from pathlib import Path
 from typing import Any
 
 from agentflow import (
-    backlog_file, boards_sync, github_auth, integrations, integrations_run, layers, lessons, pack, precedent, retro,
-    reverts, reverts_run, signals, work_source,
+    backlog_file, boards_sync, github_auth, integrations, integrations_run, layers, lessons, pack, power_rules,
+    precedent, retro, reverts, reverts_run, signals, work_source,
 )
 from agentflow.auto_merge import MERGE_METHODS
 from agentflow.hitl import PARKABLE
@@ -426,6 +426,18 @@ class _HostChecks:
             self.error("dashboard.inbox_legacy", "must be true or false")
         if "backlog" in self.cfg.dashboard:
             self.backlog(self.cfg.dashboard["backlog"])
+
+    def power(self) -> None:
+        """`power`: the two personal keep-awake keys. The shape is checked wherever the block came from; a pack that
+        sets either gets a warning, because only the user file is read for it."""
+        block = self.cfg.merged.get("power")
+        if block is not None and not isinstance(block, dict):
+            self.error("power", "must be a mapping")
+        elif isinstance(block, dict):
+            for key in power_rules.policy_from(block)[1]:
+                self.error(key, power_rules.KEY_RULES[key])
+        for key in power_rules.KEY_RULES:
+            self.personal_in_pack(key)
 
     def workspace(self) -> None:
         """`workspace`: personal lists of repositories, the run cap, the merged digest and the cross-repository graph
