@@ -1156,21 +1156,21 @@ def why(conn: sqlite3.Connection, node_ids: Sequence[str], cap: int = WHY_CAP) -
 IMPORT_EDGES = ("imports", "references", "tests")
 
 
-def importers(conn: sqlite3.Connection, paths: Sequence[str], cap: int) -> list[tuple[str, str, str]]:
-    """`(source path, edge kind, target path)` for each `imports`, `references` or `tests` edge that ends at the file
-    node, or at a symbol or route node (a `references` edge ends at one), of one of `paths` and starts in another file, once
-    per source file, kind and target file, sorted and cut to `cap`; a row of another type is skipped.
+def importers(conn: sqlite3.Connection, paths: Sequence[str], cap: int, kinds: Sequence[str] = IMPORT_EDGES) -> list[tuple[str, str, str]]:
+    """`(source path, edge kind, target path)` for each edge of `kinds` (`IMPORT_EDGES`, or a subset: the cap cuts only
+    the rows of those) that ends at the file node, or at a symbol or route node (a `references` edge ends at one), of
+    one of `paths` and starts in another file, once per source file, kind and target file, sorted and cut to `cap`.
 
     `sqlite3.Error` propagates: the caller catches it."""
     found: set[tuple[str, str, str]] = set()
-    kinds = ", ".join("?" for _ in IMPORT_EDGES)
+    marked = ", ".join("?" for _ in kinds)
     for at in range(0, len(paths), _CHUNK):
         part = list(paths[at:at + _CHUNK])
         marks = ", ".join("?" for _ in part)
         query = (f"SELECT DISTINCT s.path, e.kind, d.path FROM edges e JOIN nodes d ON d.id = e.dst"
-                 f" JOIN nodes s ON s.id = e.src WHERE e.kind IN ({kinds}) AND d.kind IN ('file', 'symbol', 'route') AND d.path IN ({marks})"
+                 f" JOIN nodes s ON s.id = e.src WHERE e.kind IN ({marked}) AND d.kind IN ('file', 'symbol', 'route') AND d.path IN ({marks})"
                  " AND s.path != d.path ORDER BY s.path, e.kind, d.path LIMIT ?")
-        found.update(row for row in conn.execute(query, (*IMPORT_EDGES, *part, max(cap, 0))) if _typed(row, (str, str, str)))
+        found.update(row for row in conn.execute(query, (*kinds, *part, max(cap, 0))) if _typed(row, (str, str, str)))
     return sorted(found)[:max(cap, 0)]
 
 

@@ -1565,20 +1565,18 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         fix_paths = [p for p in sr.extra.get("ci_fix_paths", "").split("\n") if p]
         if fix_paths:
             return {"tier": "affected", "changed": fix_paths}
-        if self._ci_verifies(sr):
-            scope = self._ci_scope(sr)
-            if scope is not None:
-                return {"tier": "affected", "changed": scope[0]}
-            return {"tier": "full", "changed": ()}
+        ci_tier = self._ci_tier(sr.step, sr.key)
+        if ci_tier is not None:
+            return ci_tier
         if sr.step.gate_tier != "affected" or not sr.start_head:
             return {"tier": "full", "changed": ()}
         return {"tier": "affected", "changed": changed_paths(self.worktree, sr.start_head, tree)}
 
-    def _ci_verifies(self, sr: _StepRun) -> bool:
-        """Whether `sr` is the verify step of a run whose evidence is CI's."""
-        return self.cfg.verify.evidence == "ci" and sr.key == verification.VERIFY_KEY
+    def _ci_verifies(self, key: str) -> bool:
+        """Whether `key` is the verify step of a run whose evidence is CI's."""
+        return self.cfg.verify.evidence == "ci" and key == verification.VERIFY_KEY
 
-    def _ci_scope(self, sr: _StepRun) -> tuple[list[str], list[str]] | None:
+    def _ci_scope(self, step: Step) -> tuple[list[str], list[str]] | None:
         """For the verify step with CI as the evidence: the paths its affected tier runs over (the changes since the
         fork commit, then the test files that import them) and the changed paths no test file was found for and no
         verify gate's `affected.paths` matches. None when the fork commit or the changes cannot be read."""
@@ -1589,7 +1587,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             changed = changed_since(self.worktree, base)
         except GitError:
             return None
-        patterns = [p for g in resolve_gates(self.cfg, sr.step.gates) if g.affected is not None for p in g.affected.paths]
+        patterns = [p for g in resolve_gates(self.cfg, step.gates) if g.affected is not None for p in g.affected.paths]
         edges = self._test_edges(changed, patterns)  # type: ignore[attr-defined]
         mapped = {dst for _, dst in edges}
         left = ci_evidence.untested([p for p in changed if p not in mapped], patterns) if patterns else []
@@ -1597,7 +1595,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
 
     def _note_untested(self, sr: _StepRun) -> None:
         """Record `untested_paths` once for a verify gate set that ran on CI's evidence, when it has paths."""
-        scope = self._ci_scope(sr) if self._ci_verifies(sr) else None
+        scope = self._ci_scope(sr.step) if self._ci_verifies(sr.key) else None
         if scope and scope[1]:
             self.run.emit("untested_paths", key=sr.key, paths=scope[1])
 

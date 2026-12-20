@@ -594,14 +594,26 @@ class StepControl:
                    f"phase with a note.")
         return True
 
+    def _ci_tier(self, step: Step, key: str) -> dict | None:
+        """The tier and changed paths of the verify step's gates when CI is the evidence, None for any other step.
+        The step's own gate run (`Executor._gate_tier`) and its `gates_first` pre-run take the same value, so
+        neither runs the full tier that CI stands in for."""
+        if not self._ci_verifies(key):
+            return None
+        scope = self._ci_scope(step)
+        if scope is not None:
+            return {"tier": "affected", "changed": scope[0]}
+        return {"tier": "full", "changed": ()}
+
     def _prerun_gates(self, step: Step, key: str) -> tuple[str, list[GateResult] | None]:
         """Run a `gates_first` step's gates before its session: their output is the session's evidence.
 
         Returns the `{gate_evidence}` text and the failed gates (None when all passed), which start the
         session in its fix loop. The tree is recorded so the gates are not run again on it afterwards."""
         tree = snapshot(self.worktree)
+        # With `verify.evidence: ci` the verify step's gates run at the affected tier here too, as in its own run.
         results = run_gates_reusing(self.cfg, self.run, key, step.gates or [], self.worktree,
-                                    self.run.gate_log_dir(key), tree)
+                                    self.run.gate_log_dir(key), tree, **(self._ci_tier(step, key) or {}))
         record_results(self.run, key, results, tree)
         # A gate that timed out is no failure for the session to fix: the step's own gate run, after the session
         # settles, waits for the other gates and runs it once more (`Executor._settle_timeouts`).

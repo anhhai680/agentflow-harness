@@ -7,6 +7,15 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+### Changed
+
+- The engine default `fix` step of the `bug` lane now runs its gates at the affected tier (`gate_tier: affected`), like the other fix steps: the verify step still runs the full set (#249).
+
+### Fixed
+
+- With `verify.evidence: ci`, the verify step's `gates_first` pre-run now runs its gates at the affected tier too, not the full suite before the session (#249).
+- The verify affected tier no longer loses importing test files to the importers cap: `graph_store.importers` takes the edge kinds and cuts to the cap only after keeping them (#249).
+
 ## [3.95] - 2026-12-20
 
 ### Added
