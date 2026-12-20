@@ -1,6 +1,6 @@
 # Large files in agentflow (LOC > 1000)
 
-Tracked engine files under `agentflow/` (excluding `agentflow/tests/`) with more than 1,000 lines, largest first. Counted with `wc -l` on 2026-12-14 at commit `2c6196d8`. `flow.py` recounted on 2026-12-17 at commit `59064cc3`, after issue 224 moved its shared helpers into `cli_context.py`, and again on 2026-12-18, after issue 225 moved its graph commands into `graph_cli.py`, and again on 2026-12-19, after issue 226 moved its run lifecycle commands into `run_cli.py` (`flow.py` 1299 lines at the issue-226 build; the commit is this change's own).
+Tracked engine files under `agentflow/` (excluding `agentflow/tests/`) with more than 1,000 lines, largest first. Counted with `wc -l` on 2026-12-14 at commit `2c6196d8`. `flow.py` recounted on 2026-12-17 at commit `59064cc3`, after issue 224 moved its shared helpers into `cli_context.py`, and again on 2026-12-18, after issue 225 moved its graph commands into `graph_cli.py`, and again on 2026-12-19, after issue 226 moved its run lifecycle commands into `run_cli.py` (1299 lines), and again on 2026-12-19, after issue 227 moved its read-only commands into `views_cli.py` (`flow.py` 930 lines, under 1,000, so it has no row; the commit is this change's own).
 
 | # | File name | LOC | Path |
 |---:|---|---:|---|
@@ -21,9 +21,8 @@ Tracked engine files under `agentflow/` (excluding `agentflow/tests/`) with more
 | 15 | `doctor.py` | 1340 | `agentflow/doctor.py` |
 | 16 | `graph.js` | 1334 | `agentflow/dashboard_ui/graph.js` |
 | 17 | `module_queue.py` | 1311 | `agentflow/module_queue.py` |
-| 18 | `flow.py` | 1299 | `agentflow/flow.py` |
-| 19 | `agents.py` | 1273 | `agentflow/agents.py` |
-| 20 | `graph_map.js` | 1150 | `agentflow/dashboard_ui/graph_map.js` |
-| 21 | `graph_http_script.py` | 1136 | `agentflow/graph_http_script.py` |
-| 22 | `vuln.py` | 1087 | `agentflow/vuln.py` |
-| 23 | `gates.py` | 1066 | `agentflow/gates.py` |
+| 18 | `agents.py` | 1273 | `agentflow/agents.py` |
+| 19 | `graph_map.js` | 1150 | `agentflow/dashboard_ui/graph_map.js` |
+| 20 | `graph_http_script.py` | 1136 | `agentflow/graph_http_script.py` |
+| 21 | `vuln.py` | 1087 | `agentflow/vuln.py` |
+| 22 | `gates.py` | 1066 | `agentflow/gates.py` |

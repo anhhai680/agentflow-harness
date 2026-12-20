@@ -16,6 +16,7 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 ### Changed
 
 - The full suite runs in CI only: `CLAUDE.md`, `finishing-a-development-branch`, `executing-plans` and the subagent implementer prompt now say to run the affected tests locally, and a hook blocks a local full-suite run.
+- The read-only commands (`status`, `inbox`, `agents`, `metrics`, `scorecard`, `lessons`, `dashboard`), the `--watch` loop and their printers moved from `flow.py` into `views_cli.py`, bringing `flow.py` under 1,000 lines. No change to any command, flag, table, output or exit code (#227).
 
 ### Fixed
 
