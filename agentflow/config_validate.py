@@ -90,6 +90,7 @@ def validate(cfg: Config, repo: Path) -> list[Issue]:
     v.route()
     v.overlays()
     v.dashboard()
+    v.power()
     v.workspace()
     v.integrations()
     v.templates()

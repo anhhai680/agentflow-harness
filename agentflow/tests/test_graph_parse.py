@@ -84,6 +84,14 @@ def test_the_stdlib_worker_imports_no_third_party_package(tmp_path):
     assert json.loads(out.stdout.splitlines()[0])["ready"] == 1
 
 
+def test_the_stdlib_worker_still_handshakes_where_the_resource_module_does_not_exist(tmp_path):
+    # Windows has no `resource` module: the worker must go without the address-space cap, not die before the handshake (#246)
+    code = "import runpy, sys; sys.modules['resource'] = None; runpy.run_path(sys.argv[1], run_name='__main__')"
+    argv = [sys.executable, "-I", "-S", "-c", code, str(graph_parse.WORKER)]
+    out = subprocess.run(argv, input=b"", capture_output=True, cwd=tmp_path, env=worker_env(), timeout=30)
+    assert out.stdout.splitlines() and json.loads(out.stdout.splitlines()[0])["ready"] == 1, out.stderr.decode(errors="replace")
+
+
 def test_the_worker_writes_only_protocol_lines(tmp_path):
     cwd = tmp_path / "cwd"
     cwd.mkdir()

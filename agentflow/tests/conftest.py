@@ -93,6 +93,16 @@ def _no_keepawake(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_power_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reads the machine's power source (`pmset`, `/sys`, kernel32): it is unknown. `test_power_status.py` puts
+    the real reader back and feeds it fixtures."""
+    from agentflow import power_status
+    from agentflow.power_rules import PowerStatus
+
+    monkeypatch.setattr(power_status, "read_status", lambda platform=None: PowerStatus("unknown", None))
+
+
+@pytest.fixture(autouse=True)
 def _config_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """No test reads the developer's own user file (`layers.user_config_path`): its config home is a tmp dir."""
     home = tmp_path / "xdg-config"

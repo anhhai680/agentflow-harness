@@ -269,7 +269,11 @@ flowchart TB
 | | `views_cli.py` | The read-only commands (`cmd_status`, `cmd_inbox`, `cmd_agents`, `cmd_metrics`, `cmd_scorecard`, `cmd_lessons`, `cmd_dashboard`), the `--watch` loop `_watch` and their printers (`_print_run_detail`, `_print_last_pass`, `_table`, `_spend`); they print what `views`, `metrics`, `scorecard` and `hitl` compute. Dispatched by `flow.py`'s parser, with `_print_retro_due`, `_print_usage_wait` and `_table` reused by `next` and `workspace list`; imports `cli_context`, never `flow`. |
 | **Phase loop** | `pipeline.py` | `start` creates the run and its worktree. `advance` holds the run lock and walks phases, then settles each one (approval, refine and reconcile rounds), writes `handoff.md` and reloads the pack before each phase. |
 | | `flow_control.py` | `StepControl`: walks a phase's steps and handles `when`/`unless`, groups with `repeat`, checkpoints, gate steps, `foreach`, `finish` and `ci`. Also produces the dry-run output. |
-| | `keepawake.py` | Holds a sleep inhibitor (`caffeinate` or `systemd-inhibit`) while a run advances. |
+| | `keepawake.py` | Holds a sleep inhibitor (`caffeinate` or `systemd-inhibit`) while a run advances, with a watcher thread that starts or stops it every 60 s as `power_rules.should_hold` changes; `describe_policy` words the `doctor` row. |
+| | `power_rules.py` | Pure: whether to hold, from the power state and the policy (`keep_awake_on_battery`, `battery_floor_pct`). |
+| | `power_status.py` | Reads the power source and battery level (`pmset`, sysfs, Windows); never raises, unknown on any failure. |
+| | `power_settings.py` | Reads the user file's `power` block, cached by mtime and size; a bad file gives the defaults. |
+| | `config_edit_user.py` | The Settings page's *Your settings* sections (moved out of `config_edit.py`), including Power. |
 | **Agent step** | `lanes.py` | `Executor.run_agent_step`: budget → model and effort → prompt → call → guards → result → gates and fix loop → rollover → commit. |
 | | `gates.py` | Runs a step's gates: the full, affected or skipped tier of each, the live `<gate>.log` (written as the command prints), the per-gate timeout (`timeout_min`), the `gate_started` event, and the optional JUnit `report`. |
 | | `gate_report.py` | Pure: the failed paths of a gate, read from its test report (or its output tail), each kept only when it is relative, free of `..`, tracked by git and matched by the gate's globs. Feeds the failed-first fix round. |
