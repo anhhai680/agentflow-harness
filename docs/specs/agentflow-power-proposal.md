@@ -225,6 +225,9 @@ P2 ships separately, after P1:
    (d) the factors multiply: no active run, on battery, polls every 2 s. An open page re-reads `/api/info` every
    60 s and so picks up the doubled `board_refresh_s` (Q8). This needs no setting.
 
+Order of work (Q9): the first P2 plan builds steps 1's hook and step 3 only; fixes (a)–(d) wait, as Deferred tasks,
+for a human to record the profile here. A follow-up run builds the ones it names.
+
 Done when: with one tab open and two active runs, the dashboard averages under 5% CPU over 10 minutes on this
 machine.
 
@@ -416,6 +419,17 @@ docs don't settle. No decision record covers them. All four are resolved below; 
   page's `board_refresh_s` (default 2 s) double. `SSE_PING_S`, `QUIET_EVERY_S` and `REMIND_EVERY_S` keep their
   timings. With (d), the factors multiply: a workspace with no active run, on battery, polls every 2 s (1 s × 2).
   Written into §6.3 and P2-C2.
+
+**Resolved (2026-12-20, plan step, a human's answer: A)**
+
+- **Q9 — What the P2 plan covers while no profile is recorded.** A headless run can't take the §6.1 profile (it needs
+  `AGENTFLOW_DASHBOARD_PROFILE`, which P2-C1 adds, and 10 minutes with a tab open and two active runs). So the P2
+  plan covers only the parts that don't depend on it: P2-C1 (the profile hook, all threads merged into one stats
+  file, with its feature-map entry, playbook §12 line and test) and P2-C2 (the battery thread, the doubled
+  `SSE_POLL_S`, `REFRESH_EVERY_S` and `board_refresh_s`, and the page re-reading `/api/info` every 60 s). Fixes
+  (a)–(d) are Deferred tasks in the plan until a human records the profile's top 10 (and, for (c), the event types
+  that still refetch) in §6.1. A follow-up run then plans and builds the fixes the profile names. The first run
+  does not meet success criterion 6 (under 5% CPU); the follow-up does.
 
 ## Next step
 
