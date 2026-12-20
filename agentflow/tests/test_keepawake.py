@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import threading
+import time
 
 import pytest
 
 from agentflow import keepawake, power_settings, power_status
-from agentflow.power_rules import PowerPolicy, PowerStatus
+from agentflow.power_rules import DEFAULT_POLICY, PowerPolicy, PowerStatus
 
 REAL_ARGV = keepawake.inhibitor_argv  # conftest stubs it for every other test
 
@@ -14,6 +16,23 @@ REAL_ARGV = keepawake.inhibitor_argv  # conftest stubs it for every other test
 @pytest.fixture(autouse=True)
 def _real_lookup(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(keepawake, "inhibitor_argv", REAL_ARGV)
+
+
+@pytest.fixture(autouse=True)
+def _fixed_power(monkeypatch: pytest.MonkeyPatch):
+    """No test reads the machine's power source or the user's file: AC power, the default policy."""
+    monkeypatch.setattr(power_status, "read_status", lambda platform=None: PowerStatus("ac", None))
+    monkeypatch.setattr(power_settings, "current", lambda: DEFAULT_POLICY)
+
+
+def _until(predicate, timeout: float = 5.0) -> bool:
+    """Poll `predicate` every 10 ms until it is true or `timeout` seconds pass."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return bool(predicate())
 
 
 @pytest.fixture
@@ -60,7 +79,7 @@ def execution_state(monkeypatch: pytest.MonkeyPatch):
 
 def test_windows_holds_the_execution_state_for_the_block(execution_state):
     with keepawake.holding("win32"):
-        assert execution_state == [0x80000001]
+        assert _until(lambda: execution_state == [0x80000001])
     assert execution_state == [0x80000001, 0x80000000]
 
 
@@ -108,7 +127,7 @@ def test_holding_starts_the_inhibitor_and_ends_it_with_the_block(which, monkeypa
     monkeypatch.setattr(keepawake, "inhibitor_argv", lambda pid, platform=None: ["inhibit", str(pid)])
     monkeypatch.setattr(keepawake.subprocess, "Popen", popen)
     with keepawake.holding():
-        assert len(started) == 1 and started[0].poll() is None
+        assert _until(lambda: len(started) == 1 and started[0].poll() is None)
     assert started[0].poll() is not None  # gone once the runner stops
 
 
@@ -207,3 +226,182 @@ def test_describe_policy_defaults_read_the_settings_and_the_os(darwin, monkeypat
     monkeypatch.setattr(power_status, "read_status", lambda platform=None: asked.append(platform) or PowerStatus("ac", None))
     assert keepawake.describe_policy("darwin") == "caffeinate; on battery: on until 10%; now: AC power"
     assert asked == ["darwin"]
+
+
+# --- the watcher: holding() follows the power source -------------------------------------------------------------
+
+AC = PowerStatus("ac", None)
+RELEASED_OFF = "agentflow: keep-awake released: on battery; keep-awake on battery is off"
+
+
+class FakeProc:
+    def __init__(self) -> None:
+        self.terminated = 0
+
+    def terminate(self) -> None:
+        self.terminated += 1
+
+    def wait(self, timeout=None) -> None:
+        pass
+
+
+class Rig:
+    def __init__(self) -> None:
+        self.started: list[FakeProc] = []
+        self.polls: list[int] = []
+        self.state: dict = {"status": AC, "policy": OFF}
+
+    def _status(self) -> PowerStatus:
+        self.polls.append(1)
+        return self.state["status"]
+
+    def hold(self, platform: str = "darwin"):
+        return keepawake.holding(platform, policy=lambda: self.state["policy"], status=self._status)
+
+    def released(self) -> int:
+        return sum(p.terminated for p in self.started)
+
+    def polled(self, count: int) -> bool:
+        seen = len(self.polls)
+        return _until(lambda: len(self.polls) >= seen + count)
+
+
+@pytest.fixture
+def rig(monkeypatch: pytest.MonkeyPatch) -> Rig:
+    r = Rig()
+    monkeypatch.delenv(keepawake.OFF_ENV, raising=False)
+    monkeypatch.setattr(keepawake, "POWER_POLL_S", 0.01)
+    monkeypatch.setattr(keepawake, "inhibitor_argv", lambda pid, platform=None: ["inhibit", str(pid)])
+
+    def popen(argv, **kw):
+        proc = FakeProc()
+        r.started.append(proc)
+        return proc
+
+    monkeypatch.setattr(keepawake.subprocess, "Popen", popen)
+    return r
+
+
+def watcher_threads() -> list[str]:
+    return [t.name for t in threading.enumerate() if t.name == keepawake.WATCHER_NAME]
+
+
+def test_unplugging_with_the_switch_off_lets_go(rig, capsys):
+    with rig.hold():
+        assert _until(lambda: len(rig.started) == 1)
+        rig.state["status"] = PowerStatus("battery", 50)
+        assert _until(lambda: rig.released() == 1)
+        assert rig.polled(5)
+    assert rig.released() == 1 and len(rig.started) == 1
+    assert capsys.readouterr().err == RELEASED_OFF + "\n"
+
+
+def test_the_floor_lets_go(rig, capsys):
+    rig.state.update(policy=ON, status=PowerStatus("battery", 11))
+    with rig.hold():
+        assert _until(lambda: len(rig.started) == 1)
+        assert rig.polled(5)
+        assert rig.released() == 0
+        rig.state["status"] = PowerStatus("battery", 10)
+        assert _until(lambda: rig.released() == 1)
+    assert capsys.readouterr().err == "agentflow: keep-awake released: battery at 10%, at or below the 10% floor\n"
+
+
+def test_plugging_in_holds_again(rig, capsys):
+    rig.state["status"] = PowerStatus("battery", 50)
+    with rig.hold():
+        assert rig.polled(5)
+        assert rig.started == []
+        rig.state["status"] = AC
+        assert _until(lambda: len(rig.started) == 1)
+    assert capsys.readouterr().err == f"{RELEASED_OFF}\nagentflow: keep-awake held: on AC power\n"
+
+
+def test_turning_the_switch_on_holds_on_battery(rig):
+    rig.state["status"] = PowerStatus("battery", 50)
+    with rig.hold():
+        assert rig.polled(5)
+        assert rig.started == []
+        rig.state["policy"] = PowerPolicy(True, 10)
+        assert _until(lambda: len(rig.started) == 1)
+
+
+def test_the_first_hold_writes_no_line(rig, capsys):
+    with rig.hold():
+        assert rig.polled(20)
+        assert len(rig.started) == 1 and rig.released() == 0
+    assert capsys.readouterr().err == ""
+
+
+def test_the_block_end_stops_the_thread_and_the_inhibitor(rig):
+    with rig.hold():
+        assert _until(lambda: len(rig.started) == 1)
+        assert watcher_threads() == [keepawake.WATCHER_NAME]
+    assert watcher_threads() == []
+    assert len(rig.started) == 1 and rig.released() == 1
+
+
+def test_a_block_that_ends_at_once_leaves_no_inhibitor(rig):
+    def slow():
+        time.sleep(0.05)
+        return AC
+
+    with keepawake.holding("darwin", policy=lambda: OFF, status=slow):
+        pass
+    assert rig.released() == len(rig.started)
+
+
+def test_raising_callables_never_fail_the_block(rig):
+    def boom():
+        raise OSError("nope")
+
+    with pytest.raises(RuntimeError, match="the runner failed"), keepawake.holding("darwin", policy=boom, status=boom):
+        assert _until(lambda: len(rig.started) == 1)  # an unknown source holds
+        raise RuntimeError("the runner failed")
+    assert rig.released() == 1
+
+
+def test_a_failed_start_is_not_retried_while_unchanged(rig, monkeypatch):
+    attempts: list[int] = []
+
+    def popen(argv, **kw):
+        attempts.append(1)
+        raise OSError("cannot start")
+
+    monkeypatch.setattr(keepawake.subprocess, "Popen", popen)
+    with rig.hold():
+        assert _until(lambda: len(attempts) == 1)
+        assert rig.polled(20)
+    assert len(attempts) == 1
+
+
+def test_windows_calls_come_from_the_watcher_thread(rig, monkeypatch):
+    calls: list[tuple[str, int]] = []
+    monkeypatch.setattr(keepawake, "_execution_state",
+                        lambda flags: calls.append((threading.current_thread().name, flags)) or True)
+    with rig.hold("win32"):
+        assert _until(lambda: len(calls) == 1)
+    assert [flags for _, flags in calls] == [0x80000001, 0x80000000]
+    assert {name for name, _ in calls} == {keepawake.WATCHER_NAME}
+
+
+def test_no_inhibitor_means_no_watcher(monkeypatch):
+    monkeypatch.delenv(keepawake.OFF_ENV, raising=False)
+    monkeypatch.setattr(keepawake, "inhibitor_argv", lambda pid, platform=None: None)
+
+    def fail():
+        pytest.fail("must not read")
+
+    with keepawake.holding("darwin", policy=fail, status=fail):
+        assert watcher_threads() == []
+
+
+def test_the_switch_reads_nothing(monkeypatch, capsys):
+    monkeypatch.setenv(keepawake.OFF_ENV, "1")
+
+    def fail():
+        pytest.fail("must not read")
+
+    with keepawake.holding("darwin", policy=fail, status=fail):
+        assert watcher_threads() == []
+    assert capsys.readouterr().err == ""
