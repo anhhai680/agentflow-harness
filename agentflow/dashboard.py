@@ -166,7 +166,7 @@ from agentflow import (
     backlog,
     backlog_file,
     config_edit,
-    doctor,
+    dashboard_profile, doctor,
     folders,
     graph_view,
     hitl,
@@ -917,29 +917,25 @@ def _rescan_loop(server: DashboardServer) -> None:
 
 
 def _bring_up(server: DashboardServer, announce: Callable[[str], object], covers: str = "") -> None:
-    """Bring `server` up and serve until Ctrl-C: settle the interrupted starts of every repository usable now
-    (`prepare`, each on its own), print the URL (with `covers` after it, when given), start the reminder and refresh
-    loops (and, for a workspace, the rescan loop), and serve."""
-    snap = server.snap
-    for ctx in server.live_contexts(snap):
+    """Bring `server` up and serve until Ctrl-C: `prepare` each usable repository, print the URL (then `covers`),
+    start the background loops, serve; the whole of it under `dashboard_profile.profiling`."""
+    for ctx in server.live_contexts(server.snap):
         try:
             prepare(server, ctx)
         except Exception as exc:  # its files are untrusted input: the dashboard still comes up
-            _say(snap, ctx, f"prepare failed: {doctor.printable(exc)}")
+            _say(server.snap, ctx, f"prepare failed: {doctor.printable(exc)}")
     announce(f"agentflow dashboard: {dashboard_url(server.server_address[1], server.token)}\n{covers}"
              "Keep this URL private: the token lets anyone with it approve checkpoints. Ctrl-C stops the server.")
-    threading.Thread(target=_remind_loop, args=(server,), daemon=True).start()
-    threading.Thread(target=_refresh_loop, args=(server,), daemon=True).start()  # a Settings save may turn sync on
-    threading.Thread(target=_graph_refresh_loop, args=(server,), daemon=True).start()
-    if server.workspace:
-        threading.Thread(target=_rescan_loop, args=(server,), daemon=True).start()
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        announce("dashboard stopped")
-    finally:
-        server.stopping.set()
-        server.server_close()
+    with dashboard_profile.profiling(dashboard_profile.profile_path()):  # AGENTFLOW_DASHBOARD_PROFILE, when set
+        for loop in (_remind_loop, _refresh_loop, _graph_refresh_loop, *((_rescan_loop,) if server.workspace else ())):
+            threading.Thread(target=loop, args=(server,), daemon=True).start()
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            announce("dashboard stopped")
+        finally:
+            server.stopping.set()
+            server.server_close()
 
 
 def serve(repo: Path, cfg: Config, host: str, port: int, token: str,

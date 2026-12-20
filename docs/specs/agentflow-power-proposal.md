@@ -211,7 +211,8 @@ Per CLAUDE.md, in the same change:
 P2 ships separately, after P1:
 
 1. **Measure.** `AGENTFLOW_DASHBOARD_PROFILE=<file>` runs the server under `cProfile` and writes the stats on exit.
-   Every server thread is profiled (request handlers, SSE streams, background loops), merged into the one file.
+   One process-wide `cProfile.Profile` runs from start to stop and records every server thread (request handlers, SSE
+   streams, background loops), since `cProfile` is process-wide on Python 3.12+.
    Then profile 10 minutes with one tab open and two active runs, and record the top 10 cumulative entries in this
    spec.
 2. **Fix what the profile names.** The candidates, in the order F2 ranks them:
@@ -220,6 +221,8 @@ P2 ships separately, after P1:
      mtime showing when a run is new;
    - (c) a Board or run refresh only for event types that change a card;
    - (d) `SSE_POLL_S` raised to 1 s while no run in the workspace is active.
+
+   The fixes (a)–(d) wait for the recorded profile and a follow-up run (Q9).
 3. **On battery**, the server applies the same `power_status.read_status()` once a minute and doubles `SSE_POLL_S`,
    `REFRESH_EVERY_S` and the page's `board_refresh_s`. The ping, quiet and reminder timings stay as they are. With
    (d) the factors multiply: no active run, on battery, polls every 2 s. An open page re-reads `/api/info` every
@@ -275,8 +278,10 @@ P2 doesn't change any of these names, signatures or texts.
 - Set: the value is a file path, taken as given (relative to the current directory). When the server stops, by
   any path that sets its `stopping` event (Ctrl-C included), it creates or replaces that file with `cProfile` stats
   that `pstats.Stats(path)` loads. The stats cover every server thread: each request handler, each SSE stream and the
-  server's own background loops (`refresh_round`, reminders, the graph refresh) run under their own
-  `cProfile.Profile`, and on stop they are merged with `pstats.Stats.add` into that one file.
+  server's own background loops (`refresh_round`, reminders, the graph refresh) are recorded by one process-wide
+  `cProfile.Profile`, enabled from the start of the loops to the stop. That is possible because Python 3.12+ `cProfile`
+  is process-wide, and a second profiler would raise `ValueError`. It is written to a temp file beside the path and
+  moved into place with `os.replace`, so a folder or a symlink at the path is never followed or deleted.
 - Profiling never changes a response, a header or the SSE stream. A failure to write the file prints exactly one
   stderr line, `agentflow: cannot write the dashboard profile to {path}`, and leaves the exit status unchanged.
 - It stays after P2 as a documented operator feature (Q6). It gets a `docs/feature-map.md` entry, a line in
@@ -409,9 +414,10 @@ docs don't settle. No decision record covers them. All four are resolved below; 
 - **Q8 — How an open page learns the battery flag changed.** While on battery, `/api/info` serves `board_refresh_s`
   already doubled, with no new field. The page reads `/api/info` again every 60 s and applies a changed value
   (today it reads it once, at load, `main.js:235`). No new message type: the SSE stream is unchanged (P2-C3).
-- **Q5 — Threads the profile covers.** One `cProfile.Profile` per server thread: every request handler, every SSE
-  stream, and the server's own background loops (`refresh_round`, reminders, the graph refresh). On stop they are
-  merged with `pstats.Stats.add` into the one file (P2-C1, §6.1).
+- **Q5 — Threads the profile covers.** Every request handler, every SSE stream, and the server's own background
+  loops (`refresh_round`, reminders, the graph refresh), recorded by one process-wide `cProfile.Profile` from start to
+  stop into the one file (P2-C1, §6.1). One profiler, not one per thread: Python 3.12+ `cProfile` is process-wide, and
+  a second profiler raises `ValueError`.
 - **Q6 — Whether `AGENTFLOW_DASHBOARD_PROFILE` stays.** Yes: it is a kept operator feature, not a measurement-only
   hook. It gets a `docs/feature-map.md` entry, a playbook §12 troubleshooting line and a test, as the feature-map
   invariant asks for operator-facing behaviour (P2-C1).
@@ -424,8 +430,8 @@ docs don't settle. No decision record covers them. All four are resolved below; 
 
 - **Q9 — What the P2 plan covers while no profile is recorded.** A headless run can't take the §6.1 profile (it needs
   `AGENTFLOW_DASHBOARD_PROFILE`, which P2-C1 adds, and 10 minutes with a tab open and two active runs). So the P2
-  plan covers only the parts that don't depend on it: P2-C1 (the profile hook, all threads merged into one stats
-  file, with its feature-map entry, playbook §12 line and test) and P2-C2 (the battery thread, the doubled
+  plan covers only the parts that don't depend on it: P2-C1 (the profile hook, every thread in one process-wide
+  stats file, with its feature-map entry, playbook §12 line and test) and P2-C2 (the battery thread, the doubled
   `SSE_POLL_S`, `REFRESH_EVERY_S` and `board_refresh_s`, and the page re-reading `/api/info` every 60 s). Fixes
   (a)–(d) are Deferred tasks in the plan until a human records the profile's top 10 (and, for (c), the event types
   that still refetch) in §6.1. A follow-up run then plans and builds the fixes the profile names. The first run

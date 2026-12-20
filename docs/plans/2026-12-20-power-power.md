@@ -69,7 +69,7 @@ No JS change: `main.js:262-270` already calls `loadInfo()` every 30 s, and `load
   - `profiling(path: str | None) -> contextlib.AbstractContextManager[None]` (a `@contextlib.contextmanager`): with `None`, it does nothing, creates no `Profile` and writes nothing. With a path, it enables one `cProfile.Profile` on entry and, in its own `finally`, disables it and calls `write_stats`. It never raises out of entry or exit for profiling reasons. If `enable()` raises, the body still runs, and on exit the failure line is printed once and nothing is written.
   - `write_stats(profile: cProfile.Profile, path: str) -> bool`: dumps the stats to a `tempfile.mkstemp(dir=<the path's folder>)` file (mode 0600), then `os.replace(tmp, path)`. On any `OSError` or `ValueError` it removes the temp file, writes exactly `agentflow: cannot write the dashboard profile to {path}\n` to `sys.stderr` and returns `False`. It never uses `safeio.replace_file` (that one deletes a folder) and never follows a symlink at `path`. `os.replace` replaces the link itself and refuses a folder.
 
-- [ ] **Step 1: Write the failing tests** in `agentflow/tests/test_dashboard_profile.py`. Use a local `served` helper that builds `make_server(flow_repo.root, flow_repo.cfg, "127.0.0.1", 0, TOKEN)`, runs `dashboard._bring_up(server, announce=lambda _: None)` in a daemon thread, waits for the port, and stops it with `server.close()` + `join(5)`. Pure unit tests call the module directly.
+- [x] **Step 1: Write the failing tests** in `agentflow/tests/test_dashboard_profile.py`. Use a local `served` helper that builds `make_server(flow_repo.root, flow_repo.cfg, "127.0.0.1", 0, TOKEN)`, runs `dashboard._bring_up(server, announce=lambda _: None)` in a daemon thread, waits for the port, and stops it with `server.close()` + `join(5)`. Pure unit tests call the module directly.
 
 ```python
 def test_profile_path_is_none_when_unset_or_empty():
@@ -126,33 +126,33 @@ def test_a_profiler_that_cannot_start_costs_one_line_at_stop(tmp_path, capsys, m
     assert capsys.readouterr().err == f"agentflow: cannot write the dashboard profile to {tmp_path / 'x.prof'}\n"
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_profile.py --import-mode=prepend -q`
 Expected: FAIL (`ModuleNotFoundError: agentflow.dashboard_profile`)
 
-- [ ] **Step 3: Implement `agentflow/dashboard_profile.py`** with the Interfaces above. In `dashboard._bring_up`, read the variable once and wrap everything from the first `threading.Thread(...).start()` through the existing `try/except KeyboardInterrupt/finally` in `with dashboard_profile.profiling(dashboard_profile.profile_path()):`. The existing `finally` (`stopping.set()`, `server_close()`) runs first, then the profile is written. That covers `close()`, Ctrl-C and any other stop. Keep the module docstring short, and say in it why there is one process-wide profiler (Python 3.12+ `cProfile` is `sys.monitoring`-based and records every thread).
+- [x] **Step 3: Implement `agentflow/dashboard_profile.py`** with the Interfaces above. In `dashboard._bring_up`, read the variable once and wrap everything from the first `threading.Thread(...).start()` through the existing `try/except KeyboardInterrupt/finally` in `with dashboard_profile.profiling(dashboard_profile.profile_path()):`. The existing `finally` (`stopping.set()`, `server_close()`) runs first, then the profile is written. That covers `close()`, Ctrl-C and any other stop. Keep the module docstring short, and say in it why there is one process-wide profiler (Python 3.12+ `cProfile` is `sys.monitoring`-based and records every thread).
 
-- [ ] **Step 4: Run the tests and the dashboard suite slice that covers `_bring_up`**
+- [x] **Step 4: Run the tests and the dashboard suite slice that covers `_bring_up`**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_profile.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 5: Docs, in the same change**
+- [x] **Step 5: Docs, in the same change**
   - `docs/feature-map.md`: a new entry `### \`dashboard-profile\`: Profile the dashboard's CPU` under "## Board and backlog", after `board`. Give it a **Files:** line (the `AGENTFLOW_DASHBOARD_PROFILE` environment variable and the stats file it names), a **See it work:** line (`AGENTFLOW_DASHBOARD_PROFILE=dash.prof agentflow dashboard`, Ctrl-C, then `python -m pstats dash.prof`; it keeps running, so it isn't unattended) and a **Code:** line ([dashboard_profile.py](../agentflow/dashboard_profile.py)). Do **not** add a **Commands:** line: `agentflow dashboard` already has its one owner (`board`).
   - `docs/agentflow-playbook.md` §12: one table row. Symptom: "The dashboard uses a lot of CPU while idle". Fix: run it with `AGENTFLOW_DASHBOARD_PROFILE=<file>`, stop it, and read the top cumulative entries with `python -m pstats <file>`. The file covers every server thread.
   - `ARCHITECTURES.md` §5: a row for `dashboard_profile.py` next to the dashboard rows.
   - `docs/specs/agentflow-power-proposal.md` (q2 = A, q1 = A): in §6.1, P2-C1's second bullet and Q5, replace "each … run under their own `cProfile.Profile` … merged with `pstats.Stats.add`" with one process-wide `cProfile.Profile` from start to stop. It records every server thread because Python 3.12+ `cProfile` is process-wide, and a second profiler raises `ValueError`. In §6.2, add one sentence: the fixes (a)–(d) wait for the recorded profile and a follow-up run (q1).
   - `CHANGELOG.md` `## [Unreleased]` → `### Added`: "`AGENTFLOW_DASHBOARD_PROFILE=<file>` profiles every dashboard thread with `cProfile` and writes the stats when the server stops."
 
-- [ ] **Step 6: Verify**
+- [x] **Step 6: Verify**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dashboard_profile.py agentflow/tests/test_feature_map.py agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q`
 Expected: PASS
 Run: `uvx ruff@0.17.4 check .`
 Expected: `All checks passed!`
 
-- [ ] **Step 7: Commit** (the runner commits): "Add AGENTFLOW_DASHBOARD_PROFILE to profile every dashboard thread"
+- [x] **Step 7: Commit** (the runner commits): "Add AGENTFLOW_DASHBOARD_PROFILE to profile every dashboard thread"
 
 ---
 
