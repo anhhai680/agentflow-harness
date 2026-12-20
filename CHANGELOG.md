@@ -7,6 +7,10 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+### Fixed
+
+- `graph build` on Windows: the stdlib parser worker no longer dies for lack of the POSIX-only `resource` module, and the store's file sync opens the file read-write, which Windows needs for `fsync` (#246).
+
 ## [3.93] - 2026-12-20
 
 ### Added
