@@ -24,11 +24,9 @@ if (_ROOT := str(Path(__file__).resolve().parents[1])) not in sys.path:
     sys.path.insert(0, _ROOT)
 from agentflow.cli_context import (_by, _find_repo, _host_line, _human_errors, _load_cfg, _pack_config,
                                    _run_all, _workspace_or_error, repo_root)
-from agentflow.graph_cli import _graph_number, _graph_path, cmd_graph, cmd_graph_mcp
-from agentflow.run_cli import (PARAM_FLAGS, _parse_models, _preflight, _run_cfg, cmd_answer, cmd_approve, cmd_reject,
-                               cmd_resume, cmd_retry, cmd_run)
-from agentflow.views_cli import (_print_retro_due, _print_usage_wait, _table, cmd_agents, cmd_dashboard, cmd_inbox,
-                                 cmd_lessons, cmd_metrics, cmd_scorecard, cmd_status)
+from agentflow.run_cli import _parse_models, _preflight, _run_cfg
+from agentflow import graph_cli, run_cli, views_cli
+from agentflow.views_cli import _print_retro_due, _print_usage_wait, _table
 __all__ = ["_host_line", "repo_root"]  # re-exported: other modules and tests reach them as `flow.<name>`
 
 
@@ -469,13 +467,6 @@ def cmd_attach(args: argparse.Namespace) -> int:
     return 0
 
 
-def _continue_flags(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--no-continue", action="store_true",
-                        help="only record (an approved phase rests as ready); continue later with `agentflow resume`")
-    parser.add_argument("--detach", action="store_true", help="continue the run in the background")
-    parser.add_argument("--config", help="path to a config.yaml (default: the one the run started with)")
-
-
 def _since_date(text: str):
     """`--since YYYY-MM-DD` as midnight UTC of that day."""
     from datetime import UTC, datetime
@@ -486,6 +477,12 @@ def _since_date(text: str):
         return datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=UTC)
     except ValueError as exc:
         raise argparse.ArgumentTypeError(f"{text!r} is not a date: {exc}") from None
+
+
+def _all_flag(parser: argparse.ArgumentParser) -> None:
+    """`--all`: `main` runs the command once for every repository of the workspace (`cli_context._run_all`)."""
+    parser.add_argument("--all", dest="all_repos", action="store_true",
+                        help="run once for every repository of your workspace (`workspace.roots` in your user config)")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -505,8 +502,7 @@ def build_parser() -> argparse.ArgumentParser:
     doc = sub.add_parser("doctor", help="check this machine can run the pack: agent CLIs and logins, gh, the remote, "
                                         "Docker, the state dir and each gate's programs")
     doc.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
-    doc.add_argument("--all", dest="all_repos", action="store_true",
-                     help="run once for every repository of your workspace (`workspace.roots` in your user config)")
+    _all_flag(doc)
     doc.set_defaults(func=cmd_doctor)
 
     check = sub.add_parser("validate", help="check config.yaml: skills, prompts, conditions, references")
@@ -525,88 +521,19 @@ def build_parser() -> argparse.ArgumentParser:
     show.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
     show.set_defaults(func=cmd_config_show)
 
-    status = sub.add_parser("status", help="list runs with phase, step, status and spend, or show one run")
-    status.add_argument("run", nargs="?", help="a run id (or a part of it that matches one run)")
-    status.add_argument("--watch", action="store_true", help="a live board in the terminal (Ctrl-C ends it)")
-    status.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
-    status.add_argument("--all", dest="all_repos", action="store_true",
-                        help="run once for every repository of your workspace (`workspace.roots` in your user config)")
-    status.set_defaults(func=cmd_status)
+    _all_flag(views_cli.add_status(sub))
+    _all_flag(views_cli.add_agents(sub))
+    _all_flag(views_cli.add_inbox(sub))
 
-    agents = sub.add_parser("agents", help="every agent process running now, across runs")
-    agents.add_argument("--watch", action="store_true", help="refresh on every new event (Ctrl-C ends it)")
-    agents.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
-    agents.add_argument("--all", dest="all_repos", action="store_true",
-                        help="run once for every repository of your workspace (`workspace.roots` in your user config)")
-    agents.set_defaults(func=cmd_agents)
+    run_cli.add_answer(sub)
 
-    inbox = sub.add_parser("inbox", help="every run waiting on a human, with its questions")
-    inbox.add_argument("--all", dest="all_repos", action="store_true",
-                       help="run once for every repository of your workspace (`workspace.roots` in your user config)")
-    inbox.set_defaults(func=cmd_inbox)
+    run_cli.add_approve(sub)
 
-    ans = sub.add_parser("answer", help="answer the questions a run is waiting on")
-    ans.add_argument("run")
-    ans.add_argument("--set", action="append", default=[], metavar="Q=ANSWER", help="answer one question; repeat for more")
-    ans.add_argument("--by", help="who is answering (default: the current user)")
-    ans.add_argument("--key", help="answer a parked step's questions (default: what the run waits on)")
-    ans.add_argument("--record", action="store_true",
-                     help="write the answers into the spec as a decision (a spec_gap answer always is)")
-    _continue_flags(ans)
-    ans.set_defaults(func=cmd_answer)
+    run_cli.add_reject(sub)
 
-    app = sub.add_parser("approve", help="approve a phase (plan or plan_approved) or clear an inner checkpoint")
-    app.add_argument("run")
-    app.add_argument("target")
-    app.add_argument("--by", help="who is approving (default: the current user)")
-    app.add_argument("--note", help="what to tell the agent an approved stop resumes (what changed, what to do)")
-    app.add_argument("--budget", type=float, help="set the run's hard budget (USD); without it, approving a hard-budget "
-                                                  "stop allows the spend so far plus one soft budget (run_budget_usd)")
-    app.add_argument("--constraint", action="store_true",
-                     help="lift a constraint gate (guardrails.constraint_override) as a person: the runner writes the "
-                          "override commit with your name in the pack's human-only trailer")
-    _continue_flags(app)
-    app.set_defaults(func=cmd_approve)
+    run_cli.add_run(sub)
 
-    rej = sub.add_parser("reject", help="send a phase back for a refine round with a note")
-    rej.add_argument("run")
-    rej.add_argument("target")
-    rej.add_argument("--note", required=True, help="what to change")
-    rej.add_argument("--by", help="who is rejecting (default: the current user)")
-    _continue_flags(rej)
-    rej.set_defaults(func=cmd_reject)
-
-    run = sub.add_parser("run", help="start the workflow for a lane; it stops for a human after each phase with needs_approval: true")
-    run.add_argument("lane", help="the kind of work, which selects the workflow's steps: feature, bug, vuln, eval or design")
-    flag_help = {"advisory": "a GHSA or CVE id: the vuln lane reads it from GitHub's advisory database (with --package, "
-                             "--manifest)",
-                 "package": "with --advisory: the package the run upgrades", "manifest": "with --advisory: the "
-                 "manifest that pins the package, a file at project.fork_from"}
-    for flag in PARAM_FLAGS:
-        if flag == "issue":  # `--work-item` is the same parameter; giving both is an argument error
-            issue_flags = run.add_mutually_exclusive_group()
-            issue_flags.add_argument("--issue", help="the run's issue (an Azure Boards work item number or AB#N, on a Boards tracker)")
-            issue_flags.add_argument("--work-item", dest="issue", help="an Azure Boards work item number: an alias of --issue")
-            continue
-        run.add_argument(f"--{flag}", help=flag_help.get(flag, f"the run's {flag}"))
-    run.add_argument("--from", dest="from_phase", help="start at this phase instead of the first")
-    run.add_argument("--to", dest="to_phase", help="end the run once this phase is approved")
-    run.add_argument("--model", action="append", default=[], metavar="PHASE=MODEL", help="override one phase's model")
-    run.add_argument("--new-module", help="a module not in the capability map yet, as JSON "
-                     '{"module": ..., "responsibility": ..., "deps": [...]}: the run adds its row first')
-    run.add_argument("--dry-run", action="store_true", help="print the agent and gate commands; create and call nothing")
-    run.add_argument("--detach", action="store_true", help="run in the background after starting")
-    run.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
-    run.set_defaults(func=cmd_run)
-
-    res = sub.add_parser("resume", help="continue a run from where it stopped")
-    res.add_argument("run")
-    res.add_argument("--mark-done", action="store_true",
-                     help="on a ready run: skip the remaining phases and go straight to the last one, which opens the draft PR")
-    res.add_argument("--by", help="who is marking the run done (default: the current user)")
-    res.add_argument("--detach", action="store_true", help="continue in the background")
-    res.add_argument("--config", help="path to a config.yaml (default: the one the run started with)")
-    res.set_defaults(func=cmd_resume)
+    run_cli.add_resume(sub)
 
     exp = sub.add_parser("explain", help="show what a lane would run now, from files and git (no agent calls)")
     exp.add_argument("lane")
@@ -623,8 +550,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     nxt = sub.add_parser("next", help="the lane, stage and next skill for the repo as it stands now")
     nxt.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
-    nxt.add_argument("--all", dest="all_repos", action="store_true",
-                     help="run once for every repository of your workspace (`workspace.roots` in your user config)")
+    _all_flag(nxt)
     nxt.set_defaults(func=cmd_next)
 
     blg = sub.add_parser("backlog", help="the Backlog: mark a module finished by hand, or list and edit backlog.yml")
@@ -686,32 +612,9 @@ def build_parser() -> argparse.ArgumentParser:
     que.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
     que.set_defaults(func=cmd_queue)
 
-    met = sub.add_parser("metrics", help="where runs spent time and money: by phase, wait, model and effort")
-    met.add_argument("run", nargs="?", help="one run (default: every run started in the date range)")
-    met.add_argument("--lane", help="only this lane's runs")
-    met.add_argument("--from", dest="date_from", metavar="YYYY-MM-DD", help="runs started on or after (default: the 1st of this month)")
-    met.add_argument("--to", dest="date_to", metavar="YYYY-MM-DD", help="runs started on or before (default: today)")
-    met.add_argument("--all", action="store_true", help="every run, whenever it started")
-    shape = met.add_mutually_exclusive_group()
-    shape.add_argument("--json", action="store_true", help="the full data as JSON")
-    shape.add_argument("--csv", action="store_true", help="one row per run, phase, model and effort")
-    met.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
-    met.set_defaults(func=cmd_metrics)
-
-    sco = sub.add_parser("scorecard", help="the finished runs' signals against a frozen baseline, conformance first")
-    sco.add_argument("--lane", help="only this lane")
-    sco.add_argument("--from", dest="date_from", metavar="YYYY-MM-DD", help="runs that ended on or after")
-    sco.add_argument("--to", dest="date_to", metavar="YYYY-MM-DD", help="runs that ended on or before")
-    sco.add_argument("--json", action="store_true", help="the full data as JSON")
-    sco.add_argument("--freeze", action="store_true", help="record the baseline from the finished runs in range")
-    sco.add_argument("--replace", action="store_true", help="with --freeze: replace a baseline that already exists")
-    sco.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
-    sco.set_defaults(func=cmd_scorecard)
-
-    les = sub.add_parser("lessons", help="each lesson's target signal before and after the runs that carried it")
-    les.add_argument("--json", action="store_true", help="the full data as JSON")
-    les.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
-    les.set_defaults(func=cmd_lessons)
+    views_cli.add_metrics(sub)
+    views_cli.add_scorecard(sub)
+    views_cli.add_lessons(sub)
 
     ret_o = sub.add_parser("retro", help="learn from the runs that ended since the last retro: a draft PR that "
                                          "changes only the lessons file")
@@ -750,23 +653,14 @@ def build_parser() -> argparse.ArgumentParser:
     arc.add_argument("--by", help="who is archiving (default: the current user)")
     arc.set_defaults(func=cmd_archive)
 
-    ret = sub.add_parser("retry", help="run a step again in a fresh session (default: the failed step), then go on")
-    ret.add_argument("run")
-    ret.add_argument("key", nargs="?", help="the step key to retry (default: the run's failed step)")
-    ret.add_argument("--by", help="who is retrying (default: the current user)")
-    ret.add_argument("--reason", metavar="TEXT", help="why the step is retried; recorded for the run's lessons")
-    _continue_flags(ret)
-    ret.set_defaults(func=cmd_retry)
+    run_cli.add_retry(sub)
 
     att = sub.add_parser("attach", help="open the waiting step's agent session interactively in its worktree")
     att.add_argument("run")
     att.add_argument("--config", help="path to a config.yaml (default: the one the run started with)")
     att.set_defaults(func=cmd_attach)
 
-    das = sub.add_parser("dashboard", help="the local Kanban board and Agents view (127.0.0.1, token-protected)")
-    das.add_argument("--port", type=int, help="the port (default: dashboard.port; 0 picks a free one)")
-    das.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
-    das.set_defaults(func=cmd_dashboard)
+    views_cli.add_dashboard(sub)
 
     wks = sub.add_parser("workspace", help="the repositories of your workspace (`workspace` in your user config)")
     wks_sub = wks.add_subparsers(dest="workspace_command", required=True)
@@ -774,108 +668,7 @@ def build_parser() -> argparse.ArgumentParser:
     wks_list.add_argument("--json", action="store_true", help="print the repositories and the skipped entries as JSON")
     wks_list.set_defaults(func=cmd_workspace_list)
 
-    from agentflow.graph_model import NODE_KINDS
-    from agentflow.graph_walk import DIRECTIONS
-
-    gph = sub.add_parser("graph", help="the knowledge graph of the base branch's code and docs: build, status, query, show, why, "
-                                       "flow, card")
-    gph_sub = gph.add_subparsers(dest="graph_command", required=True)
-
-    def _graph_arg(parser: argparse.ArgumentParser, with_json: bool = True) -> None:
-        if with_json:
-            parser.add_argument("--json", action="store_true", help="print the data as JSON")
-        parser.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
-        parser.set_defaults(func=cmd_graph)
-
-    gph_build = gph_sub.add_parser("build", help="index the base branch's commit; later builds parse only what changed")
-    gph_build.add_argument("--full", action="store_true", help="index every file again, keeping nothing of the last build")
-    gph_build.add_argument("--all", dest="graph_all", action="store_true",
-                           help="build each indexed repository of your workspace, then link them (workspace.graph)")
-    _graph_arg(gph_build, with_json=False)
-    gph_status = gph_sub.add_parser("status", help="the indexed commit, its counts and its languages")
-    gph_status.add_argument("--all", dest="graph_all", action="store_true",
-                            help="each indexed repository of your workspace, then the links between them")
-    _graph_arg(gph_status)
-    gph_query = gph_sub.add_parser("query", help="search the index for nodes by name, path and text")
-    gph_query.add_argument("text", metavar="TEXT", help="the words to look for")
-    gph_query.add_argument("--kind", choices=NODE_KINDS, help="only nodes of this kind")
-    gph_query.add_argument("--limit", type=_graph_number(1, 50), default=10, metavar="N",
-                           help="most hits to show, 1 to 50 (default 10)")
-    _graph_arg(gph_query)
-    gph_show = gph_sub.add_parser("show", help="one node (by id or file path) and the nodes linked to it")
-    gph_show.add_argument("target", metavar="TARGET", help="a node id, or a file path")
-    gph_show.add_argument("--depth", type=_graph_number(1, 3), default=1, metavar="N",
-                          help="how many links away to follow, 1 to 3 (default 1)")
-    _graph_arg(gph_show)
-    gph_why = gph_sub.add_parser("why", help="what explains a file or a symbol: the docs, runs, items, specs, decisions and PRs")
-    gph_why.add_argument("target", metavar="TARGET", help="a file path or a node id (a symbol is taken as its file)")
-    _graph_arg(gph_why)
-    gph_impact = gph_sub.add_parser("impact", help="the users of a change: files here, and rows in the workspace's other repositories")
-    gph_impact.add_argument("--base", metavar="COMMIT",
-                            help="the full id of the commit to diff against (default: the commit the index was built at)")
-    gph_impact.add_argument("--path", action="append", type=_graph_path, metavar="PATH",
-                            help="a changed path, repeatable (default: the tracked paths that differ from --base)")
-    _graph_arg(gph_impact)
-    gph_flow = gph_sub.add_parser("flow", help="what a route, symbol or file calls, stores and renders (or, with --direction in, "
-                                               "what reaches it), as an outline")
-    gph_flow.add_argument("target", metavar="TARGET", help="a node id, a path, a name or an item id")
-    gph_flow.add_argument("--direction", choices=DIRECTIONS, default="out",
-                          help="out: what the target uses; in: what reaches it (default out)")
-    gph_flow.add_argument("--depth", type=_graph_number(1, 8), default=4, metavar="N",
-                          help="how many hops to follow, 1 to 8 (default 4)")
-    gph_flow.add_argument("--max-nodes", dest="max_nodes", type=_graph_number(1, 300), default=60, metavar="N",
-                          help="most nodes to show, 1 to 300 (default 60); the rest is counted as `more`")
-    gph_flow.add_argument("--all-edges", dest="all_edges", action="store_true",
-                          help="also follow the `inherits` and `references` edges a walk leaves out by default")
-    gph_flow.add_argument("--why", action="store_true", help="add each node's pointers to the docs, items and runs that explain it")
-    gph_flow.add_argument("--include-tests", dest="include_tests", action="store_true",
-                          help="list the tests that reach the walk (always listed with --direction in)")
-    _graph_arg(gph_flow)
-    gph_card = gph_sub.add_parser("card", help="the repository on one page: its entry points, entities, packages and tests")
-    _graph_arg(gph_card)
-    gph_diagram = gph_sub.add_parser("diagram", help="a Mermaid diagram of the index: repos, module, domain, flow or trace")
-    diagram_sub = gph_diagram.add_subparsers(dest="diagram_view", required=True)
-    for view, summary in (("repos", "the workspace's repositories and the links between them"),
-                          ("module", "a file or directory (or the whole repository), and what imports, tests and is imported by it"),
-                          ("domain", "the entities and tables of the repository, or one entity and what reaches it"),
-                          ("flow", "a route, symbol or file, and what it calls and imports, outward"),
-                          ("trace", "a backlog item, spec or run, down to the files its PRs touched")):
-        view_parser = diagram_sub.add_parser(view, help=summary)
-        if view in ("module", "domain"):
-            view_parser.add_argument("target", metavar="TARGET", nargs="?", default="",
-                                     help="a node id, a path, a name or an item id (default: the whole repository)"
-                                     if view == "module" else "an entity, table or node id (default: every entity)")
-        elif view != "repos":
-            view_parser.add_argument("target", metavar="TARGET", help="a node id, a path, a name or an item id")
-        if view == "module":
-            view_parser.add_argument("--expand", action="append", default=[], type=_graph_path, metavar="DIR",
-                                     help="open this directory into its own children (a directory target; at most 8 times)")
-        if view == "domain":
-            view_parser.add_argument("--why", action="store_true",
-                                     help="add each node's pointers to the docs, items and runs that explain it")
-        if view in ("module", "flow"):
-            view_parser.add_argument("--depth", type=_graph_number(1, 3 if view == "module" else 8),
-                                     default=1 if view == "module" else 4, metavar="N",
-                                     help="how many hops to follow, 1 to 3 (default 1)" if view == "module"
-                                     else "how many hops to follow, 1 to 8 (default 4)")
-        if view == "flow":
-            view_parser.add_argument("--direction", choices=DIRECTIONS, default="out",
-                                     help="out: what the target uses; in: what reaches it (default out)")
-        view_parser.add_argument("--max-nodes", dest="max_nodes", type=_graph_number(1, 300), default=60, metavar="N",
-                                 help="most nodes to draw, 1 to 300 (default 60); the rest is one 'and N more' node")
-        _graph_arg(view_parser)
-    gph_links = gph_sub.add_parser("links", help="the workspace.calls lines the index proposes: propose, confirm")
-    links_sub = gph_links.add_subparsers(dest="links_command", required=True)
-    links_propose = links_sub.add_parser("propose", help="the proposed `workspace.calls` lines, each with its evidence, "
-                                                         "and the cluster names that matched no repository")
-    links_propose.add_argument("--json", action="store_true", help="print the data as JSON")
-    links_propose.set_defaults(func=cmd_graph)
-    links_confirm = links_sub.add_parser("confirm", help="add the named proposals to your user config's workspace.calls")
-    links_confirm.add_argument("ids", metavar="N", nargs="+", help="a proposal's id, as `graph links propose` prints it")
-    links_confirm.set_defaults(func=cmd_graph)
-    gph_mcp = gph_sub.add_parser("mcp", help="serve the graph's read-only tools over MCP on stdio")
-    gph_mcp.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
-    gph_mcp.set_defaults(func=cmd_graph_mcp)
+    graph_cli.add_graph(sub)
     return parser
 
 

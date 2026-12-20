@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.95] - 2026-12-20
+
+### Changed
+
+- The argparse declarations of the `status`, `agents`, `inbox`, `metrics`, `scorecard`, `lessons`, `dashboard`, `answer`, `approve`, `reject`, `run`, `resume`, `retry` and `graph` commands moved from `flow.py` into their handlers' modules (`add_<command>` in `views_cli.py`, `run_cli.py` and `graph_cli.py`), with the ownership rule in `ARCHITECTURES.md` §5.1. `--help` and every flag are unchanged (#228).
+
 ### Fixed
 
 - On native Windows, a run now pins `agentflow.exe` as the graph command (`C:/…` form), so read-only sessions get their `graph` rules; `graph impact --path` takes backslash paths; and publishing the index or links file waits out a reader that holds it open (#247).

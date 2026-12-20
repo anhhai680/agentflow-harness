@@ -1,5 +1,6 @@
 """The commands that start a run (`run`) or continue one after a human acts (`answer`, `approve`, `reject`, `resume`,
-`retry`), with their shared tail `_continue`. `flow.py`'s parser dispatches here, and its `queue`, `retro`, `attach`
+`retry`), with their shared tail `_continue`. Each command declares its own flags in an `add_<command>` function that
+`flow.py`'s `build_parser` calls, and `flow.py`'s `queue`, `retro`, `attach`
 and `explain` reuse `_preflight`, `_run_cfg` and `_parse_models`; this module never imports `flow`."""
 
 from __future__ import annotations
@@ -99,6 +100,26 @@ def cmd_answer(args: argparse.Namespace) -> int:
         return 1
 
 
+def _continue_flags(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--no-continue", action="store_true",
+                        help="only record (an approved phase rests as ready); continue later with `agentflow resume`")
+    parser.add_argument("--detach", action="store_true", help="continue the run in the background")
+    parser.add_argument("--config", help="path to a config.yaml (default: the one the run started with)")
+
+
+def add_answer(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
+    ans = sub.add_parser("answer", help="answer the questions a run is waiting on")
+    ans.add_argument("run")
+    ans.add_argument("--set", action="append", default=[], metavar="Q=ANSWER", help="answer one question; repeat for more")
+    ans.add_argument("--by", help="who is answering (default: the current user)")
+    ans.add_argument("--key", help="answer a parked step's questions (default: what the run waits on)")
+    ans.add_argument("--record", action="store_true",
+                     help="write the answers into the spec as a decision (a spec_gap answer always is)")
+    _continue_flags(ans)
+    ans.set_defaults(func=cmd_answer)
+    return ans
+
+
 def _after_answer(run, key: str, args: argparse.Namespace) -> int:
     """D13: continue the run; when the answered checkpoint ends its phase, offer that phase's approval."""
     from agentflow.hitl import approve
@@ -171,6 +192,22 @@ def cmd_approve(args: argparse.Namespace) -> int:
         return 1
 
 
+def add_approve(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
+    app = sub.add_parser("approve", help="approve a phase (plan or plan_approved) or clear an inner checkpoint")
+    app.add_argument("run")
+    app.add_argument("target")
+    app.add_argument("--by", help="who is approving (default: the current user)")
+    app.add_argument("--note", help="what to tell the agent an approved stop resumes (what changed, what to do)")
+    app.add_argument("--budget", type=float, help="set the run's hard budget (USD); without it, approving a hard-budget "
+                                                  "stop allows the spend so far plus one soft budget (run_budget_usd)")
+    app.add_argument("--constraint", action="store_true",
+                     help="lift a constraint gate (guardrails.constraint_override) as a person: the runner writes the "
+                          "override commit with your name in the pack's human-only trailer")
+    _continue_flags(app)
+    app.set_defaults(func=cmd_approve)
+    return app
+
+
 def cmd_reject(args: argparse.Namespace) -> int:
     from agentflow.hitl import reject
     from agentflow.state import find_run
@@ -187,6 +224,17 @@ def cmd_reject(args: argparse.Namespace) -> int:
     except _human_errors() as exc:
         print(f"error: {exc}")
         return 1
+
+
+def add_reject(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
+    rej = sub.add_parser("reject", help="send a phase back for a refine round with a note")
+    rej.add_argument("run")
+    rej.add_argument("target")
+    rej.add_argument("--note", required=True, help="what to change")
+    rej.add_argument("--by", help="who is rejecting (default: the current user)")
+    _continue_flags(rej)
+    rej.set_defaults(func=cmd_reject)
+    return rej
 
 
 # --------------------------------------------------------------------------- running
@@ -368,6 +416,32 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 0
 
 
+def add_run(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
+    run = sub.add_parser("run", help="start the workflow for a lane; it stops for a human after each phase with needs_approval: true")
+    run.add_argument("lane", help="the kind of work, which selects the workflow's steps: feature, bug, vuln, eval or design")
+    flag_help = {"advisory": "a GHSA or CVE id: the vuln lane reads it from GitHub's advisory database (with --package, "
+                             "--manifest)",
+                 "package": "with --advisory: the package the run upgrades", "manifest": "with --advisory: the "
+                 "manifest that pins the package, a file at project.fork_from"}
+    for flag in PARAM_FLAGS:
+        if flag == "issue":  # `--work-item` is the same parameter; giving both is an argument error
+            issue_flags = run.add_mutually_exclusive_group()
+            issue_flags.add_argument("--issue", help="the run's issue (an Azure Boards work item number or AB#N, on a Boards tracker)")
+            issue_flags.add_argument("--work-item", dest="issue", help="an Azure Boards work item number: an alias of --issue")
+            continue
+        run.add_argument(f"--{flag}", help=flag_help.get(flag, f"the run's {flag}"))
+    run.add_argument("--from", dest="from_phase", help="start at this phase instead of the first")
+    run.add_argument("--to", dest="to_phase", help="end the run once this phase is approved")
+    run.add_argument("--model", action="append", default=[], metavar="PHASE=MODEL", help="override one phase's model")
+    run.add_argument("--new-module", help="a module not in the capability map yet, as JSON "
+                     '{"module": ..., "responsibility": ..., "deps": [...]}: the run adds its row first')
+    run.add_argument("--dry-run", action="store_true", help="print the agent and gate commands; create and call nothing")
+    run.add_argument("--detach", action="store_true", help="run in the background after starting")
+    run.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
+    run.set_defaults(func=cmd_run)
+    return run
+
+
 def cmd_resume(args: argparse.Namespace) -> int:
     from agentflow.hitl import refuse_retro
     from agentflow.run_control import mark_done
@@ -382,6 +456,18 @@ def cmd_resume(args: argparse.Namespace) -> int:
     except _human_errors() as exc:
         print(f"error: {exc}")
         return 1
+
+
+def add_resume(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
+    res = sub.add_parser("resume", help="continue a run from where it stopped")
+    res.add_argument("run")
+    res.add_argument("--mark-done", action="store_true",
+                     help="on a ready run: skip the remaining phases and go straight to the last one, which opens the draft PR")
+    res.add_argument("--by", help="who is marking the run done (default: the current user)")
+    res.add_argument("--detach", action="store_true", help="continue in the background")
+    res.add_argument("--config", help="path to a config.yaml (default: the one the run started with)")
+    res.set_defaults(func=cmd_resume)
+    return res
 
 
 def _parse_models(pairs: list[str], phases: dict) -> dict[str, str]:
@@ -408,3 +494,14 @@ def cmd_retry(args: argparse.Namespace) -> int:
     except _human_errors() as exc:
         print(f"error: {exc}")
         return 1
+
+
+def add_retry(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
+    ret = sub.add_parser("retry", help="run a step again in a fresh session (default: the failed step), then go on")
+    ret.add_argument("run")
+    ret.add_argument("key", nargs="?", help="the step key to retry (default: the run's failed step)")
+    ret.add_argument("--by", help="who is retrying (default: the current user)")
+    ret.add_argument("--reason", metavar="TEXT", help="why the step is retried; recorded for the run's lessons")
+    _continue_flags(ret)
+    ret.set_defaults(func=cmd_retry)
+    return ret

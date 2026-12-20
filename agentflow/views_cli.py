@@ -142,6 +142,15 @@ def cmd_status(args: argparse.Namespace) -> int:
     return 0
 
 
+def add_status(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
+    status = sub.add_parser("status", help="list runs with phase, step, status and spend, or show one run")
+    status.add_argument("run", nargs="?", help="a run id (or a part of it that matches one run)")
+    status.add_argument("--watch", action="store_true", help="a live board in the terminal (Ctrl-C ends it)")
+    status.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
+    status.set_defaults(func=cmd_status)
+    return status
+
+
 def cmd_inbox(args: argparse.Namespace) -> int:
     from agentflow.config import PR_SYNC_PIPELINE, RETRO_PIPELINE
     from agentflow.hitl import inbox_items
@@ -188,6 +197,12 @@ def cmd_inbox(args: argparse.Namespace) -> int:
     return 0
 
 
+def add_inbox(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
+    inbox = sub.add_parser("inbox", help="every run waiting on a human, with its questions")
+    inbox.set_defaults(func=cmd_inbox)
+    return inbox
+
+
 def _watch(args: argparse.Namespace, build) -> int:
     """Re-render `build(cfg, repo)` on every change to the runs, sending due reminders once a minute."""
     from agentflow.hitl import remind_due
@@ -219,6 +234,14 @@ def cmd_agents(args: argparse.Namespace) -> int:
     return 0
 
 
+def add_agents(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
+    agents = sub.add_parser("agents", help="every agent process running now, across runs")
+    agents.add_argument("--watch", action="store_true", help="refresh on every new event (Ctrl-C ends it)")
+    agents.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
+    agents.set_defaults(func=cmd_agents)
+    return agents
+
+
 def cmd_metrics(args: argparse.Namespace) -> int:
     """Time and cost by phase, bucket and model · effort: one run, or every run started in a date range."""
     import json as _json
@@ -245,6 +268,21 @@ def cmd_metrics(args: argparse.Namespace) -> int:
     else:
         print(metrics_table(view))
     return 0
+
+
+def add_metrics(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
+    met = sub.add_parser("metrics", help="where runs spent time and money: by phase, wait, model and effort")
+    met.add_argument("run", nargs="?", help="one run (default: every run started in the date range)")
+    met.add_argument("--lane", help="only this lane's runs")
+    met.add_argument("--from", dest="date_from", metavar="YYYY-MM-DD", help="runs started on or after (default: the 1st of this month)")
+    met.add_argument("--to", dest="date_to", metavar="YYYY-MM-DD", help="runs started on or before (default: today)")
+    met.add_argument("--all", action="store_true", help="every run, whenever it started")
+    shape = met.add_mutually_exclusive_group()
+    shape.add_argument("--json", action="store_true", help="the full data as JSON")
+    shape.add_argument("--csv", action="store_true", help="one row per run, phase, model and effort")
+    met.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
+    met.set_defaults(func=cmd_metrics)
+    return met
 
 
 def cmd_scorecard(args: argparse.Namespace) -> int:
@@ -283,6 +321,19 @@ def cmd_scorecard(args: argparse.Namespace) -> int:
     return 0
 
 
+def add_scorecard(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
+    sco = sub.add_parser("scorecard", help="the finished runs' signals against a frozen baseline, conformance first")
+    sco.add_argument("--lane", help="only this lane")
+    sco.add_argument("--from", dest="date_from", metavar="YYYY-MM-DD", help="runs that ended on or after")
+    sco.add_argument("--to", dest="date_to", metavar="YYYY-MM-DD", help="runs that ended on or before")
+    sco.add_argument("--json", action="store_true", help="the full data as JSON")
+    sco.add_argument("--freeze", action="store_true", help="record the baseline from the finished runs in range")
+    sco.add_argument("--replace", action="store_true", help="with --freeze: replace a baseline that already exists")
+    sco.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
+    sco.set_defaults(func=cmd_scorecard)
+    return sco
+
+
 def cmd_lessons(args: argparse.Namespace) -> int:
     """Every lesson, with its target signal before and after the runs that carried it."""
     import json as _json
@@ -297,6 +348,14 @@ def cmd_lessons(args: argparse.Namespace) -> int:
         return 1
     print(_json.dumps(view, indent=2) if args.json else lessons_table(view))
     return 0
+
+
+def add_lessons(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
+    les = sub.add_parser("lessons", help="each lesson's target signal before and after the runs that carried it")
+    les.add_argument("--json", action="store_true", help="the full data as JSON")
+    les.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
+    les.set_defaults(func=cmd_lessons)
+    return les
 
 
 def _user_file_shown() -> str:
@@ -382,3 +441,11 @@ def cmd_dashboard(args: argparse.Namespace) -> int:
         print(f"error: {exc}")
         return 1
     return 0
+
+
+def add_dashboard(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
+    das = sub.add_parser("dashboard", help="the local Kanban board and Agents view (127.0.0.1, token-protected)")
+    das.add_argument("--port", type=int, help="the port (default: dashboard.port; 0 picks a free one)")
+    das.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
+    das.set_defaults(func=cmd_dashboard)
+    return das
