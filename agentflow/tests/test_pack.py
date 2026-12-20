@@ -563,13 +563,15 @@ def test_raw_state_dir_reads_nothing_from_a_hostile_pack(tmp_path):
     assert pack._raw_state_dir(config) is None  # over the byte cap: not parsed
 
 
-def test_raw_state_dir_does_not_build_a_merge_key_chain(tmp_path):
-    import time
-
+def test_raw_state_dir_does_not_build_a_merge_key_chain(tmp_path, monkeypatch):
+    """The chain is refused from the composed node graph, so PyYAML's constructor never runs on it. Asserted on the
+    constructor itself, not on elapsed time, so a loaded machine can't fail it."""
     from test_layers import merge_chain
 
+    def built(*args, **kwargs):
+        raise AssertionError("the merge key chain was handed to the constructor")
+
+    monkeypatch.setattr(yaml.SafeLoader, "construct_document", built)
     config = tmp_path / "config.yaml"
     config.write_text("paths: {state_dir: /x}\n" + merge_chain(), encoding="utf-8")
-    started = time.monotonic()
     assert pack._raw_state_dir(config) is None
-    assert time.monotonic() - started < 2

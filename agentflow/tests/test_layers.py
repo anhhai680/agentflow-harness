@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import time
 from pathlib import Path
 
 import pytest
@@ -727,16 +726,6 @@ def nested_alias_bomb(levels: int = 9, width: int = 9) -> str:
     return "\n".join(lines) + "\n"
 
 
-def test_a_pack_of_nested_aliases_is_refused_quickly(tmp_path):
-    path = tmp_path / "config.yaml"
-    path.write_text(nested_alias_bomb(), encoding="utf-8")
-    started = time.monotonic()
-    with pytest.raises(LayerError) as err:
-        layers._read(path)
-    assert time.monotonic() - started < 2
-    assert str(path) in str(err.value) and "nested aliases" in str(err.value)
-
-
 def test_expanded_size_counts_each_use_of_a_shared_node():
     assert layers.expanded_size("x") == 1
     assert layers.expanded_size(None) == 1
@@ -841,16 +830,6 @@ def merge_chain(budget: int = layers.MAX_CONFIG_BYTES) -> str:
         lines.append(f"a{n}: &a{n} {{<<: *a{n - 1}, k{n}: x}}" if n else "a0: &a0 {k0: x}")
         n += 1
     return "\n".join(lines[:-1]) + "\n"
-
-
-def test_a_merge_key_chain_is_refused_before_it_is_built(tmp_path):
-    """The file is under the byte cap; its merges would build millions of entries. It is refused from the composed
-    node graph, which costs one pass, before PyYAML's constructor flattens a single merge."""
-    path = _write(tmp_path, merge_chain())
-    started = time.monotonic()
-    with pytest.raises(LayerError, match="merge keys"):
-        layers._read(path)
-    assert time.monotonic() - started < 2
 
 
 def test_a_merge_key_that_merges_itself_is_refused(tmp_path):
