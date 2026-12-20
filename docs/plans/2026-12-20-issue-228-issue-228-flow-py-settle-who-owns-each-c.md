@@ -204,25 +204,25 @@ All four tasks edit `flow.py`, so they run in sequence; none is in a parallel gr
   -> argparse.ArgumentParser` (C1); `run_cli._continue_flags(parser: argparse.ArgumentParser) -> None` (moved, body
   unchanged).
 
-- [ ] **Step 1: Confirm the starting point.** Re-create the check script if `/tmp/issue-228-help/dump_help.py` is
+- [x] **Step 1: Confirm the starting point.** Re-create the check script if `/tmp/issue-228-help/dump_help.py` is
   missing, rebuild `before.txt` if missing, and run
   `uv run --no-project --with pyyaml python -c "from agentflow.run_cli import add_run"`.
   Expected: `ImportError: cannot import name 'add_run'`.
-- [ ] **Step 2: Move `_continue_flags`** unedited from `flow.py` to `run_cli.py`.
-- [ ] **Step 3: Move the six blocks** of spec §2's `run_cli.py` rows into `add_answer`, `add_approve`, `add_reject`,
+- [x] **Step 2: Move `_continue_flags`** unedited from `flow.py` to `run_cli.py`.
+- [x] **Step 3: Move the six blocks** of spec §2's `run_cli.py` rows into `add_answer`, `add_approve`, `add_reject`,
   `add_run` (with its local `flag_help` dict, the `PARAM_FLAGS` loop and the `--issue`/`--work-item` exclusive group,
   unedited), `add_resume`, `add_retry`, each returning its parser. In `build_parser`, at the same positions, call
   `run_cli.add_answer(sub)`, `run_cli.add_approve(sub)`, `run_cli.add_reject(sub)`, `run_cli.add_run(sub)`,
   `run_cli.add_resume(sub)` and, after `archive`, `run_cli.add_retry(sub)`.
-- [ ] **Step 4: Trim `flow.py`'s imports**: module import becomes `from agentflow import run_cli, views_cli`; the
+- [x] **Step 4: Trim `flow.py`'s imports**: module import becomes `from agentflow import run_cli, views_cli`; the
   `run_cli` name import becomes `_parse_models, _preflight, _run_cfg` only (drops `PARAM_FLAGS` and the six `cmd_*`).
-- [ ] **Step 5: Help check** (`after.txt`, `cmp`). Expected: no output; the `--issue`/`--work-item` sample still reads `exit 2`.
-- [ ] **Step 6: Grep checks.** `grep -n '_continue_flags\|PARAM_FLAGS' agentflow/flow.py` → nothing.
+- [x] **Step 5: Help check** (`after.txt`, `cmp`). Expected: no output; the `--issue`/`--work-item` sample still reads `exit 2`.
+- [x] **Step 6: Grep checks.** `grep -n '_continue_flags\|PARAM_FLAGS' agentflow/flow.py` → nothing.
   `grep -n 'agentflow.flow\|import flow' agentflow/run_cli.py` → nothing.
-- [ ] **Step 7: Update the `run_cli.py` row** of `ARCHITECTURES.md` §5.1: "Dispatched by `flow.py`'s parser" becomes
+- [x] **Step 7: Update the `run_cli.py` row** of `ARCHITECTURES.md` §5.1: "Dispatched by `flow.py`'s parser" becomes
   "Declares its commands' flags (`add_answer`, `add_approve`, `add_reject`, `add_run`, `add_resume`, `add_retry`, with
   `_continue_flags`), which `flow.py`'s `build_parser` calls in `--help` order"; keep the rest.
-- [ ] **Step 8: Run tests and lint.**
+- [x] **Step 8: Run tests and lint.**
   `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_feature_map.py agentflow/tests/test_hitl.py agentflow/tests/test_control_cmds.py agentflow/tests/test_new_module.py agentflow/tests/test_retro.py agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q`
   Expected: all pass. `uvx ruff@0.17.4 check .` → `All checks passed!`. `git diff --exit-code -- agentflow/tests/` → exit 0.
 
