@@ -460,7 +460,7 @@ def _unlink(path: Path) -> None:
         pass
 
 
-def _fsync(path: Path, flags: int = os.O_RDONLY) -> None:
+def _fsync(path: Path, flags: int = os.O_RDWR) -> None:  # Windows refuses to fsync a read-only descriptor (#246)
     fd = os.open(path, flags)
     try:
         os.fsync(fd)
