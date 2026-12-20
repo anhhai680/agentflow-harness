@@ -380,7 +380,7 @@ def begin(path: Path, fresh: bool = False, *, checkout: Path | None = None) -> t
     return conn, temp
 
 
-def _fsync(path: Path, flags: int = os.O_RDONLY) -> None:
+def _fsync(path: Path, flags: int = os.O_RDWR) -> None:  # Windows refuses to fsync a read-only descriptor (#246)
     fd = os.open(path, flags)
     try:
         os.fsync(fd)

@@ -214,6 +214,12 @@ A run waits for a free slot when `workspace.max_active_runs` runs are already li
 - **See it work:** `bin/agentflow status` shows a waiting run as `held (<reason>)` or `held until HH:MM (<reason>)`, and `bin/agentflow config show --effective slots` prints `slots.count`, which is 1 (off) by default.
 - **Code:** [governor.py](../agentflow/governor.py), [run_cap.py](../agentflow/run_cap.py), [slots.py](../agentflow/slots.py)
 
+### `keep-awake`: Keep the machine awake while a run works, and let a laptop sleep on battery
+The runner holds a sleep inhibitor while it works. On battery it lets go unless `power.keep_awake_on_battery` is on, and then at or below `power.battery_floor_pct`; it checks every 60 s.
+- **Files:** the user config's `power.keep_awake_on_battery` and `power.battery_floor_pct`
+- **See it work:** `bin/agentflow doctor`'s `keep awake` row (for example `caffeinate; on battery: off (the machine may sleep on battery); now: AC power`), and the runner's stderr `keep-awake released:` line on unplugging.
+- **Code:** [keepawake.py](../agentflow/keepawake.py), [power_rules.py](../agentflow/power_rules.py), [power_status.py](../agentflow/power_status.py), [power_settings.py](../agentflow/power_settings.py)
+
 ### `claims`: Stop two runners taking one card
 A run claims its backlog card with a ref on `origin`, so a second start on the same card is refused before any run exists, and a lost claim stops the run as `claim_lost`.
 - **GitHub:** the claim ref `refs/agentflow/claims/<id>` on `origin`, holding one `claim.json` per card
