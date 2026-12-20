@@ -203,6 +203,11 @@ dashboard:
   host: 127.0.0.1
   port: 7788
 
+# Personal (your user file; a pack's value is ignored). A running runner reads these within a minute.
+power:
+  keep_awake_on_battery: false # true: keep the machine awake on battery too, until the level reaches the floor; false: on AC power only
+  battery_floor_pct: 10        # a whole number from 5 to 50: at or below this level on battery, keep-awake lets go
+
 # ------------------------------------------------------------------------------------------------ the workflow
 # In `define` and `plan` (feature lane), a doubt review (`spec_review`, `plan_review`) runs before the human approves.
 # Its blocking findings open a reconcile round: only the `reconciles: true` step (`spec_reconcile`, `plan_reconcile`)

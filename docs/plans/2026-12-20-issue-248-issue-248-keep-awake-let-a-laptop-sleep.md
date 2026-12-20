@@ -96,7 +96,7 @@ def test_the_user_sections_live_in_config_edit_user():
 **Interfaces:**
 - Produces: C1/C2 exactly as in the spec (`power_rules.Source`, `PowerStatus(source, percent)`, `PowerPolicy(keep_awake_on_battery, battery_floor_pct)` — both `@dataclass(frozen=True)` — `FLOOR_MIN`, `FLOOR_MAX`, `DEFAULT_POLICY`, `KEY_RULES`, `should_hold`, `policy_from`). `_HostChecks.power() -> None`.
 
-- [ ] **Step 1: Write the failing rule tests** in `test_power_rules.py`:
+- [x] **Step 1: Write the failing rule tests** in `test_power_rules.py`:
 
 ```python
 BAT, AC = "battery", "ac"
@@ -118,12 +118,12 @@ def test_should_hold_table(status, policy, expected): ...
 
 and `policy_from`: `None` → `(DEFAULT_POLICY, [])`; `{}` → `(DEFAULT_POLICY, [])`; `{"keep_awake_on_battery": None, "battery_floor_pct": None}` → `(DEFAULT_POLICY, [])`; `"x"` and `[1]` → `(DEFAULT_POLICY, ["power"])`; `{"keep_awake_on_battery": True, "battery_floor_pct": 20, "other": 1}` → `(PowerPolicy(True, 20), [])`; edges 5 and 50 accepted; for the switch `"yes"` and `1` → default switch, `["power.keep_awake_on_battery"]`, the floor kept; for the floor `4, 0, 51, True, "10", 10.5` → default floor, `["power.battery_floor_pct"]`, the switch kept; both bad → both keys, in that order. Plus `test_key_rules_wording`: `KEY_RULES == {"power.keep_awake_on_battery": "must be true or false", "power.battery_floor_pct": "must be a whole number from 5 to 50"}`.
 
-- [ ] **Step 2: Write the failing key tests** in `test_power_keys.py` (own 2-line `issues_for(tmp_cfg, patch)` helper as in `test_config.py:24`, using `load_config` and `config_validate.validate`):
+- [x] **Step 2: Write the failing key tests** in `test_power_keys.py` (own 2-line `issues_for(tmp_cfg, patch)` helper as in `test_config.py:24`, using `load_config` and `config_validate.validate`):
   - `test_default_policy_matches_the_engine_defaults`: `power_rules.policy_from(layers.parse_config(layers.ENGINE_DEFAULTS.read_text(encoding="utf-8"))["power"]) == (power_rules.DEFAULT_POLICY, [])` (D12).
   - `test_validate_refuses_a_bad_switch_and_floor`: for each bad switch `("yes", 1)` the errors are exactly `[("error", "power.keep_awake_on_battery")]` with message `must be true or false`; for each bad floor `(4, 0, 51, True, "10", 10.5)` exactly `[("error", "power.battery_floor_pct")]` with `must be a whole number from 5 to 50`; `{"power": "on"}` → `("error", "power")`, message `must be a mapping`; good values `(True, 5)`, `(False, 50)` → no error.
   - `test_a_pack_that_sets_a_power_key_is_warned`: a pack with `{"power": {"battery_floor_pct": 20}}` → a `warning` at `power.battery_floor_pct` whose message contains `is a personal setting and is ignored in a pack`; same for the switch.
   - `test_the_user_file_may_hold_both_keys`: write `{"power": {"keep_awake_on_battery": True, "battery_floor_pct": 20}}` to `layers.user_config_path()`; `layers.load_user_settings()` does not raise; a user file with `{"power": {"other": 1}}` raises `LayerError` (unknown keys stay refused there; `USER_KEYS` names exactly the two keys, no `power.*` wildcard).
-- [ ] **Step 3: Write the failing Settings test** in `test_config_edit.py` (beside `test_the_depth_saves_to_the_user_file`), and update Task 1's title list to put `"Power"` after `"Across repositories"`:
+- [x] **Step 3: Write the failing Settings test** in `test_config_edit.py` (beside `test_the_depth_saves_to_the_user_file`), and update Task 1's title list to put `"Power"` after `"Across repositories"`:
 
 ```python
 def test_the_power_keys_save_to_the_user_file():
@@ -143,16 +143,16 @@ def test_the_power_keys_save_to_the_user_file():
         _user_propose((["power", "keep_awake_on_battery"], "yes"))
 ```
 
-- [ ] **Step 4: Run and see them fail** — `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_power_rules.py agentflow/tests/test_power_keys.py "agentflow/tests/test_config_edit.py::test_the_power_keys_save_to_the_user_file" "agentflow/tests/test_config_edit.py::test_the_user_sections_live_in_config_edit_user" --import-mode=prepend -q` → FAIL (no module `power_rules`, no `power` fields).
-- [ ] **Step 5: Implement `agentflow/power_rules.py`** per C1/C2. `should_hold` evaluates the six rows in order. `policy_from`: a switch is usable iff `type(v) is bool`; a floor iff `type(v) is int and FLOOR_MIN <= v <= FLOOR_MAX`.
-- [ ] **Step 6: Wire the keys.**
+- [x] **Step 4: Run and see them fail** — `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_power_rules.py agentflow/tests/test_power_keys.py "agentflow/tests/test_config_edit.py::test_the_power_keys_save_to_the_user_file" "agentflow/tests/test_config_edit.py::test_the_user_sections_live_in_config_edit_user" --import-mode=prepend -q` → FAIL (no module `power_rules`, no `power` fields).
+- [x] **Step 5: Implement `agentflow/power_rules.py`** per C1/C2. `should_hold` evaluates the six rows in order. `policy_from`: a switch is usable iff `type(v) is bool`; a floor iff `type(v) is int and FLOOR_MIN <= v <= FLOOR_MAX`.
+- [x] **Step 6: Wire the keys.**
   - `defaults/config.yaml`: after the `dashboard:` block, a `power:` block with a comment line saying it is personal (user file only; a pack's value is ignored) and `keep_awake_on_battery: false` / `battery_floor_pct: 10`, each with a one-line comment (the §6 meanings).
   - `layers.USER_KEYS`: add `"power.keep_awake_on_battery", "power.battery_floor_pct"` (exact keys, no wildcard).
   - `_HostChecks.power()`: `block = self.cfg.merged.get("power")`; not `None` and not a `dict` → `self.error("power", "must be a mapping")`; a `dict` → for each key in `power_rules.policy_from(block)[1]`, `self.error(key, power_rules.KEY_RULES[key])`; then `self.personal_in_pack(k)` for both dotted keys. Call `v.power()` after `v.dashboard()` in `config_validate.py`.
   - `config_edit_user.py`: after "Across repositories", `("Power", "Read by every running run within a minute; no restart.", [...])` with the two rows of C7 verbatim (`FLOOR_MIN`/`FLOOR_MAX` imported from `power_rules`).
   - Playbook §14: add `power.keep_awake_on_battery` and `power.battery_floor_pct` to the user-file key list (~line 855), and two lines in the form `` - `power.keep_awake_on_battery`: `false` by default. … A personal key: set it in the user file (*Settings → Your settings → Power*); a pack's value is ignored. The Settings page may change it. `` and the same for the floor (`10` by default, a whole number from 5 to 50; at or below it, keep-awake on battery lets go). Each says a running runner reads it within a minute.
-- [ ] **Step 7: Run the task's tests** (Step 4 command) → PASS; then `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_power_rules.py agentflow/tests/test_power_keys.py agentflow/tests/test_config_edit.py agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q` → PASS (the invariants prove the §14 lines, the Settings fields and that `power_rules` is reached).
-- [ ] **Step 8: Validate and lint** — `bin/agentflow validate` → `0 warnings`; `bin/agentflow config show --effective power` → both keys from the `engine` layer; `uvx ruff@0.17.4 check .` → `All checks passed!`.
+- [x] **Step 7: Run the task's tests** (Step 4 command) → PASS; then `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_power_rules.py agentflow/tests/test_power_keys.py agentflow/tests/test_config_edit.py agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q` → PASS (the invariants prove the §14 lines, the Settings fields and that `power_rules` is reached).
+- [x] **Step 8: Validate and lint** — `bin/agentflow validate` → `0 warnings`; `bin/agentflow config show --effective power` → both keys from the `engine` layer; `uvx ruff@0.17.4 check .` → `All checks passed!`.
 
 **Security checks (layers.py, security overlay):** `USER_KEYS` gains exactly two literal keys, no pattern; `check_user` still refuses any other `power.*` key; a pack value stays ignored for the runner (Task 3 never reads a pack) and is warned in `validate`.
 

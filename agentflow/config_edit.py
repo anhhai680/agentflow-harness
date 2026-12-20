@@ -344,7 +344,7 @@ _GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
 )
 _USER_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("workspace", "Workspace", ("Workspace", "Across repositories")),
-    ("runs", "Runs", ("Budgets", "Usage window", "Reminders")),
+    ("runs", "Runs", ("Budgets", "Usage window", "Reminders", "Power")),
     ("models", "Models", ("Models",)),
     ("dashboard", "Dashboard", ("Dashboard",)),
     ("integrations", "Integrations", ("Integrations",)),

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from agentflow import integrations, layers
+from agentflow.power_rules import FLOOR_MAX, FLOOR_MIN
 
 # --------------------------------------------------------------------------- the user file: Your settings
 
@@ -31,6 +32,11 @@ _USER_SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str | None, dic
          "Index and link every repository of the workspace, with or without an agentflow pack", {"kind": "bool"}),
         (("workspace", "graph_refresh"), "Keep the indexes current",
          {"kind": "enum", "options": list(layers.REFRESH_VALUES)}),
+    ]),
+    ("Power", "Read by every running run within a minute; no restart.", [
+        (("power", "keep_awake_on_battery"), "Keep the machine awake on battery while a run works", {"kind": "bool"}),
+        (("power", "battery_floor_pct"), "With keep-awake on battery: let go at or below this battery level (%)",
+         {"kind": "int", "min": FLOOR_MIN, "max": FLOOR_MAX}),
     ]),
     ("Dashboard", "The page reads these at once; a new port needs a dashboard restart.", [
         (("dashboard", "port"), None, None),
