@@ -548,3 +548,7 @@ items:
     title: "GitHub issue #227"
     status: done
     issue: 227
+  - id: power
+    title: "Proposal: power — let a laptop sleep on battery, and let go of keep-awake at a battery floor"
+    status: backlog
+    spec: docs/specs/agentflow-power-proposal.md
