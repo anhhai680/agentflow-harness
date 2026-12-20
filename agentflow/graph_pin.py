@@ -42,7 +42,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 import agentflow
-from agentflow import agents, graph_build, graph_links, graph_runs, graph_store, graph_workspace, layers, pack, safeio
+from agentflow import agents, graph_build, graph_links, graph_runs, graph_store, graph_workspace, layers, pack, safeio, winpaths
 from agentflow.state import Run, runs_root
 
 if TYPE_CHECKING:
@@ -56,27 +56,35 @@ DIGEST_CHARS = 16
 _EXEC = 0o111
 
 
-def entry_command(argv0: str, engine_dir: Path) -> str | None:
+def entry_command(argv0: str, engine_dir: Path, *, windows: bool | None = None) -> str | None:
     """The absolute `agentflow` executable a session can run, or None.
 
     The first executable regular file of: `argv0` when its file name is `agentflow`; the `agentflow` console script
     beside the interpreter (`sys.executable`'s folder: a tool or venv install, started as `<python> .../flow.py` by
     the dashboard or the queue); this checkout's `bin/agentflow` (the engine directory's sibling). Else None. Pure
-    apart from `os.stat` and reading `sys.executable`."""
+    apart from `os.stat` and reading `sys.executable`.
+
+    On Windows (`windows` defaults to this platform) the file is `agentflow.exe` (a regular file is enough: there is
+    no exec bit), the checkout's `bin/agentflow` script is not a candidate, and the path is returned with `/` for
+    `\\` (`winpaths.forward_slashes`), the form `agents.GRAPH_CMD` takes."""
+    windows = winpaths.is_windows() if windows is None else windows
+    names = ("agentflow.exe",) if windows else ("agentflow",)
     candidates: list[str] = []
-    if argv0 and Path(argv0).name == "agentflow":
-        candidates.append(os.path.abspath(argv0))
+    if argv0 and Path(argv0).name in ("agentflow", *names):
+        # a Windows console script can be started as `agentflow`: the file beside it is `agentflow.exe`
+        candidates.append(os.path.abspath(argv0 + ".exe" if windows and Path(argv0).name == "agentflow" else argv0))
     executable = sys.executable or ""
     if executable and os.path.isabs(executable):
-        candidates.append(str(Path(executable).parent / "agentflow"))
-    candidates.append(str(Path(engine_dir).parent / "bin" / "agentflow"))
+        candidates.extend(str(Path(executable).parent / name) for name in names)
+    if not windows:
+        candidates.append(str(Path(engine_dir).parent / "bin" / "agentflow"))
     for candidate in candidates:
         try:
             info = os.stat(candidate)
         except (OSError, ValueError):
             continue
-        if stat.S_ISREG(info.st_mode) and info.st_mode & _EXEC:
-            return candidate
+        if stat.S_ISREG(info.st_mode) and (windows or info.st_mode & _EXEC):
+            return winpaths.forward_slashes(candidate, windows=windows)
     return None
 
 
