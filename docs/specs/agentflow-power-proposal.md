@@ -285,10 +285,11 @@ P2 doesn't change any of these names, signatures or texts.
 - `AGENTFLOW_NO_KEEPAWAKE` doesn't affect the slowdown: that variable switches off the runner's inhibitor only.
 - While the flag is set, `SSE_POLL_S`, `REFRESH_EVERY_S` and `board_refresh_s` double (Q7); `SSE_PING_S`,
   `QUIET_EVERY_S` and `REMIND_EVERY_S` don't. With (d)'s 1 s idle poll the factors multiply (2 s). How an open
-  page learns that the flag changed is q8.
+  page learns that the flag changed is Q8: `/api/info` serves `board_refresh_s` already doubled while on battery, and
+  the page re-reads `/api/info` every 60 s and applies a changed value.
 
-**P2-C3. What P2 keeps.** P2 adds no route and no SSE message type. It changes no `/api/*` response shape, except
-as q8 decides, and no event cursor. For one run, each stream sends the same messages in the same order as today. The
+**P2-C3. What P2 keeps.** P2 adds no route and no SSE message type. It changes no `/api/*` response shape (Q8 adds no
+field: only the value of `/api/info.board_refresh_s` varies with the battery flag), and no event cursor. For one run, each stream sends the same messages in the same order as today. The
 fixes (a)–(d) change only when work happens. If the profile names (c), the list of event types that still make the
 page refetch the Board or a run is recorded in this spec with the profile, before the plan is written (like §6.1's
 top 10).
@@ -403,17 +404,11 @@ docs don't settle. No decision record covers them.
      test, so the dashboard can be measured again later. The feature-map invariant asks for this for any
      operator-facing behaviour.
    - B: use it only for this measurement and remove it in P2's last task, with no feature-map entry.
-8. **How does an open page learn that the battery flag changed?** Today the page reads `/api/info.board_refresh_s`
-   once, at load (`main.js:235`). It matters because Q7 includes the page's refresh.
-   - A (recommended): while on battery, `/api/info` serves `board_refresh_s` already doubled, with no new field, and
-     the page reads `/api/info` again every 60 s and applies a changed value. No new message type, and the SSE stream
-     is unchanged (P2-C3).
-   - B: the page reads it only at load. A tab opened on AC keeps the AC rate until it is reloaded.
-   - C: a new SSE message (`{"type": "power", "on_battery": bool}`) that the page acts on. This adds a message type
-     to the stream's contract.
-
 **Resolved (2026-12-20, answered by a human)**
 
+- **Q8 — How an open page learns the battery flag changed.** While on battery, `/api/info` serves `board_refresh_s`
+  already doubled, with no new field. The page reads `/api/info` again every 60 s and applies a changed value
+  (today it reads it once, at load, `main.js:235`). No new message type: the SSE stream is unchanged (P2-C3).
 - **Q5 — Threads the profile covers.** One `cProfile.Profile` per server thread: every request handler, every SSE
   stream, and the server's own background loops (`refresh_round`, reminders, the graph refresh). On stop they are
   merged with `pstats.Stats.add` into the one file (P2-C1, §6.1).
