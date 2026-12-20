@@ -108,7 +108,7 @@ def test_the_soft_budget_is_carried_by_run_started_and_run_updated():
 
 
 def test_status_spend_shows_the_soft_and_the_hard_budget():
-    from agentflow.flow import _spend
+    from agentflow.views_cli import _spend
 
     state = {"budget_usd": 65, "soft_budget_usd": 25, "spend_usd": 1.0, "agents": {}}
     assert _spend(state) == "$1.00 / $25.00 · $65.00"
@@ -1116,7 +1116,7 @@ def test_a_skipped_review_is_recorded_until_a_review_runs(run):
 
 
 def test_status_spend_includes_a_session_still_running():
-    from agentflow.flow import _spend
+    from agentflow.views_cli import _spend
 
     state = {"budget_usd": 25, "spend_usd": 1.0, "agents": {"a": {"spend": 0.5}, "b": {"spend": None}}}
     assert _spend(state) == "$1.50 / $25.00"

@@ -653,16 +653,16 @@ def test_attach_refuses_a_removed_tree(flow_repo, monkeypatch):
 
 
 def test_status_shows_worktree_removed(flow_repo, monkeypatch, capsys):
-    from agentflow import flow
+    from agentflow import views_cli
 
     run = removed_run(flow_repo, monkeypatch)
-    flow._print_run_detail(run)
+    views_cli._print_run_detail(run)
     out = capsys.readouterr().out
     assert "worktree removed" in out
     assert "27.0 MB freed" in out
     assert str(tree_of(run)) in out
     other = removed_run(flow_repo, monkeypatch, freed=None)
-    flow._print_run_detail(other)
+    views_cli._print_run_detail(other)
     out = capsys.readouterr().out
     assert "worktree removed" in out
     assert "MB freed" not in out
