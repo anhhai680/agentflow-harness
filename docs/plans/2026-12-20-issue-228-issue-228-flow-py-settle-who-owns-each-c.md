@@ -295,15 +295,15 @@ All four tasks edit `flow.py`, so they run in sequence; none is in a parallel gr
 - Produces: version `3.94` (or the next minor past `main`'s if `main` moved beyond 3.93: check
   `git show origin/main:pyproject.toml` first and never reuse a version on `main`).
 
-- [ ] **Step 1: Changelog line.** Under `## [Unreleased]`, add `### Changed` with one line: the argparse declarations
+- [x] **Step 1: Changelog line.** Under `## [Unreleased]`, add `### Changed` with one line: the argparse declarations
   of the `status`, `agents`, `inbox`, `metrics`, `scorecard`, `lessons`, `dashboard`, `answer`, `approve`, `reject`,
   `run`, `resume`, `retry` and `graph` commands moved from `flow.py` into their handlers' modules (`add_<command>` in
   `views_cli.py`, `run_cli.py`, `graph_cli.py`), with the ownership rule in `ARCHITECTURES.md` §5.1; `--help` and every
   flag are unchanged.
-- [ ] **Step 2: Bump.** Set `pyproject.toml` `version = "3.94"` (keep its trailing comment) and `ENGINE_VERSION =
+- [x] **Step 2: Bump.** Set `pyproject.toml` `version = "3.94"` (keep its trailing comment) and `ENGINE_VERSION =
   "3.94"` in `agentflow/pack.py`; rename `## [Unreleased]` to `## [3.94] - 2026-12-20` and add a fresh empty
   `## [Unreleased]` above it. Do not touch `.agentflow/config.yaml`'s `version:`.
-- [ ] **Step 3: Verify.**
+- [x] **Step 3: Verify.**
   `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py --import-mode=prepend -q`
   → pass. `uvx ruff@0.17.4 check .` → `All checks passed!`. Re-run the help `cmp` once more → no output (record the
   result for the PR body: "help and every subcommand's help, with each leaf's func and 16 sample parses, are
