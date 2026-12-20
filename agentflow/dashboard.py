@@ -166,7 +166,7 @@ from agentflow import (
     backlog,
     backlog_file,
     config_edit,
-    doctor,
+    dashboard_power, dashboard_profile, doctor,
     folders,
     graph_view,
     hitl,
@@ -557,7 +557,7 @@ class DashboardServer(ThreadingHTTPServer):
         self.spawn = spawn
         self.spawn_run = spawn_run or module_queue.spawn_run
         self.starts: list[threading.Thread] = []
-        self.stopping = threading.Event()
+        self.stopping, self.battery = threading.Event(), dashboard_power.BatteryFlag()  # the flag reads nothing until `_bring_up`
         port = self.server_address[1]
         self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
         self.origins = {f"http://{host}" for host in self.hosts}
@@ -884,7 +884,7 @@ def refresh_round(server: DashboardServer) -> None:
 def _refresh_loop(server: DashboardServer) -> None:
     while not server.stopping.is_set():
         refresh_round(server)
-        server.stopping.wait(REFRESH_EVERY_S)
+        server.stopping.wait(server.battery.scaled(REFRESH_EVERY_S))
 
 
 def graph_refresh_round(server: DashboardServer) -> bool:
@@ -917,29 +917,25 @@ def _rescan_loop(server: DashboardServer) -> None:
 
 
 def _bring_up(server: DashboardServer, announce: Callable[[str], object], covers: str = "") -> None:
-    """Bring `server` up and serve until Ctrl-C: settle the interrupted starts of every repository usable now
-    (`prepare`, each on its own), print the URL (with `covers` after it, when given), start the reminder and refresh
-    loops (and, for a workspace, the rescan loop), and serve."""
-    snap = server.snap
-    for ctx in server.live_contexts(snap):
+    """Bring `server` up and serve until Ctrl-C: `prepare` each usable repository, print the URL (then `covers`),
+    start the background loops, serve; the whole of it under `dashboard_profile.profiling`."""
+    for ctx in server.live_contexts(server.snap):
         try:
             prepare(server, ctx)
         except Exception as exc:  # its files are untrusted input: the dashboard still comes up
-            _say(snap, ctx, f"prepare failed: {doctor.printable(exc)}")
+            _say(server.snap, ctx, f"prepare failed: {doctor.printable(exc)}")
     announce(f"agentflow dashboard: {dashboard_url(server.server_address[1], server.token)}\n{covers}"
              "Keep this URL private: the token lets anyone with it approve checkpoints. Ctrl-C stops the server.")
-    threading.Thread(target=_remind_loop, args=(server,), daemon=True).start()
-    threading.Thread(target=_refresh_loop, args=(server,), daemon=True).start()  # a Settings save may turn sync on
-    threading.Thread(target=_graph_refresh_loop, args=(server,), daemon=True).start()
-    if server.workspace:
-        threading.Thread(target=_rescan_loop, args=(server,), daemon=True).start()
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        announce("dashboard stopped")
-    finally:
-        server.stopping.set()
-        server.server_close()
+    with dashboard_profile.profiling(dashboard_profile.profile_path()):  # AGENTFLOW_DASHBOARD_PROFILE, when set
+        for loop in (_remind_loop, _refresh_loop, _graph_refresh_loop, dashboard_power.run, *((_rescan_loop,) if server.workspace else ())):
+            threading.Thread(target=loop, args=(server,), daemon=True).start()
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            announce("dashboard stopped")
+        finally:
+            server.stopping.set()
+            server.server_close()
 
 
 def serve(repo: Path, cfg: Config, host: str, port: int, token: str,
@@ -1175,7 +1171,7 @@ class _Handler(BaseHTTPRequestHandler):
                      else {"enabled": False, "repos": False})
             on = live_switches()
             self._json(200, {"name": "agentflow-harness", "version": pack.ENGINE_VERSION,
-                             "board_refresh_s": refresh, "done_shown": shown,
+                             "board_refresh_s": self.server.battery.scaled(refresh), "done_shown": shown,
                              "inbox_legacy": isinstance(settings, dict) and settings.get("inbox_legacy") is True,
                              "graph": graph,
                              "hosts": ({"forge": ctx.cfg.hosts.forge, "tracker": ctx.cfg.hosts.tracker}
@@ -1779,7 +1775,7 @@ class _Handler(BaseHTTPRequestHandler):
             if sent:
                 self.wfile.flush()
                 pinged = time.monotonic()
-            self.server.stopping.wait(SSE_POLL_S)
+            self.server.stopping.wait(self.server.battery.scaled(SSE_POLL_S))
 
     def _streamed(self, snap: Snapshot, merged: bool) -> list[RepoContext]:
         """The contexts a pass over `snap` streams, in map order: `merged`, every usable and every `missing` one;

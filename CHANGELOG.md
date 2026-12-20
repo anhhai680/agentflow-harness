@@ -9,8 +9,13 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [3.95] - 2026-12-20
 
+### Added
+
+- `AGENTFLOW_DASHBOARD_PROFILE=<file>` profiles every dashboard thread with `cProfile` and writes the stats when the server stops.
+
 ### Changed
 
+- On battery the dashboard polls its event stream, runs its background refresh and refreshes the Board half as often; it checks the power source every minute.
 - The argparse declarations of the `status`, `agents`, `inbox`, `metrics`, `scorecard`, `lessons`, `dashboard`, `answer`, `approve`, `reject`, `run`, `resume`, `retry` and `graph` commands moved from `flow.py` into their handlers' modules (`add_<command>` in `views_cli.py`, `run_cli.py` and `graph_cli.py`), with the ownership rule in `ARCHITECTURES.md` §5.1. `--help` and every flag are unchanged (#228).
 
 ### Fixed
