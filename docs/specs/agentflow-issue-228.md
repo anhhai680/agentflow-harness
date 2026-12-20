@@ -185,25 +185,50 @@ No other test reaches a moved or dropped name through `flow` (grep for `flow.cmd
 
 The module has no route, message or stored data model. Its contracts are between Python modules.
 
-- **C1: `add_<command>(sub)`.** Each of the 14 functions of section 2 takes `sub`, the action that
-  `ArgumentParser.add_subparsers` returns, and:
+- **C1: `add_<command>(sub)`.** Each of the 14 functions of section 2 is a module-level function with exactly this
+  signature (the three modules already have `from __future__ import annotations` and `import argparse`; argparse has no
+  public name for the action's type, and `test_feature_map.py:91` already annotates it this way):
+
+  ```python
+  def add_<command>(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
+  ```
+
+  `sub` is the action that `ArgumentParser.add_subparsers` returns. Each function:
   - adds exactly one subparser to `sub`, with today's name, help, arguments, groups, nested subparsers and defaults, in
     today's order, and with `func` set to the handler in the same module (`add_graph`'s `graph mcp` to `cmd_graph_mcp`,
-    every other `graph` leaf to `cmd_graph`);
-  - returns that subparser (`argparse.ArgumentParser`), so `flow.py` can add `--all` after it;
-  - adds nothing else to `sub` and has no other effect. Calling one twice on the same `sub` is a caller error (argparse's
-    own conflict error), as adding a command twice is today.
+    every other `graph` leaf, `graph links propose` and `graph links confirm` included, to `cmd_graph`);
+  - returns that subparser: the command's own parser (for `add_graph`, the `graph` parser, not a leaf), so `flow.py` can
+    add `--all` after it. `build_parser` uses the return value only for `status`, `agents` and `inbox`;
+  - adds nothing else to `sub` and has no other effect, except the lazy imports its moved block already does today
+    (`add_graph` imports `agentflow.graph_model` and `agentflow.graph_walk`). Calling one twice on the same `sub` is a
+    caller error (argparse's own conflict error), as adding a command twice is today.
+
+  The names are new in their modules and clash with nothing there (no `add_*` exists in `run_cli.py`, `views_cli.py` or
+  `graph_cli.py` at `d4f673b7`). None of the three modules has an `__all__`, and none is added. No other module calls
+  an `add_<command>`; `flow.build_parser` is their only caller.
 - **C2: `flow.build_parser() -> argparse.ArgumentParser`** stays in `flow.py`, with today's signature, and returns a
   parser whose `format_help()`, and every subparser's, is byte-identical to today's at the same terminal width, and
   whose leaves have the same `func` objects as today.
 - **C3: `--all`.** Exactly `doctor`, `status`, `agents`, `inbox` and `next` declare `--all` with dest `all_repos`, and
   only `flow.py` declares it (`_all_flag`). `main` reads `all_repos` as today. A command module never declares a flag
-  with dest `all_repos`.
+  with dest `all_repos`. The other flags spelled `--all` are their command's own and keep their dest: `metrics --all`
+  (dest `all`, moves with `add_metrics`), `graph build --all` and `graph status --all` (dest `graph_all`, move with
+  `add_graph`), and `backlog list --all` (dest `all`, stays in `flow.py`).
 - **C4: the import direction.** `graph_cli`, `run_cli` and `views_cli` never import `agentflow.flow` (as issue-225's,
   issue-226's and issue-227's specs already require). `flow.py` imports them.
-- **C5: `flow`'s names.** `flow` stops holding the names section 4 lists as dropped; a reader reaches them in their own
-  module. `flow._preflight`, `flow._run_cfg`, `flow._parse_models`, `flow._print_retro_due`, `flow._print_usage_wait`,
-  `flow._table`, `flow._since_date` and the `cli_context` names stay.
+- **C5: `flow`'s names.** `flow` stops holding exactly these 19 names; a reader reaches each in the module named:
+  - `run_cli`: `PARAM_FLAGS`, `_continue_flags` (now defined there), `cmd_answer`, `cmd_approve`, `cmd_reject`,
+    `cmd_resume`, `cmd_retry`, `cmd_run`;
+  - `views_cli`: `cmd_status`, `cmd_agents`, `cmd_inbox`, `cmd_metrics`, `cmd_scorecard`, `cmd_lessons`,
+    `cmd_dashboard`;
+  - `graph_cli`: `cmd_graph`, `cmd_graph_mcp`, `_graph_number`, `_graph_path` — 19 entries in all, of which `_continue_flags`
+    is a definition that moves and the other 18 are imports that `flow.py` drops.
+
+  No alias or re-export is left behind for them (D8, as issue-227's D2): the only callers through `flow` are the two
+  `test_graph_cli.py` lines of section 5, and a pack is config only, so no code outside the repository imports `flow`.
+  `flow._preflight`, `flow._run_cfg`, `flow._parse_models`, `flow._print_retro_due`, `flow._print_usage_wait`,
+  `flow._table`, `flow._since_date`, `flow.build_parser`, `flow.main` and the `cli_context` names stay. `flow` gains
+  `_all_flag`, plus the module names `graph_cli`, `run_cli` and `views_cli`.
 
 ### Contracts this module needs
 
@@ -353,6 +378,17 @@ the issue and from issue-227's precedent. A reviewer who would rather leave each
 command (moving it into `add_status`, `add_agents` and `add_inbox` and keeping `doctor`'s and `next`'s inline, with no
 `_all_flag`), or keep `flow.cmd_graph` as a re-export so `test_graph_cli.py` doesn't change, should say so before
 approval.
+
+**Resolved (2026-12-20, API review)**
+
+1. The module has no route, message or stored model; its contracts are Python interfaces (C1–C5). Checked against
+   `d4f673b7`: every line range of section 2, the `--all` declarations, `flow.py`'s import list (section 4), the only
+   references to departing names through `flow` (`test_graph_cli.py:1684`, `:1703`), that none of the three command
+   modules imports `agentflow.flow` or already defines an `add_*`, and that no other spec's "Contracts this module
+   needs" names issue-228. Made exact without changing a decision: C1's signature (`sub: argparse._SubParsersAction`,
+   following `test_feature_map.py:91`) and return value (`add_graph` returns the `graph` parser), C3's list of the
+   other `--all` flags and their dests, and C5's list of the 19 names that leave `flow`, with no re-export (D8). No
+   decision record is affected, and nothing was left open.
 
 ## Next step
 
