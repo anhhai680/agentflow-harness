@@ -157,32 +157,32 @@ All four tasks edit `flow.py`, so they run in sequence; none is in a parallel gr
   argparse._SubParsersAction) -> argparse.ArgumentParser` (C1); `flow._all_flag(parser: argparse.ArgumentParser) ->
   None`, which Tasks 2–3 leave as is.
 
-- [ ] **Step 1: Write the check and record the baseline.** Create `/tmp/issue-228-help/dump_help.py` from the block
+- [x] **Step 1: Write the check and record the baseline.** Create `/tmp/issue-228-help/dump_help.py` from the block
   above, build `before.txt` from `d4f673b7`, and confirm the new names don't exist yet:
   `uv run --no-project --with pyyaml python -c "from agentflow.views_cli import add_status"`
   Expected: `ImportError: cannot import name 'add_status'`.
-- [ ] **Step 2: Add `_all_flag` to `flow.py`** with the exact body and docstring of spec §3 (help text
+- [x] **Step 2: Add `_all_flag` to `flow.py`** with the exact body and docstring of spec §3 (help text
   `"run once for every repository of your workspace (`workspace.roots` in your user config)"`). In `build_parser`,
   replace the inline `--all` of `doctor` (:508–:509) and `next` (:626) with `_all_flag(doc)` / `_all_flag(nxt)` at the
   same position (each is already the command's last flag, before `set_defaults`; keep the existing local name of
   `next`'s parser).
-- [ ] **Step 3: Move the seven blocks** of spec §2's `views_cli.py` rows into `add_status`, `add_agents`, `add_inbox`
+- [x] **Step 3: Move the seven blocks** of spec §2's `views_cli.py` rows into `add_status`, `add_agents`, `add_inbox`
   (each without its `--all` lines), `add_metrics` (keeps its own `--all`, dest `all`), `add_scorecard`, `add_lessons`,
   `add_dashboard`. Each ends with `return <its parser variable>`. In `build_parser`, at the same positions, call
   `_all_flag(views_cli.add_status(sub))`, `_all_flag(views_cli.add_agents(sub))`, `_all_flag(views_cli.add_inbox(sub))`,
   `views_cli.add_metrics(sub)`, `views_cli.add_scorecard(sub)`, `views_cli.add_lessons(sub)`,
   `views_cli.add_dashboard(sub)`.
-- [ ] **Step 4: Trim `flow.py`'s imports.** Add `from agentflow import views_cli` (spec §3 names the module import;
+- [x] **Step 4: Trim `flow.py`'s imports.** Add `from agentflow import views_cli` (spec §3 names the module import;
   Tasks 2–3 extend it to `graph_cli, run_cli, views_cli`), and reduce the `views_cli` name import to
   `_print_retro_due, _print_usage_wait, _table` (spec §4).
-- [ ] **Step 5: Help check.** Build `after.txt` from the worktree and `cmp` (see the check section). Expected: no output.
-- [ ] **Step 6: Grep checks.** `grep -n 'dest="all_repos"' agentflow/flow.py agentflow/views_cli.py` → one line, in
+- [x] **Step 5: Help check.** Build `after.txt` from the worktree and `cmp` (see the check section). Expected: no output.
+- [x] **Step 6: Grep checks.** `grep -n 'dest="all_repos"' agentflow/flow.py agentflow/views_cli.py` → one line, in
   `_all_flag`. `grep -n 'agentflow.flow\|import flow' agentflow/views_cli.py` → nothing.
-- [ ] **Step 7: Update the `views_cli.py` row** of `ARCHITECTURES.md` §5.1: replace "Dispatched by `flow.py`'s parser"
+- [x] **Step 7: Update the `views_cli.py` row** of `ARCHITECTURES.md` §5.1: replace "Dispatched by `flow.py`'s parser"
   with "Declares its commands' flags (`add_status`, `add_agents`, `add_inbox`, `add_metrics`, `add_scorecard`,
   `add_lessons`, `add_dashboard`), which `flow.py`'s `build_parser` calls in `--help` order (`flow.py` adds `--all`)";
   keep the rest of the row.
-- [ ] **Step 8: Run tests and lint.**
+- [x] **Step 8: Run tests and lint.**
   `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_feature_map.py agentflow/tests/test_metrics.py agentflow/tests/test_scorecard.py agentflow/tests/test_lessons.py agentflow/tests/test_next_queue.py agentflow/tests/test_workspace_cli.py agentflow/tests/test_doctor.py agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q`
   Expected: all pass. `uvx ruff@0.17.4 check .` → `All checks passed!`. `git diff --exit-code -- agentflow/tests/` → exit 0.
 

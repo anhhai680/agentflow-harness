@@ -27,8 +27,8 @@ from agentflow.cli_context import (_by, _find_repo, _host_line, _human_errors, _
 from agentflow.graph_cli import _graph_number, _graph_path, cmd_graph, cmd_graph_mcp
 from agentflow.run_cli import (PARAM_FLAGS, _parse_models, _preflight, _run_cfg, cmd_answer, cmd_approve, cmd_reject,
                                cmd_resume, cmd_retry, cmd_run)
-from agentflow.views_cli import (_print_retro_due, _print_usage_wait, _table, cmd_agents, cmd_dashboard, cmd_inbox,
-                                 cmd_lessons, cmd_metrics, cmd_scorecard, cmd_status)
+from agentflow import views_cli
+from agentflow.views_cli import _print_retro_due, _print_usage_wait, _table
 __all__ = ["_host_line", "repo_root"]  # re-exported: other modules and tests reach them as `flow.<name>`
 
 
@@ -488,6 +488,12 @@ def _since_date(text: str):
         raise argparse.ArgumentTypeError(f"{text!r} is not a date: {exc}") from None
 
 
+def _all_flag(parser: argparse.ArgumentParser) -> None:
+    """`--all`: `main` runs the command once for every repository of the workspace (`cli_context._run_all`)."""
+    parser.add_argument("--all", dest="all_repos", action="store_true",
+                        help="run once for every repository of your workspace (`workspace.roots` in your user config)")
+
+
 def build_parser() -> argparse.ArgumentParser:
     from agentflow.config import ROUTE_PROFILES
 
@@ -505,8 +511,7 @@ def build_parser() -> argparse.ArgumentParser:
     doc = sub.add_parser("doctor", help="check this machine can run the pack: agent CLIs and logins, gh, the remote, "
                                         "Docker, the state dir and each gate's programs")
     doc.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
-    doc.add_argument("--all", dest="all_repos", action="store_true",
-                     help="run once for every repository of your workspace (`workspace.roots` in your user config)")
+    _all_flag(doc)
     doc.set_defaults(func=cmd_doctor)
 
     check = sub.add_parser("validate", help="check config.yaml: skills, prompts, conditions, references")
@@ -525,25 +530,9 @@ def build_parser() -> argparse.ArgumentParser:
     show.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
     show.set_defaults(func=cmd_config_show)
 
-    status = sub.add_parser("status", help="list runs with phase, step, status and spend, or show one run")
-    status.add_argument("run", nargs="?", help="a run id (or a part of it that matches one run)")
-    status.add_argument("--watch", action="store_true", help="a live board in the terminal (Ctrl-C ends it)")
-    status.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
-    status.add_argument("--all", dest="all_repos", action="store_true",
-                        help="run once for every repository of your workspace (`workspace.roots` in your user config)")
-    status.set_defaults(func=cmd_status)
-
-    agents = sub.add_parser("agents", help="every agent process running now, across runs")
-    agents.add_argument("--watch", action="store_true", help="refresh on every new event (Ctrl-C ends it)")
-    agents.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
-    agents.add_argument("--all", dest="all_repos", action="store_true",
-                        help="run once for every repository of your workspace (`workspace.roots` in your user config)")
-    agents.set_defaults(func=cmd_agents)
-
-    inbox = sub.add_parser("inbox", help="every run waiting on a human, with its questions")
-    inbox.add_argument("--all", dest="all_repos", action="store_true",
-                       help="run once for every repository of your workspace (`workspace.roots` in your user config)")
-    inbox.set_defaults(func=cmd_inbox)
+    _all_flag(views_cli.add_status(sub))
+    _all_flag(views_cli.add_agents(sub))
+    _all_flag(views_cli.add_inbox(sub))
 
     ans = sub.add_parser("answer", help="answer the questions a run is waiting on")
     ans.add_argument("run")
@@ -623,8 +612,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     nxt = sub.add_parser("next", help="the lane, stage and next skill for the repo as it stands now")
     nxt.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
-    nxt.add_argument("--all", dest="all_repos", action="store_true",
-                     help="run once for every repository of your workspace (`workspace.roots` in your user config)")
+    _all_flag(nxt)
     nxt.set_defaults(func=cmd_next)
 
     blg = sub.add_parser("backlog", help="the Backlog: mark a module finished by hand, or list and edit backlog.yml")
@@ -686,32 +674,9 @@ def build_parser() -> argparse.ArgumentParser:
     que.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
     que.set_defaults(func=cmd_queue)
 
-    met = sub.add_parser("metrics", help="where runs spent time and money: by phase, wait, model and effort")
-    met.add_argument("run", nargs="?", help="one run (default: every run started in the date range)")
-    met.add_argument("--lane", help="only this lane's runs")
-    met.add_argument("--from", dest="date_from", metavar="YYYY-MM-DD", help="runs started on or after (default: the 1st of this month)")
-    met.add_argument("--to", dest="date_to", metavar="YYYY-MM-DD", help="runs started on or before (default: today)")
-    met.add_argument("--all", action="store_true", help="every run, whenever it started")
-    shape = met.add_mutually_exclusive_group()
-    shape.add_argument("--json", action="store_true", help="the full data as JSON")
-    shape.add_argument("--csv", action="store_true", help="one row per run, phase, model and effort")
-    met.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
-    met.set_defaults(func=cmd_metrics)
-
-    sco = sub.add_parser("scorecard", help="the finished runs' signals against a frozen baseline, conformance first")
-    sco.add_argument("--lane", help="only this lane")
-    sco.add_argument("--from", dest="date_from", metavar="YYYY-MM-DD", help="runs that ended on or after")
-    sco.add_argument("--to", dest="date_to", metavar="YYYY-MM-DD", help="runs that ended on or before")
-    sco.add_argument("--json", action="store_true", help="the full data as JSON")
-    sco.add_argument("--freeze", action="store_true", help="record the baseline from the finished runs in range")
-    sco.add_argument("--replace", action="store_true", help="with --freeze: replace a baseline that already exists")
-    sco.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
-    sco.set_defaults(func=cmd_scorecard)
-
-    les = sub.add_parser("lessons", help="each lesson's target signal before and after the runs that carried it")
-    les.add_argument("--json", action="store_true", help="the full data as JSON")
-    les.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
-    les.set_defaults(func=cmd_lessons)
+    views_cli.add_metrics(sub)
+    views_cli.add_scorecard(sub)
+    views_cli.add_lessons(sub)
 
     ret_o = sub.add_parser("retro", help="learn from the runs that ended since the last retro: a draft PR that "
                                          "changes only the lessons file")
@@ -763,10 +728,7 @@ def build_parser() -> argparse.ArgumentParser:
     att.add_argument("--config", help="path to a config.yaml (default: the one the run started with)")
     att.set_defaults(func=cmd_attach)
 
-    das = sub.add_parser("dashboard", help="the local Kanban board and Agents view (127.0.0.1, token-protected)")
-    das.add_argument("--port", type=int, help="the port (default: dashboard.port; 0 picks a free one)")
-    das.add_argument("--config", help="path to a config.yaml (default: the repository's .agentflow/config.yaml)")
-    das.set_defaults(func=cmd_dashboard)
+    views_cli.add_dashboard(sub)
 
     wks = sub.add_parser("workspace", help="the repositories of your workspace (`workspace` in your user config)")
     wks_sub = wks.add_subparsers(dest="workspace_command", required=True)
