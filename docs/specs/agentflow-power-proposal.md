@@ -222,7 +222,8 @@ P2 ships separately, after P1:
    - (d) `SSE_POLL_S` raised to 1 s while no run in the workspace is active.
 3. **On battery**, the server applies the same `power_status.read_status()` once a minute and doubles `SSE_POLL_S`,
    `REFRESH_EVERY_S` and the page's `board_refresh_s`. The ping, quiet and reminder timings stay as they are. With
-   (d) the factors multiply: no active run, on battery, polls every 2 s. This needs no setting.
+   (d) the factors multiply: no active run, on battery, polls every 2 s. An open page re-reads `/api/info` every
+   60 s and so picks up the doubled `board_refresh_s` (Q8). This needs no setting.
 
 Done when: with one tab open and two active runs, the dashboard averages under 5% CPU over 10 minutes on this
 machine.
@@ -275,7 +276,8 @@ P2 doesn't change any of these names, signatures or texts.
   `cProfile.Profile`, and on stop they are merged with `pstats.Stats.add` into that one file.
 - Profiling never changes a response, a header or the SSE stream. A failure to write the file prints exactly one
   stderr line, `agentflow: cannot write the dashboard profile to {path}`, and leaves the exit status unchanged.
-- Whether it stays a documented operator feature after P2 is q6.
+- It stays after P2 as a documented operator feature (Q6). It gets a `docs/feature-map.md` entry, a line in
+  playbook §12 (troubleshooting) and a test, so the dashboard can be measured again later.
 
 **P2-C2. The battery slowdown** (§6.3, no setting):
 
@@ -397,14 +399,9 @@ top 10).
 The API review (2026-12-20) found P1's contracts already exact: issue-248 C1–C7 matches the shipped code. It brought
 §2, §3 and §Contracts in line with that code: the `holding`/`describe_policy` signatures, and the `pmset`
 environment, which is not `run_env`. These questions are about P2's interfaces (§Contracts P2-C1, P2-C2), which the
-docs don't settle. No decision record covers them.
+docs don't settle. No decision record covers them. All four are resolved below; none is left open.
 
-6. **Is `AGENTFLOW_DASHBOARD_PROFILE` a kept operator feature, or a measurement hook that is removed after P2?**
-   - A (recommended): keep it. It gets a `docs/feature-map.md` entry, a playbook §12 troubleshooting line and a
-     test, so the dashboard can be measured again later. The feature-map invariant asks for this for any
-     operator-facing behaviour.
-   - B: use it only for this measurement and remove it in P2's last task, with no feature-map entry.
-**Resolved (2026-12-20, answered by a human)**
+**Resolved (2026-12-20, API review, the recommended options q5–q8: A)**
 
 - **Q8 — How an open page learns the battery flag changed.** While on battery, `/api/info` serves `board_refresh_s`
   already doubled, with no new field. The page reads `/api/info` again every 60 s and applies a changed value
@@ -412,6 +409,9 @@ docs don't settle. No decision record covers them.
 - **Q5 — Threads the profile covers.** One `cProfile.Profile` per server thread: every request handler, every SSE
   stream, and the server's own background loops (`refresh_round`, reminders, the graph refresh). On stop they are
   merged with `pstats.Stats.add` into the one file (P2-C1, §6.1).
+- **Q6 — Whether `AGENTFLOW_DASHBOARD_PROFILE` stays.** Yes: it is a kept operator feature, not a measurement-only
+  hook. It gets a `docs/feature-map.md` entry, a playbook §12 troubleshooting line and a test, as the feature-map
+  invariant asks for operator-facing behaviour (P2-C1).
 - **Q7 — Which intervals double on battery.** `SSE_POLL_S` (0.25 s), `REFRESH_EVERY_S` (60 s, `refresh_round`) and the
   page's `board_refresh_s` (default 2 s) double. `SSE_PING_S`, `QUIET_EVERY_S` and `REMIND_EVERY_S` keep their
   timings. With (d), the factors multiply: a workspace with no active run, on battery, polls every 2 s (1 s × 2).
