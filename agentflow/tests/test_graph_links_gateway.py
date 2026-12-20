@@ -2,6 +2,7 @@
 relink of the K9d-topology fixture workspace (cluster sets, gateway rows, proposals)."""
 
 import dataclasses
+import re
 import shutil
 from pathlib import Path
 
@@ -532,7 +533,6 @@ def _user_calls():
 
 def test_propose_text_and_json(make, capsys):   # success criterion 3
     import json
-    import re
 
     topo = make(calls=())
     code, out = _links_cli(capsys, topo.repos["frontend"], "propose", "--json")
@@ -553,7 +553,6 @@ def test_propose_text_and_json(make, capsys):   # success criterion 3
 
 
 def test_propose_lists_the_unmatched_names(make, capsys):
-    import re
 
     def rename(dirs):
         retarget(dirs["gateway"], "bff-service", "ledger")
@@ -693,6 +692,12 @@ def test_links_is_no_read_only_graph_command_and_no_mcp_tool():
 # --- machine detail and proposals that stay proposals (Task 11) ---
 
 MACHINE_DETAIL = ("10.1.2.3", "8443", "shop.example.test", "bff.internal.test", "9000", "https://", "http://")
+# A leak stands on its own: the texts also carry commit shas, digests and member ids that differ each run, and a bare
+# substring test would find "8443" or "9000" inside one of those hex runs now and then.
+LEAK = re.compile("|".join(
+    ("(?<![0-9A-Za-z])" if leak[0].isalnum() else "") + re.escape(leak) + ("(?![0-9A-Za-z])" if leak[-1].isalnum() else "")
+    for leak in MACHINE_DETAIL
+))
 
 
 def test_no_machine_detail_anywhere(make, capsys):   # success criteria 1 and 4
@@ -713,7 +718,7 @@ def test_no_machine_detail_anywhere(make, capsys):   # success criteria 1 and 4
     }
     assert "gw:" in texts["nodes"] and "gateway" in texts["flow"]   # each text is real, not an empty answer
     for where, text in texts.items():
-        assert not [leak for leak in MACHINE_DETAIL if leak in text], where
+        assert not LEAK.findall(text), where
 
 
 def test_no_proposal_reaches_a_row_a_prompt_or_a_pin(make, capsys, tmp_path):   # success criterion 5
