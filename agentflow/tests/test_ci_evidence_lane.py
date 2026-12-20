@@ -248,6 +248,22 @@ def test_finish_skips_the_full_verify_set_when_ci_stands_in(flow_repo, gh, api):
     assert flow_repo.events(run, "ci_evidence") and gh.did("pr", "ready", URL)
 
 
+def test_verify_prerun_gates_run_affected_when_ci_stands_in(flow_repo, gh, api):
+    """#249: the `gates_first` pre-run of the verify step ran its gates at the full tier before the session, so CI
+    standing in never saved the full run. `web_e2e` is named by verify/verify only, so no earlier pass is reused."""
+    gh.play(PASS)
+    api.runs(check())
+    # `fixed.txt` is what the run's fix step changed before verify starts: the pre-run's affected paths
+    e2e = {"gates": {"web_e2e": {"affected": {"run": "true {paths}", "paths": ["fixed.txt", "src/**"]}}}}
+    verify = {"write": {"src/v.py": "v = 1\n"}, "result": {"status": "done", "summary": "verified"}}
+    run = to_ship(flow_repo, {**CI, **e2e}, acts={"verify/verify": [verify]})
+    assert go(flow_repo, run) == "done"
+    started = [e for e in flow_repo.events(run, "gate_started") if e["key"] == "verify/verify" and e["gate"] == "web_e2e"]
+    assert len(started) == 2 and {e["tier"] for e in started} == {"affected"}  # the pre-run and the step's own run
+    seqs = order(flow_repo, run, "gates_prerun")
+    assert -1 < min(e["seq"] for e in started) < seqs[0]  # one of them came before the session: the pre-run
+
+
 def test_local_mode_ci_step_unchanged(flow_repo, gh, api):
     gh.play(PASS)
     api.runs(check(conclusion="failure"))  # never read: the evidence is local

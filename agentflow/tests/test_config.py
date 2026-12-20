@@ -2692,7 +2692,7 @@ def test_the_engine_defaults_mark_the_fix_steps_affected(sparse_repo):
     # check would ship a tree no full verify has seen.
     assert phase_step_of(cfg, "ship", "ci").fix.gate_tier == "full"
     assert phase_step_of(cfg, "verify", "verify").gate_tier == "full"
-    assert phase_step_of(cfg, "build", "fix").gate_tier == "full"
+    assert phase_step_of(cfg, "build", "fix").gate_tier == "affected"  # the verify step still runs the full set (#249)
 
 
 def test_dashboard_done_shown_is_a_whole_number_from_1_to_1000(tmp_cfg):
