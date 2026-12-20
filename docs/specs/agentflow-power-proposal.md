@@ -25,6 +25,8 @@ In short:
 - Both keys are personal settings: the user file and the Settings page's *Your settings → Power* section. A change
   applies to running runs within one poll, with no restart.
 
+Slice P1 is specified for implementation in `docs/specs/agentflow-issue-248.md`.
+
 ## Objective
 
 **Who benefits:** anyone who leaves agentflow running on a laptop. Today the default drains the battery to empty,

@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.94] - 2026-12-20
+
+### Changed
+
+- Keep-awake lets a laptop sleep on battery by default: `power.keep_awake_on_battery` (off) and `power.battery_floor_pct` (10) in *Settings → Your settings → Power*, checked every 60 s; `doctor` names the policy and the power state (#248).
+
 ## [3.93] - 2026-12-20
 
 ### Added
