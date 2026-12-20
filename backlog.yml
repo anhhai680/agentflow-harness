@@ -550,7 +550,7 @@ items:
     issue: 227
   - id: power
     title: "Proposal: power — let a laptop sleep on battery, and let go of keep-awake at a battery floor"
-    status: backlog
+    status: ready
     spec: docs/specs/agentflow-power-proposal.md
   - id: issue-248
     plan: docs/plans/2026-12-20-issue-248-issue-248-keep-awake-let-a-laptop-sleep.md
