@@ -539,7 +539,7 @@ class GraphLane:
         except Exception:
             return []
         try:
-            rows = graph_store.importers(conn, list(paths), TEST_EDGES_MAX)
+            rows = graph_store.importers(conn, list(paths), TEST_EDGES_MAX, TEST_EDGE_KINDS)
             tracked = self._tracked_paths()  # type: ignore[attr-defined]
         except Exception:
             return []

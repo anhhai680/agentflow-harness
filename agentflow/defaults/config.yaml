@@ -387,7 +387,7 @@ phases:
       - {id: regression_test, lanes: [bug], skill: "@skills.map.build", role: build, prompt: regression_test.md,
          expect: red}
       - {id: fix, lanes: [bug], skill: "@skills.map.build", role: build, prompt: fix.md,
-         gates: verify, expect: green, fix_loop: true, commit: true, message: "Fix {slug}"}
+         gates: verify, gate_tier: affected, expect: green, fix_loop: true, commit: true, message: "Fix {slug}"}
       - {id: advisory_red, lanes: [vuln], type: gate, gates: [], expect: advisory_present}  # the runner runs `vuln.probe`; no agent
       - {id: patch, lanes: [vuln], unless: major_bump, skill: "@skills.map.patch", role: build, prompt: vuln_patch.md,
          gates: build, expect: advisory_cleared, fix_loop: true, commit: true, message: "Patch {slug}"}
