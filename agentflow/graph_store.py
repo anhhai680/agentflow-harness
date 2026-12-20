@@ -36,7 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
 
-from agentflow import platform_compat, safeio
+from agentflow import platform_compat, safeio, winpaths
 from agentflow.graph_http import CALL, GRPC, HTTP, MSG, split_key, token_shaped
 from agentflow.graph_link import (MODULE_ECOSYSTEMS, PROTO_PREFIXES, Ask, GatewayEndpoint, HttpRoute, KeyedRoute, Module, Offer,
                                   Package, Proto, Want, call_lines, import_line, nearest_package, package_index, proto_lines, safe_path)
@@ -399,7 +399,7 @@ def publish(conn: sqlite3.Connection, temp: Path, path: Path) -> None:
             conn.execute("COMMIT")
         conn.close()
         _fsync(temp)
-        os.replace(temp, path)
+        winpaths.replace(temp, path)  # on Windows waits out a reader that holds the index open
     except BaseException:
         discard(conn, temp)
         raise

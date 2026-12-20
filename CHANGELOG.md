@@ -7,6 +7,10 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+### Fixed
+
+- On native Windows, a run now pins `agentflow.exe` as the graph command (`C:/…` form), so read-only sessions get their `graph` rules; `graph impact --path` takes backslash paths; and publishing the index or links file waits out a reader that holds it open (#247).
+
 ## [3.93] - 2026-12-20
 
 ### Added
