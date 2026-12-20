@@ -244,20 +244,20 @@ All four tasks edit `flow.py`, so they run in sequence; none is in a parallel gr
   parser (not a leaf); lazily imports `NODE_KINDS` from `agentflow.graph_model` and `DIRECTIONS` from
   `agentflow.graph_walk` inside its body, as today.
 
-- [ ] **Step 1: Confirm the starting point.** Re-create the script / `before.txt` if missing, then run
+- [x] **Step 1: Confirm the starting point.** Re-create the script / `before.txt` if missing, then run
   `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_graph_cli.py --import-mode=prepend -q`
   after editing only the two test lines to `graph_cli.cmd_graph(...)`: they pass already (the handler is the same
   object); this edit must not depend on the move. Then
   `uv run --no-project --with pyyaml python -c "from agentflow.graph_cli import add_graph"` → `ImportError`.
-- [ ] **Step 2: Move the graph block** (:777–:878, the two lazy imports, `gph`, `gph_sub`, the nested `_graph_arg`
+- [x] **Step 2: Move the graph block** (:777–:878, the two lazy imports, `gph`, `gph_sub`, the nested `_graph_arg`
   and every subcommand, `graph mcp` → `cmd_graph_mcp`) unedited into `add_graph`, ending `return gph`. In
   `build_parser`, the last command becomes `graph_cli.add_graph(sub)`.
-- [ ] **Step 3: Trim `flow.py`'s imports**: delete the `from agentflow.graph_cli import …` line; the module import
+- [x] **Step 3: Trim `flow.py`'s imports**: delete the `from agentflow.graph_cli import …` line; the module import
   becomes `from agentflow import graph_cli, run_cli, views_cli`. Check that `build_parser`'s remaining lazy import is
   only `ROUTE_PROFILES`.
-- [ ] **Step 4: Help check** (`after.txt`, `cmp`). Expected: no output; every `=== agentflow graph …` leaf still shows
+- [x] **Step 4: Help check** (`after.txt`, `cmp`). Expected: no output; every `=== agentflow graph …` leaf still shows
   `func: agentflow.graph_cli.cmd_graph` (`graph mcp`: `cmd_graph_mcp`).
-- [ ] **Step 5: Whole-change grep checks.**
+- [x] **Step 5: Whole-change grep checks.**
   `grep -n 'dest="all_repos"' agentflow/flow.py agentflow/graph_cli.py agentflow/run_cli.py agentflow/views_cli.py` →
   exactly one line (`_all_flag`).
   `grep -n 'agentflow.flow\|import flow' agentflow/graph_cli.py agentflow/run_cli.py agentflow/views_cli.py` → nothing.
@@ -265,7 +265,7 @@ All four tasks edit `flow.py`, so they run in sequence; none is in a parallel gr
   `grep -n '^__all__' agentflow/flow.py` → `["_host_line", "repo_root"]`.
   `wc -l agentflow/flow.py agentflow/graph_cli.py agentflow/run_cli.py agentflow/views_cli.py` → each under 1,000
   (about 710, 815, 490, 445).
-- [ ] **Step 6: Write the rule down.** In `ARCHITECTURES.md` §5.1, above the module table, add one paragraph stating
+- [x] **Step 6: Write the rule down.** In `ARCHITECTURES.md` §5.1, above the module table, add one paragraph stating
   spec §1: a command's argparse declaration lives in the module that holds its handler, as one `add_<command>(sub)` per
   command; `flow.py`'s `build_parser` creates the top-level parser and the subparsers action and calls them and its
   own declarations in `--help` order; `flow.py` owns the top-level parser, `-C`, `--all` (dest `all_repos`, read by
@@ -273,10 +273,10 @@ All four tasks edit `flow.py`, so they run in sequence; none is in a parallel gr
   (:265) to say it owns `-C`, `--all`, `main` and the command order and declares only the commands whose handlers it
   holds, and the `graph_cli.py` row (:267): "Dispatched by `flow.py`'s parser" becomes "Declares the `graph` commands'
   flags (`add_graph`), which `flow.py`'s `build_parser` calls last".
-- [ ] **Step 7: Recount.** Append to `docs/large-files.md`'s recount sentence: ", and again on 2026-12-20, after issue
+- [x] **Step 7: Recount.** Append to `docs/large-files.md`'s recount sentence: ", and again on 2026-12-20, after issue
   228 moved the flags of the commands it no longer handles into their command modules (`flow.py` <N> lines)", with `<N>`
   from `wc -l`. `flow.py` gets no row.
-- [ ] **Step 8: Run tests and lint.**
+- [x] **Step 8: Run tests and lint.**
   `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_feature_map.py agentflow/tests/test_graph_cli.py agentflow/tests/test_graph_mcp.py agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q`
   Expected: all pass. `uvx ruff@0.17.4 check .` → `All checks passed!`. `git diff --stat -- agentflow/tests/` → only
   `test_graph_cli.py`, 2 lines changed; `git diff --exit-code -- agentflow/tests/fixtures/` → exit 0.

@@ -1681,7 +1681,7 @@ def test_cmd_graph_with_at_loads_no_pack(indexed, tmp_path, monkeypatch, capsys)
     at = graph_cli.GraphAt(repo=indexed, store=store_of(indexed), member="toy-12345678", label="toy", base_branch="")
 
     def run(*argv: str) -> tuple[int, str]:
-        code = flow.cmd_graph(flow.build_parser().parse_args(["graph", *argv]), at)
+        code = graph_cli.cmd_graph(flow.build_parser().parse_args(["graph", *argv]), at)
         return code, capsys.readouterr().out
 
     code, out = run("status")
@@ -1700,7 +1700,7 @@ def test_cmd_graph_with_at_loads_no_pack(indexed, tmp_path, monkeypatch, capsys)
 
 def test_cmd_graph_with_at_and_a_missing_store_is_no_index(indexed, tmp_path, monkeypatch, capsys):
     at = graph_cli.GraphAt(repo=indexed, store=tmp_path / "none.sqlite", member="toy-12345678", label="toy", base_branch="")
-    code = flow.cmd_graph(flow.build_parser().parse_args(["graph", "card"]), at)
+    code = graph_cli.cmd_graph(flow.build_parser().parse_args(["graph", "card"]), at)
     assert (code, capsys.readouterr().out.strip()) == (1, graph_report.NO_INDEX.strip())
 
 
