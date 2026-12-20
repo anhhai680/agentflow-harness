@@ -553,6 +553,7 @@ items:
     status: backlog
     spec: docs/specs/agentflow-power-proposal.md
   - id: issue-248
+    spec: docs/specs/agentflow-issue-248.md
     title: "GitHub issue #248"
     status: ready
     issue: 248
