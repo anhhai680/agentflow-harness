@@ -488,7 +488,7 @@ No test calls Azure, Microsoft Entra or a real `az`. Every Azure test uses `fake
 - An automatic hold that resumes a run when `az` works again (D4).
 - Retrying a request that failed with a stale token (D2).
 - A "forget the stored PAT" button for a connection whose source changed (D5); the playbook says how to delete it.
-- Entra tokens on Windows hosts beyond what `shutil.which("az")` finds (the engine's platforms are macOS and Linux).
+- Entra tokens on Windows hosts beyond what `shutil.which("az")` finds (the engine's platforms are macOS, Linux and Windows; native Windows is experimental).
 
 ## Decisions
 
