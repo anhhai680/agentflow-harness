@@ -220,8 +220,9 @@ P2 ships separately, after P1:
      mtime showing when a run is new;
    - (c) a Board or run refresh only for event types that change a card;
    - (d) `SSE_POLL_S` raised to 1 s while no run in the workspace is active.
-3. **On battery**, the server applies the same `power_status.read_status()` once a minute and doubles its poll and
-   refresh intervals. This needs no setting.
+3. **On battery**, the server applies the same `power_status.read_status()` once a minute and doubles `SSE_POLL_S`,
+   `REFRESH_EVERY_S` and the page's `board_refresh_s`. The ping, quiet and reminder timings stay as they are. With
+   (d) the factors multiply: no active run, on battery, polls every 2 s. This needs no setting.
 
 Done when: with one tab open and two active runs, the dashboard averages under 5% CPU over 10 minutes on this
 machine.
@@ -282,8 +283,9 @@ P2 doesn't change any of these names, signatures or texts.
   on the server's `stopping` event, so it ends with the server. It keeps one flag: on battery means
   `source == "battery"`, and `ac` and `unknown` both count as not on battery (D3's "unknown → as today").
 - `AGENTFLOW_NO_KEEPAWAKE` doesn't affect the slowdown: that variable switches off the runner's inhibitor only.
-- Which intervals double while the flag is set, and how that combines with (d), is q7. How an open page learns
-  that the flag changed is q8.
+- While the flag is set, `SSE_POLL_S`, `REFRESH_EVERY_S` and `board_refresh_s` double (Q7); `SSE_PING_S`,
+  `QUIET_EVERY_S` and `REMIND_EVERY_S` don't. With (d)'s 1 s idle poll the factors multiply (2 s). How an open
+  page learns that the flag changed is q8.
 
 **P2-C3. What P2 keeps.** P2 adds no route and no SSE message type. It changes no `/api/*` response shape, except
 as q8 decides, and no event cursor. For one run, each stream sends the same messages in the same order as today. The
@@ -401,16 +403,8 @@ docs don't settle. No decision record covers them.
      test, so the dashboard can be measured again later. The feature-map invariant asks for this for any
      operator-facing behaviour.
    - B: use it only for this measurement and remove it in P2's last task, with no feature-map entry.
-7. **Which intervals double on battery (§6.3), and how does that combine with (d)?** The candidates are
-   `SSE_POLL_S` (0.25 s), `REFRESH_EVERY_S` (60 s, `refresh_round`), the page's Board/run refresh (`board_refresh_s`,
-   default 2 s), `SSE_PING_S` (15 s), `QUIET_EVERY_S` (2 s) and `REMIND_EVERY_S` (60 s).
-   - A (recommended): `SSE_POLL_S`, `REFRESH_EVERY_S` and the page's `board_refresh_s` double. Ping, quiet and
-     reminder timings stay as they are. With (d), the factors multiply: a workspace with no active run, on battery,
-     polls every 2 s.
-   - B: only the server-side `SSE_POLL_S` and `REFRESH_EVERY_S` double. The page is unchanged, and q8 falls away.
-   - C: every `*_S` interval in `dashboard.py` doubles.
 8. **How does an open page learn that the battery flag changed?** Today the page reads `/api/info.board_refresh_s`
-   once, at load (`main.js:235`). Only matters if q7 includes the page's refresh.
+   once, at load (`main.js:235`). It matters because Q7 includes the page's refresh.
    - A (recommended): while on battery, `/api/info` serves `board_refresh_s` already doubled, with no new field, and
      the page reads `/api/info` again every 60 s and applies a changed value. No new message type, and the SSE stream
      is unchanged (P2-C3).
@@ -423,6 +417,10 @@ docs don't settle. No decision record covers them.
 - **Q5 — Threads the profile covers.** One `cProfile.Profile` per server thread: every request handler, every SSE
   stream, and the server's own background loops (`refresh_round`, reminders, the graph refresh). On stop they are
   merged with `pstats.Stats.add` into the one file (P2-C1, §6.1).
+- **Q7 — Which intervals double on battery.** `SSE_POLL_S` (0.25 s), `REFRESH_EVERY_S` (60 s, `refresh_round`) and the
+  page's `board_refresh_s` (default 2 s) double. `SSE_PING_S`, `QUIET_EVERY_S` and `REMIND_EVERY_S` keep their
+  timings. With (d), the factors multiply: a workspace with no active run, on battery, polls every 2 s (1 s × 2).
+  Written into §6.3 and P2-C2.
 
 ## Next step
 
