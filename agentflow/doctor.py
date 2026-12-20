@@ -22,7 +22,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal, Sequence
 
-from agentflow import claims, forge, ghe_checks, integrations, integrations_run, keepawake, layers, metrics, pack, platform_compat, repo_set, run_env, safeio
+from agentflow import claims, forge, ghe_checks, integrations, integrations_run, keepawake, layers, metrics, pack, platform_compat, platform_report, repo_set, run_env, safeio
 from agentflow.config import AzureBoardsPolicy, Config, ConfigError, load_config
 from agentflow.integrations import Connection, Hosts
 from agentflow.state import runs_root
@@ -1246,7 +1246,7 @@ def _gate_checks(cfg: Config) -> tuple[list[Check], bool]:
 
 
 def run_checks(cfg: Config, repo: Path) -> list[Check]:
-    """Every check, in order: the integrations (the forge and tracker this repository uses, or why it is parked), the agents, the user's Claude settings a run skips, then, when GitHub is on and the repository uses it, `gh`, its issue fields (with `issues.sync_label`), Dependabot alerts (when the pack can run the vuln lane), the dependency review API (with `vuln.dependency_review`) and the merge method (with `ci.auto_merge`); the Azure DevOps rows (when it is on and the repository uses it); one warning per write owed to a host that was off; the remote, the claims on it (a `backlog` pack with `backlog.claims`), Docker (when a gate runs it), the state dir, the workspace (when the user's settings name one), keeping the
+    """Every check, in order: the integrations (the forge and tracker this repository uses, or why it is parked), the agents, the user's Claude settings a run skips, then, when GitHub is on and the repository uses it, `gh`, its issue fields (with `issues.sync_label`), Dependabot alerts (when the pack can run the vuln lane), the dependency review API (with `vuln.dependency_review`) and the merge method (with `ci.auto_merge`); the Azure DevOps rows (when it is on and the repository uses it); one warning per write owed to a host that was off; the remote, the claims on it (a `backlog` pack with `backlog.claims`), Docker (when a gate runs it), the state dir, the workspace (when the user's settings name one), the Windows platform rows (on `win32`), keeping the
     machine awake, the inherited environment, the knowledge graph (with `graph.enabled`), the gates and the vuln probe."""
     gate_checks, uses_docker = _gate_checks(cfg)
     checks = [_integrations_check(cfg, repo), *_agent_checks(cfg, repo)]
@@ -1279,7 +1279,7 @@ def run_checks(cfg: Config, repo: Path) -> list[Check]:
     checks.append(_state_dir_check(repo))
     if (workspace := _workspace_check()) is not None:
         checks.append(workspace)
-    checks.append(_keepawake_check())
+    checks.extend([*(Check(*row) for row in platform_report.rows()), _keepawake_check()])
     checks.append(_environment_check(cfg))
     if cfg.graph.enabled:
         checks.extend(_graph_checks(repo))

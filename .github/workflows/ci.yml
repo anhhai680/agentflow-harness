@@ -87,7 +87,7 @@ jobs:
           uv run --no-project --python 3.12 --with pyyaml --with pytest pytest
           agentflow/tests/test_platform_compat.py agentflow/tests/test_platform_windows_rules.py
           agentflow/tests/test_platform_windows_api.py agentflow/tests/test_platform_windows_files.py
-          agentflow/tests/test_platform_windows_procs.py agentflow/tests/test_platform_windows_acl.py
+          agentflow/tests/test_platform_windows_procs.py agentflow/tests/test_platform_windows_acl.py agentflow/tests/test_platform_report.py
           agentflow/tests/test_events.py
           agentflow/tests/test_state.py::test_stalled_lock
           agentflow/tests/test_state.py::test_dead_pid_lock_is_reclaimed

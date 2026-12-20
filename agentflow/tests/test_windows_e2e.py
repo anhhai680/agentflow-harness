@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from agentflow import gates, lanes, platform_compat
+from agentflow import gates, lanes, platform_compat, platform_report, platform_run
 from agentflow.flow import main
 from agentflow.hitl import approve
 from conftest import run_git
@@ -97,3 +97,15 @@ def test_shell_command_uses_git_for_windows_sh(tmp_path):
     assert gates._shell("test -f x", tmp_path, 30)[0] == 1
     (tmp_path / "x").write_text("", encoding="utf-8")
     assert gates._shell("test -f x", tmp_path, 30)[0] == 0
+
+
+def test_doctor_reports_the_real_windows_guarantees():
+    got = platform_report.rows()
+    assert platform_run.ON_WINDOWS and len(got) == 10
+    assert got[0][:3] == ("platform", "warn", "Windows support: experimental")
+    name, status, detail, _ = got[-1]
+    assert (name, status) == ("gate shell", "ok")
+    assert Path(detail.removeprefix("full: ").removesuffix(" runs gate and condition commands")).is_file()
+    payload = set(platform_run.guarantees())
+    for g, row in zip(platform_report.ROWS[:-1], got[1:-1], strict=True):
+        assert row[2].startswith("degraded: " if payload & set(g.c1) else "full: ")
