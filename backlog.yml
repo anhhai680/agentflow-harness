@@ -566,6 +566,7 @@ items:
     status: done
     issue: 228
   - id: issue-256
+    spec: docs/specs/agentflow-issue-256.md
     title: "GitHub issue #256"
     status: ready
     issue: 256
