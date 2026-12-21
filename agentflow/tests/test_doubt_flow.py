@@ -1,4 +1,4 @@
-"""The reconcile round in the runner (`docs/agentflow-doubt-review-proposal.md`, sections 3 to 6): a doubt review's
+"""The reconcile round in the runner (`docs/proposals/agentflow-doubt-review-proposal.md`, sections 3 to 6): a doubt review's
 blocking findings in `define` or `plan` open a round the runner runs by itself, before the human's approval.
 Every test adds the four steps with `with_doubt`, so the `python` pack's own file (which pins the goldens) stays."""
 

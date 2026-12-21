@@ -24,6 +24,26 @@ jobs:
       - name: ruff check
         run: uvx ruff@0.17.4 check .
 
+  # CLAUDE.md's hard rules that compare the PR with its base branch: the version bump, the golden files,
+  # feature ids, the file-size limit for edits that skip the check-loc hook, and more (see the script).
+  policy:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: policy checks
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          # Optional repository secret, one term per line: names that must never land in the repository.
+          PRIVATE_NAMES: ${{ secrets.PRIVATE_NAMES }}
+        run: python .github/scripts/policy_checks.py --base "origin/$BASE_REF"
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 120

@@ -2,7 +2,7 @@
 
 How to run `agentflow` in a repository with Claude Code or Codex. It is a task guide: follow it top to bottom the first time, then use the cheat sheet in section 10.
 
-This repo is the reference setup: its own pack is `.agentflow/config.yaml`. The design is in `docs/agentflow-harness-proposal.md`, the build records are in `docs/plans/`, and `ARCHITECTURES.md` at the repository root maps the engine's modules and how a run flows through them. This playbook does not repeat them. It tells you what to type and what to check.
+This repo is the reference setup: its own pack is `.agentflow/config.yaml`. The design is in `docs/proposals/agentflow-harness-proposal.md`, the build records are in `docs/plans/`, and `ARCHITECTURES.md` at the repository root maps the engine's modules and how a run flows through them. This playbook does not repeat them. It tells you what to type and what to check.
 
 ## 1. What agentflow does for you
 
