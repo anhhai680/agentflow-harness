@@ -69,21 +69,21 @@
   - `REOPENING = ("hitl_approved", "step_reopened")`, `DENIED_SHOWN = 15`, `READ_ONLY_EDITS_SHOWN = DENIED_SHOWN`
   - `mtime(path: Path) -> float | None`, `count(events: list[dict], etype: str, key: str) -> int`, `answers(events: list[dict], key: str) -> dict[str, str]`, `approved(events: list[dict], key: str) -> dict | None`, `after_approval(events: list[dict], key: str) -> list[dict]`, `violation_text(violations: list[Violation]) -> str`
 
-- [ ] **Step 1: Switch the two tests to the new names (they fail first)**
+- [x] **Step 1: Switch the two tests to the new names (they fail first)**
 
 `agentflow/tests/test_sizing_lane.py:96`: `from agentflow.lanes import _StepRun` → `from agentflow.step_state import StepRun`; the constructor at `:105` → `StepRun(...)` (arguments unchanged).
 `agentflow/tests/test_agent_step.py`: add `step_state` to the `from agentflow import ...` line at `:20` (keep it sorted: `..., sizing, step_state`); at `:2625` `lanes.READ_ONLY_EDITS_SHOWN` → `step_state.READ_ONLY_EDITS_SHOWN`. The comment at `:2626` keeps its text. No other test line changes.
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_sizing_lane.py agentflow/tests/test_agent_step.py --import-mode=prepend -q`
 Expected: FAIL — `ImportError`/`ModuleNotFoundError: No module named 'agentflow.step_state'` (collection error for `test_agent_step.py`).
 
-- [ ] **Step 3: Create `agentflow/step_state.py`**
+- [x] **Step 3: Create `agentflow/step_state.py`**
 
 A one- or two-line module docstring ("The state one agent step works on, and the pure readers of its event log."), `from __future__ import annotations`, then top-level imports only: `dataclasses`, `json`, `from dataclasses import dataclass`, `from pathlib import Path`, `from typing import Literal`, and `from agentflow.agents import Agent, AgentOutcome`, `from agentflow.config import Phase, Step`, `from agentflow.context_pack import Pack`, `from agentflow.gates import GateResult`, `from agentflow.guards import Violation`. Then, in this order, cut from `lanes.py` and pasted verbatim with only the names changed (spec §Design 1 table): `Mode`, `Turn`, `Called`, `StepRun`, `REOPENING`, `DENIED_SHOWN`, `READ_ONLY_EDITS_SHOWN` (with its comment, still `= DENIED_SHOWN`), `mtime`, `count`, `answers`, `approved`, `after_approval`, `violation_text`. `approved`/`after_approval` keep reading `REOPENING`; `violation_text` keeps reading `READ_ONLY_EDITS_SHOWN`. Comments naming `Executor` methods (`_ensure_brief`, `_decide_read_only`, `_guard_read_only`, `_prompt`, `_load_pin`, `build_brief`) stay as written.
 
-- [ ] **Step 4: Rewire `lanes.py` and the siblings**
+- [x] **Step 4: Rewire `lanes.py` and the siblings**
 
 `lanes.py`:
 - Delete `Mode = Literal[...]` (`:82`; `Outcome` at `:81` stays, so `Literal` stays), the `# ---- executor state` banner and the three dataclasses (`:580-652`), and `_mtime`, `_count`, `_answers`, `REOPENING`, `DENIED_SHOWN`, `READ_ONLY_EDITS_SHOWN`, `_approved`, `_after_approval`, `_violation_text`. Keep `_seconds`, `DENIED_TEXT_MAX`, `READ_ONLY_DENIED`, `READ_ONLY_REVERT` where they are, and the `# ---- executor` banner.
@@ -95,7 +95,7 @@ A one- or two-line module docstring ("The state one agent step works on, and the
 `proof_lane.py`: delete `from agentflow.lanes import _StepRun` (`:30`) from the `TYPE_CHECKING` block; add top-level `from agentflow.step_state import StepRun`; rename the annotations and the docstring at `:40` (`` `_StepRun`'s `` → `` `StepRun`'s ``).
 `bug_eval.py:81`: `` `lanes._StepRun` `` → `` `step_state.StepRun` ``.
 
-- [ ] **Step 5: Run the tests and the import check**
+- [x] **Step 5: Run the tests and the import check**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_sizing_lane.py agentflow/tests/test_agent_step.py agentflow/tests/test_cross_review_lane.py --import-mode=prepend -q`
 Expected: all pass.
@@ -104,7 +104,7 @@ Expected: no output, exit 0 (the module imports on its own, before `lanes`).
 Run Grep for `^from agentflow|^import` in `agentflow/step_state.py`
 Expected: only the imports Step 3 lists — no `lanes`, no `*_lane`.
 
-- [ ] **Step 6: Check nothing refers to an old name and the move is verbatim**
+- [x] **Step 6: Check nothing refers to an old name and the move is verbatim**
 
 Grep in `agentflow/` (`*.py`, tests included) for `\b(_StepRun|_Turn|_Called|_violation_text|_after_approval)\b|lanes\.READ_ONLY_EDITS_SHOWN` (the `\b` keeps `replan_after_approval` in `pipeline.py`/`speculation.py` out).
 Expected: no match.
@@ -115,14 +115,14 @@ Expected: empty (goldens and invariants baseline untouched).
 Run: `git diff --color-moved=zebra agentflow/lanes.py agentflow/step_state.py`
 Expected: the moved blocks show as moved; the only non-moved changed lines are the renames, the imports and the deletions listed in Step 4.
 
-- [ ] **Step 7: Run the gates and lint**
+- [x] **Step 7: Run the gates and lint**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q`
 Expected: all pass.
 Run: `uvx ruff@0.17.4 check .`
 Expected: `All checks passed!`
 
-- [ ] **Step 8: Leave the commit to the runner**
+- [x] **Step 8: Leave the commit to the runner**
 
 Suggested message: "Move lanes.py's step state types and event readers into step_state.py". Do not commit yourself.
 

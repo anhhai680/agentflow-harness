@@ -93,7 +93,7 @@ def test_a_judgement_step_is_sized_by_its_own_model(flow_repo):
 
 
 def test_an_agent_with_no_mechanical_model_is_sized_by_the_steps_model(flow_repo, monkeypatch):
-    from agentflow.lanes import _StepRun
+    from agentflow.step_state import StepRun
 
     seen = []
     parsed = {"answers": ANSWERS | {"mechanical": "yes"}, "reason": "r"}
@@ -102,7 +102,7 @@ def test_an_agent_with_no_mechanical_model_is_sized_by_the_steps_model(flow_repo
     executor = flow_repo.executor(run)
     step = make_step()
     assert "mechanical" not in flow_repo.cfg.agents["codex"].models
-    sr = _StepRun(phase=make_phase(step, agent="codex"), step=step, key=KEY, mode="first", role="build",
+    sr = StepRun(phase=make_phase(step, agent="codex"), step=step, key=KEY, mode="first", role="build",
                   agent_name="codex", agent=executor.agents["claude"], model="gpt-5-codex", effort="medium", extra={},
                   session=None)
     assert executor.size_step(sr, []) == "low"

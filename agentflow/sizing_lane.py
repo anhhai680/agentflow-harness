@@ -46,11 +46,10 @@ from agentflow.guards import changed_paths, snapshot
 from agentflow.hitl import raise_hitl
 from agentflow.precedent import PRECEDENT_EDIT
 from agentflow.run_control import wait_for_agents
+from agentflow.step_state import StepRun
 
 if TYPE_CHECKING:  # `lanes` imports this module for `Executor`'s bases
     from pathlib import Path
-
-    from agentflow.lanes import _StepRun
 
 SIZE_PROMPT = "size.md"
 PLAN_SIZE_PROMPT = "size_plan.md"
@@ -93,7 +92,7 @@ class SizingLane:
 
     # -- one step
 
-    def size_step(self, sr: _StepRun, failing_gates: list[str]) -> str | None:
+    def size_step(self, sr: StepRun, failing_gates: list[str]) -> str | None:
         """Size `sr`'s step, record `effort_decided` and return the level; None when the run stopped (a sizer changed
         the repository, or a human paused or ended the run). Any other failure falls back to the default."""
         from agentflow.lanes import DEFAULT_TEMPLATE, _template
@@ -162,7 +161,7 @@ class SizingLane:
                 pass
             return level
 
-    def escalate_effort(self, sr: _StepRun, trigger: str) -> None:
+    def escalate_effort(self, sr: StepRun, trigger: str) -> None:
         """Raise `sr`'s effort one allowed level (`effort_escalated`, `trigger` `gate` or `review`), once per step:
         nothing with sizing off, after an earlier escalation of the step, or at the top allowed level. Anything that
         goes wrong leaves the level as it is: an escalation never stops a run."""

@@ -11,10 +11,9 @@ from typing import TYPE_CHECKING
 from agentflow.config import resolve_model
 from agentflow.cross_review import can_fall_back, fallback_trigger
 from agentflow.step_agent import step_agent
+from agentflow.step_state import Called, StepRun, Turn
 
 if TYPE_CHECKING:
-    from agentflow.lanes import _Called, _StepRun, _Turn
-
     from agentflow.config import Phase, Step
     from agentflow.hitl import StepResult
 
@@ -44,17 +43,15 @@ class CrossReviewLane:
         own = step_agent(self.cfg, phase, step) == agent_name
         return resolve_model(self.cfg, phase, step if own else dataclasses.replace(step, agent=None), role, self.overrides)
 
-    def may_fall_back(self, sr: _StepRun) -> bool:
+    def may_fall_back(self, sr: StepRun) -> bool:
         """The attempt runs on the step's own agent, which is not its phase's: a failed one may run again on the phase's.
         After `fall_back` it is False, so an attempt falls back at most once."""
         return can_fall_back(self.cfg, sr.phase, sr.step, sr.agent_name)
 
-    def fall_back(self, sr: _StepRun, reason: str, detail: str) -> _Turn:
+    def fall_back(self, sr: StepRun, reason: str, detail: str) -> Turn:
         """Record the fallback and move the step to its phase's agent: a fresh session with a new brief, the model the
         phase gives (a `--model` override counts again: it was skipped for the step's own agent), and a new
         `step_started` on the same baseline. Returns its first turn."""
-        from agentflow.lanes import _Turn
-
         ran_on = sr.phase.agent or self.cfg.defaults.agent
         agent = self.agents.get(ran_on)
         if agent is None:
@@ -64,7 +61,7 @@ class CrossReviewLane:
         sr.model, source = self.model_for(sr.phase, sr.step, sr.role, ran_on)
         sr.session, sr.reminded = None, False
         self._set_caps(sr, None)
-        turn = _Turn(self._prompt(sr), None)  # a fresh session: its read-only setting and its brief are decided here
+        turn = Turn(self._prompt(sr), None)  # a fresh session: its read-only setting and its brief are decided here
         refine = self.run.state.get("refine") or {}
         round_ = refine.get("round") if sr.mode == "refine" and refine.get("phase") == sr.phase.name else None
         self.run.emit("step_started", key=sr.key, phase=sr.phase.name, agent=sr.agent_name, model=sr.model,
@@ -72,7 +69,7 @@ class CrossReviewLane:
                       start_tree=sr.start_tree, task=self._task_payload(sr.key))
         return turn
 
-    def call_or_fall_back(self, sr: _StepRun, turn: _Turn) -> _Called | _Turn:
+    def call_or_fall_back(self, sr: StepRun, turn: Turn) -> Called | Turn:
         """`_call`'s result; or, when the step's own agent is not installed (its program is missing) and the step may
         fall back, the first turn on its phase's agent."""
         try:
@@ -83,7 +80,7 @@ class CrossReviewLane:
                 raise
             return self.fall_back(sr, "not_installed", "")
 
-    def fallback_check(self, sr: _StepRun, called: _Called) -> tuple[_Turn | None, tuple[StepResult | None, str] | None]:
+    def fallback_check(self, sr: StepRun, called: Called) -> tuple[Turn | None, tuple[StepResult | None, str] | None]:
         """After a call that passed the guards: `(turn, None)` when it calls for a fallback (the turn is the first on the
         phase's agent), else `(None, result)` with the result read from the call (`_read_result`, read once; None when
         nothing was read), which the step's usual handling takes as it is. `(None, None)` when the step may not fall back."""

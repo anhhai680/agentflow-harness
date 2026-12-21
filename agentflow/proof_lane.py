@@ -21,13 +21,13 @@ from typing import TYPE_CHECKING
 
 from agentflow import feature_map, gitops, verification, verify_proof
 from agentflow.gitops import GitError
+from agentflow.step_state import StepRun
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from agentflow.conditions import Ctx
     from agentflow.config import Config
-    from agentflow.lanes import _StepRun
     from agentflow.state import Run
 
 UNBACKED = "verify's evidence has unbacked claims"
@@ -37,14 +37,14 @@ MAP_EMPTY = "no feature in it"
 
 class ProofLane:
     """Checks verify's evidence against what ran; a mixin of `Executor` (uses `cfg`, `run`, `ctx`, `worktree` and
-    `_StepRun`'s `features`, `proof_reminded`, `start_head`, `agent_name` and `extra`)."""
+    `StepRun`'s `features`, `proof_reminded`, `start_head`, `agent_name` and `extra`)."""
 
     cfg: Config
     run: Run
     ctx: Ctx
     worktree: Path
 
-    def set_features(self, sr: _StepRun) -> None:
+    def set_features(self, sr: StepRun) -> None:
         """The touched features of `verify.feature_map` for step run `sr`, as ids in `sr.features` and their block in
         `sr.extra["features"]`. Does nothing off the verify step, with the key unset, or once `sr.features` is set."""
         path = self.cfg.verify.feature_map
@@ -67,7 +67,7 @@ class ProofLane:
         sr.features = tuple(f.id for f in hit)
         sr.extra = {**sr.extra, "features": feature_map.block(hit)}
 
-    def _spec_numbers(self, sr: _StepRun) -> int:
+    def _spec_numbers(self, sr: StepRun) -> int:
         """How many numbered success criteria the spec holds at the step's start commit; 0 with no spec to read."""
         spec = self.ctx.values.get("spec")
         if not isinstance(spec, str) or not spec or not sr.start_head:
@@ -75,7 +75,7 @@ class ProofLane:
         raw = gitops.read_blob(self.worktree, sr.start_head, spec, verify_proof.SPEC_MAX)
         return verify_proof.numbered_criteria(raw.decode("utf-8", errors="replace")) if raw is not None else 0
 
-    def _commands(self, sr: _StepRun, sessions: list[tuple[int, str]]) -> verify_proof.Commands | None:
+    def _commands(self, sr: StepRun, sessions: list[tuple[int, str]]) -> verify_proof.Commands | None:
         """The Bash calls of the step's sessions; None when one of them ran on an agent whose stream is not read."""
         if any(agent != verify_proof.CLAUDE_AGENT for _, agent in sessions):
             return None
@@ -88,7 +88,7 @@ class ProofLane:
                     continue
             return verify_proof.read_commands(streams, (str(self.run.agent_dir),))
 
-    def check_proof(self, sr: _StepRun) -> str | None:
+    def check_proof(self, sr: StepRun) -> str | None:
         """The reminder text when one is due (it is sent once per step run), else None after recording `verify_proof`."""
         events = self.run.events.read()
         sessions = verify_proof.step_sessions(events, sr.key)
