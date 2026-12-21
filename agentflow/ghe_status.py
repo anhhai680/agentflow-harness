@@ -9,9 +9,9 @@ organization) pair. The log is untrusted input (a file in the user's state folde
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
-from agentflow import integrations
+from agentflow import ghe_auth, integrations
 from agentflow.events import parse_iso
 
 _REPLACED, _REMOVED = "ghe_token_replaced", "ghe_token_removed"
@@ -68,11 +68,27 @@ def status(enabled: bool, connections: object, log_lines: Sequence[dict]) -> dic
     return {"enabled": enabled, "connections": found}
 
 
-def turn_on_allowed(connections: object, log_lines: Sequence[dict]) -> bool:
+def _env_token_ready(conn: integrations.GheConnection, environ: Mapping[str, str]) -> bool:
+    """True for an `env:NAME` connection whose variable is set to a value shaped like a token. An environment
+    connection can log neither a stored token nor a test while the switch is off, so the save that turns the switch
+    on looks at the variable itself, once: only whether it is set and shaped, and the value is never kept or shown."""
+    if not conn.token.startswith("env:") or ghe_auth.SOURCE.fullmatch(conn.token) is None:
+        return False
+    value = environ.get(conn.token[4:])
+    if value is None:
+        return False
+    value = value[:-1] if value.endswith("\n") else value
+    return ghe_auth.TOKEN.fullmatch(value) is not None
+
+
+def turn_on_allowed(connections: object, log_lines: Sequence[dict], environ: Mapping[str, str] | None = None) -> bool:
     """True when some valid connection has a token stored or has passed its latest test: its newest replacement,
-    test or removal line is a replacement, or a test with `ok` exactly true. A later removal cancels both."""
+    test or removal line is a replacement, or a test with `ok` exactly true. A later removal cancels both. With
+    `environ`, an `env:NAME` connection also counts when NAME is set to a token-shaped value."""
     valid, _ = integrations.parse_ghe_connections(connections)
     for conn in valid:
+        if environ is not None and _env_token_ready(conn, environ):
+            return True
         newest = _newest(log_lines, conn, _STATE_EVENTS)
         if newest is None:
             continue
