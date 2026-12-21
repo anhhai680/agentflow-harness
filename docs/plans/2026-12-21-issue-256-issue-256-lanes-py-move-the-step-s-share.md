@@ -143,30 +143,30 @@ Suggested message: "Move lanes.py's step state types and event readers into step
 - Consumes: `agentflow/step_state.py` and the shrunk `agentflow/lanes.py` from Task 1.
 - Produces: nothing code uses.
 
-- [ ] **Step 1: Bump the version first, so `test_packaging.py` fails**
+- [x] **Step 1: Bump the version first, so `test_packaging.py` fails**
 
 `pyproject.toml` `[project] version` and `agentflow/pack.py` `ENGINE_VERSION`: `"3.96"` → `"3.97"` (if `main` already has `3.97` or later, the next minor past it). Leave `.agentflow/config.yaml`'s `version:` alone.
 
-- [ ] **Step 2: Run the packaging test to see it fail**
+- [x] **Step 2: Run the packaging test to see it fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py --import-mode=prepend -q`
 Expected: FAIL — the changelog has no `## [3.97]` entry.
 
-- [ ] **Step 3: Write the changelog**
+- [x] **Step 3: Write the changelog**
 
 Under `## [Unreleased]` add a `### Changed` heading and the line: "- `lanes.py`'s step state types and event readers moved into `step_state.py` (no behaviour change)." Then rename that `## [Unreleased]` to `## [3.97] - 2026-12-21` (today's date when built) and add a fresh, empty `## [Unreleased]` above it.
 
-- [ ] **Step 4: Run the packaging test to see it pass**
+- [x] **Step 4: Run the packaging test to see it pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py --import-mode=prepend -q`
 Expected: PASS.
 
-- [ ] **Step 5: Update `docs/large-files.md` and `ARCHITECTURES.md`**
+- [x] **Step 5: Update `docs/large-files.md` and `ARCHITECTURES.md`**
 
 Run `wc -l agentflow/lanes.py agentflow/step_state.py`. In `docs/large-files.md`, set the `lanes.py` row's count (`:7`, now `2370`) to the new `lanes.py` count, and append to the header sentence at `:3`, in the style of the `flow.py` entries: "`lanes.py` recounted on <date>, after issue 256 moved the step's state types and event readers into `step_state.py` (<n> lines)." The row stays (still over 1,000).
 In `ARCHITECTURES.md` §5.1, directly after the `lanes.py` row (`:279`), add: `| | `step_state.py` | The state one agent step works on (`StepRun`, `Turn`, `Called`) and the pure readers of its event log (`answers`, `approved`, `after_approval`, `count`), shared by `lanes.py` and its mixins. |`. The mermaid diagram is unchanged. `docs/feature-map.md` and playbook §14 are unchanged.
 
-- [ ] **Step 6: Run the gates and lint**
+- [x] **Step 6: Run the gates and lint**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py agentflow/tests/test_packaging.py --import-mode=prepend -q`
 Expected: all pass.
@@ -175,6 +175,6 @@ Expected: `All checks passed!`
 Run: `git diff --stat -- docs/feature-map.md agentflow/tests/fixtures`
 Expected: empty.
 
-- [ ] **Step 7: Leave the commit to the runner**
+- [x] **Step 7: Leave the commit to the runner**
 
 Suggested message: "Record the step_state move in the docs and bump the version to 3.97". Do not commit yourself.

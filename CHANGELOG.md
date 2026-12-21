@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.97] - 2026-12-21
+
+### Changed
+
+- `lanes.py`'s step state types and event readers moved into `step_state.py` (no behaviour change).
+
 ## [3.96] - 2026-12-20
 
 ### Added
