@@ -144,7 +144,19 @@ be reached from `flow.py`; `step_state` is, through `lanes`.
 - **`agentflow.step_state`** (stdlib + engine imports listed in §Design 1; never imports `lanes` or a `*_lane`
   module): `Mode`, `Turn`, `Called`, `StepRun`, `REOPENING`, `DENIED_SHOWN`, `READ_ONLY_EDITS_SHOWN`, `mtime`,
   `count`, `answers`, `approved`, `after_approval`, `violation_text`, with the fields, defaults, signatures and
-  behaviour they have today in `lanes.py`. Wave 2 (#258–#262) imports from it.
+  behaviour they have today in `lanes.py`. Wave 2 (#258–#262) imports from it. Exactly:
+  - `Turn(prompt: str, resume: str | None, wrap_up: str | None = None)`;
+    `Called(outcome: AgentOutcome | None, after: str, refused: list[Violation] = [] (default_factory), brief_error: str | None = None)`;
+    `StepRun`: the fields at `lanes.py:604-651` (`4e2a4035`), same names, order, types and defaults, `mode: Mode`.
+    All three stay plain mutable `@dataclass`es (not frozen, no `slots`), since the mixins assign their fields.
+  - `Mode = Literal["first", "refine"]`; `REOPENING = ("hitl_approved", "step_reopened")`; `DENIED_SHOWN = 15`;
+    `READ_ONLY_EDITS_SHOWN = DENIED_SHOWN`.
+  - The six readers keep the signatures in §Design 1's table. They never raise on a missing optional key
+    (`e.get("key")`) and read `e["type"]` as today. `answers` returns a fresh `dict`; `after_approval` returns a slice
+    after the last `REOPENING` event, or the input list itself when there is none (callers must not mutate it).
+  - The import path is `agentflow.step_state`. `lanes` also binds `Called`, `DENIED_SHOWN`, `Mode`, `StepRun` and
+    `Turn` (its own imports, D1/D4), but that is not a re-export: no caller imports them from `lanes` (D3), and
+    `build_prompt`'s `mode: Mode` annotation is unchanged.
 
 ### Contracts this module needs
 
@@ -236,6 +248,16 @@ wc -l agentflow/lanes.py agentflow/step_state.py
 ## Open Questions
 
 None. The three idea questions are answered (D1–D3), and the rest is settled by the issue or derived above.
+
+**Resolved (2026-12-21, API review)**
+
+1. Checked: the module has no routes, messages or wire models, only the Python interface of `agentflow.step_state`.
+   Its names and signatures match the code at `lanes.py:580-724`; no other spec names `issue-256` in a "Contracts
+   this module needs" section; `step_state`'s imports (`agents`, `config`, `context_pack`, `gates`, `guards`) do not
+   import `lanes` at module level; and no module or test reaches a moved name by string (`setattr`/`getattr`), only
+   the callers §Design 2–4 list. The only change was to spell out the provided contract (dataclass fields and
+   defaults, constant values, reader behaviour, `lanes` binding the imported names without re-exporting them); no
+   decision changed and no question was needed.
 
 ## Next step
 
