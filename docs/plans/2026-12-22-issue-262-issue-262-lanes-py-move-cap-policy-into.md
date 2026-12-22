@@ -64,7 +64,7 @@ Inputs a slip in the move would break and no existing flow test pins. Each has a
   - `wrap_up_turn(sr: StepRun, cap: str, contract: str) -> Turn`
   - `stop_text(cfg: Config, sr: StepRun, cap: str, result: StepResult | None, wrapped: bool, how: str | None = None) -> tuple[str, str]`
 
-- [ ] **Step 1: Write the failing tests in `agentflow/tests/test_cap_rules.py`**
+- [x] **Step 1: Write the failing tests in `agentflow/tests/test_cap_rules.py`**
 
 `cfg` is the `conftest.py` fixture (the `python` pack, whose `claude` agent has `max_turns: 80`).
 
@@ -184,24 +184,24 @@ def test_the_rules_change_no_argument(cfg):
     assert (sr, result) == before
 ```
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_cap_rules.py --import-mode=prepend -q`
 Expected: a collection error, `cannot import name 'cap_rules' from 'agentflow'`.
 
-- [ ] **Step 3: Create `agentflow/cap_rules.py`**
+- [x] **Step 3: Create `agentflow/cap_rules.py`**
 
 - Module docstring: what it decides (a step's per-call caps, its one wrap-up turn, a cap stop's text) and that it is pure (no file, clock or `gh`, no event, no change to its arguments). Then `from __future__ import annotations` and the imports of §Design 1, at the top of the file.
 - The six constants from `lanes.py:114-125`, word for word with their comments, including the three-line comment above them. Leave out `WAVE_TIMEOUT_MARGIN_MIN`.
 - The four functions with the signatures above, bodies and docstrings from `_call_caps`, `_cap_value`, `_wrap_up_turn` and `_cap_stop`, with only these edits: `self.cfg` → `cfg`; calls between them drop `self._`; `wrap_up_turn` ends with `contract` where `self._result_partial(sr)` was; `stop_text` ends with `return summary, extra` where `_cap_stop` called `self._stop`.
 - `stop_text`'s docstring says it returns `(summary, extra)`, and keeps the parts of `_cap_stop`'s about `clean_fact` and `how`. Keep the review test on `sr.step.role`, not `sr.role`.
 
-- [ ] **Step 4: Run the new tests to see them pass**
+- [x] **Step 4: Run the new tests to see them pass**
 
 Run: the Step 2 command.
 Expected: all pass.
 
-- [ ] **Step 5: Switch `lanes.py` over**
+- [x] **Step 5: Switch `lanes.py` over**
 
 - Add `cap_rules` to the `from agentflow import (...)` at `:36`.
 - Delete the six constants and their comments (`:114-125`), keeping `WAVE_TIMEOUT_MARGIN_MIN`. Delete `_call_caps` (with its `@staticmethod`), `_wrap_up_turn` and `_cap_value`.
@@ -220,16 +220,16 @@ Expected: all pass.
 
 In `hitl.py:66`, the comment's `lanes.CAP_KINDS` becomes `cap_rules.CAP_KINDS`.
 
-- [ ] **Step 6: Point the one existing test at the new home**
+- [x] **Step 6: Point the one existing test at the new home**
 
 In `test_agent_step.py`, add `cap_rules` to the import at `:20`, and change the three `lanes.TODO_SHOWN` reads in `test_a_long_todo_list_is_cut` to `cap_rules.TODO_SHOWN`. Change no other existing test.
 
-- [ ] **Step 7: Run both test files**
+- [x] **Step 7: Run both test files**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_cap_rules.py agentflow/tests/test_agent_step.py --import-mode=prepend -q`
 Expected: all pass. A failing flow test means the move changed behaviour: fix the move, not the test.
 
-- [ ] **Step 8: Check the move is complete and verbatim**
+- [x] **Step 8: Check the move is complete and verbatim**
 
 - Grep `agentflow/` (`*.py`) for `(self\.|def )_(call_caps|cap_value|wrap_up_turn)\b|lanes\.(TODO_SHOWN|CAP_KINDS|CAP_WORDS|WRAP_UP_)`. Expected: no match.
 - Grep `agentflow/lanes.py` for `^(WRAP_UP_|CAP_KINDS|CAP_WORDS|TODO_SHOWN)`. Expected: no match.
@@ -237,14 +237,14 @@ Expected: all pass. A failing flow test means the move changed behaviour: fix th
 - Run: `git diff agentflow/lanes.py agentflow/hitl.py`, and compare the deleted lines with `cap_rules.py`. Expected: they differ only by the edits of Step 3.
 - Run: `git status --short agentflow/tests/fixtures`. Expected: empty.
 
-- [ ] **Step 9: Run the portability gate and lint**
+- [x] **Step 9: Run the portability gate and lint**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q`
 Expected: all pass.
 Run: `uvx ruff@0.17.4 check .`
 Expected: `All checks passed!`
 
-- [ ] **Step 10: Leave the commit to the runner**
+- [x] **Step 10: Leave the commit to the runner**
 
 Suggested message: "Move lanes.py's cap decisions into cap_rules.py".
 

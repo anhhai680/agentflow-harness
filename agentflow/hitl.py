@@ -63,7 +63,7 @@ MESSAGE_MAX = 240
 # `RECONCILE_CHANGED`: a reconcile step's edit changed which steps of its phase run. The step finished, and `approve`
 # accepts the edit as it is.
 CLEARED_BY_APPROVE = ("checkpoint", "max_rounds", RECONCILE_CHANGED)
-CAP_STOPS = ("turn_cap", "budget_cap")  # a session that hit its turn or spend cap (`lanes.CAP_KINDS`)
+CAP_STOPS = ("turn_cap", "budget_cap")  # a session that hit its turn or spend cap (`cap_rules.CAP_KINDS`)
 # The stops a plan task may park (`hitl.park_kinds`). `budget_exceeded` and `environment` are the run's own, not a
 # task's, so they are never parked: they end or pause the whole run.
 PARKABLE = ("needs_human", "blocked", "blocked_repeat", "gate_failed", "fix_attempts_exhausted", "review_unresolved",

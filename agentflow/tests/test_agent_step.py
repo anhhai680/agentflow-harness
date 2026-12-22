@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from agentflow import agents, gitops, governor, hitl, lanes, lessons, sizing, step_state
+from agentflow import agents, cap_rules, gitops, governor, hitl, lanes, lessons, sizing, step_state
 from agentflow.config import PROMPT_PLACEHOLDERS, Phase, Step
 from agentflow.conditions import fmt, make_ctx
 from agentflow.events import parse_iso
@@ -2990,11 +2990,11 @@ def test_cap_stop_text_is_cleaned(flow_repo):
 
 def test_a_long_todo_list_is_cut(flow_repo):
     run = flow_repo.new_run()
-    todo = [f"item {n}" for n in range(lanes.TODO_SHOWN + 5)]
+    todo = [f"item {n}" for n in range(cap_rules.TODO_SHOWN + 5)]
     flow_repo.script({KEY: [{"capped": "turns"}, {"result": {"status": "blocked", "summary": "s", "signals": {"todo": todo}}}]})
     assert run_step(flow_repo) == "stopped"
     page = run.inbox_path(KEY).read_text(encoding="utf-8")
-    assert f"- item {lanes.TODO_SHOWN - 1}" in page and f"- item {lanes.TODO_SHOWN}\n" not in page
+    assert f"- item {cap_rules.TODO_SHOWN - 1}" in page and f"- item {cap_rules.TODO_SHOWN}\n" not in page
     assert "(5 more)" in page
 
 
