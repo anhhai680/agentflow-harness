@@ -1431,7 +1431,7 @@ def _refuse_unless_ghe_may_turn_on(candidate: dict) -> None:
 
     block = candidate.get("github_enterprise")
     connections = block.get("connections") if isinstance(block, dict) else None
-    if not ghe_status.turn_on_allowed(connections, integrations_view.read_log()):
+    if not ghe_status.turn_on_allowed(connections, integrations_view.read_log(), os.environ):
         raise Refused(_GHE_ON_REFUSAL)
 
 
