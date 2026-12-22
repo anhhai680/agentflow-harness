@@ -292,7 +292,7 @@ def test_the_retro_example_entry_is_retired():
 def test_the_vuln_triage_entries_are_retired(pack_repo_python):
     for entry_id in ("vuln_triage-override-reach", "vuln_triage-parent-facts"):
         entry = next(e for e in pack_fix.RETIRED if e.id == entry_id)
-        assert (entry.file, entry.retired_in) == ("vuln_triage.md", "3.98"), entry_id
+        assert (entry.file, entry.retired_in) == ("vuln_triage.md", "3.99"), entry_id
         assert entry.new in engine("vuln_triage.md"), entry_id
         old = engine("vuln_triage.md").replace(entry.new, entry.old)
         put(pack_repo_python, "vuln_triage.md", old)

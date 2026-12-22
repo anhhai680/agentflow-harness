@@ -279,7 +279,7 @@ RETIRED: tuple[Retired, ...] = (
     Retired(
         id="vuln_triage-override-reach",
         file="vuln_triage.md",
-        retired_in="3.98",
+        retired_in="3.99",
         detect="only for a transitive dependency no parent upgrade can reach",
         old="(an override or resolution, only for a transitive dependency no parent upgrade can reach)",
         new=("(an override or resolution that forces the version, for a transitive dependency whose parents' ranges "
@@ -288,7 +288,7 @@ RETIRED: tuple[Retired, ...] = (
     Retired(
         id="vuln_triage-parent-facts",
         file="vuln_triage.md",
-        retired_in="3.98",
+        retired_in="3.99",
         detect='"method": "bump|override|replace", "release_date"',
         old='"method": "bump|override|replace", "release_date"',
         new=('"method": "bump|override|replace", "parent": "<the package that pulls it in, or none>", '
