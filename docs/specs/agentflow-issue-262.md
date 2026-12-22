@@ -138,12 +138,33 @@ the file (1,368 lines, over the limit) does not grow.
   `CAP_KINDS = {"turns": "turn_cap", "budget": "budget_cap"}`, `CAP_WORDS = {"turns": "turn", "budget": "spend"}`, and
   `WRAP_UP_PROMPT` with its `{cap}` slot.
 - `cap` is always a key of `CAP_KINDS`. The callers guarantee it, as today, and the functions do not check it.
-- The functions return new values and change none of their arguments.
+- The functions return new values and change none of their arguments. Exactly:
+  - `call_caps(sr, wrap_up)` returns `(turns, usd)`. With `wrap_up` false it is `(sr.max_turns, sr.budget_usd)` as they
+    are: turns `0` means "no `--max-turns`" and `None` means "none configured". With `wrap_up` true it is
+    `WRAP_UP_TURNS` and `min(WRAP_UP_BUDGET_USD, sr.budget_usd)`, or `None` for the USD when `sr.budget_usd` is `None`
+    or `0`.
+  - `cap_value(cfg, sr, cap, wrapped)` returns the turns (`int`) for `"turns"` and the USD (`float`) for `"budget"`, from
+    `call_caps(sr, wrapped)`. Only turns of `None` (not `0`) fall back to `cfg.agents[sr.agent_name].max_turns`, and
+    only when `cfg.agents` has that agent. `None` means the runner set no such cap.
+  - `wrap_up_turn(sr, cap, contract)` returns
+    `Turn(f"{WRAP_UP_PROMPT.format(cap=CAP_WORDS[cap])}\n\n{contract}", sr.session, wrap_up=cap)`. `contract` is used as
+    given, with nothing stripped or added. Counting the turn (`sr.wrap_ups`) and emitting `session_capped` stay with the
+    caller.
+  - `stop_text(cfg, sr, cap, result, wrapped, how=None)` returns `(summary, extra)`, the two texts `_stop` takes.
+    `summary` is one non-empty line. A review step's sentence comes first, whatever `wrapped` is; `how` and
+    `result.summary` are read only for a wrap-up turn of another role, and `how` wins over `result`. `extra` is `""`, or
+    `### Left to do`, a blank line and the list, with no newline at the end; it depends on `result` only. All agent text
+    in either goes through `clean_fact`.
+- `wrap_up` and `wrapped` both say that the call in question is itself a wrap-up turn (it may have ended without
+  hitting its own cap). They keep today's two names. They are not `session_capped`'s `wrap_up` field, which says that a wrap-up turn follows.
+- Unchanged for readers outside the module: the `session_capped` event (`key`, `cap`, `session_id`, `limit`, `wrap_up`),
+  the stop kinds `turn_cap` and `budget_cap`, and the inbox text. There is no route, message or stored model.
 
 ### Contracts this module needs
 
 - From `issue-256`: `step_state.StepRun` and `step_state.Turn`.
-- `hitl.clean_fact`, `hitl.StepResult` and `config.Config`, unchanged.
+- `hitl.clean_fact(text: str) -> str`, `hitl.StepResult` (only `summary: str` and `signals: dict` are read) and
+  `config.Config` (only `agents[<name>].max_turns` is read), unchanged.
 
 ## Commands
 
@@ -223,6 +244,14 @@ wc -l agentflow/lanes.py agentflow/cap_rules.py
 ## Open Questions
 
 None. The four idea questions are answered (D1–D4), and the rest is settled by the issue or derived above.
+
+**Resolved (2026-12-22, API review)**
+
+1. Checked: the module has no routes, messages or stored models, only the Python interface of `agentflow.cap_rules`. Its
+   signatures and constant values match the code in `lanes.py`; no other spec lists `issue-262` as a dependency; its
+   imports (`config`, `hitl`, `step_state`) load without `lanes` or a `*_lane` module; and no module or test reaches a
+   moved name by string. The only change was to spell out the provided contract (return values, `0` against `None`, which
+   text wins in `stop_text`) and the fields it reads. No decision changed and no question was needed.
 
 ## Next step
 
