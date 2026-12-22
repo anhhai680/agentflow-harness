@@ -177,14 +177,14 @@ One task, because no alias is kept: the module, `Executor` and the test import c
 - Consumes: Task 1's three functions.
 - Produces: `agentflow.prompt_lane.StepPrompts` and `agentflow.prompt_lane.RESULT_REMINDER`.
 
-- [ ] **Step 1: Point the existing test at the new module**
+- [x] **Step 1: Point the existing test at the new module**
 
 `test_refine.py:283` becomes `from agentflow.prompt_lane import RESULT_REMINDER`.
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest "agentflow/tests/test_refine.py::test_refine_resume_sends_only_the_note" --import-mode=prepend -q`
 Expected: FAIL with `ModuleNotFoundError: No module named 'agentflow.prompt_lane'`.
 
-- [ ] **Step 2: Create `agentflow/prompt_lane.py`**
+- [x] **Step 2: Create `agentflow/prompt_lane.py`**
 
 - A short module docstring, as spec §Design 1 describes it.
 - The constants `RESULT_REMINDER`, `RESOLVER_FINDINGS_SHOWN`, `RESOLVER_FINDING_MAX`, `DENIED_TEXT_MAX`, `READ_ONLY_DENIED`, word for word.
@@ -205,13 +205,13 @@ Imports at the top of the file:
 
 `Callable`, `Path`, `Config`, `Run`, `Ctx`, `Pack` (`agentflow.context_pack`), `GateResult` and `StepRun` are used only in annotations; with `from __future__ import annotations` they may sit under `TYPE_CHECKING`.
 
-- [ ] **Step 3: Rewrite the two citation methods**
+- [x] **Step 3: Rewrite the two citation methods**
 
 `_citations_due` has the body given in spec §Design 2. Keep that order: the events first, then `changed_paths`, then `git show`. Both methods keep today's docstrings. `_missing_citations` keeps its body, except that it reads `self.ctx.values.get("spec")` with no `# type: ignore` and its last two lines become `return precedent.citations_missing(needles, diff)`. With no needles it returns `[]` before the `git diff`; when the diff is `None` it returns `[]`.
 
 Security check (untrusted repository content): `_spec_git` moves unchanged, so git still gets an argument list with `HARDENED`, no shell and a 60 s timeout, and the diff still has `--no-ext-diff`, `--no-textconv` and `--` before the path.
 
-- [ ] **Step 4: Clean up `lanes.py`**
+- [x] **Step 4: Clean up `lanes.py`**
 
 - Delete the 19 methods, the five constants and the comment `# -- prompt pieces`. Keep `READ_ONLY_REVERT`, `BRIEF_FLAGS`, `BRIEF_LEAD`, `BRIEF_CARRIED` and every method spec §Design 3 lists as staying, `_uncommitted_forbidden` (`:1678`) included.
 - Add `from agentflow.prompt_lane import StepPrompts`, and `StepPrompts` as the last base of `Executor`.
@@ -220,7 +220,7 @@ Security check (untrusted repository content): `_spec_git` moves unchanged, so g
 Run: `uvx ruff@0.17.4 check .`
 Expected: `All checks passed!`
 
-- [ ] **Step 5: Load each module on its own**
+- [x] **Step 5: Load each module on its own**
 
 Four separate commands; each prints nothing and exits 0:
 
@@ -231,7 +231,7 @@ uv run --no-project --with pyyaml python -c "import agentflow.graph_lane"
 uv run --no-project --with pyyaml python -c "import agentflow.autonomy"
 ```
 
-- [ ] **Step 6: Compare the moved methods with the old file**
+- [x] **Step 6: Compare the moved methods with the old file**
 
 ```bash
 uv run --no-project --with pyyaml python -c "
@@ -248,7 +248,7 @@ print(len(new), sorted(k for k in new if new[k] != old.get(k)), sorted(set(new) 
 
 Expected: `19 ['_citations_due', '_missing_citations'] [] []` (19 methods, two changed, none defined twice, none lost). Then read the diff to check the five constants word for word.
 
-- [ ] **Step 7: Run the affected tests**
+- [x] **Step 7: Run the affected tests**
 
 They do not depend on each other, so they can run at the same time. Expected: all pass.
 
@@ -260,7 +260,7 @@ uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_grap
 uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q
 ```
 
-- [ ] **Step 8: Leave the commit to the runner**
+- [x] **Step 8: Leave the commit to the runner**
 
 ---
 
