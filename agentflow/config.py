@@ -171,7 +171,7 @@ PROMPT_PLACEHOLDERS = frozenset(
         "earlier_findings",
         "gate_evidence",
         "features",  # the touched features of `verify.feature_map` (`proof_lane.set_features`); "" when it is off
-        "read_only_note",  # a read-only session's note and gate table (`lanes.READ_ONLY_NOTE`); "" for any other
+        "read_only_note",  # a read-only session's note and gate table (`prompt_build.READ_ONLY_NOTE`); "" for any other
         "verification",
         "brief",
         "phase",
@@ -190,7 +190,7 @@ PROMPT_PLACEHOLDERS = frozenset(
         "base_ref",
         "self_checks",
         "reconcile_output",
-        "in_brief",  # reserved: always "" (`lanes.build_prompt`), so a pack template may name it today
+        "in_brief",  # reserved: always "" (`prompt_build.build_prompt`), so a pack template may name it today
         # sizer prompts (`sizing_lane.py`)
         "task_card",
         "task_cards",
@@ -1539,7 +1539,7 @@ def memory_blockers(paths: list[str], read: Callable[[str], str | None], rules: 
 def brief_partial(name: str, text: str) -> tuple[str, list[str]]:
     """`_preamble.md` or `_result.md` (`name`) as a run's brief holds it, and the placeholders in it that the brief
     can't fill (outside `BRIEF_PLACEHOLDERS`, in order): CRLF made LF, and in the preamble the effort-check block and an
-    old copy's slot lines dropped. The runner (`lanes.build_brief`) and `validate` both read it here."""
+    old copy's slot lines dropped. The runner (`prompt_build.build_brief`) and `validate` both read it here."""
     text = text.replace("\r\n", "\n")
     if name == "_preamble.md":
         text = PREAMBLE_SLOT.sub("", EFFORT_BLOCK.sub("", text))

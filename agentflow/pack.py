@@ -21,7 +21,7 @@ from agentflow import layers
 
 ENGINE_PROMPTS: Path = Path(__file__).parent / "prompts"
 ENGINE_SKILLS: Path = Path(__file__).resolve().parent / "skills"  # the generic stage skills the engine bundles
-SKILL_NAME = re.compile(r"(?!-)[\w.:-]+")  # a skill's directory name: the character set of `lanes.SKILL_LINE`, no leading `-`
+SKILL_NAME = re.compile(r"(?!-)[\w.:-]+")  # a skill's directory name: the character set of `prompt_build.SKILL_LINE`, no leading `-`
 PACK_DIR = ".agentflow"
 PACK_VERSION = 2  # the pack format this engine reads (`version:`)
 ENGINE_VERSION = "3.98"  # what a pack's `engine:` range is checked against

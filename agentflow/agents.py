@@ -65,7 +65,7 @@ LEAN_ARGS = ("--exclude-dynamic-system-prompt-sections", "--strict-mcp-config")
 LEAN_ENV = {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
 NO_USER_SETTINGS = ("--setting-sources", "project,local")  # `agents.claude.user_settings: false`
 SELF_CONTAINED_ARGS = ("--disable-slash-commands",)  # a call whose brief is self-contained gets no skills listing
-BRIEF_ARG = "--append-system-prompt-file"  # a run session's brief (`lanes.build_brief`), its cached system prompt
+BRIEF_ARG = "--append-system-prompt-file"  # a run session's brief (`prompt_build.build_brief`), its cached system prompt
 # Claude Code loads no `CLAUDE.md` with this set: only a call whose brief carries the repository's rules gets it, and every
 # other call has it dropped from the inherited environment and the pack's `defaults.env`, so its rules are never lost.
 NO_CLAUDE_MDS_ENV = "CLAUDE_CODE_DISABLE_CLAUDE_MDS"
@@ -776,8 +776,8 @@ class _CliAgent(abc.ABC):
     parse_line: Callable[[str, StreamAccumulator], list[tuple[str, dict]]]
     rollover_enabled = False
     tracks_tools = False  # the stream shows open tool calls (`StreamAccumulator.open_tools`); else `idle_limit` is the long one
-    takes_brief = False  # passes `AgentCall.system_prompt_file` on (`lanes.build_brief`); else a call gets no brief
-    read_only_note: str | None = None  # what a read-only role session is told, when it is not `lanes.READ_ONLY_NOTE`
+    takes_brief = False  # passes `AgentCall.system_prompt_file` on (`prompt_build.build_brief`); else a call gets no brief
+    read_only_note: str | None = None  # what a read-only role session is told, when it is not `prompt_build.READ_ONLY_NOTE`
 
     def __init__(self, spec: AgentSpec, context: ContextPolicy) -> None:
         self.spec = spec

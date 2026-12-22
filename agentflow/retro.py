@@ -52,7 +52,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any, TextIO
 
-from . import backlog_file, forge, pack, platform_compat, safeio, views, workspace
+from . import backlog_file, forge, pack, platform_compat, prompt_build, safeio, views, workspace
 from .agents import ADAPTERS, make_agents
 from .conditions import fmt, make_ctx
 from .config import (ASK_PIPELINE, PR_SYNC_PIPELINE, RETRO_PIPELINE, Config, Phase, Step, backlog_path,
@@ -62,7 +62,7 @@ from .forge import HostError
 from .gitops import (CommitRejected, GitError, NothingToCommit, add_worktree, blob_at, branch_exists,
                      commit_backlog, commit_lessons, git_state, head, push, tree_state)
 from .hitl import FACT_MAX, ResultError, clean_fact, raise_hitl
-from .lanes import READ_ONLY_NOTE, Executor, build_prompt
+from .lanes import Executor
 from .lessons import (_LEADING, BODY_MAX, CORRELATION_NOTE, ENFORCEMENTS, ENGINE_PREFIX, FILE_MAX, RUN_ERRORS, SOURCE,
                       Lesson, effects, enforcement_of, load, parse, read, render, run_logs, split_header)
 from .metrics import run_metrics
@@ -1088,8 +1088,8 @@ def _dry_prompt(cfg: Config, repo: Path, step: Step) -> str:
     read_only = bool(spec is not None and step.role in spec.read_only_roles
                      and getattr(ADAPTERS.get(name), "takes_read_only_role", False))
     if read_only:  # a retro run has no gate result, so the note comes with no table
-        extra["read_only_note"] = fmt(READ_ONLY_NOTE, {"progress": extra["progress"]})
-    return build_prompt(cfg, step, ctx, {"role": step.role, "agent": name}, extra, "first", self_contained=read_only)
+        extra["read_only_note"] = fmt(prompt_build.READ_ONLY_NOTE, {"progress": extra["progress"]})
+    return prompt_build.build_prompt(cfg, step, ctx, {"role": step.role, "agent": name}, extra, "first", self_contained=read_only)
 
 
 @contextmanager

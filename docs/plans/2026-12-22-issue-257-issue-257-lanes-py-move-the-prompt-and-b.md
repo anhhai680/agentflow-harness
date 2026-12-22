@@ -74,7 +74,7 @@ One task, because no alias is kept: the tests, the new module and every caller c
   - `build_prompt(...)` and `build_brief(...)`, with today's signatures
   - the constants of Step 3
 
-- [ ] **Step 1: Point the tests at the new module**
+- [x] **Step 1: Point the tests at the new module**
 
 In the eight test files, only these edits:
 
@@ -95,33 +95,33 @@ Imports, adding no line to a file over 1,000 lines:
 | `test_pack.py:297`, `:299` | `from agentflow.prompt_build import read_file_skills`, and the call |
 | `test_workflow.py:17`, `test_workspace.py:12` | `from agentflow.prompt_build import build_prompt` |
 
-- [ ] **Step 2: Run two of the files to see them fail**
+- [x] **Step 2: Run two of the files to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_headless.py agentflow/tests/test_workspace.py --import-mode=prepend -q`
 Expected: collection errors, `cannot import name 'prompt_build' from 'agentflow'` and `No module named 'agentflow.prompt_build'`.
 
-- [ ] **Step 3: Create `agentflow/prompt_build.py`**
+- [x] **Step 3: Create `agentflow/prompt_build.py`**
 
 - Module docstring: it builds a step's prompt (`build_prompt`) and a fresh session's run brief (`build_brief`); it is not a pure rule module, because it reads prompt and skill files, git and today's date.
 - `from __future__ import annotations`, then only the imports the moved code uses, all at the top (File Structure lists the modules). `ruff` names a missing or unused one.
 - The constants, in today's order with their comments: `PREAMBLE`, `RESULT`, `STEP_HEAD`, `DEFAULT_TEMPLATE`, `DEFAULT_REFINE`, `DEFAULT_ROLE`, `EMPTY_SLOT`, `CODE_MAP_LEAD`, `SKILL_LINE`, `SKILL_HEADING`, `SKILL_BLOCK`, `SKILL_POINTER_BLOCK`, `FULL_SHA`, `BRIEF_DIR`, `BRIEF_REASON_MAX`, `SELF_CHECKS_NONE`, `SELF_CHECKS`, `HANDOFF_LINE`, `READ_ONLY_NOTE` (with the two-line comment above it).
 - `lanes.py:144-539` in today's order: the "prompts" banner, `_template` to `build_prompt`, the "the run brief" banner, `build_brief` to `_rules_fallback`. Rename the six functions of Produces at their definitions and at the calls between them. Continuation lines keep today's indentation.
 
-- [ ] **Step 4: Switch `lanes.py` over**
+- [x] **Step 4: Switch `lanes.py` over**
 
 - Delete what Step 3 moved. The constants that stay are between the moved ones: `RESULT_REMINDER`, `RESOLVER_FINDINGS_SHOWN`, `RESOLVER_FINDING_MAX`, `BRIEF_FLAGS`, `BRIEF_LEAD`, `BRIEF_CARRIED`, `RESUMABLE`, `WAVE_TIMEOUT_MARGIN_MIN`, `UNSTARTED_STEP`, `FOOTER`. `footer_next` stays too.
 - Keep the "the run brief" banner above `_pin`, `PIN_FIELDS`, `PIN_OPTIONAL`, `PIN_SHA`, `_pin_ok` and `_same_flags`; `_seconds` and what follows it stay.
 - Add `prompt_build` to the `from agentflow import (...)` at `:36`, and qualify the moved names at `:664`, `:826`, `:1200`, `:1719`, `:1736`, `:1766`, `:1835-1846`, `:1881`, `:1887`, `:1936`, `:1945-1951`. Names in docstrings and comments stay as they are.
 - Remove the 15 imports this leaves unused: `Callable`, `PurePosixPath`, `lessons_mod`, `doubt`, `gitops`, `sources`, `speculation`, `waves`, `skill_text`, `BRIEF_PLACEHOLDERS`, `EFFORT_BLOCK`, `PREAMBLE_SLOT`, `brief_partial`, `agent_checks`, `workspaces_root`.
 
-- [ ] **Step 5: Switch the other importers and the comments**
+- [x] **Step 5: Switch the other importers and the comments**
 
 - `wave_lane.py`, `sizing_lane.py`, `precedent_lane.py`, `route_lane.py`: delete the in-method imports (with their comments), add `prompt_build` to the top-level `from agentflow import …`, and call `prompt_build.build_prompt`, `prompt_build.template` and `prompt_build.DEFAULT_TEMPLATE`.
 - `graph_lane.py:582`: `from agentflow import prompt_build  # prompt_build imports this module`, still inside `_has_slot`. `:585` uses `prompt_build.template(self.cfg, prompt_build.STEP_HEAD)` and keeps its `# type: ignore[attr-defined]`.
 - `retro.py`: `prompt_build` joins the import at `:55`, `:65` becomes `from .lanes import Executor`, and `:1091-1092` use `prompt_build.READ_ONLY_NOTE` and `prompt_build.build_prompt`.
 - Comments and docstrings: `lanes.<name>` → `prompt_build.<name>` at the nine places in **Files**, each on its own line. `pack.py` and `agents.py` are on the security overlay's paths: nothing but these comments may change in them.
 
-- [ ] **Step 6: Check the modules load in either order, and lint**
+- [x] **Step 6: Check the modules load in either order, and lint**
 
 Run: `uv run --no-project --with pyyaml python -c "import agentflow.prompt_build"`
 Run: `uv run --no-project --with pyyaml python -c "import agentflow.graph_lane"`
@@ -129,7 +129,7 @@ Expected: both exit 0 and print nothing.
 Run: `uvx ruff@0.17.4 check .`
 Expected: `All checks passed!`
 
-- [ ] **Step 7: Check the move is complete and verbatim**
+- [x] **Step 7: Check the move is complete and verbatim**
 
 - Run this, which prints the lines of the new module that the old `lanes.py` does not have:
 
@@ -145,7 +145,7 @@ python3 -c "import subprocess, pathlib; old = set(subprocess.run(['git', 'show',
 - Run: `git status --short agentflow/tests/fixtures`. Expected: empty.
 - Run: `wc -l agentflow/prompt_build.py agentflow/lanes.py agentflow/retro.py agentflow/tests/test_agent_step.py agentflow/tests/test_feature_lane.py agentflow/tests/test_graph_lane.py`. Expected: `prompt_build.py` under 1,000 (about 500), `lanes.py` about 1,730, `retro.py` at most 1423, and the tests at most 3166, 2768 and 1144.
 
-- [ ] **Step 8: Run the tests**
+- [x] **Step 8: Run the tests**
 
 These five commands do not depend on each other. Run them as separate calls, at the same time where the session can.
 
@@ -159,7 +159,7 @@ uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_port
 
 Expected: all pass. A failure that is not a wrong module or name in a test means the move changed behaviour: fix the move, not the test.
 
-- [ ] **Step 9: Leave the commit to the runner**
+- [x] **Step 9: Leave the commit to the runner**
 
 Suggested message: "Move lanes.py's prompt and brief builders into prompt_build.py".
 

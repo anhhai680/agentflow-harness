@@ -139,7 +139,7 @@ class _StepChecks:
 
     def brief_overrides(self) -> None:
         """While `context.run_brief` is on, a pack override of `_preamble.md` or `_result.md` must be committed: a
-        run's brief reads it from the run's fork commit (`lanes.build_brief`), and gives no brief while that commit
+        run's brief reads it from the run's fork commit (`prompt_build.build_brief`), and gives no brief while that commit
         has none it can read."""
         if not self.cfg.context.run_brief:
             return

@@ -52,7 +52,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from agentflow import overlays, pack, park, route, safeio, sizing, sources, waves
+from agentflow import overlays, pack, park, prompt_build, route, safeio, sizing, sources, waves
 from agentflow.autonomy import GUARD_KIND, blocking_of
 from agentflow.commit_checks import runner_head
 from agentflow.conditions import Ctx, fmt
@@ -395,7 +395,6 @@ class WaveLane:
                      small: dict) -> None:
         """Stage 2: each member's card, its own task prompt with no result contract and then the member rules. Written
         again before each call of a session that is not done, so the cards are the runner's whatever was left there."""
-        from agentflow.lanes import build_prompt  # `lanes` imports this module for `Executor`'s bases
 
         rules_file = pack.prompt_path(self.cfg.path, MEMBER_RULES)
         if rules_file is None:
@@ -405,7 +404,7 @@ class WaveLane:
             member_step = self._impl_step(step, small, task.text)
             extra = {**self._step_extra(f"{prefix}/task-{task.n}/implement", self._task_extra(task, rel)),
                      "result_file": CARD_RESULT}
-            body = build_prompt(self.cfg, member_step, self.ctx, {}, extra, "first", card=True)
+            body = prompt_build.build_prompt(self.cfg, member_step, self.ctx, {}, extra, "first", card=True)
             allowed = [f"- `{path}`" for path in waves.declared_paths(task)]
             allowed += [f"- a new test file in `{folder or '.'}/`" for folder in sorted(waves.allowed_dirs(task))]
             member = fmt(rules, {"task_n": str(task.n), "allowed_files": "\n".join(allowed)})
@@ -643,7 +642,6 @@ class WaveLane:
                             cards: dict[int, Path]) -> None:
         """Each member's review card: its own review prompt with its range cut to its files and no result contract,
         then the reviewer rules."""
-        from agentflow.lanes import build_prompt  # `lanes` imports this module for `Executor`'s bases
 
         rules_file = pack.prompt_path(self.cfg.path, REVIEWER_RULES)
         if rules_file is None:
@@ -654,7 +652,7 @@ class WaveLane:
             scoped = self._review_range(phase, tkey, owned=self.wave_owned(tkey))
             extra = {**self._step_extra(f"{tkey}/review", {**self._task_extra(task, rel), **scoped}),
                      "result_file": REVIEW_CARD_RESULT}
-            body = build_prompt(self.cfg, review, self.ctx, {}, extra, "first", card=True)
+            body = prompt_build.build_prompt(self.cfg, review, self.ctx, {}, extra, "first", card=True)
             safeio.write_text(cards[task.n], f"{body.rstrip()}\n\n{fmt(rules, {'task_n': str(task.n)}).strip()}\n")
 
     def _record_wave_reviews(self, phase: Phase, prefix: str, key: str, number: int,

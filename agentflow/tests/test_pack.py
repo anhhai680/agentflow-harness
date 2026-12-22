@@ -294,9 +294,9 @@ def test_skills_dir_outside_the_repo_or_not_a_subdir_is_an_error(tmp_cfg, repo_r
 
 
 def test_read_file_skill_lines_name_the_skills_dir():
-    from agentflow.lanes import _read_file_skills
+    from agentflow.prompt_build import read_file_skills
 
-    text = _read_file_skills("Use the `writing-plans` skill.", "skills")
+    text = read_file_skills("Use the `writing-plans` skill.", "skills")
     assert "`skills/writing-plans/SKILL.md`" in text
 
 

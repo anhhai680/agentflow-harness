@@ -19,7 +19,7 @@ from __future__ import annotations
 import dataclasses
 from datetime import date
 
-from agentflow import autonomy, graph_pin, graph_store, pack, precedent
+from agentflow import autonomy, graph_pin, graph_store, pack, precedent, prompt_build
 from agentflow.conditions import fmt
 from agentflow.config import Step, resolve_model
 from agentflow.flow_control import halted
@@ -157,7 +157,6 @@ class PrecedentLane:
     def _precedent_call(self, key: str, session_key: str, asked: list[dict],
                         pools: dict[str, list[precedent.Candidate]]) -> tuple[list[dict] | None, str | None]:
         """One read-only session: its checked proposals and an error (`STOPPED` when it changed the repository)."""
-        from agentflow.lanes import _template
 
         cfg, run = self.cfg, self.run  # type: ignore[attr-defined]
         try:
@@ -165,7 +164,7 @@ class PrecedentLane:
             agent = self.agents[phase.agent or cfg.defaults.agent]  # type: ignore[attr-defined]
             model, _source = resolve_model(cfg, phase, Step(id="precedent", type="agent", role="review"), "review",
                                            self.overrides)  # type: ignore[attr-defined]
-            prompt = render_prompt(_template(cfg, PRECEDENT_PROMPT), asked, pools)
+            prompt = render_prompt(prompt_build.template(cfg, PRECEDENT_PROMPT), asked, pools)
             parsed, changed = self._sizer_call(  # type: ignore[attr-defined]
                 session_key, prompt, agent, str(model), "low", phase.name, "review", precedent.PRECEDENT_MAX_TURNS,
                 precedent.PRECEDENT_TIMEOUT_S, started="precedent_started")

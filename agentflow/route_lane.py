@@ -42,7 +42,7 @@ import stat
 from pathlib import Path
 from typing import Literal
 
-from agentflow import hitl, overlays, platform_compat, route, sizing, sources, workspace
+from agentflow import hitl, overlays, platform_compat, prompt_build, route, sizing, sources, workspace
 from agentflow.conditions import fmt
 from agentflow.config import ROUTE_PROFILES, ROUTE_STEP_ID, Step, resolve_model
 from agentflow.flow_control import halted
@@ -118,7 +118,6 @@ class RouteLane:
         """Triage the run and record `route_profile`; "stopped" when the triage changed the repository (now, or before
         a restart that did not put it back), a human is still to act on a stop, or a human paused or ended the run.
         Any other failure records the `fallback` decision and never stops."""
-        from agentflow.lanes import _template  # `lanes` imports this module for `Executor`'s bases
 
         owner = _owner(first_phase)
         size_key = owner + sizing.SIZE_MARK
@@ -136,7 +135,7 @@ class RouteLane:
             model, _source = resolve_model(self.cfg, phase, Step(id=ROUTE_STEP, type="agent", role="plan"), "plan",
                                            self.overrides)
             effort = sizing.sizer_effort(True, self.cfg.effort.allowed)
-            prompt = fmt(_template(self.cfg, ROUTE_PROMPT), {"route_card": card})
+            prompt = fmt(prompt_build.template(self.cfg, ROUTE_PROMPT), {"route_card": card})
             parsed, edited = self._sizer_call(size_key, prompt, agent, str(model), effort, first_phase, "plan",
                                               sizing.SIZE_MAX_TURNS, sizing.SIZE_TIMEOUT_S, add_dirs=add_dirs)
             if edited:

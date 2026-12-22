@@ -9,7 +9,7 @@ from pathlib import Path
 
 from agentflow import workspace
 from agentflow.config import Phase, Step
-from agentflow.lanes import build_prompt
+from agentflow.prompt_build import build_prompt
 from agentflow.state import Run, replay
 
 KEY = "build/impl"

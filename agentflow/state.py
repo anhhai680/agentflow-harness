@@ -333,7 +333,7 @@ def _on_agent_started(state: dict, ev: dict) -> None:
             row["session_id"] = session
         if not sizing:
             row["sized"] = True
-            # The session's pinned brief (`lanes.build_brief`), on every call: a shared session's later task carries it
+            # The session's pinned brief (`prompt_build.build_brief`), on every call: a shared session's later task carries it
             # on. A call with none (a session from before the brief, Codex, `run_brief` off) has None. The pin is bound
             # to its session (`brief_session`), and the row's `brief` always belongs to its `session_id`: a resumed
             # call's pin is the resumed session's, and a fresh call's waits (`brief_pending`) for that call's
