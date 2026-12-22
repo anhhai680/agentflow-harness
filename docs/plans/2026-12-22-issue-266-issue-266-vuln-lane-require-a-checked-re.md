@@ -363,14 +363,14 @@ Commit message: `Ask the vuln sessions for the pin, the parent and the locked ve
 - Consumes: C1; `cfg.vuln.transitive_pin`; `vuln.read_alert(run.dir)`, `vuln.ECOSYSTEMS`; `gitops.read_blob(repo, sha, path, limit)`, `gitops.verified_tree_paths(repo, sha)`; `safeio.read_bytes(path, limit)`; `guards.snapshot(worktree)`; `hitl.raise_hitl(..., human_only=True)`.
 - Produces: `current_rule`, `run_check`, `recheck`, `PinLane._check_pinned` (C2) and the `pin_checked` event (C3). `pr_lines` comes in Task 7.
 
-- [ ] **Step 1: Write the npm fixtures** in the test file. They reuse `test_vuln_lane` as `vl`.
+- [x] **Step 1: Write the npm fixtures** in the test file. They reuse `test_vuln_lane` as `vl`.
 - `MANIFEST` (a dict): `name`, eight `scripts` lines (so a merge that edits the top and one that edits the end do not conflict), `dependencies: {"parent-lib": "^1.0.0"}`. `lock(version)` is a `package-lock.json` text with `node_modules/lodash` at that version. `pinned(value="4.17.21", **fields)` is the manifest with `resolutions` last.
 - `NPM_AUDIT`: the script for `audit.py`; it reads `package-lock.json` under the folder and prints `vl.GHSA` and exits 1 while lodash is below 4.17.21.
 - `npm_alert(folder="", patched="4.17.21")`: a deep copy of `conftest.VULN_ALERT` with ecosystem `npm`, package `lodash`, `manifest_path` `<folder>/package-lock.json`, range `< 4.17.21`.
 - `npm_run(flow_repo, gh_alerts, *, folder="", files=None, facts=FACTS, patch=None, autopilot=False, alert=None)`: commit the manifest, lockfile, `audit.py` and `files`; `gh_alerts.write([alert])`; configure as `vl._vuln_run` does; start; then emit `triage_rendered` with `facts` (none when `facts` is None).
 - `green(flow_repo, run, files)`: as `test_vuln_major._green`, writing `files`.
 
-- [ ] **Step 2: Write the failing tests for the patch step**
+- [x] **Step 2: Write the failing tests for the patch step**
 
 ```python
 def test_a_patch_without_the_pin_goes_to_the_fix_loop_and_then_passes(flow_repo, gh_alerts):
@@ -395,7 +395,7 @@ def test_a_patch_without_the_pin_goes_to_the_fix_loop_and_then_passes(flow_repo,
 - `test_an_unusable_work_tree_manifest_is_refused`: malformed, over 1 MiB, deleted, a symlink → status `refused`, no crash, the fix loop runs.
 - `test_a_symlinked_folder_is_refused`: alert in `web/`; the work tree's `web` is a symlink to a folder outside with a valid pinned manifest → `refused`, and `safeio.read_bytes` was not called on it.
 
-- [ ] **Step 3: Write the failing tests for a check that cannot run**
+- [x] **Step 3: Write the failing tests for a check that cannot run**
 
 `test_a_check_that_cannot_run_stops_for_a_person`, parametrized. Each asserts: a stop of kind `blocked` on `build/patch` with `human_only` true, no `resolve_started` and no `fix_attempt` event, a `pin_checked` event with status `cannot_run`, and a summary that holds the named file, `vuln.transitive_pin: "off"` and `start a new run`.
 
@@ -417,12 +417,12 @@ def test_a_patch_without_the_pin_goes_to_the_fix_loop_and_then_passes(flow_repo,
 - `test_approving_only_checks_again`: a cannot-run stop at `advisory_green`, `hitl.approve`, `green` again → stopped again with two `pin_checked` events.
 - `test_the_base_moves_with_a_sync` (D5): `run_check` in a run whose last `base_synced` event has `target` X compares with X's manifest: a foreign pin present in X and in the work tree passes, and is refused without the event.
 
-- [ ] **Step 4: Run and see them fail**
+- [x] **Step 4: Run and see them fail**
 
 Run: `T agentflow/tests/test_vuln_pin_lane.py`
 Expected: FAIL, no `pin_checked` event.
 
-- [ ] **Step 5: Implement `pin_lane.py`** (`current_rule`, `run_check`, `recheck`, `PinLane`). `run_check` goes in this order, and the first that applies decides:
+- [x] **Step 5: Implement `pin_lane.py`** (`current_rule`, `run_check`, `recheck`, `PinLane`). `run_check` goes in this order, and the first that applies decides:
 1. lane is not `vuln`, or the key is `off` → None.
 2. The alert: unreadable, or an ecosystem not in `vuln.ECOSYSTEMS`, a package or a manifest path that is not a clean relative path → cannot run. Ecosystem not `npm` → None.
 3. The last `triage_rendered` facts are not a mapping, or there are none → cannot run.
@@ -434,11 +434,11 @@ Expected: FAIL, no `pin_checked` event.
 
 The ways out, one constant used by each cannot-run stop: `Approving this only runs the check again. Fix it by hand in the work tree and approve, or set vuln.transitive_pin: "off" in the pack and start a new run.`
 
-- [ ] **Step 6: Call it.** `_check_cleared` returns `self._check_pinned(sr)` where the probe's verdict is `absent`. `_run_cleared_step` calls `pin_lane.run_check` after the same verdict and before `step_finished`, and raises C2's stop for `refused` and `cannot_run`.
+- [x] **Step 6: Call it.** `_check_cleared` returns `self._check_pinned(sr)` where the probe's verdict is `absent`. `_run_cleared_step` calls `pin_lane.run_check` after the same verdict and before `step_finished`, and raises C2's stop for `refused` and `cannot_run`.
 
-- [ ] **Step 7: Security check.** No work-tree file is opened through a symlink; no path comes from the alert without the relative-path check; the model's triage can add the requirement but not remove it (`rule_for` tests); no summary holds text that is not a bounded reason; the check writes to no file of the repository.
+- [x] **Step 7: Security check.** No work-tree file is opened through a symlink; no path comes from the alert without the relative-path check; the model's triage can add the requirement but not remove it (`rule_for` tests); no summary holds text that is not a bounded reason; the check writes to no file of the repository.
 
-- [ ] **Step 8: Run and see them pass**
+- [x] **Step 8: Run and see them pass**
 
 Run: `T agentflow/tests/test_vuln_pin_lane.py agentflow/tests/test_vuln_lane.py agentflow/tests/test_vuln_major.py agentflow/tests/test_bug_eval_security.py agentflow/tests/test_activity.py`, the portability gate and ruff.
 Expected: all pass; `lanes.py` has the line count it had.
