@@ -2125,7 +2125,7 @@ def test_a_null_policy_or_obligations_reports_every_default_it_switches_off(tmp_
     assert list(cfg.policy.obligations) == ["advisory_cleared", "engine_floor"]  # the two floors, whatever the layers say
     assert cfg.policy.disabled == ("verified", "reviewed", "plan_approved", "red_then_green", "proven",
                                    "security_path_reviewed", "vuln_reviewed", "vuln_plan_approved",
-                                   "vuln_branch_reviewed")
+                                   "vuln_branch_reviewed", "transitive_pinned")
     found = {i.path: i for i in validate(cfg, path.parent.parent) if i.level == "warning"}
     for key in cfg.policy.disabled:
         assert key in found[f"policy.obligations.{key}"].message

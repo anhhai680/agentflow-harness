@@ -47,7 +47,7 @@ BUILTIN_CHECKS = (
     "lane",
     "refine_round",
     "vuln_major_bump",
-    "security_path_resolved",
+    "security_path_resolved", "vuln_transitive_pin",
 )
 BASELINES = ("red", "green")  # what a gate's `baseline` may say about it on the base branch when the pack was set up
 ON_UNKNOWN_VALUES = ("ask_human", "agent", True, False)
@@ -522,7 +522,7 @@ ADVISORY_FLOOR_ID = "advisory_cleared"  # the vuln lane's floor, added the same 
 FLOOR_IDS = (ADVISORY_FLOOR_ID, FLOOR_ID)
 EVIDENCE_KINDS = ("gates", "step", "done", "approval", "expect", "proof")
 ENFORCE_MODES = ("report", "block")
-EXPECT_EVIDENCE = ("red_then_green", ADVISORY_CLEARED)
+EXPECT_EVIDENCE = ("red_then_green", ADVISORY_CLEARED, "transitive_pinned")
 PROOF_EVIDENCE = ("verify",)
 
 

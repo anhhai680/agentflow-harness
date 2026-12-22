@@ -459,7 +459,7 @@ Commit message: `Check the transitive pin after the vuln probe`
 - Consumes: `pin_lane.current_rule`, `pin_lane.recheck`, `transitive_pin.last_passed`, `conformance._transitive_pinned`.
 - Produces: check `vuln_transitive_pin`, built-in condition `transitive_pin`, obligation `transitive_pinned` (C4, C5).
 
-- [ ] **Step 1: Write the failing tests.** Helper `npm_at_ship(flow_repo, gh_alerts, patch=None, autopilot=False)`: `npm_run`, then as `vl._at_ship`, with a patch that writes the pinned manifest and the new lockfile.
+- [x] **Step 1: Write the failing tests.** Helper `npm_at_ship(flow_repo, gh_alerts, patch=None, autopilot=False)`: `npm_run`, then as `vl._at_ship`, with a patch that writes the pinned manifest and the new lockfile.
 
 ```python
 def test_a_pin_lost_in_a_review_fix_is_never_pushed(flow_repo, gh_alerts):
@@ -484,18 +484,18 @@ def test_a_pin_lost_in_a_review_fix_is_never_pushed(flow_repo, gh_alerts):
 - `test_a_run_of_an_older_engine_is_checked_once_at_finish`: a run whose events hold no `pin_checked` (built with the key `"off"`, then reconfigured to `required`) → one check, on `ship/finish`.
 - `test_config.py:2126`: `"transitive_pinned"` ends the `disabled` tuple, on the existing last line.
 
-- [ ] **Step 2: Run and see them fail**
+- [x] **Step 2: Run and see them fail**
 
 Run: `T agentflow/tests/test_vuln_pin_lane.py agentflow/tests/test_config.py`
 Expected: the new tests FAIL; the lost pin is pushed.
 
-- [ ] **Step 3: Add the condition and the evidence.** `_vuln_transitive_pin(spec: dict, ctx: Ctx) -> tuple[bool | None, str]` follows `_vuln_major_bump`: `None` with no run or no triage, else `current_rule(ctx.cfg, ctx.run)` has mode `required`; it imports `pin_lane` inside. Add C4's names and C5's obligation, the last of the defaults' `obligations`. The evidence message in `policy()` gains `expect:transitive_pinned`.
+- [x] **Step 3: Add the condition and the evidence.** `_vuln_transitive_pin(spec: dict, ctx: Ctx) -> tuple[bool | None, str]` follows `_vuln_major_bump`: `None` with no run or no triage, else `current_rule(ctx.cfg, ctx.run)` has mode `required`; it imports `pin_lane` inside. Add C4's names and C5's obligation, the last of the defaults' `obligations`. The evidence message in `policy()` gains `expect:transitive_pinned`.
 
-- [ ] **Step 4: Add the re-check.** In `audit`, after the `_needs_probe` block: in the `vuln` lane, when `transitive_pin.last_passed(run.events.read(), tree)` is None, call `pin_lane.recheck(cfg, run, worktree, key)`; return False when it stops, else read `findings = check()` again. In `probe_before_push`: `clean_tree(...) and _reprobe(...) and pin_lane.recheck(...)`. `conformance` has a different `recheck` of its own, so keep the module name on the call.
+- [x] **Step 4: Add the re-check.** In `audit`, after the `_needs_probe` block: in the `vuln` lane, when `transitive_pin.last_passed(run.events.read(), tree)` is None, call `pin_lane.recheck(cfg, run, worktree, key)`; return False when it stops, else read `findings = check()` again. In `probe_before_push`: `clean_tree(...) and _reprobe(...) and pin_lane.recheck(...)`. `conformance` has a different `recheck` of its own, so keep the module name on the call.
 
-- [ ] **Step 5: Security check.** Both `enforce` modes stop on a lost pin; `grep -nw push agentflow/ci_lane.py agentflow/sync_lane.py agentflow/feature_lane.py` and account for each push of a vuln run: `finish` pushes only what `audit` passed, `ci_lane` and `sync_lane` go through `probe_before_push`, and the early draft (`open_early_pr`) is by design unaudited, as it is for the probe, so it stays as it is; a mark-done does not waive the item.
+- [x] **Step 5: Security check.** Both `enforce` modes stop on a lost pin; `grep -nw push agentflow/ci_lane.py agentflow/sync_lane.py agentflow/feature_lane.py` and account for each push of a vuln run: `finish` pushes only what `audit` passed, `ci_lane` and `sync_lane` go through `probe_before_push`, and the early draft (`open_early_pr`) is by design unaudited, as it is for the probe, so it stays as it is; a mark-done does not waive the item.
 
-- [ ] **Step 6: Run and see them pass**
+- [x] **Step 6: Run and see them pass**
 
 Run: `T agentflow/tests/test_vuln_pin_lane.py agentflow/tests/test_config.py agentflow/tests/test_conformance.py agentflow/tests/test_conditions.py agentflow/tests/test_vuln_lane.py agentflow/tests/test_vuln_major.py agentflow/tests/test_auto_merge.py agentflow/tests/test_ci.py`, the portability gate, ruff and `bin/agentflow validate`.
 Expected: all pass; `0 warnings`; `config.py` still shorter than before Task 2; the golden `explain` files unchanged in `git status`.

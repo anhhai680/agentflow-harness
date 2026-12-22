@@ -12,8 +12,9 @@ import pytest
 import test_vuln_lane as vl
 from conftest import VULN_ALERT, add_vuln_lane, deep_merge, run_git
 
-from agentflow import gitops, guards, hitl, pin_lane, pipeline, safeio
+from agentflow import conditions, gitops, guards, hitl, pin_lane, pipeline, safeio
 from agentflow.gitops import GitError
+from agentflow.policy import applicable
 
 GREEN_KEY = "build/advisory_green"
 MANIFEST = {
@@ -378,3 +379,181 @@ def test_the_check_writes_nothing_in_the_work_tree(flow_repo, gh_alerts):
     status = subprocess.run(["git", "status", "--porcelain"], cwd=worktree_of(run), capture_output=True, text=True,
                             check=True).stdout
     assert guards.snapshot(worktree_of(run)) == before and status == ""
+
+
+# --------------------------------------------------------------------------- the audit and every later push
+
+DIRECT = text({**MANIFEST, "devDependencies": {"lodash": "^4.17.0"}})
+
+
+def at_ship(run) -> None:
+    """Make `run` go on from `ship`, as `vl._at_ship` does: what stands for the phases before it."""
+    run.emit("run_options", **{**(run.refresh().get("options") or {}), "from_phase": "ship"})
+
+
+def npm_at_ship(flow_repo, gh_alerts, patch: dict | None = None, autopilot: bool = False):
+    """`npm_run` whose `advisory_red` and `patch` ran (the patch writes the pin and the new lockfile), with the
+    evidence a walked run shows for its verify and review steps: what `finish` audits next."""
+    run = npm_run(flow_repo, gh_alerts, patch=patch, autopilot=autopilot)
+    at_ship(run)
+    flow_repo.script({vl.PATCH: [patch_act({"package.json": pinned(), "package-lock.json": lock("4.17.21")})]})
+    assert vl._build(flow_repo, run) == "done"
+    vl._verified_and_reviewed(run)
+    return run
+
+
+def advance(flow_repo, run) -> str:
+    return pipeline.advance(run, flow_repo.cfg, pipeline.RunOptions())
+
+
+def pin_keys(flow_repo, run) -> list[str]:
+    return [e["key"] for e in flow_repo.events(run, "pin_checked")]
+
+
+@pytest.mark.parametrize("enforce", ["block", "report"])
+def test_a_pin_lost_in_a_review_fix_is_never_pushed(flow_repo, gh_alerts, enforce):
+    run = npm_at_ship(flow_repo, gh_alerts, patch={"policy": {"enforce": enforce}})
+    vl._review_fix(run, {"package.json": text(MANIFEST)})
+    assert advance(flow_repo, run) == "waiting_human"
+    stop = vl._stop(flow_repo, run)
+    assert (stop["kind"], stop["key"]) == ("gate_failed", vl.FINISH) and "resolutions" in stop["summary"]
+    assert not vl._pushed(flow_repo, run) and vl._created(gh_alerts) == []
+
+
+def test_finish_checks_a_changed_tree_again(flow_repo, gh_alerts):
+    run = npm_at_ship(flow_repo, gh_alerts, patch={"policy": {"enforce": "block"}})
+    vl._review_fix(run, {"notes.md": "a review fix\n"})
+    assert advance(flow_repo, run) == "done"
+    assert pin_keys(flow_repo, run) == [vl.PATCH, vl.FINISH]
+    again = flow_repo.events(run, "pin_checked")[-1]
+    assert again["ok"] is True and again["tree"] == run_git(worktree_of(run), "rev-parse", "HEAD^{tree}").strip()
+    assert vl._audit(flow_repo, run)["transitive_pinned"] == "satisfied" and vl._pushed(flow_repo, run)
+
+
+def test_a_fresh_check_is_not_run_again(flow_repo, gh_alerts):
+    run = npm_at_ship(flow_repo, gh_alerts, patch={"policy": {"enforce": "block"}})
+    assert advance(flow_repo, run) == "done"
+    assert pin_keys(flow_repo, run) == [vl.PATCH]
+    assert vl._audit(flow_repo, run)["transitive_pinned"] == "satisfied"
+
+
+def test_a_pin_lost_in_a_ci_fix_is_never_pushed(flow_repo, gh_alerts, monkeypatch, tmp_path):
+    vl._ci_checks(monkeypatch, tmp_path, vl.CI_FAIL, vl.CI_PASS)
+    run = npm_at_ship(flow_repo, gh_alerts, patch={**vl.CI_PATCH, "policy": {"enforce": "report"}}, autopilot=True)
+    flow_repo.script({vl.CI_FIX: [{"write": {"package.json": text(MANIFEST)}, **vl._done("dropped the pin")}]})
+    assert advance(flow_repo, run) == "waiting_human"
+    stop = vl._stop(flow_repo, run)
+    assert (stop["kind"], stop["key"]) == ("gate_failed", "ship/ci") and "resolutions" in stop["summary"]
+    assert vl._origin_head(flow_repo, run) != run_git(worktree_of(run), "rev-parse", "HEAD").strip()
+    assert run_git(flow_repo.origin, "show", f"{run.state['branch']}:package.json") == pinned()
+    assert not flow_repo.events(run, "pr_marked_ready")
+
+
+def test_a_pin_lost_in_a_merge_of_the_base_is_never_pushed(flow_repo, gh_alerts, monkeypatch):
+    from agentflow.sync_lane import SyncLane
+
+    run = npm_at_ship(flow_repo, gh_alerts)
+    verdicts = iter(["CONFLICTING", "MERGEABLE"])
+    upstream = text({**MANIFEST, "license": "MIT"})
+
+    def mergeable(self, url):
+        verdict = next(verdicts)
+        if verdict == "CONFLICTING":
+            vl._target_moves(flow_repo, {"package.json": upstream})
+        return verdict
+
+    monkeypatch.setattr(SyncLane, "_mergeable", mergeable)
+    flow_repo.script({"ship/finish/sync-1": [{"write": {"package.json": upstream}, **vl._done("took the target's")}]})
+    assert advance(flow_repo, run) == "waiting_human"
+    stop = vl._stop(flow_repo, run)
+    assert (stop["kind"], stop["key"]) == ("gate_failed", vl.FINISH) and "resolutions" in stop["summary"]
+    [synced] = flow_repo.events(run, "base_synced")
+    assert synced["conflicts"] == ["package.json"]
+    assert vl._origin_head(flow_repo, run) != synced["sha"]  # the merge stayed local
+    assert run_git(flow_repo.origin, "show", f"{run.state['branch']}:package.json") == pinned()
+
+
+def test_another_packages_pin_from_the_base_passes(flow_repo, gh_alerts):
+    run = npm_at_ship(flow_repo, gh_alerts, patch={"policy": {"enforce": "block"}})
+    vl._target_moves(flow_repo, {"package.json": text({"pnpm": {"overrides": {"minimist": "1.2.8"}}, **MANIFEST})})
+    assert advance(flow_repo, run) == "done"
+    assert flow_repo.events(run, "base_synced")
+    assert pin_keys(flow_repo, run) == [vl.PATCH, vl.FINISH]
+    assert flow_repo.events(run, "pin_checked")[-1]["ok"] is True
+    assert vl._audit(flow_repo, run)["transitive_pinned"] == "satisfied" and vl._pushed(flow_repo, run)
+
+
+def test_a_range_added_after_finish_stops_a_major_run(flow_repo, gh_alerts, monkeypatch, tmp_path):
+    """D18: the major path needs no pin, but a CI fix that adds a range entry is still not pushed."""
+    vl._ci_checks(monkeypatch, tmp_path, vl.CI_FAIL, vl.CI_PASS)
+    run = npm_run(flow_repo, gh_alerts, facts=MAJOR_FACTS, autopilot=True,
+                  patch={**vl.CI_PATCH, "policy": {"enforce": "report"}})
+    at_ship(run)
+    assert vl._build(flow_repo, run) == "done"  # `advisory_red`: a major bump skips `patch`
+    vl._review_fix(run, {"package-lock.json": lock("5.0.0")})  # stands for the major path's build
+    ranged = text({**MANIFEST, "resolutions": {"lodash": "^5.0.0"}})
+    flow_repo.script({vl.CI_FIX: [{"write": {"package.json": ranged}, **vl._done("added a range")}]})
+    assert advance(flow_repo, run) == "waiting_human"
+    stop = vl._stop(flow_repo, run)
+    assert (stop["kind"], stop["key"]) == ("gate_failed", "ship/ci") and "is not an exact version" in stop["summary"]
+    assert flow_repo.events(run, "pin_checked")[-1]["mode"] == "shape"
+    assert run_git(flow_repo.origin, "show", f"{run.state['branch']}:package.json") == text(MANIFEST)
+
+
+def test_a_recheck_that_cannot_run_is_a_persons(flow_repo, gh_alerts, monkeypatch):
+    run = npm_at_ship(flow_repo, gh_alerts)
+    vl._review_fix(run, {"notes.md": "a review fix\n"})
+    monkeypatch.setattr(gitops, "verified_tree_paths", lambda *_args: None)
+    assert advance(flow_repo, run) == "waiting_human"
+    stop = vl._stop(flow_repo, run)
+    assert (stop["kind"], stop["key"], stop["human_only"]) == ("blocked", vl.FINISH, True)
+    assert not vl._pushed(flow_repo, run) and vl._created(gh_alerts) == []
+
+
+@pytest.mark.parametrize("case", ["required", "pip", "direct", "off", "minor", "major"])
+def test_the_obligation_applies_only_to_a_required_pin(flow_repo, gh_alerts, case):
+    if case == "pip":
+        run = vl._vuln_run(flow_repo)
+        run.emit("triage_rendered", key="define/triage", path=str(run.dir / "triage.md"), facts=vl.TRIAGE_FACTS)
+    else:
+        options = {"required": {}, "direct": {"files": {"package.json": DIRECT}},
+                   "off": {"patch": {"vuln": {"transitive_pin": "off"}}}, "minor": {"facts": MINOR_FACTS},
+                   "major": {"facts": MAJOR_FACTS}}[case]
+        run = npm_run(flow_repo, gh_alerts, **options)
+    params = run.refresh()["params"]
+    ctx = conditions.make_ctx(flow_repo.cfg, flow_repo.root, "vuln", params, run)
+    ids = {obligation.id for obligation, _ in applicable(flow_repo.cfg, ctx, "vuln")}
+    assert ("transitive_pinned" in ids) == (case == "required")
+
+
+def test_a_looser_pass_does_not_cover_a_required_pin(flow_repo, gh_alerts):
+    """D20: the last check on the tree was made under a looser mode, so the obligation is missing."""
+    run = npm_at_ship(flow_repo, gh_alerts, patch={"policy": {"enforce": "block"}})
+    [checked] = flow_repo.events(run, "pin_checked")
+    again = {k: v for k, v in checked.items() if k not in ("seq", "ts", "type")}
+    run.emit("pin_checked", **{**again, "mode": "optional"})
+    assert advance(flow_repo, run) == "waiting_human"
+    stop = vl._stop(flow_repo, run)
+    assert (stop["kind"], stop["key"]) == ("conformance_failed", vl.FINISH) and "transitive_pinned" in stop["summary"]
+    assert vl._audit(flow_repo, run)["transitive_pinned"] == "missing"
+    assert not vl._pushed(flow_repo, run)
+
+
+def test_the_condition_without_conditions_in_the_pack(flow_repo, gh_alerts):
+    """D19: a pack with its own workflow has no `transitive_pin` condition; the built-in one still answers."""
+    run = vl._at_ship(flow_repo, patch={"policy": {"enforce": "block"}})
+    assert "transitive_pin" not in flow_repo.cfg.conditions
+    assert advance(flow_repo, run) == "done"
+    assert vl._audit(flow_repo, run)["transitive_pinned"] == "not_applicable"
+    ctx = conditions.make_ctx(flow_repo.cfg, flow_repo.root, "vuln", {}, None)
+    assert conditions.evaluate(flow_repo.cfg, "transitive_pin", ctx).value is False
+    assert conditions.explain(flow_repo.cfg, "vuln", ctx)
+
+
+def test_a_run_of_an_older_engine_is_checked_once_at_finish(flow_repo, gh_alerts):
+    run = npm_at_ship(flow_repo, gh_alerts, patch={"vuln": {"transitive_pin": "off"}})
+    assert flow_repo.events(run, "pin_checked") == []
+    flow_repo.configure(patch=deep_merge(vl.VULN_PATCH, {"vuln": {"transitive_pin": "required"}}), edit=add_vuln_lane)
+    assert advance(flow_repo, run) == "done"
+    assert pin_keys(flow_repo, run) == [vl.FINISH]
+    assert flow_repo.events(run, "pin_checked")[0]["ok"] is True

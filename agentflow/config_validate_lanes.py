@@ -710,7 +710,7 @@ class _LaneChecks:
                 at = f"{where}.require[{i}]"
                 evidence = parse_evidence(text) if isinstance(text, str) else None
                 if evidence is None:
-                    self.error(at, f"'{text}' is not evidence: use gates:<set>, step:<id>, done:<id>, approval:<phase>, expect:red_then_green or expect:advisory_cleared")
+                    self.error(at, f"'{text}' is not evidence: use gates:<set>, step:<id>, done:<id>, approval:<phase>, expect:red_then_green, expect:advisory_cleared or expect:transitive_pinned")
                 elif evidence.kind == "gates" and evidence.arg not in cfg.gate_sets:
                     self.error(at, f"'{evidence.arg}' is not a gate set{off}")
                 elif evidence.kind in ("step", "done") and applicable and not any(evidence.arg in lane_steps[lane] for lane in applicable):
