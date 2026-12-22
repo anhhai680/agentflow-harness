@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.101] - 2026-12-22
+
+### Changed
+
+- `lanes.py`'s step prompt methods moved into the `StepPrompts` mixin (`prompt_lane.py`), and the precedent citation rule into `precedent.py` (no behaviour change).
+
 ## [3.100] - 2026-12-22
 
 ### Changed

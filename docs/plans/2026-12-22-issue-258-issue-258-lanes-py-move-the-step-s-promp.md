@@ -276,20 +276,20 @@ uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_port
 - Consumes: the final `lanes.py` of Task 2.
 - Produces: nothing a later task uses.
 
-- [ ] **Step 1: Recount `lanes.py` in `docs/large-files.md`**
+- [x] **Step 1: Recount `lanes.py` in `docs/large-files.md`**
 
 Run: `wc -l agentflow/lanes.py agentflow/prompt_lane.py agentflow/precedent.py`
 Expected: `lanes.py` below 1733 (about 1,520), the other two under 1,000.
 
 Put the real count `<N>` in the `lanes.py` row, move the row to its place (largest first; at about 1,520 that is between `state.py` 1571 and `retro.py` 1424) and renumber the `#` column. After the header's sentence on issue 257, add: "`lanes.py` recounted again on 2026-12-22, after issue 258 moved the step's prompt methods into `prompt_lane.py` (`<N>` lines)." Use the day of the build as the date.
 
-- [ ] **Step 2: Update `ARCHITECTURES.md` §5**
+- [x] **Step 2: Update `ARCHITECTURES.md` §5**
 
 - Directly after the `prompt_build.py` row, add: `| | `prompt_lane.py` | `StepPrompts`, the `Executor` mixin that builds the text of each turn (first, continue, refine, reminder, fix) and of a stop's report, and checks that the spec cites the precedents the runner applied (the rule is in `precedent.py`). |`
 - In the `precedent.py` / `precedent_lane.py` row, add "the citation rule" to the list of pure rules, after "the event rules `held`/`reusable`/`agreements`".
 - In the diagram's "Executor mixins" box, add ` · prompt_lane` after `pin_lane`.
 
-- [ ] **Step 3: Bump the version**
+- [x] **Step 3: Bump the version**
 
 Read `main`'s current version with `git show origin/main:agentflow/pack.py`. The new version is `3.101`, or the next minor past `main` if it moved on. Set it in `pyproject.toml` and in `ENGINE_VERSION`; change nothing else in `pack.py` and leave the pack's `version:` key alone.
 
@@ -301,7 +301,7 @@ In `CHANGELOG.md`, rename `## [Unreleased]` to `## [3.101] - <build date, YYYY-M
 - `lanes.py`'s step prompt methods moved into the `StepPrompts` mixin (`prompt_lane.py`), and the precedent citation rule into `precedent.py` (no behaviour change).
 ```
 
-- [ ] **Step 4: Verify**
+- [x] **Step 4: Verify**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py agentflow/tests/test_packaging.py --import-mode=prepend -q`
 Expected: all pass.
@@ -315,4 +315,4 @@ Expected: no output.
 Run: `git diff b3f0ec81 -- agentflow/pack.py`
 Expected: only the `ENGINE_VERSION` line. `pack.py` is on the security overlay's list, so the review checks this too.
 
-- [ ] **Step 5: Leave the commit to the runner**
+- [x] **Step 5: Leave the commit to the runner**
