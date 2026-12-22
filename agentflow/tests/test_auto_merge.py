@@ -446,16 +446,17 @@ def test_skip_human_override(flow_repo, gh):
     assert not merges(gh)
 
 
-def test_skip_vuln_code_change(flow_repo, gh_alerts, monkeypatch, tmp_path):
+@pytest.mark.parametrize("name, named", [("app.py", ["app.py"]), ("src/App.csproj", [])])
+def test_skip_vuln_code_change(flow_repo, gh_alerts, monkeypatch, tmp_path, name, named):
     vl = test_vuln_lane
     vl._ci_checks(monkeypatch, tmp_path, vl.CI_PASS)
     _fail_conformance(monkeypatch, passed=True)  # so that the vuln rule, not conformance, is what stops the merge
     patch = {**vl.CI_PATCH, "ci": {**vl.CI_PATCH["ci"], "auto_merge": ["vuln"]}}
-    run = vl._at_ship(flow_repo, write={"app.py": "import requests\n"}, patch=patch, autopilot=True)
+    run = vl._at_ship(flow_repo, write={name: "import requests\n"}, patch=patch, autopilot=True)
     run.emit("triage_rendered", key="define/triage", path="x", facts=vl.TRIAGE_FACTS)  # a minor bump: the code-change door decides
     assert advance(run, flow_repo.cfg, RunOptions()) == "done"
     [scope] = flow_repo.events(run, "vuln_scope")
-    assert scope["code_paths"] == ["app.py"]
+    assert scope["code_paths"] == named  # the PR names no project file
     [skip] = skips(flow_repo, run)
     assert skip["reason"] == "vuln_code_change"
     assert not [c for c in vl._gh_calls(gh_alerts) if c[:2] == ["pr", "merge"]]
@@ -477,6 +478,11 @@ def test_vuln_changed_names_a_code_path(flow_repo, gh_alerts, monkeypatch, tmp_p
 def test_vuln_changed_is_empty_for_a_manifest_only_change(flow_repo, gh_alerts, monkeypatch, tmp_path):
     lane, sha = _vuln_executor(flow_repo, monkeypatch, tmp_path)
     assert lane._vuln_changed(sha) == []
+
+
+def test_vuln_changed_counts_an_msbuild_file_at_the_merge_door_only(flow_repo, gh_alerts, monkeypatch, tmp_path):
+    lane, sha = _vuln_executor(flow_repo, monkeypatch, tmp_path, {"Directory.Packages.props": "<Project/>\n"})
+    assert lane._vuln_changed(sha) == ["Directory.Packages.props"] and lane._vuln_code_paths(sha) == []
 
 
 def test_vuln_changed_is_empty_for_another_lane(flow_repo):

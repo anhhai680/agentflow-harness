@@ -9,7 +9,7 @@ Work out four things, and check each against the files, not the alert text:
 2. Target version: the smallest version at or above the first patched version that clears every advisory id, and that the manifest's constraints and the parents' ranges allow. Say how you checked.
 3. Bump size: `patch`, `minor` or `major`, from the version the lockfile holds now to the target. A major bump needs a human's approval, so name what it may break.
 4. Method: `bump` (the package manager's upgrade of the package), `override` (an override or resolution that forces the version, for a transitive dependency whose parents' ranges do not allow the target) or `replace` (another package takes over).
-A transitive package of the npm family (npm, pnpm, Yarn) also gets its exact target version in the root package.json's resolutions, whatever the method, unless the bump is clearly minor or major. The runner checks it.
+This pack's `vuln.transitive_pin` is `{pin_mode}`. With `off`, no pin is required and the next two sentences do not apply. A transitive package of the npm family (npm, pnpm, Yarn) also gets its exact target version in the root package.json's resolutions, whatever the method, unless the bump is clearly minor or major. The runner checks it.
 
 Put the facts in the result's `signals.triage`, as `{"relationship": "direct | transitive (via <parent>)", "current_version": "<the version the lockfile holds now>", "target_version": "...", "bump": "patch|minor|major", "method": "bump|override|replace", "parent": "<the package that pulls it in, or none>", "locked_versions": "<every version of the package in the lockfile, separated by ', '>", "release_date": "<the target version's publish date from the registry's metadata or the package manager, or unknown>", "notes": "what a minor or major bump may break, in one line"}`, and the evidence behind them in `summary`. Each value is one line. Do not write a file: the runner renders them into `triage.md`, the page the phase's approval shows to a human and the later sessions read.
 A major bump is not a stop: record `"bump": "major"` and what it may break in `notes`, because the human's approval of this phase is the approval of the bump.
@@ -18,7 +18,7 @@ Stop with `needs_human` and a question (kind `boundary` when the choice is a hum
 - no upgrade path clears every advisory id inside the manifest's constraints;
 - the only fix replaces the package;
 - the target version is newer than the repository's release-age setting allows;
-- the package needs that pin and the lockfile holds versions of it in more than one major line: one resolutions entry forces every copy to one version (kind boundary).
+- `vuln.transitive_pin` is `required` (above), the package needs that pin and the lockfile holds versions of it in more than one major line: one resolutions entry forces every copy to one version (kind boundary).
 Recommend the safest option, and never widen a constraint, add an ignore entry or touch a scanner config to find a path.
 Do not commit.
 

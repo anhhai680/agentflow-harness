@@ -232,8 +232,9 @@ vuln:
 
 `vuln.transitive_pin` is Protected: it is an audit setting, so Settings can't flip it. `validate` refuses any other
 value, and it wants `vuln` in `lanes` for `required` to mean anything (a warning otherwise, not an error).
-`dependency_files` only changes what the PR names (it is "not a boundary"), so extending the default list is a
-default change and nothing more.
+`dependency_files` changes what the PR names, and also what `ci.auto_merge` takes for a code change. MSBuild files
+can run commands in a build, so the merge door counts every changed project, props or targets file as code, whatever
+the list holds.
 
 ## Boundaries
 

@@ -11,6 +11,8 @@ DEPENDENCY_FILES = (
     "**/Cargo.lock", "**/Gemfile", "**/Gemfile.lock", "**/Directory.Packages.props", "**/Directory.Build.props",
     "**/*.csproj", "**/*.fsproj", "**/*.vbproj", "**/packages.lock.json")
 PIN_MODES = ("required", "off")
+# MSBuild files can run commands in a build, so no list in a pack lets a change to one merge without a person.
+MERGE_CODE_GLOBS = ("**/*.csproj", "**/*.fsproj", "**/*.vbproj", "**/*.props", "**/*.targets")
 
 
 @dataclass
@@ -19,10 +21,21 @@ class VulnPolicy:
     min_severity: str = "low"  # alerts below it are refused at intake and not synced
     probe: str = ""  # the gate whose output must name the advisory before the patch and not after; "" refuses the lane
     sync: bool = False  # true: open alerts become Backlog cards
-    dependency_files: tuple[str, ...] = DEPENDENCY_FILES  # globs counted as dependency files; the PR names changes outside them
+    # Globs counted as dependency files; the PR names changes outside them. A patch may make such changes, but they,
+    # and any MSBuild project, props or targets file (`MERGE_CODE_GLOBS`), keep `ci.auto_merge` from merging.
+    dependency_files: tuple[str, ...] = DEPENDENCY_FILES
     forbid: tuple[str, ...] = ()  # added to `vuln.ENGINE_FORBID`, never in place of it
     dependency_review: bool = False  # true: GitHub's dependency review of the pushed head must pass before CI marks the PR ready
     transitive_pin: str = "required"  # one of PIN_MODES; every value but "off" counts as "required"
+
+
+def merge_code_paths(changed: list[str], code_paths: list[str]) -> list[str]:
+    """What the auto-merge door counts as a code change: the paths of `changed`, in order, that are in `code_paths`
+    or match a `MERGE_CODE_GLOBS` glob in any letter case."""
+    from agentflow.guards import path_matches  # guards imports config, which imports this module
+
+    return [path for path in changed
+            if path in code_paths or any(path_matches(path.lower(), glob) for glob in MERGE_CODE_GLOBS)]
 
 
 def pin_mode(value: object) -> str:

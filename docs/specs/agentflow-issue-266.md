@@ -256,6 +256,10 @@ can switch it off with `null`, and the stops of D6 still hold then.
 It joins `_PROTECTED_KEYS`. The default of `vuln.dependency_files` gains the proposal's NuGet and `npm-shrinkwrap.json`
 globs. A pack that sets its own list is unchanged.
 
+Added 2026-12-22 (review): `off` also switches off the prompts' instruction to pin (they carry the value as
+`{pin_mode}`), and a changed `*.csproj`, `*.fsproj`, `*.vbproj`, `*.props` or `*.targets` file always keeps
+`ci.auto_merge` from merging a vuln run, whatever `vuln.dependency_files` lists, because MSBuild can run commands.
+
 **C7: two triage facts** in `signals.triage`, added to `flow_control.TRIAGE_FIELDS` after `method`. Both are optional
 one-line strings, cleaned like the others, and `(not given)` in `triage.md` when absent. An older event without them
 reads as `""`.

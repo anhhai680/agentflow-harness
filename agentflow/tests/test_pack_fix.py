@@ -310,6 +310,10 @@ def test_the_vuln_prompts_ask_for_the_pin():
     skill = (pack.ENGINE_PROMPTS.parent / "skills" / "agentflow-patch" / "SKILL.md").read_text(encoding="utf-8")
     for words in ('"parent":', '"locked_versions":', "more than one major"):
         assert words in triage
+    assert "{pin_mode}" in triage and "{pin_mode}" in patch
+    [major] = [line for line in triage.splitlines() if "more than one major" in line]
+    assert "vuln.transitive_pin" in major
+    assert "`vuln.transitive_pin` is `off`" in skill
     for text in (patch, skill):
         assert "resolutions" in text and "exact target version" in text
     for words in (".npmrc", ".yarnrc.yml", "resolutions"):

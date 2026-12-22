@@ -87,6 +87,7 @@ def make_ctx(cfg: Config, repo: Path, pipeline: str, params: dict, run: Run | No
         "run": run.id if run else "",
         "date": today,
         "slug": slug,
+        "pin_mode": "off" if cfg.vuln.transitive_pin == "off" else "required",  # as the runner reads the setting
     }
     return Ctx(repo=repo, cfg=cfg, values=values, run=run)
 

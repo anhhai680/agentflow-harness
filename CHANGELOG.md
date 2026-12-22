@@ -12,7 +12,7 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 ### Added
 
 - The `vuln` lane checks the pin of a transitive npm patch bump (#266): the exact target version must be in the root `package.json` `resolutions`. The runner checks it after the probe, at `finish` and before each later push, in both `policy.enforce` modes.
-- `vuln.transitive_pin` (`required`, the default, or `"off"`; protected).
+- `vuln.transitive_pin` (`required`, the default, or `"off"`; protected). `"off"` switches off the check and the vuln prompts' instruction to pin.
 - The `transitive_pinned` obligation (`expect:transitive_pinned`, when `transitive_pin`) for the `vuln` lane.
 - A `Pin:` line in the Security advisory section of a vuln run's pull request.
 
@@ -20,7 +20,7 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 - `agentflow sync-prs` skips the pull requests of `vuln` runs (reason `vuln`), and `validate` warns when `ci.keep_mergeable` lists `vuln`.
 - The vuln triage reports two more facts, `parent` and `locked_versions`.
-- The default `vuln.dependency_files` also counts `npm-shrinkwrap.json` and the .NET project, props and lock files.
+- The default `vuln.dependency_files` also counts `npm-shrinkwrap.json` and the .NET project, props and lock files. A vuln run that changes an MSBuild project, props or targets file is never auto-merged.
 
 ## [3.97] - 2026-12-21
 

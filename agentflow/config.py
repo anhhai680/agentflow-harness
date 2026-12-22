@@ -147,7 +147,7 @@ PROMPT_PLACEHOLDERS = frozenset(
         "topic",
         "issue",
         "run",
-        "date",
+        "date", "pin_mode",
         "slug",
         # per-step extras
         "task_n",
