@@ -234,7 +234,8 @@ class _HostChecks:
         self.keep_mergeable()
 
     def keep_mergeable(self) -> None:
-        """`ci.keep_mergeable`: not a list is an error; a lane the pack lacks, or one with no finish sync, a warning."""
+        """`ci.keep_mergeable`: not a list is an error; a lane the pack lacks, `vuln`, or one with no finish sync, a
+        warning."""
         listed = self.cfg.ci.get("keep_mergeable")
         if listed is None:
             return
@@ -246,6 +247,9 @@ class _HostChecks:
                 self.add("warning", "ci.keep_mergeable",
                          f"{lane!r} is not a lane of this pack, so its PRs are never kept mergeable; "
                          f"known: {', '.join(self.cfg.lanes)}")
+            elif lane == "vuln":
+                self.add("warning", "ci.keep_mergeable",
+                         "`sync-prs` skips its PRs for 'vuln', whose fix it cannot check: resolve their conflicts by hand")
             elif not _lane_finish_syncs(self.cfg, lane):
                 self.add("warning", "ci.keep_mergeable",
                          f"{lane!r} has no finish step with a `sync:` step, so its conflicts could only stop for a person")

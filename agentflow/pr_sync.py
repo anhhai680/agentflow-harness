@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from agentflow.config import Config
     from agentflow.forge import MergeState
 
-SKIP_REASONS = ("closed", "draft", "branch", "head_moved", "declined", "unknown", "mergeable", "waiting")
+SKIP_REASONS = ("closed", "draft", "branch", "head_moved", "declined", "unknown", "mergeable", "waiting", "vuln")
 
 _ENGINE = (RETRO_PIPELINE, ASK_PIPELINE)  # the engine's own pipelines are never a lane a pass keeps mergeable
 _RUN_PUSHES = ("pr_updated", "pr_opened", "ci_round", "base_synced", "auto_merge_synced",

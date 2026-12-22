@@ -5,8 +5,11 @@ second pass says so and leaves), reads the finished runs (`pr_sync.candidates`),
 request and, for one GitHub calls conflicting whose head is the sha the runner pushed last, creates a `pr_sync`
 record (an engine pipeline, so no phase of its own) and runs it to its end before the next one: a detached work
 tree at the pull request's head, the lane's `finish` sync (the target merged in, the sync gates at the full tier,
-the vuln probe, a push of the sha, never a force), then the CI watch of the lane's `ci` step (a failing round gets a
-fix session and a push, as in a run). The source run's own log is never written.
+a push of the sha, never a force), then the CI watch of the lane's `ci` step (a failing round gets a fix session and
+a push, as in a run). The source run's own log is never written.
+
+A `vuln` run's pull request is never synced or continued: the vuln probe and the other checks on its fix do not run
+on a record's pushes, so the pass skips it (`vuln`) and a person resolves its conflict.
 
 A stop is the record's: it waits in the inbox for `approve` or `reject`, and its work tree stays. A record that ends
 `done`, `failed` or `cancelled` drops its work tree. Only a stop notifies a person (`raise_hitl`); a success is quiet.
@@ -144,9 +147,16 @@ def _pass(cfg: Config, repo: Path, dry_run: bool, as_json: bool, out: TextIO) ->
     pairs = [(dict(r.refresh()), r.events.read()) for r in runs]
     events_of = {str(state.get("run_id")): events for state, events in pairs}
     records = [r for r in runs if r.state.get("pipeline") == PR_SYNC_PIPELINE]
+    vuln_runs = {str(state.get("run_id")) for state, _ in pairs if state.get("pipeline") == "vuln"}
     rows: list[dict] = []
     for cand in pr_sync.candidates(cfg, pairs):
-        live = next((r for r in records if r.refresh()["status"] == "running"), None)
+        if cand.lane == "vuln":
+            why = "sync-prs cannot check a vuln run's fix: resolve its conflict by hand"
+            rows.append(_row(cand, pr_sync.Verdict("skip", "vuln", why)))
+            continue
+        # a vuln run's record is refused on resume, which can leave it `running`: it does not hold up the others
+        live = next((r for r in records if r.refresh()["status"] == "running"
+                     and (r.state.get("params") or {}).get("source_run") not in vuln_runs), None)
         if live is not None:
             print(f"{live.id} is still running; the pass stops here", file=out)
             break
@@ -416,8 +426,11 @@ def resume_record(cfg: Config, run: Run, *, out: TextIO | None = None) -> str:
             raise RunLocked(f"another runner is working on {run.id}; see `agentflow status {run.id}`")
         try:
             _refuse_unsettled(run)
-            slot = slots.acquire(cfg, run)
             source = Run.load(repo, str(params.get("source_run") or ""))
+            if source.state.get("pipeline") == "vuln":
+                raise NotWaiting(f"{run.id}: sync-prs cannot check a vuln run's fix, so it is not continued: resolve "
+                                 f"the conflict by hand, then `agentflow cancel {run.id}`")
+            slot = slots.acquire(cfg, run)
         except BaseException:
             lock.release()
             raise

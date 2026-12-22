@@ -34,8 +34,8 @@ _BY_KIND = {
     ),
     "gates": (
         "gate_result", "gate_cache_hit", "gates_reused", "gates_prerun", "gates_deferred", "fix_attempt",
-        "preflight_checked", "conformance_checked", "expectation_checked", "review_result", "review_skipped",
-        "step_findings",
+        "preflight_checked", "conformance_checked", "expectation_checked", "pin_checked", "review_result",
+        "review_skipped", "step_findings",
     ),
     "commits": (
         "step_committed", "task_committed", "module_added", "pr_opened", "pr_updated", "pr_marked_ready",

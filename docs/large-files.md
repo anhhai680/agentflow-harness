@@ -1,17 +1,17 @@
 # Large files in agentflow (LOC > 1000)
 
-Tracked engine files under `agentflow/` (excluding `agentflow/tests/`) with more than 1,000 lines, largest first. Counted with `wc -l` on 2026-12-14 at commit `2c6196d8`. `flow.py` recounted on 2026-12-17 at commit `59064cc3`, after issue 224 moved its shared helpers into `cli_context.py`, and again on 2026-12-18, after issue 225 moved its graph commands into `graph_cli.py`, and again on 2026-12-19, after issue 226 moved its run lifecycle commands into `run_cli.py` (1299 lines), and again on 2026-12-19, after issue 227 moved its read-only commands into `views_cli.py` (`flow.py` 930 lines, under 1,000, so it has no row; the commit is this change's own), and again on 2026-12-20, after issue 228 moved the flags of the commands it no longer handles into their command modules (`flow.py` 723 lines). `lanes.py` recounted on 2026-12-21, after issue 256 moved the step's state types and event readers into `step_state.py` (2227 lines). `lanes.py` recounted again on 2026-12-22, after issue 262 moved the cap decisions into `cap_rules.py` (2166 lines).
+Tracked engine files under `agentflow/` (excluding `agentflow/tests/`) with more than 1,000 lines, largest first. Counted with `wc -l` on 2026-12-14 at commit `2c6196d8`. `flow.py` recounted on 2026-12-17 at commit `59064cc3`, after issue 224 moved its shared helpers into `cli_context.py`, and again on 2026-12-18, after issue 225 moved its graph commands into `graph_cli.py`, and again on 2026-12-19, after issue 226 moved its run lifecycle commands into `run_cli.py` (1299 lines), and again on 2026-12-19, after issue 227 moved its read-only commands into `views_cli.py` (`flow.py` 930 lines, under 1,000, so it has no row; the commit is this change's own), and again on 2026-12-20, after issue 228 moved the flags of the commands it no longer handles into their command modules (`flow.py` 723 lines). `lanes.py` recounted on 2026-12-21, after issue 256 moved the step's state types and event readers into `step_state.py` (2227 lines). `lanes.py` recounted again on 2026-12-22, after issue 262 moved the cap decisions into `cap_rules.py` (2166 lines). `config.py`, `config_edit.py` and `feature_lane.py` recounted on 2026-12-22 for issue 266, which moved the `vuln` block of `config.py` into `vuln_policy.py`.
 
 | # | File name | LOC | Path |
 |---:|---|---:|---|
 | 1 | `backlog.py` | 2289 | `agentflow/backlog.py` |
 | 2 | `lanes.py` | 2166 | `agentflow/lanes.py` |
-| 3 | `config.py` | 2098 | `agentflow/config.py` |
+| 3 | `config.py` | 2061 | `agentflow/config.py` |
 | 4 | `feature_lane.py` | 1971 | `agentflow/feature_lane.py` |
 | 5 | `graph_walk.py` | 1949 | `agentflow/graph_walk.py` |
 | 6 | `dashboard.py` | 1891 | `agentflow/dashboard.py` |
 | 7 | `gitops.py` | 1801 | `agentflow/gitops.py` |
-| 8 | `config_edit.py` | 1699 | `agentflow/config_edit.py` |
+| 8 | `config_edit.py` | 1636 | `agentflow/config_edit.py` |
 | 9 | `graph_store.py` | 1626 | `agentflow/graph_store.py` |
 | 10 | `state.py` | 1571 | `agentflow/state.py` |
 | 11 | `retro.py` | 1424 | `agentflow/retro.py` |

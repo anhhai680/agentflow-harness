@@ -57,7 +57,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from agentflow import platform_compat, run_env, safeio, vuln
+from agentflow import pin_lane, platform_compat, run_env, safeio, vuln
 from agentflow.config import ADVISORY_CLEARED, ADVISORY_PRESENT
 from agentflow.gates import GateResult, gates_ok, record_results, run_gates, summarize
 from agentflow.guards import Violation, changed_paths, command_allowed, path_matches, snapshot
@@ -152,8 +152,8 @@ def run_test_command(argv: list[str], cwd: Path, log_path: Path, timeout_s: int,
 
 class BugEvalLane:
     """`check_expect` (for `lanes.Executor._loop`) and the fix-looping `_run_gate_step`; relies on the
-    executor's `cfg`, `run`, `worktree`, `run_agent_step`, `current_wait`, `_stop`, `_fail`, `_uncommitted_forbidden`
-    and `_gate_report`."""
+    executor's `cfg`, `run`, `worktree`, `run_agent_step`, `current_wait`, `_stop`, `_fail`, `_uncommitted_forbidden`,
+    `_gate_report` and `pin_lane.PinLane._check_pinned`."""
 
     cfg: Config
     run: Run
@@ -259,14 +259,15 @@ class BugEvalLane:
 
     def _check_cleared(self, sr: Any) -> list[GateResult] | Literal["stopped"]:
         """`expect: advisory_cleared` (the patch): the probe must run cleanly and name none of the run's advisory ids.
-        Still named, it is a failing "gate" for the fix loop; a probe that did not run cleanly stops the run."""
+        Still named, it is a failing "gate" for the fix loop; a probe that did not run cleanly stops the run. A clean
+        probe is followed by the transitive pin check (`pin_lane`)."""
         verdict, matched, result, touched = self._probe(sr.key, ADVISORY_CLEARED)
         if touched:
             return self._fail(sr, touched)
         if verdict == "failed":
             return self._probe_failed(sr, result)
         if verdict == "absent":
-            return []
+            return self._check_pinned(sr)
         return [GateResult(ADVISORY_CLEARED, False, False, f"advisory still reported: {', '.join(matched)}",
                            result.log_path, result.tail)]
 
@@ -291,7 +292,8 @@ class BugEvalLane:
 
     def _run_cleared_step(self, step: Step, key: str) -> str:
         """A gate step with `expect: advisory_cleared` (`advisory_green`): the probe must run cleanly and name none of
-        the run's advisory ids. It runs no agent and no fix loop: a probe that still names one is a `gate_failed` stop."""
+        the run's advisory ids. It runs no agent and no fix loop: a probe that still names one is a `gate_failed` stop,
+        and a refused transitive pin (`pin_lane`) stops for a person."""
         if self.current_wait() is not None:
             return "stopped"
         sr = GateStepRef(key, step)
@@ -304,6 +306,9 @@ class BugEvalLane:
             report = self._gate_report([replace(result, reason=f"advisory still reported: {', '.join(matched)}")])
             return self._stop(sr, "gate_failed", f"The probe gate `{result.name}` still names {', '.join(matched)} "
                               "after the build: the upgrade did not clear the advisory.", extra=report)
+        pin = pin_lane.run_check(self.cfg, self.run, self.worktree, key)
+        if not pin_lane.go_on(self.cfg, self.run, key, pin, "blocked"):
+            return "stopped"
         ids = vuln.read_alert(self.run.dir)["ids"]
         self.run.emit("step_finished", key=key, status="done", summary=f"advisory cleared: {', '.join(ids)}")
         return "done"

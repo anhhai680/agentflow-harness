@@ -87,6 +87,7 @@ def make_ctx(cfg: Config, repo: Path, pipeline: str, params: dict, run: Run | No
         "run": run.id if run else "",
         "date": today,
         "slug": slug,
+        "pin_mode": "off" if cfg.vuln.transitive_pin == "off" else "required",  # as the runner reads the setting
     }
     return Ctx(repo=repo, cfg=cfg, values=values, run=run)
 
@@ -414,6 +415,18 @@ def _vuln_major_bump(spec: dict, ctx: Ctx) -> tuple[bool | None, str]:
     return assessment.major, assessment.reason
 
 
+def _vuln_transitive_pin(spec: dict, ctx: Ctx) -> tuple[bool | None, str]:
+    """Whether the run's fix must pin a transitive package in `resolutions` (`pin_lane.current_rule`)."""
+    if ctx.run is None or not any(e.get("type") == "triage_rendered" for e in ctx.run.events.read()):
+        return None, "no triage yet"
+    from agentflow import pin_lane  # `pin_lane` reads through `gates` and `hitl`, which this module stays clear of
+
+    rule = pin_lane.current_rule(ctx.cfg, ctx.run)
+    if rule is not None and rule.mode == "required":
+        return True, f"the patch bump of {rule.package} must be pinned in resolutions"
+    return False, "no resolutions pin is required"
+
+
 def _security_path_resolved(spec: dict, ctx: Ctx) -> tuple[bool | None, str]:
     """Whether the run recorded that an agent resolved a security-overlay path in a merge of the target branch
     (`sync_lane`: a `security_path_resolved_by_agent` event). False with no run or no such event."""
@@ -428,6 +441,7 @@ BUILTIN_CONDITIONS: dict[str, dict] = {
     # a name an engine default (an obligation's `when`) uses in every pack, even one whose own `conditions` replace the
     # engine's; a pack's condition of the same name wins
     "security_path_resolved_by_agent": {"check": "security_path_resolved", "on_unknown": False},
+    "transitive_pin": {"check": "vuln_transitive_pin", "on_unknown": False},
 }
 
 CHECKS: dict[str, Check] = {
@@ -446,6 +460,7 @@ CHECKS: dict[str, Check] = {
     "lane": _lane,
     "refine_round": _refine_round,
     "vuln_major_bump": _vuln_major_bump,
+    "vuln_transitive_pin": _vuln_transitive_pin,
     "security_path_resolved": _security_path_resolved,
 }
 
