@@ -66,7 +66,7 @@ Changed files are named in each task. Order: Tasks 1–4 are independent; 5 need
 - Consumes: `vuln_bump.assess(facts) -> Assessment`, `vuln_bump.parse_version(text) -> tuple[int, ...] | None`, `guards.path_matches(path, pattern) -> bool`.
 - Produces: C1 exactly (`REQUIRED`, `OPTIONAL`, `SHAPE`, `OK`, `REFUSED`, `CANNOT_RUN`, `MANIFEST_MAX`, `PinRule`, `Verdict`, `rule_for`, `check`, `workspace_owner`, `last_passed`), and `conformance._transitive_pinned(events: list[dict], final_tree: str) -> _Item`, reached from `_item` for `Evidence("expect", "transitive_pinned")`.
 
-- [ ] **Step 1: Write the failing tests for the rule**
+- [x] **Step 1: Write the failing tests for the rule**
 
 ```python
 FACTS = {"bump": "patch", "current_version": "4.17.20", "target_version": "4.17.21"}
@@ -98,7 +98,7 @@ Also, one test each:
 - `test_the_target_is_cleaned`: ``" `v4.17.21` "`` → `"4.17.21"`; `latest`, `^4.17.21`, `4.17`, `4.17.21` with Arabic-Indic digits, and a 65-character version → `""`.
 - `test_the_floor` (D14): patched `["3.10.2", "4.17.21"]` gives `3.10.2` for target `3.10.2`, `4.17.21` for `4.17.20`, `3.10.2` for `5.0.0`; `["none", ""]` gives `""`.
 
-- [ ] **Step 2: Write the failing tests for `check`**
+- [x] **Step 2: Write the failing tests for `check`**
 
 ```python
 RULE = PinRule("lodash", "4.17.21", "4.17.21", REQUIRED)
@@ -155,7 +155,7 @@ Unusable text (each asserts the status and that nothing raises):
 - `test_a_bom_and_crlf_are_read`: a leading `\ufeff` and `\r\n` line ends in both texts → ok.
 - `test_a_reason_is_short_and_one_line`: a 10,000-character value with newlines → no newline, at most 64 characters of the value.
 
-- [ ] **Step 3: Write the failing tests for `workspace_owner`, `last_passed` and the evidence**
+- [x] **Step 3: Write the failing tests for `workspace_owner`, `last_passed` and the evidence**
 
 ```python
 @pytest.mark.parametrize("folder,manifests,pnpm,owner", [
@@ -182,12 +182,12 @@ def test_workspace_owner_fails_closed_on_a_pattern_it_cannot_judge(pattern):
 - `test_last_passed`: events pass then refusal on tree `t` → None (D20); refusal then pass → the pass; tree `""` → None even for an event with tree `""`; events on another tree are ignored.
 - `test_the_evidence_wants_a_required_pass`: `conformance._item(cfg, events, Evidence("expect", "transitive_pinned"), "t", [])` is met, with the event's seq as evidence, for a pass with `mode="required"`; not met for `optional`, for another tree, for a pass then a refusal on `t`, and with no event. `phase` is None in each. `cfg` may be `None` here: the branch does not read it.
 
-- [ ] **Step 4: Run and see them fail**
+- [x] **Step 4: Run and see them fail**
 
 Run: `T agentflow/tests/test_transitive_pin.py`
 Expected: FAIL, `No module named 'agentflow.transitive_pin'`.
 
-- [ ] **Step 5: Implement `agentflow/transitive_pin.py`**
+- [x] **Step 5: Implement `agentflow/transitive_pin.py`**
 
 Signatures from C1. What the tests do not determine:
 - **Parsing.** One private reader for every text: drop one leading `\ufeff`; `json.loads` with an `object_pairs_hook` that only refuses a duplicate key; catch `ValueError` and `RecursionError`. Then check the types of `resolutions`, `overrides`, `pnpm`, `pnpm.overrides`.
@@ -198,11 +198,11 @@ Signatures from C1. What the tests do not determine:
 - **Workspace patterns.** Strip `./` and a trailing `/`, skip `!` patterns, match relative to the ancestor's folder. A pattern over 256 characters, with more than 3 runs of `*`, or with any of `{ [ (` counts as including the folder.
 - `Verdict.fields` holds at most 20 labels, each cut to 256 characters.
 
-- [ ] **Step 6: Add `_transitive_pinned` to `conformance.py`** and its branch in `_item`, from `transitive_pin.last_passed` with `mode == REQUIRED`. Its missing note: `no passing transitive_pinned check on the final tree`.
+- [x] **Step 6: Add `_transitive_pinned` to `conformance.py`** and its branch in `_item`, from `transitive_pin.last_passed` with `mode == REQUIRED`. Its missing note: `no passing transitive_pinned check on the final tree`.
 
-- [ ] **Step 7: Security check.** No input reaches `eval`, a path, a command or a regex as a pattern except `path_matches` under the bounds above; no function raises (the unusable-text tests); every string in a reason is bounded.
+- [x] **Step 7: Security check.** No input reaches `eval`, a path, a command or a regex as a pattern except `path_matches` under the bounds above; no function raises (the unusable-text tests); every string in a reason is bounded.
 
-- [ ] **Step 8: Run and see them pass**
+- [x] **Step 8: Run and see them pass**
 
 Run: `T agentflow/tests/test_transitive_pin.py agentflow/tests/test_conformance.py`, then the portability gate and ruff.
 Expected: all pass.

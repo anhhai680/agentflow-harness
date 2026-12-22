@@ -3,10 +3,10 @@
 `evaluate` is pure: nothing in it reads a file or the clock. It takes the run's events, the obligations that apply
 and the tree that will be pushed, and returns one finding per obligation. Evidence counts only when it comes after
 the last code change that makes it stale (steps, expectations; see `_staling`) or was made on exactly the final
-tree (gates, and the vuln lane's `advisory_cleared`; a gate's pass also on the tree just before the runner's own
-`status: done` commit, `gates.carried_trees`), or by a gate whose `input_hash` there equals the one on the result
-(the files it declares as `inputs` are the same). An affected-tier result (`tier: "affected"`, passed or skipped) is never gate evidence: it checked
-only the files a fix changed. Events from older runs
+tree (gates, and the vuln lane's `advisory_cleared` and `transitive_pinned`; a gate's pass also on the tree just before
+the runner's own `status: done` commit, `gates.carried_trees`), or by a gate whose `input_hash` there equals the one on
+the result (the files it declares as `inputs` are the same). An affected-tier result (`tier: "affected"`, passed or
+skipped) is never gate evidence: it checked only the files a fix changed. Events from older runs
 carry no `tree`, so every reader uses `.get` and a missing tree is no evidence.
 
 `audit` is the one impure entry point: `finish` calls it before the push. It snapshots the final tree, runs the
@@ -24,7 +24,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
-from agentflow import overlays, vuln
+from agentflow import overlays, transitive_pin, vuln
 from agentflow.autonomy import AUTO_BY, blocking_of
 from agentflow.ci_evidence import ci_paths_changed, effective_ci_paths
 from agentflow.conditions import Ctx
@@ -271,6 +271,15 @@ def _advisory_cleared(events: list[dict], final_tree: str) -> _Item:
     return _Item(False, note=f"no {ADVISORY_CLEARED} check on the final tree after a passing {ADVISORY_PRESENT} one")
 
 
+def _transitive_pinned(events: list[dict], final_tree: str) -> _Item:
+    """`expect:transitive_pinned`: the last `pin_checked` on exactly `final_tree` passed, and it required the pin. A
+    pass under a looser mode does not count. No phase, so a mark-done never waives it."""
+    found = transitive_pin.last_passed(events, final_tree)
+    if found is not None and found.get("mode") == transitive_pin.REQUIRED:
+        return _Item(True, [found["seq"]])
+    return _Item(False, note="no passing transitive_pinned check on the final tree")
+
+
 NO_PROOF = "verify left no proof check"
 
 
@@ -362,6 +371,8 @@ def _item(cfg: Config, events: list[dict], evidence: Evidence, final_tree: str, 
         return _red_then_green(cfg, events, changes)
     if evidence.kind == "expect" and evidence.arg == ADVISORY_CLEARED:
         return _advisory_cleared(events, final_tree)
+    if evidence.kind == "expect" and evidence.arg == "transitive_pinned":
+        return _transitive_pinned(events, final_tree)
     if evidence.kind == "proof" and evidence.arg == "verify":
         return _proof(cfg, events, changes)
     return _Item(False, note="unrecognised evidence item")  # `config.UNRECOGNISED`, or a kind this engine lacks
