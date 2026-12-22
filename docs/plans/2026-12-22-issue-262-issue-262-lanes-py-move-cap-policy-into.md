@@ -267,16 +267,16 @@ Suggested message: "Move lanes.py's cap decisions into cap_rules.py".
 
 `pack.py` is on the pack's security overlay path. The check here is that its diff is the one version line.
 
-- [ ] **Step 1: Bump the version first, so `test_packaging.py` fails**
+- [x] **Step 1: Bump the version first, so `test_packaging.py` fails**
 
 `"3.97"` → `"3.98"` in `pyproject.toml` (`[project] version`) and `agentflow/pack.py` (`ENGINE_VERSION`); if `origin/main` already has `3.98` or later, the next minor past it. Leave `version:` in `.agentflow/config.yaml` alone.
 
-- [ ] **Step 2: Run the packaging test to see it fail**
+- [x] **Step 2: Run the packaging test to see it fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py --import-mode=prepend -q`
 Expected: FAIL, because the changelog has no `## [3.98]` entry.
 
-- [ ] **Step 3: Write the changelog**
+- [x] **Step 3: Write the changelog**
 
 Rename `## [Unreleased]` to `## [3.98] - 2026-12-22` (the date it is built) and add a fresh, empty `## [Unreleased]` above it. The new entry holds:
 
@@ -286,12 +286,12 @@ Rename `## [Unreleased]` to `## [3.98] - 2026-12-22` (the date it is built) and 
 - `lanes.py`'s cap decisions moved into `cap_rules.py` (no behaviour change).
 ```
 
-- [ ] **Step 4: Run the packaging test to see it pass**
+- [x] **Step 4: Run the packaging test to see it pass**
 
 Run: the Step 2 command.
 Expected: PASS.
 
-- [ ] **Step 5: Update `docs/large-files.md` and `ARCHITECTURES.md`**
+- [x] **Step 5: Update `docs/large-files.md` and `ARCHITECTURES.md`**
 
 Run: `wc -l agentflow/lanes.py agentflow/cap_rules.py`
 
@@ -302,7 +302,7 @@ Run: `wc -l agentflow/lanes.py agentflow/cap_rules.py`
 | | `cap_rules.py` | Pure: a step's per-call turn and spend caps, its one wrap-up turn, and the text of a `turn_cap` or `budget_cap` stop. `lanes.py` emits the events and raises the stop. |
 ```
 
-- [ ] **Step 6: Run the gates and lint**
+- [x] **Step 6: Run the gates and lint**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py agentflow/tests/test_packaging.py --import-mode=prepend -q`
 Expected: all pass.
@@ -313,6 +313,6 @@ Expected: only the `ENGINE_VERSION` line changes.
 Run: `git status --short docs/feature-map.md docs/agentflow-playbook.md agentflow/pack_fix.py agentflow/tests/fixtures`
 Expected: empty.
 
-- [ ] **Step 7: Leave the commit to the runner**
+- [x] **Step 7: Leave the commit to the runner**
 
 Suggested message: "Record the cap_rules move in the docs and bump the version to 3.98".

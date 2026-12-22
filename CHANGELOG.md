@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.98] - 2026-12-22
+
+### Changed
+
+- `lanes.py`'s cap decisions moved into `cap_rules.py` (no behaviour change).
+
 ## [3.97] - 2026-12-21
 
 ### Changed
