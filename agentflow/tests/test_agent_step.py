@@ -17,12 +17,12 @@ from pathlib import Path
 
 import pytest
 
-from agentflow import agents, cap_rules, gitops, governor, hitl, lanes, lessons, sizing, step_state
+from agentflow import agents, cap_rules, gitops, governor, hitl, lanes, lessons, prompt_build, sizing, step_state
 from agentflow.config import PROMPT_PLACEHOLDERS, Phase, Step
 from agentflow.conditions import fmt, make_ctx
 from agentflow.events import parse_iso
 from agentflow.hitl import answer, approve
-from agentflow.lanes import build_prompt
+from agentflow.prompt_build import build_prompt
 from agentflow.state import Run
 from conftest import ENGINE, run_git
 
@@ -122,16 +122,16 @@ def test_bundled_verify_skill_is_test_and_debug():
 
 
 def test_a_packs_own_preamble_copy_with_the_old_block_is_stripped(flow_repo, monkeypatch):
-    real = lanes._template
+    real = prompt_build.template
     old = "<!-- effort-check -->\n## Effort check\nsize this step\n<!-- /effort-check -->\n"
 
     def template(cfg, name):
         text = real(cfg, name)
-        return text.replace("## Rules for this step", old + "\n## Rules for this step") if name == lanes.PREAMBLE else text
+        return text.replace("## Rules for this step", old + "\n## Rules for this step") if name == prompt_build.PREAMBLE else text
 
-    monkeypatch.setattr(lanes, "_template", template)
+    monkeypatch.setattr(prompt_build, "template", template)
     ctx = make_ctx(flow_repo.cfg, flow_repo.root, "feature", {"module": "crm"}, flow_repo.new_run())
-    assert old in template(flow_repo.cfg, lanes.PREAMBLE)  # the setup really injects it
+    assert old in template(flow_repo.cfg, prompt_build.PREAMBLE)  # the setup really injects it
     text = build_prompt(flow_repo.cfg, make_step(), ctx, {}, {}, "first")
     assert "Effort check" not in text and "size this step" not in text
 
@@ -1502,20 +1502,20 @@ def test_explicit_brief_files_still_win(flow_repo):
 ], ids=["lf", "crlf", "bom"])
 def test_frontmatter_is_stripped_with_crlf_and_bom_and_kept_when_unclosed(flow_repo, monkeypatch, tmp_path, raw):
     bundled_skill(monkeypatch, tmp_path, text=raw)
-    assert lanes.skill_text(flow_repo.cfg, flow_repo.root, "agentflow-build") == "Body\n"
+    assert prompt_build.skill_text(flow_repo.cfg, flow_repo.root, "agentflow-build") == "Body\n"
     bundled_skill(monkeypatch, tmp_path, text="---\nname: x\nBody with no closing line\n")
-    assert lanes.skill_text(flow_repo.cfg, flow_repo.root, "agentflow-build") == "---\nname: x\nBody with no closing line\n"
+    assert prompt_build.skill_text(flow_repo.cfg, flow_repo.root, "agentflow-build") == "---\nname: x\nBody with no closing line\n"
     bundled_skill(monkeypatch, tmp_path, text="Plain body\r\nline two\r\n")
-    assert lanes.skill_text(flow_repo.cfg, flow_repo.root, "agentflow-build") == "Plain body\nline two\n"
-    assert lanes.skill_text(flow_repo.cfg, flow_repo.root, "no-such-skill") is None
-    assert lanes.skill_text(flow_repo.cfg, flow_repo.root, "../x") is None
+    assert prompt_build.skill_text(flow_repo.cfg, flow_repo.root, "agentflow-build") == "Plain body\nline two\n"
+    assert prompt_build.skill_text(flow_repo.cfg, flow_repo.root, "no-such-skill") is None
+    assert prompt_build.skill_text(flow_repo.cfg, flow_repo.root, "../x") is None
 
 
 def test_codex_read_file_rewrite_leaves_an_inlined_skill_alone():
     text = "Use the `a` skill: its full text is in this prompt, so do not load it.\n\nAlso use the `b` skill."
-    assert lanes._read_file_skills(text, "skills", frozenset({"a"})) == (
+    assert prompt_build.read_file_skills(text, "skills", frozenset({"a"})) == (
         "Use the `a` skill: its full text is in this prompt, so do not load it.\n\nAlso read `skills/b/SKILL.md` and follow it.")
-    assert "Read `skills/a/SKILL.md`" in lanes._read_file_skills("Use the `a` skill.", "skills")  # two arguments still work
+    assert "Read `skills/a/SKILL.md`" in prompt_build.read_file_skills("Use the `a` skill.", "skills")  # two arguments still work
 
 
 def test_codex_prompt_does_not_read_a_file_for_an_inlined_skill(flow_repo, monkeypatch, tmp_path):
@@ -1717,7 +1717,7 @@ def test_a_run_with_no_code_map_key_builds_the_same_prompt(flow_repo):
     plain = _prompt(flow_repo)
     del run.state["code_map"]  # a state written before the code map existed
     assert _prompt(flow_repo) == plain
-    assert lanes._code_map(None) == ""
+    assert prompt_build._code_map(None) == ""
 
 
 def test_the_code_map_follows_the_facts_before_the_step(flow_repo):
@@ -1725,7 +1725,7 @@ def test_the_code_map_follows_the_facts_before_the_step(flow_repo):
     run.emit("run_fact", text="a cause", key="build/x/resolve-1")
     run.emit("code_noted", text="`app/names.py:12` `f() {step_id}`", key="build/x")
     prompt = _prompt(flow_repo)
-    block = ("- a cause\n\n## Code this run has mapped\n\n" + lanes.CODE_MAP_LEAD
+    block = ("- a cause\n\n## Code this run has mapped\n\n" + prompt_build.CODE_MAP_LEAD
              + "\n\n- `app/names.py:12` `f() {step_id}`\n\n## Step `")  # braces in an entry go in verbatim
     assert block in prompt
     assert prompt.count("Code this run has mapped") == 1
@@ -1739,7 +1739,7 @@ def test_a_code_map_with_no_facts_drops_only_the_facts_slot(flow_repo):
     run.emit("code_noted", text="`a.py:1` `f()`", key="build/x")
     prompt = _prompt(flow_repo)
     assert "What this run already found" not in prompt and "{run_facts}" not in prompt
-    block = "## Code this run has mapped\n\n" + lanes.CODE_MAP_LEAD + "\n\n- `a.py:1` `f()`\n\n## Step `"
+    block = "## Code this run has mapped\n\n" + prompt_build.CODE_MAP_LEAD + "\n\n- `a.py:1` `f()`\n\n## Step `"
     assert block in prompt
     assert prompt.replace(block, "## Step `") == plain
 
@@ -2014,8 +2014,8 @@ def _fill_every_slot(flow_repo) -> None:
 @pytest.mark.parametrize("crlf", [False, True])
 def test_old_preamble_override_does_not_double_the_slots(flow_repo, monkeypatch, no_engine_lessons, crlf):
     old = OLD_PREAMBLE_C2.replace("\n", "\r\n") if crlf else OLD_PREAMBLE_C2
-    real = lanes._template
-    monkeypatch.setattr(lanes, "_template", lambda cfg, name: old if name == lanes.PREAMBLE else real(cfg, name))
+    real = prompt_build.template
+    monkeypatch.setattr(prompt_build, "template", lambda cfg, name: old if name == prompt_build.PREAMBLE else real(cfg, name))
     _fill_every_slot(flow_repo)
     prompt = _prompt(flow_repo)
     assert [prompt.count(heading) for heading in SLOT_HEADINGS] == [1, 1, 1]
@@ -2023,9 +2023,9 @@ def test_old_preamble_override_does_not_double_the_slots(flow_repo, monkeypatch,
 
 
 def test_a_preamble_slot_at_the_end_of_the_file_is_dropped(flow_repo, monkeypatch, no_engine_lessons):
-    real = lanes._template
-    monkeypatch.setattr(lanes, "_template",
-                        lambda cfg, name: real(cfg, name) + "\n{lessons}" if name == lanes.PREAMBLE else real(cfg, name))
+    real = prompt_build.template
+    monkeypatch.setattr(prompt_build, "template",
+                        lambda cfg, name: real(cfg, name) + "\n{lessons}" if name == prompt_build.PREAMBLE else real(cfg, name))
     _fill_every_slot(flow_repo)
     prompt = _prompt(flow_repo)
     assert [prompt.count(heading) for heading in SLOT_HEADINGS] == [1, 1, 1]  # a slot with no newline after it too
@@ -2208,7 +2208,7 @@ def _brief_changes(monkeypatch) -> None:
     """From now on `build_brief` gives a different text (an engine upgrade), with a pin that matches it."""
     from agentflow import brief
 
-    real = lanes.build_brief
+    real = prompt_build.build_brief
 
     def changed(*args, **kwargs):
         built = real(*args, **kwargs)
@@ -2219,7 +2219,7 @@ def _brief_changes(monkeypatch) -> None:
         name = brief.file_name(pin["phase"], pin["role"], text)
         return text, {**pin, "sha256": brief.digest(text), "path": os.path.join(os.path.dirname(pin["path"]), name)}
 
-    monkeypatch.setattr(lanes, "build_brief", changed)
+    monkeypatch.setattr(prompt_build, "build_brief", changed)
 
 
 def test_a_brief_that_cannot_be_rebuilt_to_its_pin_starts_a_fresh_session(flow_repo, monkeypatch):
@@ -2331,7 +2331,7 @@ def test_brief_never_holds_step_values(flow_repo, monkeypatch):
     run = flow_repo.new_run()
     brief_ready(flow_repo, run)
     mark = ["LESSON-ONE"]
-    monkeypatch.setattr(lanes, "_lessons", lambda *a: lessons_mod.Selection(mark[0], (), (), "d"))
+    monkeypatch.setattr(prompt_build, "lessons", lambda *a: lessons_mod.Selection(mark[0], (), (), "d"))
     executor = flow_repo.executor(run)
     one, two = make_step(id="impl"), make_step(id="second")
     assert executor.run_agent_step(make_phase(one), one, "build/impl") == "done"
@@ -2749,10 +2749,10 @@ def test_a_codex_review_runs_read_only_when_its_role_is_listed(flow_repo):
         flow_repo.configure({"agents": {"codex": {"enabled": True, "read_only_roles": roles}}})
         seen.append(flow_repo.executor(flow_repo.run or flow_repo.new_run()).dry_agent_argv(phase, step, REVIEW_KEY))
     plain, held = seen
-    assert "-s" not in plain and "--output-last-message" not in plain and lanes.READ_ONLY_NOTE not in plain[-1]
+    assert "-s" not in plain and "--output-last-message" not in plain and prompt_build.READ_ONLY_NOTE not in plain[-1]
     assert ("-s", "read-only") in set(zip(held, held[1:])) and "--add-dir" not in held and "resume" not in held
     assert held[held.index("--output-last-message") + 1].endswith("review__rev.json")
-    assert agents.CODEX_READ_ONLY_NOTE.split("{progress}")[0] in held[-1] and lanes.READ_ONLY_NOTE not in held[-1]
+    assert agents.CODEX_READ_ONLY_NOTE.split("{progress}")[0] in held[-1] and prompt_build.READ_ONLY_NOTE not in held[-1]
 
 
 # --------------------------------------------------------------------------- per-call caps and the wrap-up turn

@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.100] - 2026-12-22
+
+### Changed
+
+- `lanes.py`'s prompt and brief builders moved into `prompt_build.py` (no behaviour change).
+
 ## [3.99] - 2026-12-22
 
 ### Added

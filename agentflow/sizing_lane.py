@@ -36,7 +36,7 @@ import os
 import stat
 from typing import TYPE_CHECKING, Literal
 
-from agentflow import overlays, route, run_cap, run_env, safeio, sizing, sources
+from agentflow import overlays, prompt_build, route, run_cap, run_env, safeio, sizing, sources
 from agentflow.agents import Agent, AgentCall, AgentOutcome, EventCallback
 from agentflow.conditions import fmt
 from agentflow.config import Phase, Step, resolve_model
@@ -95,7 +95,6 @@ class SizingLane:
     def size_step(self, sr: StepRun, failing_gates: list[str]) -> str | None:
         """Size `sr`'s step, record `effort_decided` and return the level; None when the run stopped (a sizer changed
         the repository, or a human paused or ended the run). Any other failure falls back to the default."""
-        from agentflow.lanes import DEFAULT_TEMPLATE, _template
 
         judgement = sizing.is_judgement(sr.phase.name, sr.role)
         policy = self.cfg.effort
@@ -117,14 +116,14 @@ class SizingLane:
                 spec = self.cfg.agents.get(sr.agent_name)
                 model = (spec.models.get("mechanical") if spec is not None else None) or sr.model
             effort = sizing.sizer_effort(judgement, policy.allowed)
-            ask = fmt(_template(self.cfg, sr.step.prompt or DEFAULT_TEMPLATE), self._values(sr))
+            ask = fmt(prompt_build.template(self.cfg, sr.step.prompt or prompt_build.DEFAULT_TEMPLATE), self._values(sr))
             base = self.run.state.get("base_sha")
             changed = changed_since(self.worktree, base) if base else []
             files = len(changed)
             security = overlays.security_path(self.cfg, self.ctx)
             card = sizing.task_card(key=sr.key, phase=sr.phase.name, role=sr.role, ask=ask, files=[], changed=changed,
                                     security=security, failing_gates=list(failing_gates))
-            prompt = fmt(_template(self.cfg, SIZE_PROMPT), {"task_card": card})
+            prompt = fmt(prompt_build.template(self.cfg, SIZE_PROMPT), {"task_card": card})
 
             parsed, edited = self._sizer_call(size_key, prompt, sr.agent, str(model), effort, sr.phase.name, sr.role,
                                               sizing.SIZE_MAX_TURNS, sizing.SIZE_TIMEOUT_S)
@@ -368,7 +367,6 @@ class SizingLane:
                     model: str | None) -> tuple[dict | None, bool, str | None]:
         """One plan-sizer call over `cards`: `(its per-task replies or None, whether the run stopped, the model)`.
         Anything that goes wrong gives no replies (each task falls back), unless a sizer changed the repository."""
-        from agentflow.lanes import _template
 
         orphan_checked = stopping = False
         try:
@@ -387,7 +385,7 @@ class SizingLane:
             model, _source = resolve_model(self.cfg, phase, Step(id="size", type="agent", role="plan"), "plan",
                                            self.overrides)
             effort = sizing.sizer_effort(True, self.cfg.effort.allowed)
-            prompt = fmt(_template(self.cfg, PLAN_SIZE_PROMPT), {"task_cards": "\n\n".join(cards)})
+            prompt = fmt(prompt_build.template(self.cfg, PLAN_SIZE_PROMPT), {"task_cards": "\n\n".join(cards)})
             parsed, edited = self._sizer_call(size_key, prompt, agent, str(model), effort, phase.name, "plan",
                                               sizing.PLAN_SIZE_MAX_TURNS, sizing.PLAN_SIZE_TIMEOUT_S)
             if edited:

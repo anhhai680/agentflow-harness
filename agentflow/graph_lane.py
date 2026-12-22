@@ -579,9 +579,9 @@ class GraphLane:
 
     def _has_slot(self) -> bool:
         """Whether the step head (the pack's own copy, else the engine's) has the `{context}` slot."""
-        from agentflow import lanes  # lanes imports this module
+        from agentflow import prompt_build  # prompt_build imports this module
 
         try:
-            return "{context}" in lanes._template(self.cfg, lanes.STEP_HEAD)  # type: ignore[attr-defined]
+            return "{context}" in prompt_build.template(self.cfg, prompt_build.STEP_HEAD)  # type: ignore[attr-defined]
         except Exception:  # a head that can't be read: the prompt was never built from it
             return False

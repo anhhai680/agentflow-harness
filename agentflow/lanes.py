@@ -25,16 +25,14 @@ import shlex
 import subprocess
 import sys
 import time
-from collections.abc import Callable
 from datetime import UTC, date, datetime
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Literal, TextIO
 
 from agentflow import backlog_file, backlog_writes, graph_lane, graph_pin, graph_store
 from agentflow import brief as brief_mod
-from agentflow import lessons as lessons_mod
-from agentflow import (cap_rules, ci_evidence, cross_review_lane, doubt, gate_registry, gate_report, gitops, overlays, pack, precedent, run_cap, run_env, safeio, sizing, sources, speculation, verification, vuln,
-                       pin_lane, step_state, waves, workspace)
+from agentflow import (cap_rules, ci_evidence, cross_review_lane, gate_registry, gate_report, overlays, pack, precedent, prompt_build, run_cap, run_env, safeio, sizing, verification, vuln,
+                       pin_lane, step_state, workspace)
 from agentflow.agents import (CLAUDE_MIN_VERSION, LEAN_ARGS, NO_USER_SETTINGS, Agent, AgentCall, AgentOutcome, Interruption,
                               ignored_settings, read_only_allow)
 from agentflow.autonomy import AUTO_BY, PRECEDENT_BY
@@ -42,9 +40,8 @@ from agentflow.bug_eval import BugEvalLane, exhausted_kind
 from agentflow.ci_lane import CILane
 from agentflow.ci_queue_lane import CIQueueLane
 from agentflow.commit_checks import RUNNER_COMMITS, runner_head
-from agentflow.conditions import Ctx, fmt, skill_text
-from agentflow.config import (BRIEF_PLACEHOLDERS, EFFORT_BLOCK, PREAMBLE_SLOT, RUNNER_FLAGS, Config, Phase, Step, brief_partial,
-                              gate_timeout_s, resolve_turn_cap, session_budget)
+from agentflow.conditions import Ctx, fmt
+from agentflow.config import (RUNNER_FLAGS, Config, Phase, Step, gate_timeout_s, resolve_turn_cap, session_budget)
 from agentflow.feature_lane import FeatureLane
 from agentflow.finding_issue_lane import FindingIssueLane
 from agentflow.flow_control import (
@@ -55,7 +52,7 @@ from agentflow.flow_control import (
     refine_subject,
     writes_questions,
 )
-from agentflow.gates import (GateResult, agent_checks, failure_report, gates_ok, record_results, results_table,
+from agentflow.gates import (GateResult, failure_report, gates_ok, record_results, results_table,
                              resume_report, run_doc_checks, run_gates_reusing)
 from agentflow.gates import resolve as resolve_gates
 from agentflow.gitops import (CommitRejected, GitError, NothingToCommit, changed_since, commit, commit_artifact,
@@ -74,7 +71,7 @@ from agentflow.sizing_lane import SizingLane
 from agentflow.step_state import DENIED_SHOWN, Called, Mode, StepRun, Turn
 from agentflow.sync_lane import SyncLane
 from agentflow.wave_lane import WaveLane
-from agentflow.state import TERMINAL, Run, workspaces_root
+from agentflow.state import TERMINAL, Run
 
 Outcome = Literal["done", "skipped", "stopped"]
 
@@ -84,27 +81,11 @@ HOLD_SLACK_S = 60.0  # past `resetsAt`: clock drift must not spend the first cal
 BACKOFF_START_S = 60.0
 BACKOFF_MAX_S = 900.0
 
-PREAMBLE = "_preamble.md"
-RESULT = "_result.md"
-STEP_HEAD = "_step_head.md"
-DEFAULT_TEMPLATE = "step.md"
-DEFAULT_REFINE = "refine.md"
-DEFAULT_ROLE = "build"
-EMPTY_SLOT = re.compile(r"^\{(run_facts|code_map|lessons|context)\}\n\n", re.MULTILINE)  # a step head slot, dropped whole when empty
 RESULT_REMINDER = ("When you finish, write your result JSON to `{result_file}` again (the runner removed the last "
                    "one), as the \"When you finish\" section of your instructions says.")
-CODE_MAP_LEAD = ("Earlier sessions of this run found where this code lives. Open it at the line given instead of "
-                 "searching for it, and check a signature before you rely on it.")
 RESOLVER_FINDINGS_SHOWN = 3
 RESOLVER_FINDING_MAX = 600
-SKILL_LINE = re.compile(r"\b([Uu])se the `([\w.:-]+)` skill")
-SKILL_HEADING = re.compile(r"#{1,6}[ \t]+.*`\{skill\}`")
-SKILL_BLOCK = ("## The `{skill}` skill\n\nIts full text follows, so you already have it: do not load it.\n\n{brief}")
-SKILL_POINTER_BLOCK = "## The `{skill}` skill\n\n{brief}"  # the skill is in the session's brief: `{brief}` points there
-FULL_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-BRIEF_DIR = "brief"  # under the run's directory (the runs root, which no agent edits): `<phase>-<role>-<digest12>.md`
 BRIEF_FLAGS = ("rules", "skill", "files")
-BRIEF_REASON_MAX = 300
 BRIEF_LEAD = ("This is a fresh session: the runner could not give this step's earlier session its brief again. "
               "Continue the step from `{progress}` and `{handoff}`: read them first, check the work tree, and do not "
               "redo finished work.")
@@ -114,25 +95,6 @@ RESUMABLE = ("running", "waiting_human")
 WAVE_TIMEOUT_MARGIN_MIN = 15  # a wave session does its members' work: this much longer than `defaults.step_timeout_min`
 UNSTARTED_STEP = (None, "pending")
 FOOTER = re.compile(r"^\s*Next:\s*`?([\w.:/-]+)`?\s+(?:—|–|--?)\s", re.MULTILINE)
-SELF_CHECKS_NONE = ("Do not run the linters, type checkers or other quality gates yourself: the runner's build gates "
-                    "run them right after you, and a failure comes back to this session with its output.")
-SELF_CHECKS = ("Before you write the result, run each of these checks once, after your last edit. They are the runner's "
-               "own build gates for this step: run them from the worktree root exactly as written, one Bash call per "
-               "line.\n\n```sh\n{commands}\n```\n\nFix what they report and run the failing one again. If one is "
-               "denied, skip it and say so in your summary: do not stop as `blocked` for it. Do not run any other gate "
-               "or the whole suite: the runner runs every build gate right after you, and a failure comes back to this "
-               "session with its output.")
-HANDOFF_LINE = "Read the handoff from the earlier phases first: `{handoff}`."
-# What a read-only session (`agents.claude.read_only_roles`) is told, `{read_only_note}` in a prompt: it ends the prompt
-# when the template has no slot. Only a session's first prompt carries it; a resumed turn's session already has it.
-READ_ONLY_NOTE = (
-    "## This session is read-only\n\n"
-    "You can read files, search, run `git diff`, `log`, `show`, `status` and `blame`, and write your result file. "
-    "Editing the code, running tests, linters or builds, and other commands are denied here by design. A denial is "
-    "expected: do not stop as `blocked` for it and do not rephrase the command; carry on with what you can read, and "
-    "write your result. Do not write `{progress}`: a read-only step leaves it to the steps that change the code. Judge "
-    "whether a test is real by reading it and the code it covers."
-)
 
 
 def footer_next(text: str) -> str | None:
@@ -141,402 +103,7 @@ def footer_next(text: str) -> str | None:
     return found[-1] if found else None
 
 
-# --------------------------------------------------------------------------- prompts
-
-
-def _template(cfg: Config, name: str) -> str:
-    file = pack.prompt_path(cfg.path, name)
-    if file is None:
-        raise FileNotFoundError(f"prompt '{name}' is not in the pack's prompts/ or the engine's")
-    return file.read_text(encoding="utf-8")
-
-
-def _self_checks(cfg: Config, step: Step, worktree: Path) -> str:
-    """The build prompts' `{self_checks}`: the step's `agent_check` gates for the implementer to run, or today's
-    "run none" sentence when it has none."""
-    gates = agent_checks(cfg, step.gates, worktree)
-    if not gates:
-        return SELF_CHECKS_NONE
-    return SELF_CHECKS.format(commands="\n".join(gate.run.strip() for gate in gates))
-
-
-def _values(cfg: Config, step: Step, ctx: Ctx, extra: dict) -> dict[str, str]:
-    """Placeholder values for one step: the run's context, the step's paths, then `extra`.
-
-    The paths are absolute and inside the run's agent workspace (`workspace.py`), the copies the runner
-    refreshes before every call: the agent works in another directory and may write nowhere else."""
-    values = dict(ctx.values)
-    values["step_id"] = step.id
-    run = ctx.run
-    if run is not None:
-        values["run"] = run.id
-        agent_dir = run.agent_dir
-    else:
-        agent_dir = workspaces_root(ctx.repo) / values.get("run", "run")
-    values["run_dir"] = str(agent_dir)
-    values["progress"] = str(agent_dir / "progress.md")
-    values["handoff"] = str(agent_dir / "handoff.md")
-    values["questions"] = str(agent_dir / "questions.md")
-    values["run_facts"] = _run_facts(run)
-    values["code_map"] = _code_map(run)
-    values["graph_cmd"] = graph_lane.graph_cmd(run) if cfg.graph.enabled else ""
-    worktree = Path(run.state.get("worktree") or ctx.repo) if run is not None else ctx.repo
-    values["self_checks"] = _self_checks(cfg, step, worktree)
-    values["parallel_candidates"] = _parallel_candidates(cfg, ctx, worktree)
-    values.update({name: str(value) for name, value in extra.items()})
-    return values
-
-
-def _parallel_candidates(cfg: Config, ctx: Ctx, worktree: Path) -> str:
-    """The note on ungrouped plan tasks that could share a `**Parallel group:**`, for the plan's doubt review. `""`
-    with waves off (`parallel.max_subagents` of 1), when the run has no plan file yet or the file can't be read."""
-    if cfg.parallel.max_subagents <= 1:
-        return ""
-    rel = ctx.values.get("plan") or ctx.values.get("plan_target") or ""
-    if not rel:
-        return ""
-    try:
-        tasks = sources.parse_plan(worktree / rel)
-    except (OSError, UnicodeDecodeError):
-        return ""
-    return waves.candidates_text(waves.candidates(tasks, cfg.parallel.serial_paths))
-
-
-def _run_facts(run: Run | None) -> str:
-    """What earlier resolver sessions of the run found, as a section of the prompt; "" when there is nothing."""
-    facts = [str(f.get("text")) for f in (run.state.get("facts") or []) if f.get("text")] if run is not None else []
-    if not facts:
-        return ""
-    lines = "\n".join(f"- {fact}" for fact in facts)
-    return ("## What this run already found\n\nEarlier sessions of this run established these. Check one before "
-            f"relying on it; do not diagnose it again.\n\n{lines}")
-
-
-def _code_map(run: Run | None) -> str:
-    """The code earlier sessions of the run mapped, as a section of the prompt; "" when there is nothing."""
-    notes = [str(c.get("text")) for c in (run.state.get("code_map") or []) if c.get("text")] if run is not None else []
-    if not notes:
-        return ""
-    return "## Code this run has mapped\n\n" + CODE_MAP_LEAD + "\n\n" + "\n".join(f"- {note}" for note in notes)
-
-
-def _lessons(cfg: Config, repo: Path, phase: str | None, today: date) -> lessons_mod.Selection:
-    """The lessons a step of `phase` carries (engine lessons, then the pack's from the main checkout holding
-    `repo`). With `memory.lessons_max_tokens` at 0 nothing is read."""
-    if cfg.memory.lessons_max_tokens <= 0:
-        return lessons_mod.select([], phase, today, 0)
-    return lessons_mod.select(lessons_mod.load(repo), phase, today, cfg.memory.lessons_max_tokens)
-
-
-def _refine_values(ctx: Ctx, rec: dict) -> dict[str, str]:
-    refine = (ctx.run.state.get("refine") if ctx.run is not None else None) or {}
-    return {
-        "refine_round": str(refine.get("round", "")),
-        "refine_note": str(refine.get("note", "")),
-        "previous_summary": str(rec.get("result") or "(no summary recorded)"),
-        "refine_artifacts": _phase_artifacts(ctx, rec.get("phase")),
-    }
-
-
-def _phase_artifacts(ctx: Ctx, phase: str | None) -> str:
-    """The files the phase has changed so far (committed or not), one `- path` line each, without what a phase walked
-    behind its approval committed (`speculation.walked_paths`), which is not this phase's to refine."""
-    run = ctx.run
-    row = (run.state["phases"].get(phase) or {}) if run is not None and phase else {}
-    sha = row.get("start_sha")
-    if not sha:
-        return "(not recorded)"
-    worktree = Path(run.state.get("worktree") or ctx.repo)
-    try:
-        paths = changed_since(worktree, sha)
-    except GitError as exc:
-        return f"(could not list them: {exc})"
-    hidden = set(speculation.walked_paths(run.events.read(), str(phase), worktree))
-    return "\n".join(f"- `{path}`" for path in paths if path not in hidden) or "(none yet)"
-
-
-def _read_file_skills(text: str, skills_dir: str, inlined: frozenset[str] = frozenset(),
-                      resolve: Callable[[str], str] | None = None) -> str:
-    """For agents that cannot load skills by name: point them at the skill file in `skills_dir` instead, or at the
-    path `resolve` gives for the name. A skill in `inlined` has its text in the prompt already, so its line stays."""
-
-    def replace(match: re.Match[str]) -> str:
-        if match.group(2) in inlined:
-            return match.group(0)
-        read = "Read" if match.group(1) == "U" else "read"
-        path = resolve(match.group(2)) if resolve is not None else f"{skills_dir}/{match.group(2)}/SKILL.md"
-        return f"{read} `{path}` and follow it"
-
-    return SKILL_LINE.sub(replace, text)
-
-
-def _skill_path(repo: Path, skills_dir: str) -> Callable[[str], str]:
-    """The path a self-contained prompt's skill line names (`build_prompt`): a bundled skill's file in the engine, by
-    its absolute path; a repository skill, or a name that resolves to nothing, `<skills_dir>/<name>/SKILL.md`."""
-
-    def resolve(name: str) -> str:
-        found = pack.skill_file(repo, skills_dir, name)
-        if found is not None and pack.is_bundled(found):
-            return str(found)
-        return f"{skills_dir}/{name}/SKILL.md"
-
-    return resolve
-
-
-def _drop_skill_section(body: str, keep: bool = False) -> str:
-    """`body` for a step with no skill: the sections headed by the step's skill (`## The `{skill}` skill`) go, or,
-    with `keep` (the step has a brief), only their heading is renamed, so no empty `` skill`` is ever shown."""
-    kept: list[str] = []
-    skipping = False
-    for line in body.split("\n"):
-        if line.startswith("#"):
-            skipping = SKILL_HEADING.match(line) is not None
-            if skipping and keep:
-                kept.append(line[:len(line) - len(line.lstrip("#"))] + " The brief")
-                skipping = False
-                continue
-        if not skipping:
-            kept.append(line)
-    return "\n".join(kept).rstrip()
-
-
-def _inlined_skill(cfg: Config, step: Step, checkout: Path, body: str) -> str | None:
-    """The text of the step's skill when its prompt carries it, else None: a step with no configured `brief:` whose
-    skill resolves has the skill's text as its brief. Not when the template (`body`) names a skill of the repository
-    itself without a `{brief}` slot (a pack's own wording, which tells the agent to load it). A bundled skill is never
-    loadable by name, so it is always carried. Whether the step continues a session that has the text is the caller's
-    to check: a session's brief holds the skill whatever the task."""
-    if not step.skill or step.brief:
-        return None
-    found = pack.skill_file(checkout, cfg.project.skills_dir, step.skill)
-    owned = found is not None and not pack.is_bundled(found) and f"`{step.skill}` skill" in body
-    if "{brief}" in body or not owned:
-        return skill_text(cfg, checkout, step.skill)
-    return None
-
-
-def _brief_pointer(skill: str | None, files: bool) -> str:
-    """What stands at `{brief}` for the text a session's brief holds: the skill named, the `brief:` files, or both."""
-    if skill and files:
-        return (f"The `{skill}` skill's full text and the step's brief files are in your system prompt: follow them, "
-                "do not load them.")
-    if skill:
-        return f"The `{skill}` skill's full text is in your system prompt: follow it, do not load it."
-    return "The step's brief files are in your system prompt: follow them, do not load them."
-
-
-def build_prompt(cfg: Config, step: Step, ctx: Ctx, rec: dict, extra: dict, mode: Mode,
-                 brief: dict | None = None, self_contained: bool = False, card: bool = False, context: str = "") -> str:
-    """`_preamble.md` + `_step_head.md` + the step's template (after the refine template in a refine round) +
-    `_result.md`.
-
-    The preamble's effort check is always stripped (a pack's own `_preamble.md` copy may still hold it): the
-    runner sizes every step before it starts. Placeholders are filled in one pass over the joined text, so
-    values that hold braces go in verbatim.
-
-    With `brief` (the session's pin, `build_brief`), the preamble and `_result.md` are in the session's system prompt
-    and are left out, and so are the skill and the `brief:` files when the pin says the brief holds them: `{brief}`
-    then points there. `step.task_brief` always stays in the prompt.
-
-    With `self_contained` (a call with no skills listing: `Executor._self_contained`), a line that tells the agent to
-    use a skill by name points at its file instead, as `skill_loading: read_file` does: the step template's and the
-    overlay's lines, before placeholders are filled. The step's own carried skill keeps its line.
-
-    With `card` (a wave member's card: its parent session reports the result for it), `_result.md` is left out and the
-    rest is built as for a fresh session with no brief pin.
-
-    `context` is the step's context pack (`graph_lane`), at `{context}` in the step head; empty, its slot goes whole.
-    """
-    values = _values(cfg, step, ctx, {})
-    preamble = EFFORT_BLOCK.sub("", _template(cfg, PREAMBLE))
-    values["lessons"] = _lessons(cfg, ctx.repo, extra.get("phase"), date.today()).text.rstrip("\n")
-    values["context"] = context.rstrip("\n")
-    # A doubt reviewer judges the artifact on its own: no code map and no handoff, the author's account of the work.
-    # The flag and role are tested first, so every other step's prompt is built exactly as before.
-    doubter = (step.blocks_on_findings and step.role == "review" and extra.get("phase") is not None
-               and doubt.is_doubt_reviewer(cfg, str(extra["phase"]), step, str(ctx.values.get("lane") or "")))
-    if doubter:
-        values["code_map"] = ""  # before the slot is dropped, so it goes whole
-    preamble = PREAMBLE_SLOT.sub("", preamble)
-    step_head = _template(cfg, STEP_HEAD)
-    step_head = EMPTY_SLOT.sub(lambda m: "" if not values[m.group(1)] else m.group(0), step_head)
-    body = _template(cfg, step.prompt or DEFAULT_TEMPLATE).strip()
-    # The first prompt of a session carries the skill (`_inlined_skill`), a continuation not: its session has the text.
-    inlined = None if step.continuation else _inlined_skill(cfg, step, ctx.repo, body)
-    in_system = inlined is not None and bool(brief and brief.get("skill"))  # the session's brief holds the skill
-    files_in_system = bool(brief and brief.get("files") and step.brief)  # ... or its `brief:` files
-    skill_brief = None if in_system else inlined
-    files = list(dict.fromkeys([*([] if files_in_system else step.brief), *step.task_brief]))
-    briefs = [skill_brief] if skill_brief is not None else []
-    briefs.extend((ctx.repo / name).read_text(encoding="utf-8") for name in files)
-    pointer = (_brief_pointer(step.skill if in_system else None, files_in_system)
-               if in_system or files_in_system else "")
-    if "{brief}" not in body:
-        if skill_brief is not None:
-            body = f"{body}\n\n{SKILL_BLOCK}"
-        elif in_system:
-            body = f"{body}\n\n{SKILL_POINTER_BLOCK}"
-    if not step.skill:  # no skill to name in a `## The `{skill}` skill` heading
-        body = _drop_skill_section(body, keep=bool(briefs or pointer))
-    elif step.continuation and not briefs and not pointer:  # the session holds the skill's text: no empty section
-        body = _drop_skill_section(body)
-    if step.skill and f"`{step.skill}` skill" not in body:
-        if skill_brief is not None:
-            line = f"Use the `{step.skill}` skill: its full text is in this prompt, so do not load it."
-        elif in_system:
-            line = f"Use the `{step.skill}` skill: its full text is in your system prompt, so do not load it."
-        else:
-            line = f"Use the `{step.skill}` skill."
-        body = f"{line}\n\n{body}"
-    extra_skills = overlays.skill_lines(cfg, ctx, str(rec.get("role") or step.role or DEFAULT_ROLE), body)
-    if extra_skills:
-        body = f"{body}\n\n{extra_skills}"
-    if extra.get("gate_evidence") and "{gate_evidence}" not in body:  # a `gates_first` template that has no slot
-        body = f"{body}\n\n{{gate_evidence}}"
-    if extra.get("features") and "{features}" not in body:  # a pack's own verify prompt that has no slot for it
-        body = f"{body}\n\n{{features}}"
-    if extra.get("read_only_note") and "{read_only_note}" not in body:  # a template that has no slot for it
-        body = f"{body}\n\n{{read_only_note}}"
-    values["brief"] = "\n\n".join([pointer, *briefs] if pointer else briefs)
-    values["skill"] = step.skill or ""
-    values["base_ref"] = ctx.base_ref
-    values["earlier_findings"] = ""
-    values["gate_evidence"] = ""
-    values["features"] = ""
-    values["read_only_note"] = ""
-    # The result file is read only when the template asks for it.
-    values["verification"] = (verification.render_prompt(*verification.read_story(ctx.run))
-                              if ctx.run is not None and "{verification}" in body else "")
-    if ctx.run is not None and ctx.run.handoff_path().exists() and not doubter:
-        body = f"{HANDOFF_LINE}\n\n{body}"
-    if mode == "refine":
-        refine = _template(cfg, cfg.phase_approval.get("refine_prompt") or DEFAULT_REFINE).strip()
-        body = f"{refine}\n\nThe step as it was first given:\n\n{body}"
-    if mode == "refine" or (ctx.run is not None and ctx.run.state.get("refine")):  # a step can first run in a refine round
-        values.update(_refine_values(ctx, rec))
-    values["in_brief"] = ""  # reserved (`config.PROMPT_PLACEHOLDERS`): always empty for now
-    values.update({name: str(value) for name, value in extra.items()})
-    if brief:
-        parts: tuple[str, ...] = (step_head, body)
-    elif card:
-        parts = (preamble, step_head, body)
-    else:
-        parts = (preamble, step_head, body, _template(cfg, RESULT))
-    text = "\n\n".join(part.strip() for part in parts)
-    agent = cfg.agents.get(rec.get("agent") or cfg.defaults.agent)
-    if self_contained or (agent is not None and agent.skill_loading == "read_file"):
-        carried = (skill_brief is not None or in_system) and step.skill
-        if self_contained and step.skill and not carried:  # its `SKILL.md` as a `brief:` file carries it too
-            own = PurePosixPath(cfg.project.skills_dir, step.skill, "SKILL.md")
-            carried = any(PurePosixPath(name) == own for name in (*step.brief, *step.task_brief)) and step.skill
-        text = _read_file_skills(text, cfg.project.skills_dir, frozenset({step.skill}) if carried else frozenset(),
-                                 resolve=_skill_path(ctx.repo, cfg.project.skills_dir) if self_contained else None)
-    return fmt(text, values) + "\n"
-
-
 # --------------------------------------------------------------------------- the run brief
-
-
-def build_brief(cfg: Config, run: Run, phase_name: str, step: Step, role: str, body: str,
-                values: dict[str, str]) -> tuple[str, dict] | str:
-    """The run brief of a fresh session of `step` (`brief.py`): `(text, pin)`, or why it has none.
-
-    Everything taken from the repository is read in the main checkout at the run's fork commit (`state.base_sha`),
-    through `gitops.read_blob`, never from a working tree: the rules (`project.agent_rules`), a pack override of
-    `_preamble.md` or `_result.md` (`.agentflow/prompts/<name>`), the repository's skill and the step's `brief:` files.
-    The engine's prompts and bundled skills come from the engine's files. `body` (the step's template) decides only
-    whether the skill is carried (`_inlined_skill`), and `values` fill only `config.BRIEF_PLACEHOLDERS`, so two steps of
-    a phase and role get the same brief. The pin is `{path, sha256, rules, skill, files, phase, role}`, plus
-    `rules_fallback` (why) when the rules are not carried and Claude loads its own memory files."""
-    try:
-        return _assemble_brief(cfg, run, phase_name, step, role, body, values)
-    except (OSError, ValueError, UnicodeError) as exc:
-        return f"the brief could not be built: {exc}"[:BRIEF_REASON_MAX]
-
-
-def _assemble_brief(cfg: Config, run: Run, phase_name: str, step: Step, role: str, body: str,
-                 values: dict[str, str]) -> tuple[str, dict] | str:
-    checkout = pack.checkout_root(run.repo)
-    raw = run.state.get("base_sha")
-    base = raw if isinstance(raw, str) and FULL_SHA.fullmatch(raw) else None
-    listing: list[list[str] | None] = []
-
-    def tree() -> list[str] | None:  # the proven listing at `base`, read at most once
-        if not listing:
-            listing.append(gitops.verified_tree_paths(checkout, base) if base else None)
-        return listing[0]
-
-    partials: dict[str, str] = {}
-    for name in (PREAMBLE, RESULT):
-        raw_text = _brief_partial(cfg, checkout, base, name)
-        if raw_text is None:
-            return "prompt override not at base_sha"
-        partials[name], outside = brief_partial(name, raw_text)  # the same reading `validate` warns from
-        if outside:
-            return f"prompt override holds {{{outside[0]}}}"
-    preamble, result = partials[PREAMBLE], partials[RESULT]
-    fill = {name: str(values[name]) for name in BRIEF_PLACEHOLDERS if name in values}
-
-    rules, carries = brief_mod.read_rules(checkout, base, cfg.project.agent_rules)
-    docs: list[brief_mod.Doc] = []
-    skill_in = files_in = False
-    if step.skill and _inlined_skill(cfg, step, checkout, body) is not None:
-        owned = _repo_skill(cfg, checkout, base, step.skill, tree)
-        found = (brief_mod.read_skill(checkout, base, cfg.project.skills_dir, step.skill, owned)
-                 if owned is not None else None)
-        if found is not None:  # else the skill stays in the prompt, as without a brief
-            docs.append(found)
-            skill_in = True
-    if step.brief:
-        found_files = brief_mod.read_brief_files(checkout, base, step.brief)
-        if found_files is not None:  # else they stay in the prompt
-            docs.extend(found_files)
-            files_in = True
-    text = brief_mod.render(rules=rules, base_sha=base or "", preamble=fmt(preamble, fill), skill=docs,
-                            result=fmt(result, fill))
-    if len(text) > brief_mod.BRIEF_MAX_CHARS:
-        return f"brief over {brief_mod.BRIEF_MAX_CHARS} chars"
-    pin: dict = {"path": str(run.dir / BRIEF_DIR / brief_mod.file_name(phase_name, role, text)),
-                 "sha256": brief_mod.digest(text), "rules": carries, "skill": skill_in, "files": files_in,
-                 "phase": phase_name, "role": role}
-    if not carries:
-        pin["rules_fallback"] = _rules_fallback(cfg, base, tree)
-    return text, pin
-
-
-def _brief_partial(cfg: Config, checkout: Path, base: str | None, name: str) -> str | None:
-    """`_preamble.md` or `_result.md` for a brief: the pack's override as the fork commit holds it (None when it holds
-    none it can read), else the engine's own. A live pack prompt is never read."""
-    own = Path(cfg.path).parent / "prompts" / name
-    if pack.prompt_path(Path(cfg.path), name) == own:
-        data = gitops.read_blob(checkout, base, f".agentflow/prompts/{name}", brief_mod.BRIEF_FILE_MAX_BYTES) \
-            if base else None
-        return None if data is None else data.decode("utf-8").replace("\r\n", "\n")
-    return (pack.ENGINE_PROMPTS / name).read_text(encoding="utf-8")
-
-
-def _repo_skill(cfg: Config, checkout: Path, base: str | None, name: str, tree) -> bool | None:
-    """Whether skill `name` is the repository's own, from the fork commit's proven tree (None when that can't be
-    proven: the skill then stays in the prompt). With no fork commit the brief carries no repository skill, so a
-    skill the checkout has that the engine does not bundle reads as the repository's (and is left out)."""
-    if base is None:
-        found = pack.skill_file(checkout, cfg.project.skills_dir, name)
-        return found is not None and not pack.is_bundled(found)
-    listed = tree()
-    if listed is None:
-        return None
-    return "/".join((*PurePosixPath(cfg.project.skills_dir).parts, name, "SKILL.md")) in listed
-
-
-def _rules_fallback(cfg: Config, base: str | None, tree) -> str:
-    """Why `read_rules` did not carry the rules, as far as the runner can tell without reading them again."""
-    if base is None:
-        return "no base_sha"
-    if not cfg.project.agent_rules:
-        return "project.agent_rules is empty"
-    if tree() is None:
-        return "the tree at base_sha could not be proven"
-    return "a memory file the brief cannot carry, or a rules file that cannot be read at base_sha"
 
 
 def _pin(value: object) -> dict | None:
@@ -661,7 +228,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         if self.current_wait() is not None or halted(state["status"]):
             return "stopped"
 
-        role = role or step.role or DEFAULT_ROLE
+        role = role or step.role or prompt_build.DEFAULT_ROLE
         since = self._since_step_started(key)
         started = since[0] if since else None
         # A stop for a sizer of this step that changed the repository: the step is sized again and starts fresh, even
@@ -823,7 +390,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         agent = self.agents.get(agent_name)
         if agent is None:
             raise ValueError(f"agent {agent_name!r} is not enabled; phase {phase.name!r} needs it")
-        role = role or step.role or DEFAULT_ROLE
+        role = role or step.role or prompt_build.DEFAULT_ROLE
         model, _source = self.model_for(phase, step, role, agent_name)
         effort = sizing.floor(self.cfg.effort.default, sizing.is_judgement(phase.name, role), self.cfg.effort.allowed)
         sr = StepRun(
@@ -1197,7 +764,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
     def _record_lessons(self, sr: StepRun, turn: Turn) -> None:
         """A fresh session's prompt carries the lessons: record which ones (and their digest), and which a size
         limit dropped. Only a prompt that really holds the selected text counts, so the record is what the agent saw."""
-        picked = _lessons(self.cfg, self.ctx.repo, sr.key.split("/")[0], date.today())
+        picked = prompt_build.lessons(self.cfg, self.ctx.repo, sr.key.split("/")[0], date.today())
         if picked.dropped:
             self.run.emit("memory_truncated", key=sr.key, tier="lessons", dropped=list(picked.dropped))
         if picked.ids and picked.text.rstrip("\n") in turn.prompt:
@@ -1716,7 +1283,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         return {**(extra or {}), "result_file": str(self.run.agent_result_path(key)), "phase": key.split("/")[0]}
 
     def _values(self, sr: StepRun) -> dict[str, str]:
-        return _values(self.cfg, sr.step, self.ctx, sr.extra)
+        return prompt_build.step_values(self.cfg, sr.step, self.ctx, sr.extra)
 
     def _prompt(self, sr: StepRun, resume: str | None = None) -> str:
         """The step's prompt for a turn that resumes session `resume`, or for a fresh session when it is None.
@@ -1733,7 +1300,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         # The one builder of a step's whole prompt: a fix, continue, reminder or refine turn never gets a new pack.
         sr.context_pack = (self.context_for(sr) if not (self.dry_run or sr.dry) and sr.role != "mechanical"
                            and graph_lane.takes_context(self.cfg, sr.step, sr.key, sr.mode) else None)
-        prompt = build_prompt(self.cfg, step, self.ctx, self._rec(sr), sr.extra, sr.mode, brief=sr.brief,
+        prompt = prompt_build.build_prompt(self.cfg, step, self.ctx, self._rec(sr), sr.extra, sr.mode, brief=sr.brief,
                               self_contained=self._self_contained(sr),
                               context=sr.context_pack.text if sr.context_pack else "")
         return f"{sr.lead}\n\n{prompt}" if sr.lead else prompt
@@ -1763,7 +1330,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         fresh session, or a resumed turn, has none: a resumed session was told at its start."""
         extra = {k: v for k, v in sr.extra.items() if k != "read_only_note"}
         if sr.read_only:
-            note = fmt(getattr(sr.agent, "read_only_note", None) or READ_ONLY_NOTE, {"progress": self._values(sr)["progress"]})
+            note = fmt(getattr(sr.agent, "read_only_note", None) or prompt_build.READ_ONLY_NOTE, {"progress": self._values(sr)["progress"]})
             table = results_table(self.run.events.read())
             extra["read_only_note"] = f"{note}\n\n{table}" if table else note
         sr.extra = extra
@@ -1832,18 +1399,18 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
 
     def _build_brief(self, sr: StepRun, phase_name: str, role: str) -> tuple[str, dict] | str:
         try:
-            body = _template(self.cfg, sr.step.prompt or DEFAULT_TEMPLATE).strip()
+            body = prompt_build.template(self.cfg, sr.step.prompt or prompt_build.DEFAULT_TEMPLATE).strip()
         except (OSError, UnicodeError) as exc:
-            return f"the step's template could not be read: {exc}"[:BRIEF_REASON_MAX]
-        return build_brief(self.cfg, self.run, phase_name, sr.step, role, body, self._values(sr))
+            return f"the step's template could not be read: {exc}"[:prompt_build.BRIEF_REASON_MAX]
+        return prompt_build.build_brief(self.cfg, self.run, phase_name, sr.step, role, body, self._values(sr))
 
     def _write_brief(self, pin: dict, text: str) -> str | None:
         """Write the brief file afresh (whatever is at its path is replaced, never followed); why it failed, or None."""
         try:
-            safeio.ensure_dir(self.run.dir / BRIEF_DIR)
+            safeio.ensure_dir(self.run.dir / prompt_build.BRIEF_DIR)
             safeio.replace_file(Path(str(pin["path"])), text.encode("utf-8"))
         except OSError as exc:
-            return f"the brief file could not be written: {exc}"[:BRIEF_REASON_MAX]
+            return f"the brief file could not be written: {exc}"[:prompt_build.BRIEF_REASON_MAX]
         return None
 
     def _load_pin(self, sr: StepRun, row: dict, session: str) -> None:
@@ -1878,13 +1445,13 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         if text is None:
             built = self._build_brief(sr, phase, role)
             if isinstance(built, str):
-                return f"the brief could not be rebuilt: {built}"[:BRIEF_REASON_MAX]
+                return f"the brief could not be rebuilt: {built}"[:prompt_build.BRIEF_REASON_MAX]
             text, rebuilt = built
             if not _same_flags(rebuilt, pin):
                 return "the rebuilt brief does not hold what its pin says"
         if brief_mod.digest(text) != sha:
             return "the brief does not match its pinned digest"
-        if path != self.run.dir / BRIEF_DIR / brief_mod.file_name(phase, role, text):
+        if path != self.run.dir / prompt_build.BRIEF_DIR / brief_mod.file_name(phase, role, text):
             return "the pinned path is not this run's brief file"
         why = self._write_brief(pin, text)
         if why:
@@ -1933,7 +1500,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
     def _result_partial(self, sr: StepRun) -> str:
         """What a resume turn ends with: the one-line reminder, which names the result file. A session with no brief
         has no `_result.md` in its system prompt, so the contract follows the reminder."""
-        text = RESULT_REMINDER if sr.brief is not None else f"{RESULT_REMINDER}\n\n{_template(self.cfg, RESULT).strip()}"
+        text = RESULT_REMINDER if sr.brief is not None else f"{RESULT_REMINDER}\n\n{prompt_build.template(self.cfg, prompt_build.RESULT).strip()}"
         return fmt(text, self._values(sr)).strip() + "\n"
 
     def _refine_prompt(self, sr: StepRun) -> str:
@@ -1942,13 +1509,13 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         the lead (gate output, when the round starts in a fix), the refine template filled in, the overlay's skill
         lines (the overlay may have become active since the first round) and the result reminder."""
         rec = self._rec(sr)
-        template = _template(self.cfg, self.cfg.phase_approval.get("refine_prompt") or DEFAULT_REFINE).strip()
-        values = {**self._values(sr), **_refine_values(self.ctx, rec)}
+        template = prompt_build.template(self.cfg, self.cfg.phase_approval.get("refine_prompt") or prompt_build.DEFAULT_REFINE).strip()
+        values = {**self._values(sr), **prompt_build.refine_values(self.ctx, rec)}
         parts = [fmt(template, values)]
         skills = overlays.skill_lines(self.cfg, self.ctx, sr.role, parts[0])
         if skills and self._self_contained(sr):  # the call has no skills listing: the lines name the files
-            skills = _read_file_skills(skills, self.cfg.project.skills_dir,
-                                       resolve=_skill_path(self.ctx.repo, self.cfg.project.skills_dir))
+            skills = prompt_build.read_file_skills(skills, self.cfg.project.skills_dir,
+                                       resolve=prompt_build.skill_path(self.ctx.repo, self.cfg.project.skills_dir))
         if skills:
             parts.append(skills)
         parts.append(self._result_partial(sr).strip())

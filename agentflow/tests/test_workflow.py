@@ -14,7 +14,7 @@ from agentflow.config import for_lane, load_config, resolve_model
 from agentflow.flow import main
 from conftest import PACKS, PYTHON_CONFIG, PYTHON_SKILLS
 from agentflow.hitl import answer, approve, reject
-from agentflow.lanes import build_prompt
+from agentflow.prompt_build import build_prompt
 from agentflow.module_queue import feature_runs
 from agentflow.pipeline import RunOptions, advance, start
 from agentflow.state import Run

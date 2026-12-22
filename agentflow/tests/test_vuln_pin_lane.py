@@ -13,7 +13,7 @@ import pytest
 import test_vuln_lane as vl
 from conftest import VULN_ALERT, add_vuln_lane, deep_merge, run_git
 
-from agentflow import conditions, gitops, guards, hitl, lanes, pin_lane, pipeline, safeio, vuln
+from agentflow import conditions, gitops, guards, hitl, pin_lane, pipeline, prompt_build, safeio, vuln
 from agentflow.gitops import GitError
 from agentflow.policy import applicable
 
@@ -114,7 +114,7 @@ def test_the_vuln_prompts_say_whether_the_pin_is_required(flow_repo, gh_alerts, 
     ctx = conditions.make_ctx(flow_repo.cfg, flow_repo.root, "vuln", {"alert": "42"}, run)
     for name in ("vuln_triage.md", "vuln_patch.md"):
         step = next(s for p in flow_repo.cfg.phases.values() for s in p.steps if s.prompt == name)
-        prompt = lanes.build_prompt(flow_repo.cfg, step, ctx, {}, {}, "first")
+        prompt = prompt_build.build_prompt(flow_repo.cfg, step, ctx, {}, {}, "first")
         assert f"`vuln.transitive_pin` is `{told}`" in prompt and "{pin_mode}" not in prompt, name
 
 

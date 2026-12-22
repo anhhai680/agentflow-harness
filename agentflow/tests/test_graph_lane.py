@@ -21,7 +21,7 @@ from agentflow import (
     graph_links,
     graph_pin,
     graph_walk,
-    lanes,
+    lanes, prompt_build,
     sources,
 )
 from agentflow.config import Phase, Step, load_config
@@ -381,7 +381,7 @@ def test_run_from_before_k2_gets_nothing(gflow):
     assert not {"context_injected", "graph_stale", "graph_pinned", "memory_truncated"} & {e["type"] for e in run.events.read()}
     assert HEADING not in prompts(gflow, "verify/verify")[0]
     ctx = make_ctx(gflow.cfg, gflow.root, "feature", {"module": "demo"}, run)
-    assert lanes._values(gflow.cfg, verify_step(), ctx, {})["graph_cmd"] == ""
+    assert prompt_build.step_values(gflow.cfg, verify_step(), ctx, {})["graph_cmd"] == ""
 
 
 def test_a_run_pinned_to_no_store_gets_nothing(gflow):
@@ -399,9 +399,9 @@ def test_graph_cmd_is_the_pinned_command_while_the_snapshot_is_there(gflow):
     cmd = run.state["graph"]["cmd"]
     assert cmd and graph_lane.graph_cmd(run) == f"{cmd} graph"
     ctx = make_ctx(gflow.cfg, gflow.root, "feature", {"module": "demo"}, run)
-    assert lanes._values(gflow.cfg, verify_step(), ctx, {})["graph_cmd"] == f"{cmd} graph"
+    assert prompt_build.step_values(gflow.cfg, verify_step(), ctx, {})["graph_cmd"] == f"{cmd} graph"
     off = dataclasses.replace(gflow.cfg, graph=dataclasses.replace(gflow.cfg.graph, enabled=False))
-    assert lanes._values(off, verify_step(), ctx, {})["graph_cmd"] == ""
+    assert prompt_build.step_values(off, verify_step(), ctx, {})["graph_cmd"] == ""
     (run.dir / graph_pin.SNAPSHOT).unlink()
     assert graph_lane.graph_cmd(run) == "" and graph_lane.graph_cmd(None) == ""
 
@@ -416,7 +416,7 @@ def test_a_pack_prompt_can_name_graph_cmd(gflow):
     run = pinned(gflow)
     (gflow.cfg.path.parent / "prompts" / "ask_graph.md").write_text("Run `{graph_cmd} status` first.\n", encoding="utf-8")
     ctx = make_ctx(gflow.cfg, gflow.root, "feature", {"module": "demo"}, run)
-    prompt = lanes.build_prompt(gflow.cfg, verify_step(prompt="ask_graph.md"), ctx, {}, {"phase": "verify"}, "first")
+    prompt = prompt_build.build_prompt(gflow.cfg, verify_step(prompt="ask_graph.md"), ctx, {}, {"phase": "verify"}, "first")
     assert f"Run `{run.state['graph']['cmd']} graph status` first." in prompt
 
 
@@ -457,7 +457,7 @@ def test_a_wave_session_gets_one_pack_for_its_members(gflow, monkeypatch):
 
 def _head_without_context(cfg, name: str, real) -> str:
     text = real(cfg, name)
-    return text.replace("{context}\n\n", "") if name == lanes.STEP_HEAD else text
+    return text.replace("{context}\n\n", "") if name == prompt_build.STEP_HEAD else text
 
 
 @pytest.mark.parametrize("graph_on", [False, True])
@@ -470,11 +470,11 @@ def test_graph_off_prompts_are_unchanged(flow_repo, monkeypatch, graph_on):
     run.emit("code_noted", text="`a.py:1` `f()`: the entry", key="plan/plan")
     ctx = make_ctx(flow_repo.cfg, flow_repo.root, "feature", {"module": "crm"}, run)
     steps = [verify_step(), verify_step(role="review", prompt="step.md")]
-    built = [lanes.build_prompt(flow_repo.cfg, s, ctx, {}, {"phase": "verify"}, mode) for s in steps
+    built = [prompt_build.build_prompt(flow_repo.cfg, s, ctx, {}, {"phase": "verify"}, mode) for s in steps
              for mode in ("first", "refine")]
-    real = lanes._template
-    monkeypatch.setattr(lanes, "_template", lambda cfg, name: _head_without_context(cfg, name, real))
-    before = [lanes.build_prompt(flow_repo.cfg, s, ctx, {}, {"phase": "verify"}, mode) for s in steps
+    real = prompt_build.template
+    monkeypatch.setattr(prompt_build, "template", lambda cfg, name: _head_without_context(cfg, name, real))
+    before = [prompt_build.build_prompt(flow_repo.cfg, s, ctx, {}, {"phase": "verify"}, mode) for s in steps
               for mode in ("first", "refine")]
     assert built == before
     assert all("{context}" not in text and "{graph_cmd}" not in text for text in built)
@@ -513,7 +513,7 @@ def test_a_command_the_allow_rules_refuse_is_never_named_to_a_session(gflow, cmd
     run.refresh()
     assert graph_lane.graph_cmd(run) == ""
     ctx = make_ctx(gflow.cfg, gflow.root, "feature", {"module": "demo"}, run)
-    assert lanes._values(gflow.cfg, verify_step(), ctx, {})["graph_cmd"] == ""
+    assert prompt_build.step_values(gflow.cfg, verify_step(), ctx, {})["graph_cmd"] == ""
     assert run_verify(gflow, run, verify_step(role=role)) == "done"  # no error: the step runs without the command
     [call] = [c for c in gflow.calls() if c["step"] == "verify/verify"]
     assert HEADING in call["argv"][-1] and "Ask the index" not in call["argv"][-1]  # the pack, but no Ask line
@@ -595,10 +595,10 @@ def test_a_head_without_the_slot_records_no_truncation(gflow, cap):
     full = pinned(gflow)
     assert run_verify(gflow, full) == "done"
     [whole] = events(full, "context_injected")
-    engine_head = (Path(lanes.__file__).parent / "prompts" / lanes.STEP_HEAD).read_text(encoding="utf-8")
+    engine_head = (Path(lanes.__file__).parent / "prompts" / prompt_build.STEP_HEAD).read_text(encoding="utf-8")
     assert "{context}\n\n" in engine_head
     (gflow.cfg.path.parent / "prompts").mkdir(exist_ok=True)
-    (gflow.cfg.path.parent / "prompts" / lanes.STEP_HEAD).write_text(engine_head.replace("{context}\n\n", ""),
+    (gflow.cfg.path.parent / "prompts" / prompt_build.STEP_HEAD).write_text(engine_head.replace("{context}\n\n", ""),
                                                                      encoding="utf-8")
     gflow.cfg.memory.context_max_tokens = whole["tokens"] - 1 if cap == "one line short" else 1
     run = pinned(gflow)

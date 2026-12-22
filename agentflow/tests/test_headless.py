@@ -8,7 +8,7 @@ import json
 
 import pytest
 
-from agentflow import integrations_run, lanes, sizing
+from agentflow import integrations_run, prompt_build, sizing
 from agentflow.agents import AZ_RUNNER_ONLY_DENY, RUNNER_ONLY_DENY, AgentCall, ClaudeAgent
 from agentflow.layers import user_config_path
 from agentflow.config import ConfigError, Gate, Phase, Step, load_config, resolve_model
@@ -399,7 +399,7 @@ def test_the_preamble_gives_the_shell_rules(shipped, line):
 def test_the_task_prompt_names_what_to_run(shipped, line):
     text = (ENGINE_PROMPTS / "task.md").read_text(encoding="utf-8")
     if line == "the runner's build gates run them":  # the sentence moved into `{self_checks}` (what a step with no agent check gets)
-        assert "{self_checks}" in text and line in lanes.SELF_CHECKS_NONE
+        assert "{self_checks}" in text and line in prompt_build.SELF_CHECKS_NONE
     else:
         assert line in text
 
@@ -408,5 +408,5 @@ def test_the_task_prompt_names_what_to_run(shipped, line):
 def test_implementers_format_and_leave_lint_types_and_the_floor_to_the_build_gates(shipped, prompt):
     text = (ENGINE_PROMPTS / prompt).read_text(encoding="utf-8")
     assert "format what you changed" in text and "{self_checks}" in text
-    assert "the runner's build gates run them" in lanes.SELF_CHECKS_NONE
+    assert "the runner's build gates run them" in prompt_build.SELF_CHECKS_NONE
     assert "floor_guard" not in text  # the floor is a pack's gate, run after the session; no prompt names it

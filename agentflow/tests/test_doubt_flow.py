@@ -17,7 +17,8 @@ from agentflow import conditions, doubt, lanes, metrics
 from agentflow.conditions import explain, make_ctx
 from agentflow.feature_lane import _open_findings
 from agentflow.hitl import answer, approve, reject
-from agentflow.lanes import HANDOFF_LINE, Executor, build_prompt
+from agentflow.lanes import Executor
+from agentflow.prompt_build import HANDOFF_LINE, build_prompt
 from agentflow.pipeline import DEFAULT_SHOW, RunOptions, advance, approval_text, dry_run, start
 from agentflow.run_control import retry
 from agentflow.state import Run

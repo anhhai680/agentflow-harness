@@ -587,3 +587,9 @@ items:
     title: "GitHub issue #266"
     status: done
     issue: 266
+  - id: issue-257
+    plan: docs/plans/2026-12-22-issue-257-issue-257-lanes-py-move-the-prompt-and-b.md
+    spec: docs/specs/agentflow-issue-257.md
+    title: "GitHub issue #257"
+    status: done
+    issue: 257

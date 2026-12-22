@@ -12,7 +12,7 @@ import pytest
 from conftest import run_git
 from test_graph_workspace import HTTP_CASES
 
-from agentflow import lanes
+from agentflow import lanes, prompt_build
 from agentflow.flow import main
 from agentflow.forge_github import gh_json
 from agentflow.hitl import answer, approve, inbox_items
@@ -427,14 +427,14 @@ STUB = "Stub: the executing-plans skill."
 def _small_plan_without_brief(flow_repo, monkeypatch, shared: bool) -> list:
     """The `python` pack's small plan as the engine defaults write it (no `brief:`); returns the `(skill,
     continuation)` of every prompt built for it."""
-    from agentflow import lanes
+    from agentflow import prompt_build
 
     flow_repo.configure(SMALL)
     step = next(s for s in flow_repo.cfg.phases["build"].steps if s.id == "build")
     step.small_plan = {**{k: v for k, v in step.small_plan.items() if k != "brief"}, "shared_session": shared}
     seen = []
-    real = lanes.build_prompt
-    monkeypatch.setattr(lanes, "build_prompt",
+    real = prompt_build.build_prompt
+    monkeypatch.setattr(prompt_build, "build_prompt",
                         lambda cfg, s, *rest, **kw: seen.append((s.skill, s.continuation)) or real(cfg, s, *rest, **kw))
     return seen
 
@@ -1861,11 +1861,11 @@ def test_blocking_findings_without_a_review_feedback_skill_do_not_crash(lane):
 
 
 def test_only_a_batch_continuation_is_marked_as_one(batched, monkeypatch):
-    from agentflow import lanes
+    from agentflow import prompt_build
 
     seen = []
-    real = lanes.build_prompt
-    monkeypatch.setattr(lanes, "build_prompt", lambda cfg, step, *rest, **kw: seen.append((step.id, step.continuation)) or real(cfg, step, *rest, **kw))
+    real = prompt_build.build_prompt
+    monkeypatch.setattr(prompt_build, "build_prompt", lambda cfg, step, *rest, **kw: seen.append((step.id, step.continuation)) or real(cfg, step, *rest, **kw))
     run = begin_build(batched, plan_text(count=3))
     assert build(batched, run) == ("done", True)
     flags = [continuation for step_id, continuation in seen if step_id == "build"]
@@ -1933,8 +1933,8 @@ def test_carry_goes_fresh_at_max_tasks(flow_repo):
 def test_a_carried_prompt_is_a_continuation(flow_repo, monkeypatch):
     carry_on(flow_repo, {"max_tasks": 4})
     seen = []
-    real = lanes.build_prompt
-    monkeypatch.setattr(lanes, "build_prompt", lambda cfg, step, *rest, **kw: seen.append((step.id, step.continuation)) or real(cfg, step, *rest, **kw))
+    real = prompt_build.build_prompt
+    monkeypatch.setattr(prompt_build, "build_prompt", lambda cfg, step, *rest, **kw: seen.append((step.id, step.continuation)) or real(cfg, step, *rest, **kw))
     run = begin_build(flow_repo, plan_text(count=3))
     assert build(flow_repo, run) == ("done", True)
     assert [continuation for step_id, continuation in seen if step_id == "build"] == [False, True, True]

@@ -21,10 +21,10 @@ from agentflow import layers
 
 ENGINE_PROMPTS: Path = Path(__file__).parent / "prompts"
 ENGINE_SKILLS: Path = Path(__file__).resolve().parent / "skills"  # the generic stage skills the engine bundles
-SKILL_NAME = re.compile(r"(?!-)[\w.:-]+")  # a skill's directory name: the character set of `lanes.SKILL_LINE`, no leading `-`
+SKILL_NAME = re.compile(r"(?!-)[\w.:-]+")  # a skill's directory name: the character set of `prompt_build.SKILL_LINE`, no leading `-`
 PACK_DIR = ".agentflow"
 PACK_VERSION = 2  # the pack format this engine reads (`version:`)
-ENGINE_VERSION = "3.99"  # what a pack's `engine:` range is checked against
+ENGINE_VERSION = "3.100"  # what a pack's `engine:` range is checked against
 ENGINE_FORBIDDEN = (".agentflow/**",)  # forbidden paths every pack gets, whatever it lists itself
 STATE_HOME = "~/.local/state"  # where the default state dir goes when `XDG_STATE_HOME` is unset
 ENGINE_LESSONS: Path = Path(__file__).resolve().parent / "lessons.md"  # the engine's own lessons, for any project
