@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import subprocess
 from dataclasses import replace
 from pathlib import Path
@@ -12,7 +13,7 @@ import pytest
 import test_vuln_lane as vl
 from conftest import VULN_ALERT, add_vuln_lane, deep_merge, run_git
 
-from agentflow import conditions, gitops, guards, hitl, pin_lane, pipeline, safeio
+from agentflow import conditions, gitops, guards, hitl, pin_lane, pipeline, safeio, vuln
 from agentflow.gitops import GitError
 from agentflow.policy import applicable
 
@@ -557,3 +558,71 @@ def test_a_run_of_an_older_engine_is_checked_once_at_finish(flow_repo, gh_alerts
     assert advance(flow_repo, run) == "done"
     assert pin_keys(flow_repo, run) == [vl.FINISH]
     assert flow_repo.events(run, "pin_checked")[0]["ok"] is True
+
+
+# --------------------------------------------------------------------------- the pull request's `Pin:` line
+
+NOT_RECHECKED = "Pin: not re-checked on the pushed head"
+PINNED = 'Pin: `resolutions["lodash"] = 4.17.21` (not listed in the root package.json'
+VIA = f"{PINNED}; via `parent-lib`, from the triage)"
+OFF = {"vuln": {"transitive_pin": "off"}}
+# (`npm_run` options, each `pin_checked` event as changes to a passing one on tree "t1", the pushed tree, the line)
+PIN_LINES = {
+    "pip": (None, [], "t1", "Pin: not checked (pip)"),
+    "switched off": ({"patch": OFF}, [{}], "t1", "Pin: not checked (switched off)"),
+    "direct": ({"files": {"package.json": DIRECT}}, [{}], "t1", "Pin: not required (direct dependency)"),
+    "no check on the tree": ({}, [{"tree": "t0"}], "t1", NOT_RECHECKED),
+    "a pass then a refusal": ({}, [{}, {"ok": False}], "t1", NOT_RECHECKED),
+    "a pass under another mode": ({}, [{"mode": "optional"}], "t1", NOT_RECHECKED),
+    "no tree": ({}, [{"tree": ""}], "", NOT_RECHECKED),
+    "no triage": ({"facts": None}, [{}], "t1", NOT_RECHECKED),
+    "minor": ({"facts": MINOR_FACTS}, [{"mode": "optional"}], "t1", "Pin: not required (minor bump)"),
+    "major": ({"facts": MAJOR_FACTS}, [{"mode": "shape"}], "t1", "Pin: not required (major bump)"),
+    "required": ({}, [{}], "t1", VIA),
+    "an empty parent": ({"facts": {**FACTS, "parent": ""}}, [{}], "t1", f"{PINNED})"),
+    "no parent": ({"facts": {**FACTS, "parent": "none"}}, [{}], "t1", f"{PINNED})"),
+}
+
+
+def checked(run, package: str = "lodash", *, ok: bool = True, tree: str = "t1", mode: str = "required") -> None:
+    run.emit("pin_checked", key=vl.PATCH, ok=ok, status="ok" if ok else "refused", tree=tree, package=package,
+             mode=mode, fields=[f'resolutions["{package}"]'], version="4.17.21", reason="" if ok else "refused")
+
+
+@pytest.mark.parametrize("case", list(PIN_LINES))
+def test_the_pin_line(flow_repo, gh_alerts, case):
+    options, events, tree, line = PIN_LINES[case]
+    run = vl._vuln_run(flow_repo) if options is None else npm_run(flow_repo, gh_alerts, **options)
+    for changes in events:
+        checked(run, **changes)
+    assert pin_lane.pr_lines(flow_repo.cfg, run, tree) == [line]
+
+
+def test_the_pin_line_shows_names_only_as_code(flow_repo, gh_alerts):
+    """D23: a bare `@name` in a pull request mentions a GitHub user or organisation."""
+    alert = npm_alert()
+    alert["dependency"]["package"]["name"] = "@babel/core"
+    parent = "`@evil`\n[x](http://y) " + "z" * 200
+    run = npm_run(flow_repo, gh_alerts, alert=alert, facts={**FACTS, "parent": parent})
+    checked(run, "@babel/core")
+    [line] = pin_lane.pr_lines(flow_repo.cfg, run, "t1")
+    assert "\n" not in line and "@" not in re.sub(r"`[^`]*`", "", line)
+    assert vuln.TARGET_MAX == 64
+    assert line.endswith("; via `@evil [x](http://y) " + "z" * 42 + "`, from the triage)")
+
+
+def test_no_alert_has_no_pin_line(flow_repo, gh_alerts):
+    assert pin_lane.pr_lines(None, vl._vuln_run(flow_repo), "t1") == ["Pin: not checked (pip)"]
+    assert pin_lane.pr_lines(flow_repo.cfg, flow_repo.new_run(), "t1") == []
+
+
+def test_with_no_config_the_pin_is_not_shown_as_switched_off(flow_repo, gh_alerts):
+    run = npm_run(flow_repo, gh_alerts, patch=OFF)
+    checked(run)
+    assert pin_lane.pr_lines(None, run, "t1") == [VIA]
+
+
+def test_the_pull_request_ends_its_advisory_section_with_the_pin(flow_repo, gh_alerts):
+    run = npm_at_ship(flow_repo, gh_alerts)
+    assert advance(flow_repo, run) == "done"
+    assert vl._section((run.dir / "pr.md").read_text(encoding="utf-8"))[-1] == VIA

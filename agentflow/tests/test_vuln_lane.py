@@ -671,14 +671,13 @@ def test_pr_body_security_section(flow_repo, gh_alerts, monkeypatch):
     assert pipeline.advance(run, flow_repo.cfg, pipeline.RunOptions()) == "done"
     body = (run.dir / "pr.md").read_text(encoding="utf-8")
     assert _section(body) == [
-        f"Advisories: {GHSA}, CVE-2024-1234",
-        "Severity: high",
+        f"Advisories: {GHSA}, CVE-2024-1234", "Severity: high",
         "Package: `requests` (pip) in `requirements.txt`",
         "Vulnerable: < 2.32.0 · patched in 2.32.0",
         "Target: `2.31.0` → `2.32.0`",
         "Alert: https://github.com/acme/app/security/dependabot/42",
         "Supersedes #7 (Dependabot)",
-        f"Probe: present ({GHSA}) → cleared",
+        f"Probe: present ({GHSA}) → cleared", "Pin: not checked (pip)",
     ]
     assert body.index("Opened by agentflow run") < body.index("## Security advisory") < body.index("Plan: ")
     for text in ("crafted redirect", "Authorization header", "leaks credentials"):  # the advisory's own words

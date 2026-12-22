@@ -19,7 +19,7 @@ from agentflow import gitops, safeio, vuln
 from agentflow.gates import GateResult
 from agentflow.gitops import GitError
 from agentflow.guards import snapshot
-from agentflow.hitl import raise_hitl
+from agentflow.hitl import clean_fact, raise_hitl
 from agentflow.transitive_pin import (
     CANNOT_RUN,
     MANIFEST_MAX,
@@ -28,6 +28,7 @@ from agentflow.transitive_pin import (
     PinRule,
     Verdict,
     check,
+    last_passed,
     rule_for,
     workspace_owner,
 )
@@ -106,6 +107,17 @@ def recheck(cfg: Config, run: Run, worktree: Path, key: str) -> bool:
     return go_on(cfg, run, key, run_check(cfg, run, worktree, key), "gate_failed")
 
 
+def pr_lines(cfg: Config | None, run: Run, pushed_tree: str) -> list[str]:
+    """The `Pin:` line of the pull request, the last of its Security advisory section; [] for a run with no readable
+    alert. A pin, or "not required" for its bump, shows only when the last check on `pushed_tree` passed under the
+    rule's mode. With no `cfg` the line never says "switched off"."""
+    try:
+        alert = _alert(run)
+    except _CannotRun:
+        return []
+    return [_pin_line(cfg, run, alert, pushed_tree)]
+
+
 class PinLane:
     """The `patch` step's part, mixed into `lanes.Executor` beside `bug_eval.BugEvalLane`, which calls it."""
 
@@ -157,15 +169,54 @@ def _rule(run: Run, alert: Mapping, repo: Path) -> tuple[PinRule, str] | None:
     folder = _folder(alert)
     if ecosystem != "npm":
         return None
-    triage = next((e for e in reversed(run.events.read()) if e["type"] == "triage_rendered"), {})
-    facts = triage.get("facts")
-    if not isinstance(facts, Mapping):
+    facts = _triage_facts(run)
+    if facts is None:
         raise _CannotRun("the run has no usable triage (no triage_rendered event)")
     advisories = alert.get("advisories")
     patched = [a.get("patched") for a in advisories if isinstance(a, dict)] if isinstance(advisories, list) else []
     fork = _blob_text(repo, str(run.state.get("base_sha") or ""), _join(folder, "package.json"))
     rule = rule_for(ecosystem, facts, fork, package, patched)
     return None if rule is None else (rule, folder)
+
+
+def _triage_facts(run: Run) -> Mapping | None:
+    """The facts of the last `triage_rendered` event; None when there is none."""
+    triage = next((e for e in reversed(run.events.read()) if e["type"] == "triage_rendered"), {})
+    facts = triage.get("facts")
+    return facts if isinstance(facts, Mapping) else None
+
+
+def _pin_line(cfg: Config | None, run: Run, alert: Mapping, pushed_tree: str) -> str:
+    """The first line that holds. The parent is the triage's model text, so it and the pin are inline code: a bare
+    `@name` would mention a GitHub user. Each is cleaned on its own, because cleaning the whole line could cut off the
+    closing backtick of a long one."""
+    ecosystem = alert.get("ecosystem")
+    if ecosystem != "npm":
+        return f"Pin: not checked ({ecosystem if ecosystem in vuln.ECOSYSTEMS else 'unknown'})"
+    if cfg is not None and cfg.vuln.transitive_pin == "off":
+        return "Pin: not checked (switched off)"
+    unchecked = "Pin: not re-checked on the pushed head"
+    worktree = str(run.state.get("worktree") or "")
+    if not worktree:
+        return unchecked
+    try:
+        found = _rule(run, alert, Path(worktree))
+    except (_CannotRun, *_GIT_ERRORS):
+        return unchecked
+    if found is None:
+        return "Pin: not required (direct dependency)"
+    mode = found[0].mode
+    passed = last_passed(run.events.read(), pushed_tree)
+    if passed is None or passed.get("mode") != mode:
+        return unchecked
+    if mode != "required":
+        return f"Pin: not required ({'minor' if mode == 'optional' else 'major'} bump)"
+    pin = vuln._code(clean_fact(f"{passed['fields'][0]} = {passed['version']}"))
+    parent = clean_fact(str((_triage_facts(run) or {}).get("parent") or ""))[:vuln.TARGET_MAX]
+    via = ""
+    if parent.replace("`", "").strip() and parent != "none":
+        via = f"; via {vuln._code(parent)}, from the triage"
+    return f"Pin: {pin} (not listed in the root package.json{via})"
 
 
 def _require_standalone(run: Run, repo: Path, folder: str) -> None:

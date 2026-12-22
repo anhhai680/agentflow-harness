@@ -516,7 +516,7 @@ Commit message: `Hold a vuln run to its transitive pin on every pushed tree`
 - Consumes: `current_rule`, `last_passed`, the `parent` fact, `vuln._code`, `vuln.TARGET_MAX`, `hitl.clean_fact`.
 - Produces: `pin_lane.pr_lines(cfg: Config | None, run: Run, pushed_tree: str) -> list[str]` (C8).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 `test_the_pin_line`, parametrized over C8's rows, on a run with hand-emitted `triage_rendered` and `pin_checked` events and tree `"t1"`; the exact lines:
 
@@ -536,14 +536,14 @@ Commit message: `Hold a vuln run to its transitive pin on every pushed tree`
 - `test_the_pull_request_ends_its_advisory_section_with_the_pin`: `npm_at_ship`, advance to `done`; the last line of `vl._section(pr.md)` is the full line.
 - In `test_pr_body_security_section`, add `"Pin: not checked (pip)"` as the last expected line, and join two of the list's lines so the file does not grow.
 
-- [ ] **Step 2: Run and see them fail**
+- [x] **Step 2: Run and see them fail**
 
 Run: `T agentflow/tests/test_vuln_pin_lane.py agentflow/tests/test_vuln_lane.py`
 Expected: FAIL, no `Pin:` line.
 
-- [ ] **Step 3: Implement `pr_lines`**, then in `feature_lane.py` pass `cfg` to `_security_advisory(run, cfg)` and append `pin_lane.pr_lines(cfg, run, tree)` to its lines. The dispatch follows C8's order; the field and version come from the event, never from the triage.
+- [x] **Step 3: Implement `pr_lines`**, then in `feature_lane.py` pass `cfg` to `_security_advisory(run, cfg)` and append `pin_lane.pr_lines(cfg, run, tree)` to its lines. The dispatch follows C8's order; the field and version come from the event, never from the triage.
 
-- [ ] **Step 4: Run and see them pass**
+- [x] **Step 4: Run and see them pass**
 
 Run: `T agentflow/tests/test_vuln_pin_lane.py agentflow/tests/test_vuln_lane.py agentflow/tests/test_feature_lane.py`, the portability gate and ruff.
 Expected: all pass; `feature_lane.py` and `test_vuln_lane.py` have the line counts they had.
