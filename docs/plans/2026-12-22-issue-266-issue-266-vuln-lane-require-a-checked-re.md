@@ -271,7 +271,7 @@ Commit message: `Add the vuln.transitive_pin key and the NuGet dependency globs`
 **Interfaces:**
 - Produces: `"vuln"` in `pr_sync.SKIP_REASONS`; `resume_record` raises `hitl.NotWaiting` for a record of a vuln run. `pr_sync.candidates` is unchanged.
 
-- [ ] **Step 1: Write the failing tests.** One helper, `vuln_source(flow_repo)`: `flow_repo.configure(patch={"ci": {"keep_mergeable": ["vuln", "bug"]}}, edit=add_vuln_lane)`, then `Run.create(flow_repo.cfg, flow_repo.root, "vuln", {"module": "crm"})` with `pr_opened` (a `https://github.com/…/pull/7` url), `pr_marked_ready` and `run_finished` emitted.
+- [x] **Step 1: Write the failing tests.** One helper, `vuln_source(flow_repo)`: `flow_repo.configure(patch={"ci": {"keep_mergeable": ["vuln", "bug"]}}, edit=add_vuln_lane)`, then `Run.create(flow_repo.cfg, flow_repo.root, "vuln", {"module": "crm"})` with `pr_opened` (a `https://github.com/…/pull/7` url), `pr_marked_ready` and `run_finished` emitted.
 
 ```python
 @pytest.mark.parametrize("dry_run", [True, False])
@@ -289,14 +289,14 @@ def test_a_vuln_runs_pr_is_skipped_before_github_is_read(flow_repo, gh, monkeypa
 - `test_a_refused_vuln_record_does_not_stop_the_pass_for_others`: after that refusal the record is `running`; a `sync_prs(dry_run=True)` still prints a row for a second candidate, and no `is still running` line.
 - `test_validate_warns_when_keep_mergeable_lists_vuln` (`tmp_cfg`): one warning at `ci.keep_mergeable` that says `sync-prs` skips its PRs; none when the pack lacks the lane beyond the existing "not a lane" one.
 
-- [ ] **Step 2: Run and see them fail**
+- [x] **Step 2: Run and see them fail**
 
 Run: `T agentflow/tests/test_pr_sync.py`
 Expected: the new tests FAIL (GitHub was read; the record is continued).
 
-- [ ] **Step 3: Implement.** In `_pass`, the skip is the first thing in the loop: `Verdict("skip", "vuln", "sync-prs cannot check a vuln run's fix: resolve its conflict by hand")`. The `live` record it looks for leaves out records whose `source_run` is a run of the `vuln` pipeline. In `resume_record`, load `source` and refuse right after `_refuse_unsettled(run)`, before `slots.acquire`; the lock is released by the existing `except`. In `keep_mergeable()`, add the warning for a listed `vuln` the pack has. Correct the docstring that says the vuln probe runs on these pushes.
+- [x] **Step 3: Implement.** In `_pass`, the skip is the first thing in the loop: `Verdict("skip", "vuln", "sync-prs cannot check a vuln run's fix: resolve its conflict by hand")`. The `live` record it looks for leaves out records whose `source_run` is a run of the `vuln` pipeline. In `resume_record`, load `source` and refuse right after `_refuse_unsettled(run)`, before `slots.acquire`; the lock is released by the existing `except`. In `keep_mergeable()`, add the warning for a listed `vuln` the pack has. Correct the docstring that says the vuln probe runs on these pushes.
 
-- [ ] **Step 4: Run and see them pass**
+- [x] **Step 4: Run and see them pass**
 
 Run: `T agentflow/tests/test_pr_sync.py agentflow/tests/test_azure_pr_sync_run.py`, the portability gate and ruff.
 Expected: all pass; `test_pr_sync.py` stays under 1,000 lines.

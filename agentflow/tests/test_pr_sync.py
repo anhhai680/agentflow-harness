@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import fcntl
 import io
+import json
 import os
 import types
 from pathlib import Path
 
 import pytest
-from conftest import land_on_origin, run_git
+from conftest import add_vuln_lane, land_on_origin, run_git
 from test_ci import BIN, FAIL, FIX, PASS, PIPE, Gh, go, to_ship
 from test_ci import URL as CI_URL
+from test_config import issues_for
 
 from agentflow import ci_lane, forge_github, gitops, hitl, pipeline, pr_sync, pr_sync_run, run_control, slots, state, sync_lane, views
 from agentflow.config import PR_SYNC_PIPELINE, RETRO_PIPELINE
@@ -928,3 +930,70 @@ def test_a_busy_pass_lock_from_the_seam_means_not_held(flow_repo, monkeypatch):
     monkeypatch.setattr(platform_compat, "unlock", released.append)
     assert pr_sync_run.pass_running(flow_repo.root) is True
     assert released == []  # a lock never taken is never released
+
+
+# ---- a vuln run's pull request: the pass cannot check its fix, so a person resolves its conflicts ----
+
+
+def ready_run(flow_repo, lane: str, number: int) -> Run:
+    """A finished `lane` run whose pull request is ready, made from its events alone."""
+    run = Run.create(flow_repo.cfg, flow_repo.root, lane, {"module": "crm"})
+    run.emit("pr_opened", url=f"https://github.com/o/r/pull/{number}", sha=PUSHED)
+    run.emit("pr_marked_ready")
+    run.emit("run_finished")
+    return run
+
+
+def vuln_source(flow_repo) -> Run:
+    flow_repo.configure(patch={"ci": {"keep_mergeable": ["vuln", "bug"]}}, edit=add_vuln_lane)
+    return ready_run(flow_repo, "vuln", 7)
+
+
+def vuln_record(flow_repo) -> Run:
+    """A `pr_sync` record of a vuln run (an older pass made it), stopped for a person."""
+    params = {"source_run": vuln_source(flow_repo).id, "url": URL}
+    record = Run.create(flow_repo.cfg, flow_repo.root, PR_SYNC_PIPELINE, params, engine_pipeline=True)
+    hitl.raise_hitl(flow_repo.cfg, record, "blocked", "ship/ci", "Stopped", [])
+    return record
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_a_vuln_runs_pr_is_skipped_before_github_is_read(flow_repo, gh, monkeypatch, dry_run):
+    run = vuln_source(flow_repo)
+    monkeypatch.setattr(forge_github, "pr_merge_state", lambda *_: pytest.fail("GitHub was read"))
+    pushes = spy_pushes(monkeypatch)
+    code, out = sync_prs(flow_repo, dry_run=dry_run, as_json=True)
+    [row] = json.loads(out)["prs"]
+    assert (code, row["run"], row["verdict"], row["reason"], row["record"]) == (0, run.id, "skip", "vuln", None)
+    assert records(flow_repo) == [] and pushes == [] and "vuln" in pr_sync.SKIP_REASONS
+
+
+@pytest.mark.parametrize("verb", ["approve", "retry"])
+def test_a_record_of_a_vuln_run_is_never_continued(flow_repo, gh, monkeypatch, notified, capsys, verb):
+    record = vuln_record(flow_repo)
+    monkeypatch.setattr(slots, "acquire", lambda *_: pytest.fail("a slot was taken"))
+    pushes = spy_pushes(monkeypatch)
+    assert main([verb, record.id, "ship/ci", "--config", str(flow_repo.cfg.path)]) == 1
+    out = capsys.readouterr().out
+    assert "resolve the conflict by hand" in out and f"agentflow cancel {record.id}" in out and pushes == []
+
+
+def test_a_refused_vuln_record_does_not_stop_the_pass_for_others(flow_repo, gh, monkeypatch, notified):
+    record = vuln_record(flow_repo)
+    ready_run(flow_repo, "bug", 8)
+    assert main(["approve", record.id, "ship/ci", "--config", str(flow_repo.cfg.path)]) == 1
+    assert record.refresh()["status"] == "running"
+    monkeypatch.setattr(forge_github, "pr_merge_state", lambda *_: ms())
+    code, out = sync_prs(flow_repo, dry_run=True)
+    assert code == 0 and "pull/8 skip" in out and "is still running" not in out
+
+
+def test_validate_warns_when_keep_mergeable_lists_vuln(tmp_cfg):
+    def listed(data):
+        add_vuln_lane(data)
+        data.setdefault("ci", {})["keep_mergeable"] = ["vuln"]
+
+    [warned] = [i for i in issues_for(tmp_cfg, listed) if i.path == "ci.keep_mergeable"]
+    assert warned.level == "warning" and "`sync-prs` skips its PRs" in warned.message
+    [lacking] = [i for i in issues_for(tmp_cfg, {"ci": {"keep_mergeable": ["vuln"]}}) if i.path == "ci.keep_mergeable"]
+    assert "is not a lane" in lacking.message
