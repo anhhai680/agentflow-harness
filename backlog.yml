@@ -576,6 +576,7 @@ items:
     status: backlog
     spec: docs/specs/agentflow-vuln-transitive-pin-proposal.md
   - id: issue-262
+    spec: docs/specs/agentflow-issue-262.md
     title: "GitHub issue #262"
     status: ready
     issue: 262
