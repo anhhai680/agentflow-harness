@@ -278,6 +278,7 @@ A command's argparse declaration lives in the module that holds its handler, as 
 | | `config_edit_user.py` | The Settings page's *Your settings* sections (moved out of `config_edit.py`), including Power. |
 | **Agent step** | `lanes.py` | `Executor.run_agent_step`: budget → model and effort → prompt → call → guards → result → gates and fix loop → rollover → commit. |
 | | `step_state.py` | The state one agent step works on (`StepRun`, `Turn`, `Called`) and the pure readers of its event log (`answers`, `approved`, `after_approval`, `count`), shared by `lanes.py` and its mixins. |
+| | `cap_rules.py` | Pure: a step's per-call turn and spend caps, its one wrap-up turn, and the text of a `turn_cap` or `budget_cap` stop. `lanes.py` emits the events and raises the stop. |
 | | `gates.py` | Runs a step's gates: the full, affected or skipped tier of each, the live `<gate>.log` (written as the command prints), the per-gate timeout (`timeout_min`), the `gate_started` event, and the optional JUnit `report`. |
 | | `gate_report.py` | Pure: the failed paths of a gate, read from its test report (or its output tail), each kept only when it is relative, free of `..`, tracked by git and matched by the gate's globs. Feeds the failed-first fix round. |
 | | `gate_registry.py` | The machine-wide list of the full-tier gates running now (`<user state root>/gates_running/`), advice that fails open: a gate that timed out waits on it before its one retry. |

@@ -33,7 +33,7 @@ from typing import Literal, TextIO
 from agentflow import backlog_file, backlog_writes, graph_lane, graph_pin, graph_store
 from agentflow import brief as brief_mod
 from agentflow import lessons as lessons_mod
-from agentflow import (ci_evidence, cross_review_lane, doubt, gate_registry, gate_report, gitops, overlays, pack, precedent, run_cap, run_env, safeio, sizing, sources, speculation, verification, vuln,
+from agentflow import (cap_rules, ci_evidence, cross_review_lane, doubt, gate_registry, gate_report, gitops, overlays, pack, precedent, run_cap, run_env, safeio, sizing, sources, speculation, verification, vuln,
                        pin_lane, step_state, waves, workspace)
 from agentflow.agents import (CLAUDE_MIN_VERSION, LEAN_ARGS, NO_USER_SETTINGS, Agent, AgentCall, AgentOutcome, Interruption,
                               ignored_settings, read_only_allow)
@@ -111,18 +111,7 @@ BRIEF_LEAD = ("This is a fresh session: the runner could not give this step's ea
 BRIEF_CARRIED = ("## The message the earlier session was about to get\n\nThe runner was about to send this to the earlier "
                  "session. Whatever it holds (answers, a note, gate output) still applies to this step: act on it.")
 RESUMABLE = ("running", "waiting_human")
-# A capped call (`AgentOutcome.capped`) of an editing step that wrote no valid result gets one wrap-up turn per step
-# since the last approval or reopen: the same session, resumed with these caps and `WRAP_UP_PROMPT`. A review step
-# (`role: review`) gets none: a capped review stops at once, so a truncated review is never taken as complete.
-WRAP_UP_TURNS = 3
-WRAP_UP_BUDGET_USD = 2.5  # never more than the role's own spend cap; none when the role has none
 WAVE_TIMEOUT_MARGIN_MIN = 15  # a wave session does its members' work: this much longer than `defaults.step_timeout_min`
-WRAP_UP_PROMPT = ("You have used this session's {cap} budget, so the runner stopped it. Write your result now with what "
-                  "you have, and do not start new work: `done` if the step is finished, else `blocked`, with what is "
-                  "left in `signals.todo` as a list of one-line strings.")
-CAP_KINDS = {"turns": "turn_cap", "budget": "budget_cap"}  # a cap's name -> the stop kind it raises
-CAP_WORDS = {"turns": "turn", "budget": "spend"}  # `WRAP_UP_PROMPT`'s `{cap}`
-TODO_SHOWN = 20  # `signals.todo` items listed in a cap stop's report
 UNSTARTED_STEP = (None, "pending")
 FOOTER = re.compile(r"^\s*Next:\s*`?([\w.:/-]+)`?\s+(?:—|–|--?)\s", re.MULTILINE)
 SELF_CHECKS_NONE = ("Do not run the linters, type checkers or other quality gates yourself: the runner's build gates "
@@ -798,8 +787,8 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             last = next((e for e in reversed(fresh) if e.get("key") == key
                          and e["type"] in ("session_capped", "fix_attempt")), None)
             if (last is not None and last["type"] == "session_capped" and last.get("wrap_up") is True
-                    and last.get("cap") in CAP_KINDS and sr.session and turn.resume == sr.session):
-                turn = self._wrap_up_turn(sr, str(last["cap"]))
+                    and last.get("cap") in cap_rules.CAP_KINDS and sr.session and turn.resume == sr.session):
+                turn = cap_rules.wrap_up_turn(sr, str(last["cap"]), self._result_partial(sr))
         else:
             sr.start_head = head(self.worktree)
             sr.start_tree = snapshot(self.worktree)
@@ -1057,7 +1046,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
 
     def _agent_call(self, sr: StepRun, turn: Turn, attempt: int) -> AgentCall:
         idle_s, tool_idle_s = self._idle_s(sr.read_only)
-        max_turns, budget_usd = self._call_caps(sr, bool(turn.wrap_up))
+        max_turns, budget_usd = cap_rules.call_caps(sr, bool(turn.wrap_up))
         return AgentCall(
             prompt=turn.prompt,
             model=sr.model,
@@ -1131,14 +1120,6 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         """What this step may not change on top of `guardrails.forbidden_paths`: its own `forbid`, plus the lane's
         (`vuln.forbidden`: the scanner ignore files in a vuln run, for every agent step, `ci`'s fix session too)."""
         return [*sr.step.forbid, *vuln.forbidden(self.cfg, str(self.run.state.get("pipeline") or ""))]
-
-    @staticmethod
-    def _call_caps(sr: StepRun, wrap_up: bool) -> tuple[int | None, float | None]:
-        """A call's turn and spend caps: the step's own, or a wrap-up turn's (`WRAP_UP_TURNS`, and
-        `WRAP_UP_BUDGET_USD` but never more than the step's spend cap, none when the step has none)."""
-        if not wrap_up:
-            return sr.max_turns, sr.budget_usd
-        return WRAP_UP_TURNS, (min(WRAP_UP_BUDGET_USD, sr.budget_usd) if sr.budget_usd else None)
 
     def context_window_for(self, key: str, model: str) -> int | None:
         """The window the run has seen for this step's model: by the stream's model id when the
@@ -1633,25 +1614,11 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
 
     # -- caps
 
-    def _wrap_up_turn(self, sr: StepRun, cap: str) -> Turn:
-        """The wrap-up turn after `cap`: the same session, told to write its result now."""
-        return Turn(f"{WRAP_UP_PROMPT.format(cap=CAP_WORDS[cap])}\n\n{self._result_partial(sr)}", sr.session,
-                     wrap_up=cap)
-
-    def _cap_value(self, sr: StepRun, cap: str, wrapped: bool) -> int | float | None:
-        """The cap in force on the call that hit `cap`: its turns or its USD (a wrap-up turn's own when `wrapped`)."""
-        turns, usd = self._call_caps(sr, wrapped)
-        if cap != "turns":
-            return usd
-        if turns is None and sr.agent_name in self.cfg.agents:  # what `argv` passes when the call names none
-            return self.cfg.agents[sr.agent_name].max_turns
-        return turns
-
     def _emit_capped(self, sr: StepRun, cap: str, turn: Turn, wrap_up: bool) -> None:
         """`session_capped`: the call hit `cap`; `wrap_up` says a wrap-up turn follows (the count `run_agent_step`
         reads back after a restart)."""
         self.run.emit("session_capped", key=sr.key, cap=cap, session_id=sr.session,
-                      limit=self._cap_value(sr, cap, bool(turn.wrap_up)), wrap_up=wrap_up)
+                      limit=cap_rules.cap_value(self.cfg, sr, cap, bool(turn.wrap_up)), wrap_up=wrap_up)
 
     def _capped(self, sr: StepRun, cap: str, turn: Turn) -> Turn | None:
         """An editing step's call hit `cap` with no valid result: its one wrap-up turn, or a stop as the cap's kind
@@ -1662,40 +1629,12 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             return None
         sr.wrap_ups += 1
         self._emit_capped(sr, cap, turn, wrap_up=True)
-        return self._wrap_up_turn(sr, cap)
+        return cap_rules.wrap_up_turn(sr, cap, self._result_partial(sr))
 
     def _cap_stop(self, sr: StepRun, cap: str, result: StepResult | None, wrapped: bool, how: str | None = None) -> None:
-        """Stop as `turn_cap` or `budget_cap`. The agent's own text (the wrap-up's summary and `signals.todo`) goes
-        through `clean_fact`, one line each; the ways out are `hitl._how_to_go_on`'s, never the agent's. `how` says why
-        a wrap-up turn did not finish when no call answered (it is cleaned the same way)."""
-        what = "turn cap" if cap == "turns" else "spend cap"
-        value = self._cap_value(sr, cap, wrapped)
-        if value is None:
-            limit = "a limit the runner did not set"
-        else:
-            limit = f"{value} turns" if cap == "turns" else f"${float(value):.2f}"
-        if sr.step.role == "review":
-            summary = f"The review reached its {what} ({limit}), so the runner did not take it as complete."
-        elif wrapped:
-            if how is not None:
-                why = clean_fact(how).rstrip(".") or "no result"
-            elif result is not None:
-                why = clean_fact(result.summary).rstrip(".") or "no summary"
-            else:
-                why = "no result"
-            summary = f"The wrap-up turn reached its {what} ({limit}) or did not finish: {why}."
-        else:
-            summary = f"The session reached its {what} ({limit}) after its wrap-up turn was used."
-        extra = ""
-        todo = result.signals.get("todo") if result is not None else None
-        if isinstance(todo, list):
-            items = [line for line in (clean_fact(item) for item in todo if isinstance(item, str)) if line]
-            if items:
-                lines = [f"- {line}" for line in items[:TODO_SHOWN]]
-                if len(items) > TODO_SHOWN:
-                    lines.append(f"({len(items) - TODO_SHOWN} more)")
-                extra = "### Left to do\n\n" + "\n".join(lines)
-        self._stop(sr, CAP_KINDS[cap], summary, extra=extra)
+        """Stop as `turn_cap` or `budget_cap`, with the text `cap_rules.stop_text` builds."""
+        summary, extra = cap_rules.stop_text(self.cfg, sr, cap, result, wrapped, how)
+        self._stop(sr, cap_rules.CAP_KINDS[cap], summary, extra=extra)
 
     def _outside_output(self, sr: StepRun, missing_ok: bool = False) -> list[Violation]:
         """For a fenced step (`_fenced`): what in the tree is more than an edit of its `output`, against the step's

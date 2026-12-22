@@ -22,6 +22,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 - The vuln triage reports two more facts, `parent` and `locked_versions`.
 - The default `vuln.dependency_files` also counts `npm-shrinkwrap.json` and the .NET project, props and lock files. A vuln run that changes an MSBuild project, props or targets file is never auto-merged.
 
+## [3.98] - 2026-12-22
+
+### Changed
+
+- `lanes.py`'s cap decisions moved into `cap_rules.py` (no behaviour change).
+
 ## [3.97] - 2026-12-21
 
 ### Changed
