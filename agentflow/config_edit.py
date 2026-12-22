@@ -76,7 +76,7 @@ _PROTECTED_KEYS = (  # top-level blocks and dotted keys: commands, fences, and p
     "phase_approval", "record_step", "resolve_step", "retro_step", "paths", "defaults.env", "defaults.env_inherit", "context.autocompact_env", "context.progress_file",
     "hitl.notify", "dashboard.host", "work_source", "skills", "starter", "policy",
     "route.lanes", "route.profiles", "autonomy.approvals", "autonomy.ramp_samples", "autonomy.precedent",
-    "vuln.source", "vuln.probe", "vuln.forbid", "vuln.dependency_review", "workspace", "graph.share",
+    "vuln.source", "vuln.probe", "vuln.forbid", "vuln.dependency_review", "vuln.transitive_pin", "workspace", "graph.share",
     "ci.auto_merge", "ci.keep_mergeable", "ci.max_revert_rate", "ci.auto_merge_exclude", "verify", "forge.host", "tracker.kind", "azure_boards.project",
     "azure_boards.in_progress_tag", "github.token", "lanes",
 )

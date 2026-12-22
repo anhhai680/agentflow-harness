@@ -3,10 +3,10 @@
 `evaluate` is pure: nothing in it reads a file or the clock. It takes the run's events, the obligations that apply
 and the tree that will be pushed, and returns one finding per obligation. Evidence counts only when it comes after
 the last code change that makes it stale (steps, expectations; see `_staling`) or was made on exactly the final
-tree (gates, and the vuln lane's `advisory_cleared`; a gate's pass also on the tree just before the runner's own
-`status: done` commit, `gates.carried_trees`), or by a gate whose `input_hash` there equals the one on the result
-(the files it declares as `inputs` are the same). An affected-tier result (`tier: "affected"`, passed or skipped) is never gate evidence: it checked
-only the files a fix changed. Events from older runs
+tree (gates, and the vuln lane's `advisory_cleared` and `transitive_pinned`; a gate's pass also on the tree just before
+the runner's own `status: done` commit, `gates.carried_trees`), or by a gate whose `input_hash` there equals the one on
+the result (the files it declares as `inputs` are the same). An affected-tier result (`tier: "affected"`, passed or
+skipped) is never gate evidence: it checked only the files a fix changed. Events from older runs
 carry no `tree`, so every reader uses `.get` and a missing tree is no evidence.
 
 `audit` is the one impure entry point: `finish` calls it before the push. It snapshots the final tree, runs the
@@ -24,7 +24,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
-from agentflow import overlays, vuln
+from agentflow import overlays, transitive_pin, vuln
 from agentflow.autonomy import AUTO_BY, blocking_of
 from agentflow.ci_evidence import ci_paths_changed, effective_ci_paths
 from agentflow.conditions import Ctx
@@ -271,6 +271,15 @@ def _advisory_cleared(events: list[dict], final_tree: str) -> _Item:
     return _Item(False, note=f"no {ADVISORY_CLEARED} check on the final tree after a passing {ADVISORY_PRESENT} one")
 
 
+def _transitive_pinned(events: list[dict], final_tree: str) -> _Item:
+    """`expect:transitive_pinned`: the last `pin_checked` on exactly `final_tree` passed, and it required the pin. A
+    pass under a looser mode does not count. No phase, so a mark-done never waives it."""
+    found = transitive_pin.last_passed(events, final_tree)
+    if found is not None and found.get("mode") == transitive_pin.REQUIRED:
+        return _Item(True, [found["seq"]])
+    return _Item(False, note="no passing transitive_pinned check on the final tree")
+
+
 NO_PROOF = "verify left no proof check"
 
 
@@ -362,6 +371,8 @@ def _item(cfg: Config, events: list[dict], evidence: Evidence, final_tree: str, 
         return _red_then_green(cfg, events, changes)
     if evidence.kind == "expect" and evidence.arg == ADVISORY_CLEARED:
         return _advisory_cleared(events, final_tree)
+    if evidence.kind == "expect" and evidence.arg == "transitive_pinned":
+        return _transitive_pinned(events, final_tree)
     if evidence.kind == "proof" and evidence.arg == "verify":
         return _proof(cfg, events, changes)
     return _Item(False, note="unrecognised evidence item")  # `config.UNRECOGNISED`, or a kind this engine lacks
@@ -544,9 +555,11 @@ def audit(cfg: Config, run: Run, worktree: Path, ctx: Ctx, key: str, *, executor
     last looked), so the snapshot it audits is what the push sends; anything left over is a `dirty_tree` stop.
     Gates with no passing result on that snapshot run now, once, and are recorded on `key`; a failure is the usual
     `gate_failed` stop there, and approving it runs the audit again. A missing `advisory_cleared` with an earlier
-    passing `advisory_present` runs the vuln probe the same way (`_reprobe`). Then `conformance_checked` is written. In
-    `block` mode a missing obligation stops the run with `conformance_failed` before anything is pushed; in
-    `report` mode the run goes on and the pull request shows the gap.
+    passing `advisory_present` runs the vuln probe the same way (`_reprobe`). In the vuln lane, a tree with no passing
+    transitive pin check is then checked (`pin_lane.recheck`), and a refusal or a check that can't run stops in either
+    `policy.enforce` mode. Then `conformance_checked` is written. In `block` mode a missing obligation stops the run
+    with `conformance_failed` before anything is pushed; in `report` mode the run goes on and the pull request shows the
+    gap.
 
     With `verify.evidence: ci` (`executor`, the run's, says whether a `ci` step would run) the verify set is not run
     here: the finding is `waiting_ci` and the `ci` step records the evidence, unless no `ci` step would run or a
@@ -579,7 +592,13 @@ def audit(cfg: Config, run: Run, worktree: Path, ctx: Ctx, key: str, *, executor
         if not _reprobe(cfg, run, worktree, key):
             return False
         findings = check()
-    missing = [f.id for f in findings if f.status == "missing"]
+    if lane == "vuln" and transitive_pin.last_passed(run.events.read(), tree) is None:
+        from agentflow import pin_lane  # imported where used, as in `conditions`; `recheck` above is another function
+
+        if not pin_lane.recheck(cfg, run, worktree, key):
+            return False
+        findings = check()
+    missing =[f.id for f in findings if f.status == "missing"]
     enforce = "report" if cfg.policy.enforce == "report" else "block"  # an unknown mode fails closed
     run.emit("conformance_checked", key=key, tree=tree, enforce=enforce, passed=not missing,
              obligations=[asdict(f) for f in findings])
@@ -658,11 +677,15 @@ def probe_before_push(cfg: Config, run: Run, worktree: Path, key: str) -> bool:
     `confirm_mergeable` makes when GitHub calls the pull request conflicting. No audit runs after `finish`, so without
     this a fix that pins the package back, or a merge that takes the target's vulnerable lockfile, would be pushed
     under a body that says "cleared". The tree must hold nothing uncommitted (`clean_tree`), so the probe scans exactly
-    the commit pushed; then `_reprobe` runs it, guard-checked, with the same stops as the audit's re-probe, on `key`.
+    the commit pushed; then `_reprobe` runs it, guard-checked, with the same stops as the audit's re-probe, on `key`,
+    and the transitive pin is checked again (`pin_lane.recheck`), which stops as the audit's does.
     True, with nothing run, for a run of any other lane."""
     if run.state.get("pipeline") != "vuln":
         return True
-    return clean_tree(cfg, run, worktree, key) and _reprobe(cfg, run, worktree, key)
+    from agentflow import pin_lane
+
+    return (clean_tree(cfg, run, worktree, key) and _reprobe(cfg, run, worktree, key)
+            and pin_lane.recheck(cfg, run, worktree, key))
 
 
 def missing_steps(steps: dict, event: dict | None) -> tuple[list[str], list[str]]:

@@ -8,8 +8,10 @@ import types
 from pathlib import Path
 
 import pytest
+from conftest import add_vuln_lane
 
 import agentflow.config
+from agentflow import vuln_policy
 from agentflow.config import Issue, load_config
 from agentflow.config_validate import WORK_SOURCE_DEPRECATED, _Validator, validate, validate_usage
 from agentflow.config_validate_hosts import _HostChecks
@@ -114,3 +116,37 @@ def test_validate_usage_reads_no_repo(tmp_cfg, tmp_path, monkeypatch):
 
 def test_deprecation_template_has_one_kind_field():
     assert "specs" in WORK_SOURCE_DEPRECATED.format(kind="specs")
+
+
+def _pin_issues(path: Path) -> tuple[object, list[Issue]]:
+    cfg = load_config(path)
+    return cfg, [i for i in validate(cfg, path.parent.parent) if i.path == "vuln.transitive_pin"]
+
+
+@pytest.mark.parametrize("value,loads,level,text", [
+    ("required", "required", None, ""), ("off", "off", None, ""), (None, "required", None, ""),
+    (False, "off", "warning", '"off"'), ("never", "never", "error", 'must be `required` or `"off"`'),
+    (True, "True", "error", 'must be `required` or `"off"`')])
+def test_transitive_pin_values(tmp_cfg, value, loads, level, text):
+    def edit(data):
+        add_vuln_lane(data)
+        data["vuln"] = {"transitive_pin": value}
+
+    cfg, found = _pin_issues(tmp_cfg(edit))
+    assert cfg.vuln.transitive_pin == loads
+    assert [i.level for i in found] == ([level] if level else [])
+    assert all(text in i.message for i in found)
+
+
+def test_transitive_pin_without_the_vuln_lane_warns_only_when_set(tmp_cfg):
+    cfg, found = _pin_issues(tmp_cfg({}))
+    assert "vuln" not in cfg.lanes and found == []
+    _, found = _pin_issues(tmp_cfg({"vuln": {"transitive_pin": "required"}}))
+    assert [i.level for i in found] == ["warning"] and "`lanes`" in found[0].message
+
+
+def test_dependency_files_cover_nuget_and_shrinkwrap(tmp_cfg):
+    globs = load_config(tmp_cfg({})).vuln.dependency_files
+    assert globs == vuln_policy.DEPENDENCY_FILES
+    assert {"**/Directory.Packages.props", "**/Directory.Build.props", "**/*.csproj", "**/*.fsproj", "**/*.vbproj",
+            "**/packages.lock.json", "**/npm-shrinkwrap.json"} <= set(globs)

@@ -1813,13 +1813,13 @@ def test_the_vuln_fields_refuse_bad_values(sparse_repo, key, value):
 
 
 def test_vuln_source_probe_and_forbid_are_protected(shipped):
-    for key in ("vuln.source", "vuln.probe", "vuln.forbid"):
+    for key in ("vuln.source", "vuln.probe", "vuln.forbid", "vuln.transitive_pin"):
         assert key in config_edit.PROTECTED and key in config_edit.form_fields(shipped)["protected"]
     _, sha = config_edit.read(shipped)
-    for key, value in ((["vuln", "source"], ""), (["vuln", "probe"], "floor"), (["vuln", "forbid"], ["x"])):
+    for key, value in ((["vuln", "source"], ""), (["vuln", "probe"], "floor"), (["vuln", "forbid"], ["x"]), (["vuln", "transitive_pin"], "off")):
         with pytest.raises(Refused):  # the form has no field for it
             form(shipped, (key, value))
-    for added in ("vuln: {source: ''}\n", "vuln: {probe: floor}\n", "vuln: {forbid: [x]}\n"):
+    for added in ("vuln: {source: ''}\n", "vuln: {probe: floor}\n", "vuln: {forbid: [x]}\n", "vuln: {transitive_pin: 'off'}\n"):
         with pytest.raises(Refused, match="protected"):
             config_edit.propose(shipped, sha, text=SHIPPED + added, repo=REPO)
 

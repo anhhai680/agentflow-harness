@@ -32,7 +32,7 @@ from typing import Literal, TextIO
 from agentflow import backlog_file, backlog_writes, graph_lane, graph_pin, graph_store
 from agentflow import brief as brief_mod
 from agentflow import (cap_rules, ci_evidence, cross_review_lane, gate_registry, gate_report, overlays, pack, precedent, prompt_build, run_cap, run_env, safeio, sizing, verification, vuln,
-                       step_state, workspace)
+                       pin_lane, step_state, workspace)
 from agentflow.agents import (CLAUDE_MIN_VERSION, LEAN_ARGS, NO_USER_SETTINGS, Agent, AgentCall, AgentOutcome, Interruption,
                               ignored_settings, read_only_allow)
 from agentflow.autonomy import AUTO_BY, PRECEDENT_BY
@@ -146,7 +146,7 @@ READ_ONLY_REVERT = "Revert these before the run continues: a later step commits 
 
 
 class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane, CIQueueLane, FindingIssueLane, SizingLane,
-               RouteLane, GovernorLane, HostLane, GraphLane, PrecedentLane, ProofLane, cross_review_lane.CrossReviewLane):
+               RouteLane, GovernorLane, HostLane, GraphLane, PrecedentLane, ProofLane, cross_review_lane.CrossReviewLane, pin_lane.PinLane):
     """Runs a run's steps: `run_steps`/`run_step` (control flow, in `flow_control`), plan tasks and
     `finish` (in `feature_lane`), test expectations and fix-looping gate steps (in `bug_eval`) and the
     agent step lifecycle here. `dry_run` prints each agent's command line and calls nothing."""

@@ -101,7 +101,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from agentflow import (backlog_file, backlog_writes, carry, constraint, cross_review, finding_issues, forge, overlays,
-                       park, precedent, route, sizing, sources, tracker, verification, vuln, waves)
+                       park, pin_lane, precedent, route, sizing, sources, tracker, verification, vuln, waves)
 from agentflow.autonomy import (
     AUTO_BY, FORBIDDEN, GUARD_KIND, PRECEDENT_BY, Resolver, as_finding, blocking_of, finding_line, queues)
 from agentflow.commit_checks import foreign_commits, runner_head
@@ -1858,11 +1858,11 @@ def _record_impact(run: Run, payload: dict | None) -> None:
         _impact_stale(run, IMPACT_FAILED)
 
 
-def _security_advisory(run: Run) -> str | None:
-    """The Security advisory section of a vuln run (`vuln.pr_lines`); None for a run with no alert. The probe line
-    is read against the tree of the worktree's `HEAD`, and the dependency review line against its commit: the commit
-    every caller of the body has just pushed or is about to push ("" when it cannot be read, which never shows
-    "cleared" or a passing review)."""
+def _security_advisory(run: Run, cfg: Config | None) -> str | None:
+    """The Security advisory section of a vuln run (`vuln.pr_lines`, then `pin_lane.pr_lines`); None for a run with no
+    alert. The probe and pin lines are read against the tree of the worktree's `HEAD`, and the dependency review line
+    against its commit: the commit every caller of the body has just pushed or is about to push ("" when it cannot be
+    read, which never shows "cleared", a checked pin or a passing review)."""
     if not (run.dir / vuln.ALERT_JSON).is_file():
         return None
     worktree = str(run.state.get("worktree") or "")
@@ -1872,7 +1872,7 @@ def _security_advisory(run: Run) -> str | None:
     except (GitError, subprocess.CalledProcessError, OSError):
         tree, sha = "", ""
     lines = vuln.pr_lines(run, tree, sha)
-    return _section("Security advisory", lines) if lines else None
+    return _section("Security advisory", lines + pin_lane.pr_lines(cfg, run, tree)) if lines else None
 
 
 _WORK_ITEM = re.compile(r"[1-9][0-9]{0,9}")  # an Azure Boards work item number
@@ -1945,7 +1945,7 @@ def render_pr_body(run: Run, plan: str | None = None, *, early: bool = False, cf
         EARLY_LINE if early else None,
         f"Opened by agentflow run `{run.id}` ({state.get('pipeline')}) from branch `{branch}`.",
         _issue_line_for(run, state.get("params") or {}, cfg),
-        _security_advisory(run),
+        _security_advisory(run, cfg),
         f"Marked done after `{marked['phase']}` by {marked['by']}: the phases under Skipped steps did not run."
         if (marked := state.get("marked_done")) else None,
         f"Plan: `{plan}`" if plan else "Plan: none",

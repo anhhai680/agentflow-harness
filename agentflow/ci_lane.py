@@ -75,6 +75,7 @@ from agentflow.hitl import EVENT_EXTRA_MAX, notify_run, raise_hitl
 from agentflow.issue_status import link
 from agentflow.sync_lane import DEFAULT_ROUNDS, MERGEABLE_TRIES
 from agentflow.vuln import REVIEW_STOPS, code_change_paths, review_dependencies
+from agentflow.vuln_policy import merge_code_paths
 
 if TYPE_CHECKING:
     from agentflow.reverts import Rate
@@ -901,14 +902,15 @@ class CILane:
         self.run.emit("step_finished", key=key, status="done", summary=f"ready for review: {url}")
         return "done"
 
-    def _vuln_code_paths(self, sha: str) -> list[str]:
-        """The paths `sha` changes since the run's base (or the last merge it pushed) that are no dependency file.
-        Raises `GitError` or `subprocess.CalledProcessError` when git cannot list them."""
+    def _vuln_code_paths(self, sha: str, *, merging: bool = False) -> list[str]:
+        """The paths `sha` changes since the run's base (or the last merge it pushed) that are no dependency file; with
+        `merging`, also the files the merge door counts as code (`vuln_policy.MERGE_CODE_GLOBS`). Raises `GitError` or `subprocess.CalledProcessError` when git cannot list them."""
         events = self.run.events.read()
         synced = [str(e["target"]) for e in events if e["type"] in ("base_synced", "auto_merge_synced") and e.get("target")]
         start = synced[-1] if synced else str(self.run.state.get("base_sha") or "")
         changed = changed_paths(self.worktree, f"{start}^{{tree}}", f"{sha}^{{tree}}")
-        return code_change_paths(self.cfg, changed)
+        code = code_change_paths(self.cfg, changed)
+        return merge_code_paths(changed, code) if merging else code
 
     def _vuln_changed(self, sha: str) -> list[str]:
         """What a vuln run changed beside dependency files, for `auto_merge.eligibility`; none for any other run.
@@ -916,7 +918,7 @@ class CILane:
         if self.run.state.get("pipeline") != "vuln":
             return []
         try:
-            return self._vuln_code_paths(sha)
+            return self._vuln_code_paths(sha, merging=True)
         except (GitError, subprocess.CalledProcessError):
             return ["(unreadable)"]
 
