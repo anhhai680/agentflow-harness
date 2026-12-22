@@ -148,8 +148,11 @@ vuln:                          # the vuln lane (patching Dependabot alerts): whe
   probe: ""                    # the gate whose output must name the advisory before the patch and not after; "" makes `run vuln` refuse to start (the starters set `audit`)
   sync: false                  # true: open alerts become Backlog cards
   dependency_files: ["**/pyproject.toml", "**/uv.lock", "**/requirements*.txt", "**/package.json",
-                     "**/pnpm-lock.yaml", "**/package-lock.json", "**/yarn.lock", "**/go.mod", "**/go.sum",
-                     "**/Cargo.toml", "**/Cargo.lock", "**/Gemfile", "**/Gemfile.lock"]   # files counted as dependency files; changes outside them are named in the PR (not a boundary)
+                     "**/pnpm-lock.yaml", "**/package-lock.json", "**/npm-shrinkwrap.json", "**/yarn.lock",
+                     "**/go.mod", "**/go.sum", "**/Cargo.toml", "**/Cargo.lock", "**/Gemfile", "**/Gemfile.lock",
+                     "**/Directory.Packages.props", "**/Directory.Build.props", "**/*.csproj", "**/*.fsproj",
+                     "**/*.vbproj", "**/packages.lock.json"]   # files counted as dependency files; changes outside them are named in the PR (not a boundary)
+  transitive_pin: required     # required | "off": a patch bump of a transitive npm package must have its exact version in the root package.json resolutions
   forbid: []                   # globs a patch may not touch, added to the engine's fixed list (scanner configs, workflows), never in place of it
   dependency_review: false     # true: before CI marks the PR ready, GitHub's dependency review of the pushed head must name no new advisory at or above min_severity (needs the dependency graph; a 403 or an empty compare stops the run)
 

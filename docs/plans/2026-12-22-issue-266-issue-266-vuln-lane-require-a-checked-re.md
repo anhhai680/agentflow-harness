@@ -224,7 +224,7 @@ Commit message: `Add the pure rules of the transitive pin check`
 **Interfaces:**
 - Produces: `VulnPolicy.transitive_pin: str = "required"`; `vuln_policy.PIN_MODES`, `vuln_policy.pin_mode(value: object) -> str`. Callers treat every value but `"off"` as `required`.
 
-- [ ] **Step 1: Write the failing tests** in `test_config_validate.py`, with `tmp_cfg` and an edit that sets `data["vuln"] = {"transitive_pin": value}` on a pack with the vuln lane (`conftest.add_vuln_lane`):
+- [x] **Step 1: Write the failing tests** in `test_config_validate.py`, with `tmp_cfg` and an edit that sets `data["vuln"] = {"transitive_pin": value}` on a pack with the vuln lane (`conftest.add_vuln_lane`):
 
 ```python
 @pytest.mark.parametrize("value,loads,level,text", [
@@ -239,18 +239,18 @@ def test_transitive_pin_values(tmp_cfg, value, loads, level, text): ...
 - `test_dependency_files_cover_nuget_and_shrinkwrap`: the loaded default of `cfg.vuln.dependency_files` equals `vuln_policy.DEPENDENCY_FILES` and holds `**/Directory.Packages.props`, `**/Directory.Build.props`, `**/*.csproj`, `**/*.fsproj`, `**/*.vbproj`, `**/packages.lock.json`, `**/npm-shrinkwrap.json`.
 - In `test_vuln_source_probe_and_forbid_are_protected`, add `vuln.transitive_pin` inline to its three tuples: the key, `(["vuln", "transitive_pin"], "off")`, and `"vuln: {transitive_pin: 'off'}\n"`. The line count stays the same.
 
-- [ ] **Step 2: Run and see them fail**
+- [x] **Step 2: Run and see them fail**
 
 Run: `T agentflow/tests/test_config_validate.py agentflow/tests/test_config_edit.py`
 Expected: FAIL, `VulnPolicy` has no `transitive_pin`; the key is not in `PROTECTED`.
 
-- [ ] **Step 3: Create `vuln_policy.py`** with the four names moved unchanged, the new field, `PIN_MODES` and `pin_mode` (None → `required`, `False` → `off`, a string as given, anything else `str(value)`; the pattern is `config._governor`). `config.py` imports `DEPENDENCY_FILES`, `VulnPolicy` and `pin_mode`; `config_validate_lanes.py` imports `VULN_SOURCES`, `SHELL_FAILURE_EXITS` and `PIN_MODES` from the new module.
+- [x] **Step 3: Create `vuln_policy.py`** with the four names moved unchanged, the new field, `PIN_MODES` and `pin_mode` (None → `required`, `False` → `off`, a string as given, anything else `str(value)`; the pattern is `config._governor`). `config.py` imports `DEPENDENCY_FILES`, `VulnPolicy` and `pin_mode`; `config_validate_lanes.py` imports `VULN_SOURCES`, `SHELL_FAILURE_EXITS` and `PIN_MODES` from the new module.
 
-- [ ] **Step 4: Add the checks to `_LaneChecks.vuln()`** (no new method: `test_config_validate.METHODS` lists them all). The raw value `False` warns, as `usage.governor` does; the layer comes from `layers.origin_of(self.cfg.layer_origins, "vuln.transitive_pin")`.
+- [x] **Step 4: Add the checks to `_LaneChecks.vuln()`** (no new method: `test_config_validate.METHODS` lists them all). The raw value `False` warns, as `usage.governor` does; the layer comes from `layers.origin_of(self.cfg.layer_origins, "vuln.transitive_pin")`.
 
-- [ ] **Step 5: Add the defaults and the docs.** In `defaults/config.yaml`: `transitive_pin: required   # required | "off": a patch bump of a transitive npm package must have its exact version in the root package.json resolutions`, and the seven globs. In playbook §14, a `vuln.transitive_pin` line: what it checks, C6's values, that it is Protected, npm family only, and that with npm and pnpm 11 the pin records the version and does not enforce it. Name the new globs in the `vuln.dependency_files` line.
+- [x] **Step 5: Add the defaults and the docs.** In `defaults/config.yaml`: `transitive_pin: required   # required | "off": a patch bump of a transitive npm package must have its exact version in the root package.json resolutions`, and the seven globs. In playbook §14, a `vuln.transitive_pin` line: what it checks, C6's values, that it is Protected, npm family only, and that with npm and pnpm 11 the pin records the version and does not enforce it. Name the new globs in the `vuln.dependency_files` line.
 
-- [ ] **Step 6: Run and see them pass**
+- [x] **Step 6: Run and see them pass**
 
 Run: `T agentflow/tests/test_config_validate.py agentflow/tests/test_config_edit.py agentflow/tests/test_config.py agentflow/tests/test_pack.py`, the portability gate, ruff, and `bin/agentflow validate`.
 Expected: all pass; `0 warnings`; `config.py` is shorter and `config_edit.py` no longer than before.

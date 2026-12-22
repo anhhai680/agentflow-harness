@@ -5,7 +5,7 @@ import posixpath
 import re
 import string
 
-from agentflow import feature_map, gitops, integrations, pack
+from agentflow import feature_map, gitops, integrations, layers, pack
 from agentflow.guards import has_bash_allow_rule
 from agentflow.vuln import SEVERITIES as VULN_SEVERITIES
 from agentflow.config import (
@@ -13,13 +13,14 @@ from agentflow.config import (
     CONSTRAINT_KEYS, CONTEXT_SLOT, CONTEXT_TOKENS, ENFORCE_MODES, FLOOR_ID, FLOOR_IDS, GATE_LABEL, GRAPH_EXCLUDE_MAX,
     GRAPH_FILE_KB, GRAPH_SHARES, GRAPH_TIMEOUT_S, IssuePolicy, KNOWN_EFFORT_LEVELS, PARALLEL_KEYS, PARALLEL_MAX,
     PHASE_KEYS, PRECEDENT_AGE_DAYS, PREFLIGHT_KEYS, PR_SYNC_PIPELINE, Phase, QUEUE_KEYS, RETRO_PIPELINE,
-    SHELL_FAILURE_EXITS, SLOTS_KEYS, SLOTS_MAX, SLOT_TOKEN, Step, TRAILER_NAME, USAGE_GOVERNORS, USAGE_KEYS,
-    VERIFY_EVIDENCE, VULN_SOURCES, WATCHDOG_KEYS, WATCHDOG_MAX_MIN, _finite, _join, for_lane, has_ci_step,
+    SLOTS_KEYS, SLOTS_MAX, SLOT_TOKEN, Step, TRAILER_NAME, USAGE_GOVERNORS, USAGE_KEYS, VERIFY_EVIDENCE,
+    WATCHDOG_KEYS, WATCHDOG_MAX_MIN, _finite, _join, for_lane, has_ci_step,
     parse_evidence, unquoted_paths_word,
 )
 from agentflow.config_validate_rules import (
     _graph_pattern_problem, _label_problem, _lane_step_ids, _same_label, _walk_steps,
 )
+from agentflow.vuln_policy import PIN_MODES, SHELL_FAILURE_EXITS, VULN_SOURCES
 
 
 class _LaneChecks:
@@ -565,8 +566,9 @@ class _LaneChecks:
 
     def vuln(self) -> None:
         """`vuln`: where the vuln lane's alerts come from, how severe, which gate probes for the advisory, which
-        files count as dependency files (the PR names changes outside them) and whether the pushed head's dependency
-        review gates the ready PR (`dependency_review`, a vuln-lane check); and each gate's `ok_exit` and `found_exit`, which only a probe reads."""
+        files count as dependency files (the PR names changes outside them), whether the pushed head's dependency
+        review gates the ready PR (`dependency_review`, a vuln-lane check) and whether a patch of a transitive package
+        must be pinned (`transitive_pin`); and each gate's `ok_exit` and `found_exit`, which only a probe reads."""
         pol = self.cfg.vuln
         if pol.source not in VULN_SOURCES:
             self.error("vuln.source", "must be `dependabot`, or `\"\"` for no alert intake")
@@ -593,6 +595,16 @@ class _LaneChecks:
         if pol.dependency_review and "vuln" not in self.cfg.lanes:
             self.error("vuln.dependency_review", "is on, but only a run of the `vuln` lane reviews its dependencies, "
                        "and `vuln` is not in lanes")
+        raw = self.cfg.raw.get("vuln")
+        if isinstance(raw, dict) and raw.get("transitive_pin") is False:
+            self.add("warning", "vuln.transitive_pin", 'is a bare off, which YAML reads as a boolean: quote it ("off") '
+                     "so it reads as the mode")
+        elif pol.transitive_pin not in PIN_MODES:
+            self.error("vuln.transitive_pin", 'must be `required` or `"off"`')
+        origin = layers.origin_of(self.cfg.layer_origins, "vuln.transitive_pin")
+        if "vuln" not in self.cfg.lanes and origin not in (None, "engine"):
+            self.add("warning", "vuln.transitive_pin", "is set, but only a run of the `vuln` lane checks the pin, and "
+                     "`vuln` is not in `lanes`")
         for key in ("dependency_files", "forbid"):
             for i, glob in enumerate(getattr(pol, key)):
                 if not glob.strip():

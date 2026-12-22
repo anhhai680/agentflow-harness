@@ -23,6 +23,7 @@ from agentflow import boards_sync, layers, pack
 from agentflow.ci_evidence import CI_PATHS_FLOOR
 from agentflow.integrations import DEFAULT_SWITCHES, GITHUB_ONLY, Hosts, Switches
 from agentflow.step_agent import step_agent
+from agentflow.vuln_policy import DEPENDENCY_FILES, VulnPolicy, pin_mode
 
 KNOWN_EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 SIZER_STEP_ID = re.compile(r"size(?:-\d+)?")  # the last part of a sizer's key (`sizing.is_sizer_key`): no step's id
@@ -514,25 +515,6 @@ class AzureBoardsPolicy:
     tag_lanes: dict[str, str] = field(default_factory=lambda: {"agentflow:review-finding": "bug"}, hash=False)  # tag: lane, which beats the type's
     # issue-162 (A8): the work item type a residual review finding is filed as
     finding_type: str = "Task"
-
-
-VULN_SOURCES = ("dependabot", "")
-SHELL_FAILURE_EXITS = (126, 127)  # the shell's "found but cannot run" and "not found": never a scanner's own answer
-DEPENDENCY_FILES = (
-    "**/pyproject.toml", "**/uv.lock", "**/requirements*.txt", "**/package.json", "**/pnpm-lock.yaml",
-    "**/package-lock.json", "**/yarn.lock", "**/go.mod", "**/go.sum", "**/Cargo.toml", "**/Cargo.lock", "**/Gemfile",
-    "**/Gemfile.lock")
-
-
-@dataclass
-class VulnPolicy:
-    source: str = "dependabot"  # `dependabot`, or "" (no alert intake: the lane refuses `--alert`)
-    min_severity: str = "low"  # alerts below it are refused at intake and not synced
-    probe: str = ""  # the gate whose output must name the advisory before the patch and not after; "" refuses the lane
-    sync: bool = False  # true: open alerts become Backlog cards
-    dependency_files: tuple[str, ...] = DEPENDENCY_FILES  # globs counted as dependency files; the PR names changes outside them
-    forbid: tuple[str, ...] = ()  # added to `vuln.ENGINE_FORBID`, never in place of it
-    dependency_review: bool = False  # true: GitHub's dependency review of the pushed head must pass before CI marks the PR ready
 
 
 FLOOR_ID = "engine_floor"  # the obligation code adds after the layers merge: no layer can remove or replace it
@@ -1997,6 +1979,7 @@ def _build(merged: dict, layer_origins: dict, path: Path, disabled: tuple[str, .
             dependency_files=tuple(_string_list(vuln.get("dependency_files", list(DEPENDENCY_FILES)), "vuln.dependency_files")),
             forbid=tuple(_string_list(vuln.get("forbid", []), "vuln.forbid")),
             dependency_review=_optional(vuln, "dependency_review", "vuln", bool, False),
+            transitive_pin=pin_mode(vuln.get("transitive_pin")),
         ),
         gates=_build_gates(_require(raw, "gates", "", dict)),
         gate_sets={name: _string_list(members, f"gate_sets.{name}") for name, members in gate_sets.items()},
