@@ -7,7 +7,7 @@ Status: proposed
 Module `issue-266`, from GitHub issue #266. The design is
 [`agentflow-vuln-transitive-pin-proposal.md`](agentflow-vuln-transitive-pin-proposal.md) ("the proposal"), which was
 approved as the source of truth in this run's idea questions (q1). This spec does not repeat it. It records the answers
-to those questions (D1–D9), the places where the code or a check made for this draft corrects the proposal (D10–D18),
+to those questions (D1–D9), the places where the code or a check made for this draft corrects the proposal (D10–D23),
 and the contracts. **Where the two differ, this spec wins.**
 
 ## Objective
@@ -72,9 +72,22 @@ What is checked in each mode:
 | D17 | A check that cannot run is a `blocked` stop raised with `human_only=True`, and so is a bad shape on the major path. | The build phase lets a resolver session take `blocked` and `gate_failed` stops first. No session can fix these cases, and D2 and D9 give them to a human. No new stop kind is needed. |
 | D18 | The re-check of D6 runs in every mode of the table above, not only when the pin is required. | A CI fix or a merge could add a range or URL entry after `finish`. |
 
+### Fixed in the API review
+
+Each follows from a decision above or from an existing convention in the code.
+
+| # | Decision | Why |
+|---|---|---|
+| D19 | The condition `transitive_pin` is a built-in one (`conditions.BUILTIN_CONDITIONS`), not an entry of the defaults' `conditions:`. | A pack that writes its own workflow drops the engine's `conditions:` but keeps its obligations, and an obligation whose condition is undefined counts as holding (`policy.applicable`). Every vuln run of such a pack would then miss the evidence, a pip one too. |
+| D20 | The **last** `pin_checked` on a tree decides, and the obligation wants one whose `mode` is `required`. | An older pass on the same tree, or one made under a looser mode, must not cover a later refusal. |
+| D21 | A bare `off` in the pack loads as `off`, with a `validate` warning to quote it. The stop message and the docs write `transitive_pin: "off"`. | YAML reads a bare `off` as false. `usage.governor` has the same rule (`config._governor`). |
+| D22 | `validate` warns that `vuln` is not in `lanes` only when a layer other than the engine sets the key (`cfg.layer_origins`). | The proposal's warning would appear in every pack without the vuln lane, because `required` is the default. |
+| D23 | In the PR, the pin and the parent are inline code. | As `vuln._code` does for the package. A bare `@babel/core` would mention a GitHub user or organisation. |
+
 ## When the check cannot run
 
-These stop the run (D17) and never pass. The message names the file and the ways out of D9.
+These stop the run (D17) and never pass. They apply in every mode, unless a line says otherwise, and never to a case
+where nothing is checked (rows 1 and 2). The message names the file and the ways out of D9.
 
 - There is no `package.json` in the alert's folder at the fork commit.
 - An ancestor `package.json` at the fork commit declares `workspaces` that include the folder, or cannot be read.
@@ -83,6 +96,10 @@ These stop the run (D17) and never pass. The message names the file and the ways
 - The base's `package.json` is not usable JSON, so there is nothing to compare with.
 - A pin is required and the triage's `target_version` is not an exact version, after dropping spaces, backticks and one
   leading `v`.
+- An entry has to be compared with the patched version, and no patched version in `alert.json` parses. The same holds
+  for an unchanged entry and a target that is not an exact version.
+- The run has no usable `triage_rendered` event, `alert.json` lacks a usable ecosystem, package or manifest, or git
+  cannot read the tree or a commit.
 
 A `package.json` that is malformed, too large or a symlink **in the work tree** is a refusal instead: the agent can fix
 it, so it goes to the fix loop.
@@ -101,43 +118,178 @@ The comparison base (D5) is the `target` of the run's last `base_synced` or `aut
 
 ## Contracts
 
+The module has no HTTP route and no message to another service. Its contracts are two Python modules, one event, one
+condition, one obligation, one config key, two triage facts and one PR line.
+
 ### Contracts this module provides
 
-- **C1 — `agentflow.transitive_pin`** (pure: it reads no file, clock, git or `gh`, and never raises on repository
-  text):
-  - `PinRule(package: str, target: str, first_patched: str, mode: str)`, frozen. `mode` is `required`, `optional`
-    ("not required" above) or `shape`.
-  - `rule_for(ecosystem, triage_facts, fork_manifest_text, package, patched: Sequence[str]) -> PinRule | None`: None
-    for table rows 1 and 2. The caller handles `off`.
-  - `check(rule, head_manifest_text, base_manifest_text) -> Verdict`, with
-    `Verdict(status, reason, fields, version)`. `status` is `ok`, `refused` or `cannot_run`. A reason names the field
-    and the fact, and each quoted value is cut to 64 characters.
-  - `workspace_owner(folder, manifests: Mapping[str, str | None], pnpm_folders) -> str`: the ancestor file that owns
-    the folder, or `""`.
-- **C2 — `agentflow.pin_lane`**: the reads, and the one function every row of "Where it runs" calls:
-  `run_check(cfg, run, worktree, key) -> Verdict | None` (None: nothing to check). It emits C3. The `Executor` mixin
-  `_check_pinned(sr)` and `pr_lines(run, pushed_tree) -> list[str]` sit beside it. It does not import `conformance`.
-- **C3 — the event `pin_checked`**: `key`, `ok`, `status`, `tree`, `package`, `mode`, `fields`, `version`, `reason`.
-  `tree` is the snapshot that was checked, as in the probe's event.
-- **C4 — the check `vuln_transitive_pin` and the condition `transitive_pin`** (`on_unknown: false`): true only in the
-  `required` mode. Unknown before the triage, so false in `explain`.
-- **C5 — the obligation** `transitive_pinned: {lanes: [vuln], when: transitive_pin, require:
-  ["expect:transitive_pinned"]}`. It is met only by a `pin_checked` with `ok: true` on exactly the tree to push. It has
-  no phase, so a mark-done never waives it. It is not on the engine floor.
-- **C6 — the config key** `vuln.transitive_pin: required | off` (default `required`), protected in Settings.
-  `vuln.dependency_files` gains the proposal's NuGet and `npm-shrinkwrap.json` globs.
-- **C7 — two triage facts**, `parent` and `locked_versions` (D3), rendered in `triage.md` like the others.
-- **C8 — the PR's `Pin:` line**, one of:
-  - `Pin: resolutions["lodash"] = 4.17.21 (not listed in the root package.json; via <parent>, from the triage)`
-  - `Pin: not required (direct dependency)` or `Pin: not required (<bump> bump)`
-  - `Pin: not checked (<ecosystem>)` or `Pin: not checked (switched off)`
-  - `Pin: not re-checked on the pushed head`, when no check passed on that tree
+**C1: `agentflow.transitive_pin`.** Pure: it reads no file, clock, git or `gh`. No function raises on repository, alert
+or triage text.
+
+```python
+REQUIRED, OPTIONAL, SHAPE = "required", "optional", "shape"   # PinRule.mode; `optional` is "not required" above
+OK, REFUSED, CANNOT_RUN = "ok", "refused", "cannot_run"       # Verdict.status
+MANIFEST_MAX = 1 << 20                                        # bytes of a package.json, for every read of one
+
+@dataclass(frozen=True)
+class PinRule:
+    package: str
+    target: str         # the triage's target_version without spaces, backticks and one leading `v`; "" when not exact
+    first_patched: str  # the floor of D14; "" when no patched version parses
+    mode: str
+
+@dataclass(frozen=True)
+class Verdict:
+    status: str
+    reason: str = ""               # "" only when `ok`; one line
+    fields: tuple[str, ...] = ()   # the package's entries, as `resolutions["lodash"]`; one that satisfies the pin first
+    version: str = ""              # the value of fields[0] when it is an exact version
+
+def rule_for(ecosystem: str, triage_facts: Mapping[str, object], fork_manifest_text: str | None, package: str,
+             patched: Sequence[str]) -> PinRule | None: ...
+def check(rule: PinRule, head_manifest_text: str | None, base_manifest_text: str | None) -> Verdict: ...
+def workspace_owner(folder: str, manifests: Mapping[str, str | None], pnpm_folders: Collection[str]) -> str: ...
+def last_passed(events: Sequence[Mapping], tree: str) -> dict | None: ...
+```
+
+- `rule_for` is None for an ecosystem other than `npm` and for a direct package. The caller tests `off` and the
+  ecosystem first, so after those None means "direct". A `fork_manifest_text` that is None or not usable JSON lists
+  nothing, so the package counts as transitive.
+- A manifest text is None when the file is missing, over `MANIFEST_MAX`, not UTF-8 or refused by the reader. Usable JSON
+  is an object with no duplicate key, whose `resolutions`, `overrides`, `pnpm` and `pnpm.overrides` are objects where
+  they exist. JSON nested too deeply to parse is not usable.
+- `check` gives `cannot_run` for an unusable base text, for a `required` rule with an empty `target`, and for an empty
+  `first_patched` when an entry has to be compared with it. The first two come before any look at the head. An unusable
+  head text is `refused`. In the `optional` mode with an empty `target`, a new or changed entry is `refused`, because it cannot equal
+  the target, and an unchanged one is `cannot_run`, because there is nothing to compare it with.
+- Versions compare by `vuln_bump.parse_version`, with missing components read as 0, and then by D13.
+- A reason names the field and the fact, and each quoted value is `repr` text cut to 64 characters.
+- `workspace_owner` takes repository paths: `folder` is `""` for the root, `manifests` maps each ancestor
+  `package.json` that exists to its text (None: it cannot be read), and `pnpm_folders` are the folders that hold a
+  `pnpm-workspace.yaml`. It returns the path of the owning file, the nearest first, or `""`. Only folders strictly above
+  `folder` count.
+- `last_passed` is the last `pin_checked` event on `tree` when its `ok` is true, else None. An empty `tree` never
+  matches. The audit, the obligation and the PR line all use it (D20).
+
+**C2: `agentflow.pin_lane`.** The reads and the stops. It does not import `conformance`, and `conditions` and
+`conformance` import it inside the function that needs it.
+
+```python
+def current_rule(cfg: Config, run: Run) -> PinRule | None: ...
+def run_check(cfg: Config, run: Run, worktree: Path, key: str) -> Verdict | None: ...
+def recheck(cfg: Config, run: Run, worktree: Path, key: str) -> bool: ...
+def pr_lines(cfg: Config | None, run: Run, pushed_tree: str) -> list[str]: ...
+
+class PinLane:   # an Executor mixin
+    def _check_pinned(self, sr) -> list[GateResult] | Literal["stopped"]: ...
+```
+
+- `current_rule` reads the alert, the last `triage_rendered` facts and the manifest at `state.base_sha`. It is None when
+  nothing is checked, and before the triage.
+- `run_check` is None, with no event, when the run's lane is not `vuln`, the key is `off`, or row 1 or 2 holds. Else it
+  writes one C3 event and returns the verdict. No usable triage is a `cannot_run`, not a None. It never raises for a
+  git, alert or file error: that is a `cannot_run`, or a `refused` when the work tree's `package.json` is the cause. It
+  writes to no file of the repository.
+- `recheck` is what the audit and the push call, after `_reprobe` returned True. True: go on. False: a stop is raised.
+  The audit calls it only when `last_passed` finds nothing on the tree. A push always calls it.
+- `_check_pinned` returns `[]` when the verdict is None or `ok`, and a refusal as
+  `[GateResult("transitive_pinned", False, False, reason)]`.
+- `pr_lines` is C8: one line, or `[]` for a run with no alert.
+
+Who stops, and how:
+
+| Caller | `refused` | `cannot_run` |
+|---|---|---|
+| `patch` (`_check_pinned`) | the failing gate goes to the fix loop | `blocked`, `human_only` |
+| `advisory_green` (`_run_cleared_step`) | `blocked`, `human_only` | `blocked`, `human_only` |
+| `recheck` (the audit, each later push) | `gate_failed` | `blocked`, `human_only` |
+
+`lanes._stop` has no `human_only`, so these stops call `hitl.raise_hitl` directly.
+
+**C3: the event `pin_checked`.**
+
+| Field | Type | Value |
+|---|---|---|
+| `key` | string | the step that checked |
+| `ok` | bool | true only for the status `ok` |
+| `status` | string | `ok`, `refused` or `cannot_run` |
+| `tree` | string | the snapshot that was checked, taken before the manifest is read; `""` when git could not take it |
+| `package` | string | the alert's package; `""` when `alert.json` has none |
+| `mode` | string | `required`, `optional` or `shape`; `""` when no rule could be made |
+| `fields` | list of strings | `Verdict.fields` |
+| `version`, `reason` | string | as in the verdict |
+
+It joins the event types that `activity.py` shows.
+
+**C4: the check `vuln_transitive_pin` and the condition `transitive_pin`** (`{check: vuln_transitive_pin, on_unknown:
+false}`, built in: D19). The check is unknown with no run or no triage, so the condition is false in `explain`. Else it
+is true only when `current_rule` has the mode `required`. A pack's own condition of that name wins, as for every
+built-in one. The check's name joins `conditions.CHECKS` and `config.BUILTIN_CHECKS`.
+
+**C5: the obligation**, in the defaults' `policy.obligations`:
+
+```yaml
+transitive_pinned: {lanes: [vuln], when: transitive_pin, require: ["expect:transitive_pinned"]}
+```
+
+`config.EXPECT_EVIDENCE` gains `transitive_pinned`. The item is met only by a `last_passed` event on exactly the tree to
+push whose `mode` is `required`. It has no phase, so a mark-done never waives it. It is not on the engine floor: a pack
+can switch it off with `null`, and the stops of D6 still hold then.
+
+**C6: the config key** `vuln.transitive_pin`, on `VulnPolicy` as `transitive_pin: str = "required"`.
+
+| Pack value | Loads as | `validate` |
+|---|---|---|
+| absent, or `required` | `required` | nothing (D22: a warning when a pack sets it and `vuln` is not in `lanes`) |
+| `"off"` | `off` | nothing |
+| a bare `off` | `off` | a warning to quote it (D21) |
+| anything else | as given; the runner treats it as `required` | an error: must be `required` or `"off"` |
+
+It joins `_PROTECTED_KEYS`. The default of `vuln.dependency_files` gains the proposal's NuGet and `npm-shrinkwrap.json`
+globs. A pack that sets its own list is unchanged.
+
+**C7: two triage facts** in `signals.triage`, added to `flow_control.TRIAGE_FIELDS` after `method`. Both are optional
+one-line strings, cleaned like the others, and `(not given)` in `triage.md` when absent. An older event without them
+reads as `""`.
+
+| Fact | Label | Value |
+|---|---|---|
+| `parent` | Parent | the package that pulls it in, or `none` for a direct one |
+| `locked_versions` | Locked versions | every version of the package in the lockfile, separated by `, ` |
+
+The D3 question has the kind `boundary`, the one kind the runner never answers itself. The runner takes no decision from
+either fact.
+
+**C8: the PR's `Pin:` line**, the last one of the "Security advisory" section. The first row that holds:
+
+| When | Line |
+|---|---|
+| the ecosystem is not npm | `Pin: not checked (<ecosystem>)` |
+| `vuln.transitive_pin` is `off` | `Pin: not checked (switched off)` |
+| a direct package | `Pin: not required (direct dependency)` |
+| no `last_passed` on the pushed tree, or its `mode` is not the rule's | `Pin: not re-checked on the pushed head` |
+| `optional`; `shape` | `Pin: not required (minor bump)`; `Pin: not required (major bump)` |
+| `required` | ``Pin: `resolutions["lodash"] = 4.17.21` (not listed in the root package.json; via `<parent>`, from the triage)`` |
+
+The last line takes its field and version from the event. It leaves out `; via …` when the parent is empty or `none`.
+The parent is cut to `vuln.TARGET_MAX`. No label or other triage text appears in the line, and it passes
+`hitl.clean_fact`. With no `cfg`, the "switched off" row is skipped.
+
+**Compatibility.** Everything is an addition. A run started by an older engine has no `pin_checked` event, so its audit
+runs the check once. A vuln run whose fix is already built without the pin then stops at `finish`.
 
 ### Contracts this module needs
 
 All unchanged: `vuln.read_alert`, `vuln_bump.assess` and `parse_version`, the `triage_rendered` event,
 `safeio.read_bytes`, `gitops.read_blob` and `verified_tree_paths`, `guards.snapshot` and `path_matches`,
-`hitl.raise_hitl(..., human_only=)` and `policy.applicable`.
+`hitl.raise_hitl(..., human_only=)`, `hitl.clean_fact` and `policy.applicable`. What they do that matters here:
+
+- `alert.json` keeps the patched versions in `advisories[].patched`. `read_alert` checks only the ids, so `pin_lane`
+  checks the types of the other fields.
+- `read_blob` returns None both for a missing file and for one it refuses or finds over the limit. Whether a file exists
+  comes from `verified_tree_paths`.
+- `auto_merge_synced` carries no `target`. Each such sync writes a `base_synced` first, so reading both is harmless.
+  `head_adopted.target` is a branch name, not a commit, and it does not move the work tree, so it is not read.
 
 ## What each package manager does with the pin
 
@@ -157,7 +309,7 @@ never reads `pnpm-workspace.yaml`, so the reviewer checks an override added ther
 - The triage prompt and the skill say an override or resolution is "only for a transitive dependency no parent upgrade
   can reach". That contradicts a pin that is required even after a parent upgrade, so the sentence changes. The prompt's
   old text gets a `Retired` entry in `pack_fix.py`.
-- The proposal gets a short section that points here for D2–D18, and its wrong Testing row is fixed. **Its `Status:` line
+- The proposal gets a short section that points here for D2–D23, and its wrong Testing row is fixed. **Its `Status:` line
   is left for a person to change.**
 - `docs/feature-map.md` (`vuln-lane`), `ARCHITECTURES.md` §5 (two modules), and the playbook: §10, §14, the ways out of
   D9, and a note that a pin can linger after a parent upgrade.
@@ -204,6 +356,12 @@ are added:
 | a `pnpm-workspace.yaml` in an ancestor folder; one beside the root manifest | stops and names it; passes |
 | approving a stop for a check that cannot run | the check runs again and stops again |
 | JSON nested deep enough to exhaust the parser; `package.json` is a symlink | refused, no crash |
+| a pack with its own workflow and no `conditions:`, on a pip alert | the obligation does not apply (D19) |
+| two `pin_checked` events on one tree, a pass and then a refusal | the obligation is missing (D20) |
+| a bare `off`, `"off"` and `never` as the key's value | off with a warning; off; an error, and it runs as `required` |
+| the engine default in a pack without the vuln lane | `validate` prints no warning (D22) |
+| the PR line for `@babel/core` | the name appears only as inline code (D23) |
+| an alert whose patched version does not parse, with a pin required | stops, and no resolver session starts |
 
 ## Boundaries
 
@@ -243,7 +401,16 @@ One live `gh api` call on a repository with npm alerts, to see whether `dependen
 
 ## Open Questions
 
-None.
+10. **What should `agentflow sync-prs` do with a vuln run's PR?** D6 and the success criteria say a lost pin is never
+    pushed after `finish`, "as the probe does". The probe does not run on this path. A `sync-prs` push belongs to a
+    `pr_sync` record, whose own `pipeline` is `pr_sync`, so `conformance.probe_before_push` returns True and runs
+    nothing. The record also has no `alert.json` and no triage event. `pr_sync_run.py`'s module text says the probe
+    runs, so this gap is there today. It is reached only when a pack lists `vuln` in `ci.keep_mergeable` (default `[]`).
+    - **A (recommended).** `sync-prs` skips the PRs of vuln runs, with a new skip reason, and `validate` warns when
+      `ci.keep_mergeable` lists `vuln`. Nothing unchecked is pushed, and a person resolves the conflict.
+    - **B.** Run the probe and the pin check there too, with the alert, triage and fork commit of the source run. This
+      closes the gap and keeps the feature, but it changes how both checks find their facts, and `vuln.py` may not grow.
+    - **C.** Leave it as it is, name it under "Limits", narrow the success criterion, and open an issue for the probe.
 
 **Resolved (2026-12-22)**
 
