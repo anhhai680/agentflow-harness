@@ -59,7 +59,7 @@ Ways a slip would reach a person, most likely first, each with what catches it.
   - `citations_due(owed: list[dict], before: str) -> list[str]`
   - `citations_missing(needles: list[str], diff: str) -> list[str]`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 STEP = "build/task-1.a/implement"
@@ -141,16 +141,16 @@ def test_citations_missing_with_an_empty_diff_is_every_needle():
 
 If `applied`, `STEP`, `DOC_CITE` or `RUN_CITE` already names something in the file, pick another name; do not redefine one.
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_precedent.py --import-mode=prepend -q`
 Expected: the 11 new tests FAIL with `AttributeError: module 'agentflow.precedent' has no attribute 'citations_...'`; the rest pass.
 
-- [ ] **Step 3: Implement the three functions**
+- [x] **Step 3: Implement the three functions**
 
 Use the signatures and docstrings of spec §Design 2. The conditions are today's, taken from `lanes.py:1590-1597` (owed, with `applied_events(events, "")`), `:1601-1609` (due) and `:1621-1622` (missing). Leave `lanes.py` alone in this task. `precedent.py` already imports `re`.
 
-- [ ] **Step 4: Run the tests and lint**
+- [x] **Step 4: Run the tests and lint**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_precedent.py --import-mode=prepend -q`
 Expected: all pass.
@@ -158,7 +158,7 @@ Expected: all pass.
 Run: `uvx ruff@0.17.4 check .`
 Expected: `All checks passed!`
 
-- [ ] **Step 5: Leave the commit to the runner**
+- [x] **Step 5: Leave the commit to the runner**
 
 ---
 

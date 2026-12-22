@@ -379,6 +379,83 @@ def test_cite_source_tag_and_needle():
     assert precedent.cite_needle(run) == "20261101-0101-feature-a"
 
 
+STEP = "build/task-1.a/implement"
+DOC_CITE = "previously decided at docs/x.md:212"
+RUN_CITE = "run 20261101-0101-feature-a, answered 2026-11-01"
+
+
+def applied(key=STEP, question="q1", cite=DOC_CITE):
+    return {"type": "precedent_applied", "key": key, "question": question, "cite": cite}
+
+
+def test_citations_owed_record_step_owes_only_its_own_question():
+    q1, q10 = applied(), applied(question="q10")
+    events = [q1, q10]
+    assert precedent.citations_owed(events, f"{STEP}/record-q1", "build", recording=True) == [q1]
+    assert precedent.citations_owed(events, f"{STEP}/record-q1-2", "build", recording=True) == [q1]
+    assert precedent.citations_owed(events, f"{STEP}/record-q10", "build", recording=True) == [q10]
+    assert precedent.citations_owed(events, f"{STEP}/record-q1-x", "build", recording=True) == []
+
+
+def test_citations_owed_escapes_the_key():
+    other = "build/task-1xa/implement"  # what an unescaped `.` would match
+    for suffix in ("record-q1", "record-q1-2"):
+        assert precedent.citations_owed([applied()], f"{other}/{suffix}", "build", recording=True) == []
+
+
+def test_citations_owed_other_step_owes_its_phase():
+    mine, longer, define = applied(), applied(key="build2/x"), applied(key="define/x")
+    assert precedent.citations_owed([mine, longer, define], "build/other", "build", recording=False) == [mine]
+
+
+def test_citations_owed_skips_events_with_unusable_fields():
+    events = [applied(key=None), applied(key=7), {"type": "precedent_applied"}]
+    assert precedent.citations_owed(events, "build/x", "build", recording=False) == []
+    events += [applied(question=None), applied(question=1)]
+    assert precedent.citations_owed(events, f"{STEP}/record-1", "build", recording=True) == []
+
+
+def test_citations_owed_counts_events_before_a_later_stop():
+    first = applied()
+    events = [first, {"type": "hitl_raised", "key": STEP}]
+    assert precedent.citations_owed(events, f"{STEP}/record-q1", "build", recording=True) == [first]
+    assert precedent.citations_owed(events, "build/other", "build", recording=False) == [first]
+
+
+def test_citations_owed_is_empty_without_an_applied_precedent():
+    events = [{"type": "hitl_answered", "key": STEP, "question": "q1", "cite": DOC_CITE}]
+    assert precedent.citations_owed([], f"{STEP}/record-q1", "build", recording=True) == []
+    assert precedent.citations_owed(events, f"{STEP}/record-q1", "build", recording=True) == []
+    assert precedent.citations_owed(events, "build/other", "build", recording=False) == []
+
+
+def test_citations_due_gives_each_needle_once_in_event_order():
+    owed = [applied(cite=RUN_CITE), applied(), applied(question="q2")]
+    assert precedent.citations_due(owed, "") == ["20261101-0101-feature-a", "docs/x.md:212"]
+
+
+def test_citations_due_leaves_out_what_the_spec_already_cites():
+    before = "Cache per process. (precedent: docs/x.md:212)\n"
+    assert precedent.citations_due([applied(), applied(cite=RUN_CITE)], before) == ["20261101-0101-feature-a"]
+    assert precedent.citations_due([applied()], "See docs/x.md:212.\n") == ["docs/x.md:212"]  # named, not cited
+
+
+def test_citations_due_skips_events_without_a_usable_cite():
+    owed = [applied(cite=None), applied(cite=""), applied(cite=3), {"type": "precedent_applied"}]
+    assert precedent.citations_due(owed, "") == []
+
+
+def test_citations_missing_reads_only_the_added_lines():
+    needle = "docs/x.md:212"
+    assert precedent.citations_missing([needle], f"@@ -1 +1 @@\n+Cache. (precedent: {needle})\n") == []
+    for line in (f"-Cache. (precedent: {needle})", f" Cache. (precedent: {needle})", f"+++ b/{needle}"):
+        assert precedent.citations_missing([needle], f"{line}\n+Something else.\n") == [needle]
+
+
+def test_citations_missing_with_an_empty_diff_is_every_needle():
+    assert precedent.citations_missing(["a.md:1", "b.md:2"], "") == ["a.md:1", "b.md:2"]
+
+
 def test_applied_notice_copy():
     assert precedent.applied_notice("define/x", [("q1", "B", "docs/x.md:212")], {}) == \
         "took precedent answer(s) q1=B (docs/x.md:212) in define/x; the decisions are recorded"

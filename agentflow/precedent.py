@@ -439,6 +439,37 @@ def cite_needle(cite: str) -> str:
     return source
 
 
+def citations_owed(events: list[dict], key: str, phase: str, recording: bool) -> list[dict]:
+    """The `precedent_applied` events whose citation the step `key` owes. A record step (`recording`) owes only its own
+    question's, any other step its phase's."""
+    applied = applied_events(events, "")
+    if recording:
+        return [e for e in applied if isinstance(e.get("question"), str) and isinstance(e.get("key"), str)
+                and (key == f"{e['key']}/record-{e['question']}"
+                     or re.fullmatch(re.escape(f"{e['key']}/record-{e['question']}") + r"-\d+", key))]
+    return [e for e in applied if str(e.get("key") or "").startswith(phase + "/")]
+
+
+def citations_due(owed: list[dict], before: str) -> list[str]:
+    """The needles (`cite_needle`) of the owed events that `before`, the spec's text at the step's start, does not cite
+    yet: each once, in event order."""
+    needles: list[str] = []
+    for e in owed:
+        cite = e.get("cite")
+        if not isinstance(cite, str) or not cite or cite_tag(cite) in before:
+            continue
+        needle = cite_needle(cite)
+        if needle and needle not in needles:
+            needles.append(needle)
+    return needles
+
+
+def citations_missing(needles: list[str], diff: str) -> list[str]:
+    """The needles that no line `diff` adds contains (a plain substring test)."""
+    added = "\n".join(line[1:] for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++"))
+    return [n for n in needles if n not in added]
+
+
 def applied_notice(key: str, applied: Sequence[tuple[str, str, str]], recommended: Mapping[str, str]) -> str:
     """The run's notice for a set the runner answered. `applied` holds `(question id, option, source)`."""
     took = ", ".join(f"{qid}={option} ({source})" for qid, option, source in applied)
