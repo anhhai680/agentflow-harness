@@ -8,7 +8,7 @@ Module `issue-266`, from GitHub issue #266. The design is
 [`agentflow-vuln-transitive-pin-proposal.md`](agentflow-vuln-transitive-pin-proposal.md) ("the proposal"), which was
 approved as the source of truth in this run's idea questions (q1). This spec does not repeat it. It records the answers
 to those questions (D1–D9), the places where the code or a check made for this draft corrects the proposal (D10–D23),
-and the contracts. **Where the two differ, this spec wins.**
+the answer to the one question this spec raised (D24), and the contracts. **Where the two differ, this spec wins.**
 
 ## Objective
 
@@ -84,6 +84,12 @@ Each follows from a decision above or from an existing convention in the code.
 | D22 | `validate` warns that `vuln` is not in `lanes` only when a layer other than the engine sets the key (`cfg.layer_origins`). | The proposal's warning would appear in every pack without the vuln lane, because `required` is the default. |
 | D23 | In the PR, the pin and the parent are inline code. | As `vuln._code` does for the package. A bare `@babel/core` would mention a GitHub user or organisation. |
 
+### From this spec's open question (answered as recommended)
+
+| # | Decision |
+|---|---|
+| D24 | `agentflow sync-prs` leaves the PRs of `vuln` runs alone, and `validate` warns when `ci.keep_mergeable` lists `vuln`. A person resolves their conflicts. Neither the probe nor the pin check can run on a `sync-prs` push, because its record holds no alert and no triage. (q10, C9) |
+
 ## When the check cannot run
 
 These stop the run (D17) and never pass. They apply in every mode, unless a line says otherwise, and never to a case
@@ -111,7 +117,9 @@ it, so it goes to the fix loop.
 | `patch`, after a clean probe | `bug_eval._check_cleared` | a failing `transitive_pinned` gate for the fix loop, then `fix_attempts_exhausted` |
 | `advisory_green` (major path), after a clean probe | `bug_eval._run_cleared_step` | a stop for a human (D2, D17) |
 | the audit at `finish`, when no check passed on the tree to push | `conformance.audit` | a `gate_failed` stop, in both `enforce` modes |
-| each push after `finish` (a CI fix, a merge of the base) | `conformance.probe_before_push` | a `gate_failed` stop |
+| each push after `finish` by the run itself (a CI fix, a merge of the base) | `conformance.probe_before_push` | a `gate_failed` stop |
+
+`agentflow sync-prs` is not in this table: it pushes nothing to a vuln run's PR (D24, C9).
 
 The comparison base (D5) is the `target` of the run's last `base_synced` or `auto_merge_synced` event, else
 `state.base_sha`. `ci_lane._vuln_code_paths` finds it the same way, and unlike a git ref, a session cannot move it.
@@ -119,7 +127,7 @@ The comparison base (D5) is the `target` of the run's last `base_synced` or `aut
 ## Contracts
 
 The module has no HTTP route and no message to another service. Its contracts are two Python modules, one event, one
-condition, one obligation, one config key, two triage facts and one PR line.
+condition, one obligation, one config key, two triage facts, one PR line and one `sync-prs` skip.
 
 ### Contracts this module provides
 
@@ -275,7 +283,19 @@ The last line takes its field and version from the event. It leaves out `; via �
 The parent is cut to `vuln.TARGET_MAX`. No label or other triage text appears in the line, and it passes
 `hitl.clean_fact`. With no `cfg`, the "switched off" row is skipped.
 
-**Compatibility.** Everything is an addition. A run started by an older engine has no `pin_checked` event, so its audit
+**C9: `sync-prs` skips vuln runs** (D24). It does not depend on `vuln.transitive_pin` or the ecosystem.
+
+- `pr_sync.SKIP_REASONS` gains `vuln`. `pr_sync.candidates` still returns a vuln run when `ci.keep_mergeable` lists the
+  lane, and the pass reports it as `skip` `vuln` before it looks for a waiting record or reads GitHub, with
+  `--dry-run` too. No record is created.
+- `pr_sync_run.resume_record` refuses a record whose source run's pipeline is `vuln`, before it takes a slot. It pushes
+  nothing and leaves the record as it is. The message says to resolve the conflict by hand and to `agentflow cancel`
+  the record.
+- `validate` warns on `ci.keep_mergeable` when it lists `vuln` and the pack has that lane. The message says that
+  `sync-prs` skips its PRs.
+
+**Compatibility.** Apart from C9, everything is an addition. A pack that lists `vuln` in `ci.keep_mergeable` still loads,
+but its vuln PRs are no longer synced. A run started by an older engine has no `pin_checked` event, so its audit
 runs the check once. A vuln run whose fix is already built without the pin then stops at `finish`.
 
 ### Contracts this module needs
@@ -309,10 +329,12 @@ never reads `pnpm-workspace.yaml`, so the reviewer checks an override added ther
 - The triage prompt and the skill say an override or resolution is "only for a transitive dependency no parent upgrade
   can reach". That contradicts a pin that is required even after a parent upgrade, so the sentence changes. The prompt's
   old text gets a `Retired` entry in `pack_fix.py`.
-- The proposal gets a short section that points here for D2–D23, and its wrong Testing row is fixed. **Its `Status:` line
+- The proposal gets a short section that points here for D2–D24, and its wrong Testing row is fixed. **Its `Status:` line
   is left for a person to change.**
 - `docs/feature-map.md` (`vuln-lane`), `ARCHITECTURES.md` §5 (two modules), and the playbook: §10, §14, the ways out of
   D9, and a note that a pin can linger after a parent upgrade.
+- For D24: the playbook (§8 "Keeping ready PRs mergeable" and the `ci.keep_mergeable` line of §14) says `sync-prs` skips
+  vuln runs and a person resolves their conflicts, and the `sync-prs` entry of `docs/feature-map.md` says the same.
 
 ## Commands
 
@@ -320,6 +342,7 @@ never reads `pnpm-workspace.yaml`, so the reviewer checks an override added ther
 uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_transitive_pin.py agentflow/tests/test_vuln_pin_lane.py --import-mode=prepend -q
 uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_vuln_lane.py agentflow/tests/test_vuln_major.py agentflow/tests/test_config_edit.py --import-mode=prepend -q
 uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q
+uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_pr_sync.py agentflow/tests/test_pr_sync_run.py --import-mode=prepend -q
 uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_feature_map.py agentflow/tests/test_packaging.py --import-mode=prepend -q
 uvx ruff@0.17.4 check .
 bin/agentflow validate      # must print "0 warnings"
@@ -329,8 +352,8 @@ bin/agentflow validate      # must print "0 warnings"
 
 New files: `agentflow/transitive_pin.py`, `agentflow/pin_lane.py`, and the tests `test_transitive_pin.py` and
 `test_vuln_pin_lane.py`. The proposal's "Files" section lists the changed ones, to which this spec adds `conditions.py`
-(C4), `config_validate_lanes.py` (where `vuln.*` is validated), `feature_lane.py` (C8), `pack_fix.py` and
-`ARCHITECTURES.md`. `policy.py` needs no change.
+(C4), `config_validate_lanes.py` (where `vuln.*` is validated), `feature_lane.py` (C8), `pr_sync.py`,
+`pr_sync_run.py` and `config_validate_hosts.py` (C9), `pack_fix.py` and `ARCHITECTURES.md`. `policy.py` needs no change.
 
 **Size limit.** `config.py`, `config_edit.py` and `feature_lane.py` are over 1,000 lines and may not grow, and all three
 need an edit. The plan must make room in each, for example by moving the `vuln` policy's constants out of `config.py`.
@@ -362,6 +385,9 @@ are added:
 | the engine default in a pack without the vuln lane | `validate` prints no warning (D22) |
 | the PR line for `@babel/core` | the name appears only as inline code (D23) |
 | an alert whose patched version does not parse, with a pin required | stops, and no resolver session starts |
+| `sync-prs` with `vuln` listed and a conflicting PR of a vuln run, with and without `--dry-run` | `skip` `vuln`, no record, no GitHub read, nothing pushed |
+| approving or retrying a waiting `pr_sync` record of a vuln run | refused, nothing pushed |
+| `validate` on a pack whose `ci.keep_mergeable` lists `vuln` | a warning |
 
 ## Boundaries
 
@@ -379,6 +405,7 @@ The issue's acceptance criteria, read with the decisions above, plus:
 
 - [ ] A range or URL entry for the package stops a major run at `advisory_green`.
 - [ ] A pin lost after `finish` is never pushed, whatever `policy.enforce` says.
+- [ ] `agentflow sync-prs` pushes nothing to the PR of a vuln run.
 - [ ] A run whose check cannot run always reaches a person, and the message names the file and both ways out.
 - [ ] No prompt, skill row or doc says that npm or pnpm 11 enforces `resolutions`.
 
@@ -388,6 +415,8 @@ The issue's acceptance criteria, read with the decisions above, plus:
   version **and** the matching `minor` label avoids the pin. The human who approves the triage, and the reviewer, are the
   check on that.
 - With npm and pnpm 11 the pin records the version and does not enforce it.
+- A vuln run's ready PR that starts to conflict is resolved by a person (D24). The runner does not check what that
+  person pushes.
 
 ## Out of scope (deferred)
 
@@ -401,19 +430,12 @@ One live `gh api` call on a repository with npm alerts, to see whether `dependen
 
 ## Open Questions
 
-10. **What should `agentflow sync-prs` do with a vuln run's PR?** D6 and the success criteria say a lost pin is never
-    pushed after `finish`, "as the probe does". The probe does not run on this path. A `sync-prs` push belongs to a
-    `pr_sync` record, whose own `pipeline` is `pr_sync`, so `conformance.probe_before_push` returns True and runs
-    nothing. The record also has no `alert.json` and no triage event. `pr_sync_run.py`'s module text says the probe
-    runs, so this gap is there today. It is reached only when a pack lists `vuln` in `ci.keep_mergeable` (default `[]`).
-    - **A (recommended).** `sync-prs` skips the PRs of vuln runs, with a new skip reason, and `validate` warns when
-      `ci.keep_mergeable` lists `vuln`. Nothing unchecked is pushed, and a person resolves the conflict.
-    - **B.** Run the probe and the pin check there too, with the alert, triage and fork commit of the source run. This
-      closes the gap and keeps the feature, but it changes how both checks find their facts, and `vuln.py` may not grow.
-    - **C.** Leave it as it is, name it under "Limits", narrow the success criterion, and open an issue for the probe.
+None.
 
 **Resolved (2026-12-22)**
 
 - Idea questions q1–q9, all answered A: D1–D9.
 - Whether the newest pnpm still reads `resolutions`: I found no sign that 11.29.0 does ("What each package manager does
   with the pin").
+- **Q10 — `sync-prs` and vuln runs.** `sync-prs` skips their PRs, does not continue a waiting record of one, and
+  `validate` warns about the listing (D24, C9).
