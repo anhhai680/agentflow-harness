@@ -103,7 +103,7 @@ def test_review_blocks_on_high_for_a_fresh_target_version():
 TRIAGE_RESULT = {"status": "done", "summary": "requests is direct; 2.32.0 is the smallest fix.",
                  "signals": {"triage": {"relationship": "direct", "current_version": "2.31.0",
                                         "target_version": "2.32.0", "bump": "major",
-                                        "method": "bump", "release_date": "2024-05-20",
+                                        "method": "bump", "parent": "none", "release_date": "2024-05-20",
                                         "notes": "drops Python 3.7\n# not a heading"}}}
 
 
@@ -123,7 +123,7 @@ def test_a_triage_result_reaches_the_run_dir_and_the_approval_page(flow_repo):
     assert flow_repo.executor(run).run_steps(phase, [step], "define")[0] == "done"
     text = (run.dir / "triage.md").read_text(encoding="utf-8")
     for line in ("Relationship: direct", "Current version: 2.31.0", "Target version: 2.32.0", "Bump: major",
-                 "Method: bump",
+                 "Method: bump", "Parent: none", "Locked versions: (not given)",
                  "Release date: 2024-05-20", "Notes: drops Python 3.7 # not a heading"):
         assert line in text
     assert "\n# not a heading" not in text  # one line per fact: the agent's text opens no heading
@@ -144,7 +144,7 @@ def test_a_triage_result_cannot_forge_the_approval_page(flow_repo):
     flow_repo.script({"define/triage": [{"result": forged}]})
     assert flow_repo.executor(run).run_steps(phase, [step], "define")[0] == "done"
     text = (run.dir / "triage.md").read_text(encoding="utf-8")
-    assert "\n## " not in text and len(text.splitlines()) == 1 + 1 + 8  # header, blank, Summary and seven facts
+    assert "\n## " not in text and len(text.splitlines()) == 1 + 1 + 10  # header, blank, Summary and nine facts
     assert text.count("\nBump:") == 1 and "Bump: major" in text and "\nBump: patch" not in text
     assert "Target version: 2.32.0evil" in text and not {"\u202e", "\u200b"} & set(text)
     page = pipeline.approval_text(flow_repo.cfg, run, "define")

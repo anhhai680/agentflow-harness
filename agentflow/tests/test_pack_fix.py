@@ -283,6 +283,37 @@ def test_the_retro_example_entry_is_retired():
     assert entry.new in engine("retro.md")
 
 
+def test_the_vuln_triage_entries_are_retired(pack_repo_python):
+    for entry_id in ("vuln_triage-override-reach", "vuln_triage-parent-facts"):
+        entry = next(e for e in pack_fix.RETIRED if e.id == entry_id)
+        assert (entry.file, entry.retired_in) == ("vuln_triage.md", "3.98"), entry_id
+        assert entry.new in engine("vuln_triage.md"), entry_id
+        old = engine("vuln_triage.md").replace(entry.new, entry.old)
+        put(pack_repo_python, "vuln_triage.md", old)
+        got = found(pack_repo_python)
+        assert [(i.path, i.fixable, entry_id in i.message) for i in got.issues] == \
+            [("prompts/vuln_triage.md", True, True)], entry_id
+        assert [f.after for f in got.fixes] == [None], entry_id  # fixed, it equals the engine's file: the override goes
+        put(pack_repo_python, "vuln_triage.md", old + "\nPack rule.\n")
+        fixed = [f.after.decode("utf-8") for f in found(pack_repo_python).fixes]
+        assert fixed == [engine("vuln_triage.md") + "\nPack rule.\n"], entry_id
+
+
+def test_the_vuln_prompts_ask_for_the_pin():
+    triage, patch, review = (engine(f"vuln_{name}.md") for name in ("triage", "patch", "review"))
+    skill = (pack.ENGINE_PROMPTS.parent / "skills" / "agentflow-patch" / "SKILL.md").read_text(encoding="utf-8")
+    for words in ('"parent":', '"locked_versions":', "more than one major"):
+        assert words in triage
+    for text in (patch, skill):
+        assert "resolutions" in text and "exact target version" in text
+    for words in (".npmrc", ".yarnrc.yml", "resolutions"):
+        assert words in review
+    # the patch session may add the manager's own override beside the pin: the review must not call that a finding
+    assert "an override of the same package at the same version, in `overrides` or `pnpm.overrides`" in review
+    for text in (triage, patch, review, skill):
+        assert "no parent upgrade can reach" not in text
+
+
 def test_shared_sentence_gets_each_files_own_fix(pack_repo_python):
     names = ("ci_fix.md", "fix_findings.md", "sync_conflicts.md")
     for name in names:

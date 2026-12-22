@@ -276,6 +276,25 @@ RETIRED: tuple[Retired, ...] = (
         old="- success criteria that are missing\n",
         new="- success criteria that are missing or not a numbered list under `## Success criteria`\n",
     ),
+    Retired(
+        id="vuln_triage-override-reach",
+        file="vuln_triage.md",
+        retired_in="3.98",
+        detect="only for a transitive dependency no parent upgrade can reach",
+        old="(an override or resolution, only for a transitive dependency no parent upgrade can reach)",
+        new=("(an override or resolution that forces the version, for a transitive dependency whose parents' ranges "
+             "do not allow the target)"),
+    ),
+    Retired(
+        id="vuln_triage-parent-facts",
+        file="vuln_triage.md",
+        retired_in="3.98",
+        detect='"method": "bump|override|replace", "release_date"',
+        old='"method": "bump|override|replace", "release_date"',
+        new=('"method": "bump|override|replace", "parent": "<the package that pulls it in, or none>", '
+             '"locked_versions": "<every version of the package in the lockfile, separated by \', \'>", '
+             '"release_date"'),
+    ),
 )
 
 

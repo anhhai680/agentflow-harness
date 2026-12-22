@@ -316,32 +316,32 @@ Commit message: `Make sync-prs skip the pull requests of vuln runs`
 **Interfaces:**
 - Produces: `facts["parent"]` and `facts["locked_versions"]` on `triage_rendered`, `""` when absent (C7).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 - In `test_vuln_lane.py`, `test_a_triage_result_cannot_forge_the_approval_page` counts the rows: `1 + 1 + 8` becomes `1 + 1 + 10`, and its comment says so. Add `"parent": "none"` to `TRIAGE_RESULT`'s facts on an existing line, and `"Parent: none", "Locked versions: (not given)"` to the tuple in `test_a_triage_result_reaches_the_run_dir_and_the_approval_page`.
 - In `test_pack_fix.py`, `test_the_vuln_triage_entries_are_retired`: both entries below are for `vuln_triage.md` and `3.98`; an override holding the engine's text with `new` replaced by `old` is one fixable issue, and the fix gives the engine's text.
 - In `test_pack_fix.py`, `test_the_vuln_prompts_ask_for_the_pin`: `vuln_triage.md` holds `"parent":`, `"locked_versions":` and `more than one major`; `vuln_patch.md` and `SKILL.md` hold `resolutions` and `exact target version`; `vuln_review.md` holds `.npmrc`, `.yarnrc.yml` and `resolutions`; none of the four holds `no parent upgrade can reach`.
 
-- [ ] **Step 2: Run and see them fail**
+- [x] **Step 2: Run and see them fail**
 
 Run: `T agentflow/tests/test_pack_fix.py agentflow/tests/test_vuln_lane.py`
 Expected: the new assertions FAIL.
 
-- [ ] **Step 3: Add the two `TRIAGE_FIELDS`** after `method`, as in C7.
+- [x] **Step 3: Add the two `TRIAGE_FIELDS`** after `method`, as in C7.
 
-- [ ] **Step 4: Edit `vuln_triage.md`**
+- [x] **Step 4: Edit `vuln_triage.md`**
 - Item 1 gains: `Name the parent, and list every version of the package the lockfile holds.`
 - Item 4: `(an override or resolution, only for a transitive dependency no parent upgrade can reach)` becomes `(an override or resolution that forces the version, for a transitive dependency whose parents' ranges do not allow the target)`. After the item: `A transitive package of the npm family (npm, pnpm, Yarn) also gets its exact target version in the root package.json's resolutions, whatever the method, unless the bump is clearly minor or major. The runner checks it.`
 - In the facts, after `"method"`: `"parent": "<the package that pulls it in, or none>", "locked_versions": "<every version of the package in the lockfile, separated by ', '>",`
 - The stop list gains: `- the package needs that pin and the lockfile holds versions of it in more than one major line: one resolutions entry forces every copy to one version (kind boundary).`
 
-- [ ] **Step 5: Add the two `Retired` entries** (`retired_in="3.98"`): `vuln_triage-override-reach` (the parenthesis above, old and new) and `vuln_triage-parent-facts` (old `"method": "bump|override|replace", "release_date"`; new, the same with the two facts between). `test_register_matches_the_engine_prompts` checks them.
+- [x] **Step 5: Add the two `Retired` entries** (`retired_in="3.98"`): `vuln_triage-override-reach` (the parenthesis above, old and new) and `vuln_triage-parent-facts` (old `"method": "bump|override|replace", "release_date"`; new, the same with the two facts between). `test_register_matches_the_engine_prompts` checks them.
 
-- [ ] **Step 6: Edit `vuln_patch.md`, `SKILL.md` and `vuln_review.md`**
+- [x] **Step 6: Edit `vuln_patch.md`, `SKILL.md` and `vuln_review.md`**
 - `vuln_patch.md`, a paragraph under method step 1 (the numbers stay): a transitive npm-family package whose bump is not clearly minor or major needs its exact target version from `triage.md` in `resolutions` of the `package.json` in the alert's folder, under the bare name or `**/<name>`, with no range, tag, URL or alias; write it there, then let the package manager rewrite the lockfile. Add no entry for another package and do not lower or remove one. Yarn and pnpm 9–10 apply it. npm and pnpm 11 only record it, so there the parent upgrade, the lockfile refresh or the manager's own override at the same version clears the audit.
 - `SKILL.md` step 3: replace the "Use an override or resolution only for…" sentence with the same rule in two sentences. In the table, the Node rows become pnpm 9–10 and Yarn (`resolutions`, then install), pnpm 11 (`resolutions` as a record, plus the parent upgrade or `overrides` in `pnpm-workspace.yaml`) and npm (`resolutions` as a record, plus the parent upgrade or `overrides` at the same version). Add NuGet (`dotnet add package <pkg> --version <version>`; transitive: a `PackageVersion` in `Directory.Packages.props` with transitive pinning on, then `dotnet restore`), Maven (the `<version>`; transitive: `<dependencyManagement>`) and Gradle (the version; transitive: a `constraints` entry, then the lockfile update).
 - `vuln_review.md`, item 7: the pin names the alert's package at the triage's target version and is the only manifest change besides a parent upgrade the triage named; an override added in `pnpm-workspace.yaml` is at the same version, since the runner does not read that file; `.npmrc`, `.yarnrc.yml` and any release-age setting are untouched. Anything else is a finding.
 
-- [ ] **Step 7: Run and see them pass**
+- [x] **Step 7: Run and see them pass**
 
 Run: `T agentflow/tests/test_pack_fix.py agentflow/tests/test_vuln_lane.py agentflow/tests/test_vuln_major.py`, the portability gate, ruff and `bin/agentflow validate`.
 Expected: all pass; `0 warnings`; `test_vuln_lane.py` has the line count it had.
