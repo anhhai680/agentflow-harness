@@ -571,3 +571,7 @@ items:
     title: "GitHub issue #256"
     status: done
     issue: 256
+  - id: vuln-transitive-pin-proposal
+    title: "Proposal: fix vulnerable transitive packages by pinning the patched version in the manifest, checked by the runner"
+    status: backlog
+    spec: docs/specs/agentflow-vuln-transitive-pin-proposal.md
