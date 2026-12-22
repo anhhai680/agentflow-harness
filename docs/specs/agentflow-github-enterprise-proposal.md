@@ -282,7 +282,10 @@ subprocess only. `redact` and `explain` learn the GHE key, and a rejected token 
   env, and reads `X-OAuth-Scopes` for a classic token.
 - **Turning it on from the dashboard is all-or-nothing.** The section's Save with the switch on is refused ("Add a
   connection and pass Test connection first") unless at least one connection is complete and its token has passed
-  Test connection, or a stored token for it already passed. A new token must pass Test connection before it
+  Test connection, or a stored token for it already passed. An `env:NAME` connection can log neither while the
+  switch is off, so for it the save looks at the variable once, as part of the act of turning on (the one exception
+  to D16's "no token source is read while off"): NAME must be set to a token-shaped value. Only that it is set and
+  shaped is checked; the value is never logged, returned or kept. A new token must pass Test connection before it
   replaces the stored one (Azure D9).
 - **The last connection can't be removed while the switch is on (D13).** Remove answers "Turn GitHub Enterprise off
   first, or add another connection." and changes nothing. Turning the integration off is always its own visible

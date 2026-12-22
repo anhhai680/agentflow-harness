@@ -87,3 +87,28 @@ def test_turn_on_allowed_looks_at_each_valid_connection():
     lines = [line("ghe_token_replaced", host="ghe2.example.com", org="beta")]
     assert ghe_status.turn_on_allowed([CONN, other], lines) is True
     assert ghe_status.turn_on_allowed([CONN], lines) is False
+
+
+def test_save_turns_on_for_an_env_connection_whose_variable_holds_a_token(monkeypatch):
+    """Issue #263: an `env:NAME` connection can log neither a stored token nor a passing test while the switch is off,
+    so the save that turns it on must accept it when NAME is set to a token-shaped value, and refuse it when unset."""
+    import yaml
+
+    from agentflow import config_edit, layers
+    from agentflow.config_edit import Refused
+
+    entry = {"hostname": HOST, "organization": ORG, "token": "env:ACME_GHE_TOKEN"}
+    path = layers.user_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump({"github": {"enabled": True}, "github_enterprise": {"connections": [entry]}}),
+                    encoding="utf-8")
+    _, sha, _ = config_edit.read_user(path)
+    turn_on = [{"key": ["github_enterprise", "enabled"], "value": True}]
+
+    monkeypatch.delenv("ACME_GHE_TOKEN", raising=False)
+    with pytest.raises(Refused):
+        config_edit.propose_user(sha, turn_on, (), path)  # variable unset: still refused
+
+    monkeypatch.setenv("ACME_GHE_TOKEN", "ghp_" + "a1B2" * 5)
+    proposal = config_edit.propose_user(sha, turn_on, (), path)
+    assert yaml.safe_load(proposal.text)["github_enterprise"]["enabled"] is True
