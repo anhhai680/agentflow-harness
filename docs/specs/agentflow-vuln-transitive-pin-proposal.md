@@ -258,7 +258,8 @@ and the fixture repos). The cases:
 | the triage says `direct`, the manifest doesn't list the package | pin required (the model can't remove it) |
 | the triage says `transitive`, the manifest lists it | pin required |
 | the triage says `bump: minor`, the versions say patch | pin required (either source can require it) |
-| `bump: patch` and versions agree it is minor, or `bump: minor` and versions agree | not required |
+| `bump: patch` with versions that say minor | pin required |
+| `bump: minor` and versions agree | not required |
 | no usable label and no usable versions | pin required |
 | a patch bump: bare, `**/pkg` and scoped `resolutions` keys | pass |
 | `parent/pkg` and `pkg@^4` keys | do not count as a pin |
@@ -329,6 +330,11 @@ plan and review it with `security-and-hardening` and the `security-auditor` agen
   every manager. Not chosen: the requirement names `resolutions`, and the audit already shows when a
   pin does nothing. A pack that wants the native field can have the review ask for it.
 - **Pin for every bump size.** Rejected by the requester: only a patch bump is pinned.
+
+## Changes made by issue 266
+
+The spec of the build, [`agentflow-issue-266.md`](agentflow-issue-266.md), records the answers to the questions this
+proposal left open and the places where the code corrects it (D2–D24). **Where the two differ, that spec wins.**
 
 ## Open Questions
 

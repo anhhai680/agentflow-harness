@@ -26,6 +26,12 @@ OLD_RESULT_C2 = (Path(__file__).parent / "fixtures" / "old_prompts" / "_result_c
 EDITED_RESULT = engine("_result.md") + "\n- also `effort_change` when unsure\n"
 
 
+@pytest.fixture(autouse=True)
+def _outside_a_run(monkeypatch):
+    """`validate --fix` refuses inside a run, and an agent session may run these tests; the refusal tests set it back."""
+    monkeypatch.delenv("AGENTFLOW_RUN", raising=False)
+
+
 def prompts(repo: Path) -> Path:
     return repo / ".agentflow" / "prompts"
 

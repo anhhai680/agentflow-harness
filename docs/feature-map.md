@@ -112,6 +112,7 @@ Mark an item finished by hand, take the mark off, or free a claim that a dead ru
 
 ### `pr-sync`: Keep ready PRs mergeable
 Merge the target branch into a finished run's ready PR when GitHub reports a conflict, and push the result.
+It skips the PRs of `vuln` runs, whose fix it can't check, so a person resolves their conflicts.
 - **Commands:** `agentflow sync-prs`
 - **GitHub:** a sync commit on the branch of a ready PR that had a conflict
 - **See it work:** `bin/agentflow sync-prs --dry-run` prints one line per ready PR with the verdict it would reach and why, or `ci.keep_mergeable lists no lane: nothing to keep mergeable` when the pack lists none, and it writes nothing.
@@ -259,10 +260,11 @@ With GitHub Enterprise switched on and a connection for the repository's host an
 ### `vuln-lane`: Fix a vulnerable dependency
 The `vuln` lane takes a Dependabot alert or an advisory, proves the dependency is affected with a probe, fixes it, and puts a Security advisory section in the PR.
 A major-bump upgrade takes the plan, per-task build and branch review path and is never auto-merged (`vuln_bump.py`).
+A patch bump of a transitive npm package must carry its exact version in the root `package.json` `resolutions`: the runner checks the pin (`vuln.transitive_pin`), and the PR's `Pin:` line shows the result.
 - **GitHub:** the Dependabot alert or advisory the run started from, and the PR's Security advisory section
 - **Dashboard:** open alert groups appear as Backlog cards when `vuln.sync` is on
 - **See it work:** `bin/agentflow config show --effective vuln` prints the lane's source, probe and review settings, and a finished run's PR shows the Security advisory section with the probe's verdict (`vuln.py` writes it).
-- **Code:** [vuln.py](../agentflow/vuln.py)
+- **Code:** [vuln.py](../agentflow/vuln.py), [transitive_pin.py](../agentflow/transitive_pin.py), [pin_lane.py](../agentflow/pin_lane.py)
 
 ## Learning
 

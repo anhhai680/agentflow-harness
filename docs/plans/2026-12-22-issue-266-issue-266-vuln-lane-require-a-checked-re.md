@@ -562,20 +562,20 @@ Commit message: `Show the transitive pin in the vuln pull request`
 
 **Interfaces:** none.
 
-- [ ] **Step 1: Feature map and architecture.** `vuln-lane`: the runner checks the pin of a transitive npm patch, the PR's `Pin:` line shows it, and Code links `transitive_pin.py` and `pin_lane.py`. `pr-sync`: it skips the PRs of vuln runs. The ids stay. `ARCHITECTURES.md` §5: rows for `transitive_pin.py`, `pin_lane.py` and `vuln_policy.py`, `pin_lane` in the mixin list at line 174, and the `vuln` skip reason at lines 297 and 603.
+- [x] **Step 1: Feature map and architecture.** `vuln-lane`: the runner checks the pin of a transitive npm patch, the PR's `Pin:` line shows it, and Code links `transitive_pin.py` and `pin_lane.py`. `pr-sync`: it skips the PRs of vuln runs. The ids stay. `ARCHITECTURES.md` §5: rows for `transitive_pin.py`, `pin_lane.py` and `vuln_policy.py`, `pin_lane` in the mixin list at line 174, and the `vuln` skip reason at lines 297 and 603.
 
-- [ ] **Step 2: Playbook.**
+- [x] **Step 2: Playbook.**
 - §13 "Patching a security alert", a bullet **The pin**: when it is required, the exact entry, that Yarn and pnpm 9–10 apply it while npm and pnpm 11 only record it, that it is checked again at `finish` and before each later push in both `policy.enforce` modes, the reasons a check cannot run with the two ways out (D9), and that a pin can linger after a later parent upgrade, so remove it by hand then.
 - §10, the `run vuln --alert` comment: name the pin.
 - §8 "Keeping ready PRs mergeable" and §14 `ci.keep_mergeable`: `sync-prs` skips vuln runs, a person resolves their conflicts, and `validate` warns.
 
-- [ ] **Step 3: The proposal.** Add a section `## Changes made by issue 266` that points to `docs/specs/agentflow-issue-266.md` for D2–D24. Split the wrong Testing row: `bump: patch` with versions that say minor → pin required (D10); `bump: minor` and versions agree → not required. Leave the `Status:` line.
+- [x] **Step 3: The proposal.** Add a section `## Changes made by issue 266` that points to `docs/specs/agentflow-issue-266.md` for D2–D24. Split the wrong Testing row: `bump: patch` with versions that say minor → pin required (D10); `bump: minor` and versions agree → not required. Leave the `Status:` line.
 
-- [ ] **Step 4: Counts.** In `docs/large-files.md`, recount with `wc -l` the listed files this change edited (`config.py`, `config_edit.py`, `feature_lane.py`, `lanes.py`) and add one sentence on the move to `vuln_policy.py`.
+- [x] **Step 4: Counts.** In `docs/large-files.md`, recount with `wc -l` the listed files this change edited (`config.py`, `config_edit.py`, `feature_lane.py`, `lanes.py`) and add one sentence on the move to `vuln_policy.py`.
 
-- [ ] **Step 5: Version and changelog.** Set `3.98` in `pyproject.toml` and `ENGINE_VERSION` (if `main` already has it, the next free minor, and the same number in Task 4's `retired_in` and its test). Rename `## [Unreleased]` to `## [3.98] - <today>` under a fresh empty one, with: Added, the pin check, `vuln.transitive_pin`, the obligation and the PR line; Changed, `sync-prs` skips vuln runs, two triage facts, the wider `vuln.dependency_files` default.
+- [x] **Step 5: Version and changelog.** Set `3.98` in `pyproject.toml` and `ENGINE_VERSION` (if `main` already has it, the next free minor, and the same number in Task 4's `retired_in` and its test). Rename `## [Unreleased]` to `## [3.98] - <today>` under a fresh empty one, with: Added, the pin check, `vuln.transitive_pin`, the obligation and the PR line; Changed, `sync-prs` skips vuln runs, two triage facts, the wider `vuln.dependency_files` default.
 
-- [ ] **Step 6: Run the checks**
+- [x] **Step 6: Run the checks**
 
 Run: `T agentflow/tests/test_feature_map.py agentflow/tests/test_packaging.py agentflow/tests/test_pack_fix.py agentflow/tests/test_ghe_docs.py`, the portability gate, ruff, `bin/agentflow validate`, `git status --short agentflow/tests/fixtures/explain`.
 Expected: all pass; `All checks passed!`; `0 warnings`; the last command prints nothing.
