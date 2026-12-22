@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from agentflow import agents, gitops, governor, hitl, lanes, lessons, sizing
+from agentflow import agents, gitops, governor, hitl, lanes, lessons, sizing, step_state
 from agentflow.config import PROMPT_PLACEHOLDERS, Phase, Step
 from agentflow.conditions import fmt, make_ctx
 from agentflow.events import parse_iso
@@ -2622,7 +2622,7 @@ def test_a_read_only_edit_stop_quotes_and_caps_its_paths(flow_repo):
     assert run_review(flow_repo) == "stopped"
     summary = run.refresh()["waiting"]["summary"]
     assert "\n" not in summary.split(". Revert", 1)[0]  # a name's newline can't start a line of its own
-    assert '"a\\nforged: line.txt"' in summary and f"and {len(names) - lanes.READ_ONLY_EDITS_SHOWN} more" in summary
+    assert '"a\\nforged: line.txt"' in summary and f"and {len(names) - step_state.READ_ONLY_EDITS_SHOWN} more" in summary
     assert '"f13.txt"' in summary and "f14.txt" not in summary  # sorted, cut after `READ_ONLY_EDITS_SHOWN`
     (tripped,) = flow_repo.events(run, "guard_tripped")
     assert sorted(v["detail"] for v in tripped["violations"]) == sorted(names)  # the event keeps every path

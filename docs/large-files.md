@@ -1,10 +1,10 @@
 # Large files in agentflow (LOC > 1000)
 
-Tracked engine files under `agentflow/` (excluding `agentflow/tests/`) with more than 1,000 lines, largest first. Counted with `wc -l` on 2026-12-14 at commit `2c6196d8`. `flow.py` recounted on 2026-12-17 at commit `59064cc3`, after issue 224 moved its shared helpers into `cli_context.py`, and again on 2026-12-18, after issue 225 moved its graph commands into `graph_cli.py`, and again on 2026-12-19, after issue 226 moved its run lifecycle commands into `run_cli.py` (1299 lines), and again on 2026-12-19, after issue 227 moved its read-only commands into `views_cli.py` (`flow.py` 930 lines, under 1,000, so it has no row; the commit is this change's own), and again on 2026-12-20, after issue 228 moved the flags of the commands it no longer handles into their command modules (`flow.py` 723 lines).
+Tracked engine files under `agentflow/` (excluding `agentflow/tests/`) with more than 1,000 lines, largest first. Counted with `wc -l` on 2026-12-14 at commit `2c6196d8`. `flow.py` recounted on 2026-12-17 at commit `59064cc3`, after issue 224 moved its shared helpers into `cli_context.py`, and again on 2026-12-18, after issue 225 moved its graph commands into `graph_cli.py`, and again on 2026-12-19, after issue 226 moved its run lifecycle commands into `run_cli.py` (1299 lines), and again on 2026-12-19, after issue 227 moved its read-only commands into `views_cli.py` (`flow.py` 930 lines, under 1,000, so it has no row; the commit is this change's own), and again on 2026-12-20, after issue 228 moved the flags of the commands it no longer handles into their command modules (`flow.py` 723 lines). `lanes.py` recounted on 2026-12-21, after issue 256 moved the step's state types and event readers into `step_state.py` (2227 lines).
 
 | # | File name | LOC | Path |
 |---:|---|---:|---|
-| 1 | `lanes.py` | 2370 | `agentflow/lanes.py` |
+| 1 | `lanes.py` | 2227 | `agentflow/lanes.py` |
 | 2 | `backlog.py` | 2289 | `agentflow/backlog.py` |
 | 3 | `config.py` | 2098 | `agentflow/config.py` |
 | 4 | `feature_lane.py` | 1971 | `agentflow/feature_lane.py` |

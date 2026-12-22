@@ -19,7 +19,6 @@ runner commits only on top of the last `HEAD` it recorded (`commit_checks.runner
 from __future__ import annotations
 
 import dataclasses
-import json
 import os
 import re
 import shlex
@@ -27,7 +26,6 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path, PurePosixPath
 from typing import Literal, TextIO
@@ -36,7 +34,7 @@ from agentflow import backlog_file, backlog_writes, graph_lane, graph_pin, graph
 from agentflow import brief as brief_mod
 from agentflow import lessons as lessons_mod
 from agentflow import (ci_evidence, cross_review_lane, doubt, gate_registry, gate_report, gitops, overlays, pack, precedent, run_cap, run_env, safeio, sizing, sources, speculation, verification, vuln,
-                       waves, workspace)
+                       step_state, waves, workspace)
 from agentflow.agents import (CLAUDE_MIN_VERSION, LEAN_ARGS, NO_USER_SETTINGS, Agent, AgentCall, AgentOutcome, Interruption,
                               ignored_settings, read_only_allow)
 from agentflow.autonomy import AUTO_BY, PRECEDENT_BY
@@ -45,7 +43,6 @@ from agentflow.ci_lane import CILane
 from agentflow.ci_queue_lane import CIQueueLane
 from agentflow.commit_checks import RUNNER_COMMITS, runner_head
 from agentflow.conditions import Ctx, fmt, skill_text
-from agentflow.context_pack import Pack
 from agentflow.config import (BRIEF_PLACEHOLDERS, EFFORT_BLOCK, PREAMBLE_SLOT, RUNNER_FLAGS, Config, Phase, Step, brief_partial,
                               gate_timeout_s, resolve_turn_cap, session_budget)
 from agentflow.feature_lane import FeatureLane
@@ -74,12 +71,12 @@ from agentflow.proof_lane import ProofLane
 from agentflow.route_lane import RouteLane
 from agentflow.run_control import wait_for_agents
 from agentflow.sizing_lane import SizingLane
+from agentflow.step_state import DENIED_SHOWN, Called, Mode, StepRun, Turn
 from agentflow.sync_lane import SyncLane
 from agentflow.wave_lane import WaveLane
 from agentflow.state import TERMINAL, Run, workspaces_root
 
 Outcome = Literal["done", "skipped", "stopped"]
-Mode = Literal["first", "refine"]
 
 HOLD_POLL_S = 30.0  # short sleeps against the wall clock: a machine asleep must not stretch a wait
 TIMEOUT_POLL_S = 10.0  # how often a timed-out gate looks again for the other gates it waits on (`_settle_timeouts`)
@@ -577,151 +574,16 @@ def _same_flags(a: dict, b: dict) -> bool:
     return all(type(a.get(flag)) is bool and a.get(flag) is b.get(flag) for flag in BRIEF_FLAGS)
 
 
-# --------------------------------------------------------------------------- executor state
-
-
-@dataclass
-class _Turn:
-    """The next agent call: its prompt and the session it resumes (None = fresh)."""
-
-    prompt: str
-    resume: str | None
-    wrap_up: str | None = None  # the cap (`turns` | `budget`) this wrap-up turn follows; None: not a wrap-up turn
-
-
-@dataclass
-class _Called:
-    outcome: AgentOutcome | None  # None only with `brief_error`: no agent was called
-    after: str
-    refused: list[Violation] = dataclasses.field(default_factory=list)  # found before the tree could be read safely
-    brief_error: str | None = None  # the session's pinned brief could not be given to the call (`_ensure_brief`)
-
-
-@dataclass
-class _StepRun:
-    """One `run_agent_step` invocation's working state."""
-
-    phase: Phase
-    step: Step
-    key: str
-    mode: Mode
-    role: str
-    agent_name: str
-    agent: Agent
-    model: str
-    effort: str
-    extra: dict
-    session: str | None
-    agent_profile: str | None = None
-    lead: str = ""  # put before every fresh prompt until the gates run again (a gate step's first fix)
-    lead_fix: tuple[list[GateResult], str] | None = None  # what `lead` was built from: (failed gates, refine note)
-    start_head: str = ""
-    start_tree: str = ""
-    resume_tree: str | None = None  # the tree when a human's approval resumed the session
-    progress_mtime: float | None = None
-    fixes: int = 0
-    # G2: for each gate with an `affected` command that failed its last full run, the files that run named
-    failed_paths: dict[str, list[str]] = dataclasses.field(default_factory=dict)
-    rollovers: int = 0
-    reminded: bool = False
-    cite_reminded: bool = False  # the one reminder for a precedent citation missing from the spec (K5)
-    proof_reminded: bool = False  # the one reminder for verify's claims nothing backs (`proof_lane.check_proof`)
-    features: tuple[str, ...] | None = None  # the verify step's touched feature ids, computed once (`set_features`)
-    holds: int = 0  # since the last result; these three reset once the agent can work again
-    agent_failures: int = 0
-    down_since: float | None = None
-    reconcile_base: dict | None = None  # a reconcile step's `gitops.reconcile_baseline`, the checks compare against it
-    brief: dict | None = None  # the session's pinned brief (`build_brief`); None: the session has none
-    brief_text: str | None = None  # its text, kept in memory; None after a restart until `_ensure_brief` rebuilds it
-    brief_skipped: str | None = None  # why the fresh session was refused one (`agent_started.brief_skipped`)
-    brief_refused: str | None = None  # a fresh session's brief failed at the call: the next fresh one goes without
-    brief_invalid: str | None = None  # why a resumed session's recorded pin can't be trusted (`_load_pin`)
-    dry: bool = False  # `dry_agent_argv`: the brief is built but never written
-    # A `read_only_roles` session (`_decide_read_only`): no edits, no skills listing, a shorter idle limit. A resumed
-    # session keeps what it started with (`agent_started.read_only`, kept on the step row beside its session).
-    read_only: bool = False
-    # Any session of this step since its `step_started` was read-only (this process's, or a recorded `agent_started`):
-    # the tree guard stays on, though a fresh session (a rollover, a config edit) re-decides `read_only` (`_guard_read_only`).
-    read_only_seen: bool = False
-    # This step's turn cap on every call of it (`config.resolve_turn_cap`, or half of it for a later doubt round's
-    # review, `doubt.delta_turn_cap`): 0 passes no `--max-turns`; None: none configured at all.
-    max_turns: int | None = None
-    budget_usd: float | None = None  # this step's spend cap on every call (`config.session_budget`); None: none
-    wrap_ups: int = 0  # wrap-up turns since the last approval or reopen (`session_capped` with `wrap_up: true`)
-    context_pack: Pack | None = None  # the pack `_prompt` put in the next call's prompt (`graph_lane`); None: none
-
-
 def _seconds(seconds: float) -> str:
     """A gate's timeout for a stop summary: `1.2 s`, or minutes from a minute on (`30 min`)."""
     return f"{seconds / 60:g} min" if seconds >= 60 else f"{seconds:g} s"
 
 
-def _mtime(path: Path) -> float | None:
-    try:
-        return path.stat().st_mtime
-    except FileNotFoundError:
-        return None
-
-
-def _count(events: list[dict], etype: str, key: str) -> int:
-    return sum(1 for e in events if e["type"] == etype and e.get("key") == key)
-
-
-def _answers(events: list[dict], key: str) -> dict[str, str]:
-    """The human's answers for `key` given since its last agent call, if any."""
-    found: dict[str, str] = {}
-    for event in events:
-        if event["type"] == "agent_started" and event.get("step") == key:
-            found = {}
-        elif event["type"] == "hitl_answered" and event.get("key") == key:
-            found = dict(event.get("answers") or {})
-    return found
-
-
-REOPENING = ("hitl_approved", "step_reopened")
-DENIED_SHOWN = 15  # commands listed in a blocked inbox
 DENIED_TEXT_MAX = 200
 READ_ONLY_DENIED = "This step runs read-only (`agents.claude.read_only_roles`): these denials are by design."
 READ_ONLY_REVERT = "Revert these before the run continues: a later step commits the whole work tree."
-READ_ONLY_EDITS_SHOWN = DENIED_SHOWN  # `read_only_edit` paths named in a stop; the event keeps them all
 
 
-def _approved(events: list[dict], key: str) -> dict | None:
-    """Since the last agent call on `key`: the latest approval of a runner stop on it, or the runner
-    reopening it (`step_reopened`, with the note for the session), if any."""
-    found = None
-    for event in events:
-        if event["type"] == "agent_started" and event.get("step") == key:
-            found = None
-        elif event["type"] in REOPENING and event.get("key") == key:
-            found = event
-    return found
-
-
-def _after_approval(events: list[dict], key: str) -> list[dict]:
-    """The events after the step was last approved or reopened: limits like fix attempts restart there."""
-    for index in range(len(events) - 1, -1, -1):
-        if events[index]["type"] in REOPENING and events[index].get("key") == key:
-            return events[index + 1 :]
-    return events
-
-
-def _violation_text(violations: list[Violation]) -> str:
-    """The violations for a stop's summary. The `read_only_edit` paths are listed once, where the first one is, each
-    quoted (`json.dumps`: a newline or a control character in a name stays on its line) and at most
-    `READ_ONLY_EDITS_SHOWN` of them, then `and <k> more`; the `guard_tripped` event keeps every path."""
-    edits = [v.detail for v in violations if v.kind == "read_only_edit"]
-    parts: list[str] = []
-    listed_edits = False
-    for v in violations:
-        if v.kind != "read_only_edit":
-            parts.append(f"{v.kind}: {v.detail}")
-        elif not listed_edits:
-            listed_edits = True
-            listed = ", ".join(json.dumps(path) for path in edits[:READ_ONLY_EDITS_SHOWN])
-            more = f" and {len(edits) - READ_ONLY_EDITS_SHOWN} more" if len(edits) > READ_ONLY_EDITS_SHOWN else ""
-            parts.append(f"read_only_edit: {listed}{more}")
-    return "; ".join(parts)
 
 
 # --------------------------------------------------------------------------- executor
@@ -828,7 +690,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             source = started.get("model_source") or "state"
         else:
             model, source = self.model_for(phase, step, role, agent_name)
-        sr = _StepRun(
+        sr = StepRun(
             phase=phase, step=step, key=key, mode=mode, role=role, agent_name=agent_name, agent=agent,
             model=model, effort=rec.get("effort") or self.cfg.effort.default, extra=extra, session=session,
             agent_profile=overlays.agent_profile(self.cfg, step),
@@ -856,7 +718,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             if level is None:
                 return "stopped"
             sr.effort = sizing.floor(level, judgement, self.cfg.effort.allowed)
-        reopened = _approved(since, key) if resuming else None
+        reopened = step_state.approved(since, key) if resuming else None
         if not self.dry_run and ((reopened is not None and reopened["type"] == "step_reopened"
                                   and reopened.get("reason") == "review") or (mode == "refine" and session)):
             self.escalate_effort(sr, "review")  # a review sent the step back to its session
@@ -866,23 +728,23 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         if resuming and session:
             self._load_pin(sr, rec, session)
             self._load_read_only(sr, rec, session)
-            turn = _Turn(self._continue_prompt(sr, _answers(since, key), _approved(since, key)), session)
+            turn = Turn(self._continue_prompt(sr, step_state.answers(since, key), step_state.approved(since, key)), session)
         elif mode == "refine" and session:
             self._load_pin(sr, rec, session)
             self._load_read_only(sr, rec, session)
-            turn = _Turn(self._refine_prompt(sr), session)
+            turn = Turn(self._refine_prompt(sr), session)
         elif takes_shared:
             sr.session = shared["session_id"]
             sr.effort = sizing.floor(shared.get("effort") or sr.effort, judgement, self.cfg.effort.allowed)
             self._load_pin(sr, shared, sr.session)
             self._load_read_only(sr, shared, sr.session)
-            turn = _Turn(self._prompt(sr, resume=sr.session), sr.session)
+            turn = Turn(self._prompt(sr, resume=sr.session), sr.session)
         elif resuming and reopened is not None and reopened["type"] == "step_reopened":
             # A step sent back that has no session (a wave member: its work was done in the wave's session) starts
             # fresh, led by the note it was reopened with.
-            turn = _Turn(f"{self._continue_prompt(sr, {}, reopened, result=False)}\n\n{self._prompt(sr)}", None)
+            turn = Turn(f"{self._continue_prompt(sr, {}, reopened, result=False)}\n\n{self._prompt(sr)}", None)
         else:
-            turn = _Turn(self._prompt(sr), None)
+            turn = Turn(self._prompt(sr), None)
         fixing = bool(fix_first) and not resuming
         if fixing:  # a gate step's session starts from the gate output (and a refine round's note)
             refine = current_refine(self.run, phase.name)
@@ -925,11 +787,11 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             sr.read_only_seen = sr.read_only_seen or any(
                 e["type"] == "agent_started" and (e.get("step") or e.get("key")) == key and e.get("read_only") is True
                 for e in since)
-            if (_approved(since, key) or {}).get("type") == "hitl_approved":
+            if (step_state.approved(since, key) or {}).get("type") == "hitl_approved":
                 sr.resume_tree = snapshot(self.worktree)
-            fresh = _after_approval(since, key)
-            sr.fixes = _count(fresh, "fix_attempt", key)
-            sr.rollovers = _count(fresh, "rolled_over", key)
+            fresh = step_state.after_approval(since, key)
+            sr.fixes = step_state.count(fresh, "fix_attempt", key)
+            sr.rollovers = step_state.count(fresh, "rolled_over", key)
             capped = [e for e in fresh if e["type"] == "session_capped" and e.get("key") == key]
             sr.wrap_ups = sum(1 for e in capped if e.get("wrap_up") is True)
             # A runner that died during the wrap-up turn: the resume is that turn again, with its caps and its prompt.
@@ -962,7 +824,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             if fixing:
                 sr.fixes = 1
                 self.run.emit("fix_attempt", key=key, attempt=1, gates=[r.name for r in fix_first or []])
-        sr.progress_mtime = _mtime(self.run.progress_path())
+        sr.progress_mtime = step_state.mtime(self.run.progress_path())
         return self._loop(sr, turn)
 
     def dry_agent_argv(self, phase: Phase, step: Step, key: str, extra: dict | None = None,
@@ -975,16 +837,16 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         role = role or step.role or DEFAULT_ROLE
         model, _source = self.model_for(phase, step, role, agent_name)
         effort = sizing.floor(self.cfg.effort.default, sizing.is_judgement(phase.name, role), self.cfg.effort.allowed)
-        sr = _StepRun(
+        sr = StepRun(
             phase=phase, step=step, key=key, mode="first", role=role, agent_name=agent_name, agent=agent,
             model=model, effort=effort, extra=self._step_extra(key, extra), session=None,
             agent_profile=overlays.agent_profile(self.cfg, step), dry=True,
         )
         self._set_caps(sr, None)
-        turn = _Turn(self._prompt(sr), None)
+        turn = Turn(self._prompt(sr), None)
         return agent.argv(self._agent_call(sr, turn, attempt=1))
 
-    def _set_caps(self, sr: _StepRun, turn_cap: int | None) -> None:
+    def _set_caps(self, sr: StepRun, turn_cap: int | None) -> None:
         """The step's per-call caps: `turn_cap` (a later doubt round's review) or the resolved turn cap, and the role's
         spend cap. An agent the config doesn't name keeps none."""
         if sr.agent_name not in self.cfg.agents:
@@ -1000,7 +862,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         budget = self.run.state.get("budget_usd") or self.cfg.defaults.run_budget_usd
         return not (budget and float(self.run.state.get("spend_usd") or 0.0) >= budget)
 
-    def _loop(self, sr: _StepRun, turn: _Turn) -> Outcome:
+    def _loop(self, sr: StepRun, turn: Turn) -> Outcome:
         while True:
             budget = self.run.state.get("budget_usd") or self.cfg.defaults.run_budget_usd
             spend = float(self.run.state.get("spend_usd") or 0.0)
@@ -1019,7 +881,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
                 if not go_on:  # paused or cancelled while the run cap held it
                     return "stopped"
                 called = self.call_or_fall_back(sr, turn)
-            if isinstance(called, _Turn):  # the step's own agent is not installed: it starts again on its phase's
+            if isinstance(called, Turn):  # the step's own agent is not installed: it starts again on its phase's
                 turn = called
                 continue
             if called.brief_error is not None:  # no agent ran: the session can't have its brief, so a fresh one starts
@@ -1083,7 +945,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
                 elif not sr.reminded:
                     sr.reminded = True
                     self.run.emit("result_reminded", key=sr.key, error=error)
-                    next_turn = _Turn(self._reminder_prompt(sr, error), sr.session)
+                    next_turn = Turn(self._reminder_prompt(sr, error), sr.session)
                 else:
                     self._stop(sr, "blocked", f"No valid result.json after a reminder: {error}")
                     next_turn = None
@@ -1129,7 +991,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
                     shown_needles = ", ".join(f"`{clean_fact(n)}`" for n in missing)
                     error = f"citation missing from the spec: {shown_needles}"
                     self.run.emit("result_reminded", key=sr.key, error=error)
-                    turn = _Turn(self._citation_prompt(sr, shown_needles), sr.session)
+                    turn = Turn(self._citation_prompt(sr, shown_needles), sr.session)
                     continue
 
             failed = self._failed_gates(sr)
@@ -1155,7 +1017,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
                              for r in failed if r.name in sr.failed_paths}
                     self.run.emit("fix_attempt", key=sr.key, attempt=sr.fixes, gates=[r.name for r in failed],
                                   **({"failed_paths": shown} if shown else {}))
-                    turn = _Turn(self._fix_prompt(sr, failed), sr.session)
+                    turn = Turn(self._fix_prompt(sr, failed), sr.session)
                     continue
                 names = ", ".join(r.name for r in failed)
                 return self._stop(
@@ -1165,7 +1027,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             if sr.key == verification.VERIFY_KEY and not (self.dry_run or sr.dry):
                 text = self.check_proof(sr)
                 if text is not None:  # one reminder: verify runs what it claimed, or moves the claim to `not_verified`
-                    turn = _Turn(f"{text}\n\n{self._result_partial(sr)}", sr.session)
+                    turn = Turn(f"{text}\n\n{self._result_partial(sr)}", sr.session)
                     continue
             return self._finish(sr, result)
 
@@ -1193,7 +1055,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             return min(minutes, quiet) * 60, tool
         return idle, tool
 
-    def _agent_call(self, sr: _StepRun, turn: _Turn, attempt: int) -> AgentCall:
+    def _agent_call(self, sr: StepRun, turn: Turn, attempt: int) -> AgentCall:
         idle_s, tool_idle_s = self._idle_s(sr.read_only)
         max_turns, budget_usd = self._call_caps(sr, bool(turn.wrap_up))
         return AgentCall(
@@ -1265,13 +1127,13 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             return True
         return conn is not None and conn.token == integrations.AZ_CLI
 
-    def _forbid(self, sr: _StepRun) -> list[str]:
+    def _forbid(self, sr: StepRun) -> list[str]:
         """What this step may not change on top of `guardrails.forbidden_paths`: its own `forbid`, plus the lane's
         (`vuln.forbidden`: the scanner ignore files in a vuln run, for every agent step, `ci`'s fix session too)."""
         return [*sr.step.forbid, *vuln.forbidden(self.cfg, str(self.run.state.get("pipeline") or ""))]
 
     @staticmethod
-    def _call_caps(sr: _StepRun, wrap_up: bool) -> tuple[int | None, float | None]:
+    def _call_caps(sr: StepRun, wrap_up: bool) -> tuple[int | None, float | None]:
         """A call's turn and spend caps: the step's own, or a wrap-up turn's (`WRAP_UP_TURNS`, and
         `WRAP_UP_BUDGET_USD` but never more than the step's spend cap, none when the step has none)."""
         if not wrap_up:
@@ -1288,10 +1150,10 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
                 return int(windows[name])
         return None
 
-    def _call(self, sr: _StepRun, turn: _Turn) -> _Called:
+    def _call(self, sr: StepRun, turn: Turn) -> Called:
         missing = self._ensure_brief(sr)  # right before the call: the file the CLI reads is the pinned text
         if missing is not None:
-            return _Called(None, "", brief_error=missing)
+            return Called(None, "", brief_error=missing)
         workspace.prepare(self.run)  # fresh copies of the inputs; whatever the agent left there is replaced
         workspace.clear_result(self.run, sr.key)  # a stale result must never count
         attempt = (self.run.state["steps"].get(sr.key) or {}).get("attempts", 0) + 1
@@ -1338,10 +1200,10 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         if self._fenced(sr.step, sr.key) and sr.reconcile_base is not None:  # before the snapshot: it runs `git add`
             planted = git_state_changes(self.worktree, sr.reconcile_base)
             if planted:
-                return _Called(outcome, sr.start_tree, planted)
-        return _Called(outcome, snapshot(self.worktree))
+                return Called(outcome, sr.start_tree, planted)
+        return Called(outcome, snapshot(self.worktree))
 
-    def _note_ignored_settings(self, sr: _StepRun, outcome: AgentOutcome) -> None:
+    def _note_ignored_settings(self, sr: StepRun, outcome: AgentOutcome) -> None:
         """Say once per run (`cli_setting_ignored`) when the CLI did not honour `cache_ttl` or `lean`. Only a Claude
         run call is checked; the run goes on."""
         spec = self.cfg.agents.get(sr.agent_name)
@@ -1351,7 +1213,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             if setting not in self.run.state["cli_settings_ignored"]:
                 self.run.emit("cli_setting_ignored", key=sr.key, setting=setting, agent=sr.agent_name)
 
-    def _record_lessons(self, sr: _StepRun, turn: _Turn) -> None:
+    def _record_lessons(self, sr: StepRun, turn: Turn) -> None:
         """A fresh session's prompt carries the lessons: record which ones (and their digest), and which a size
         limit dropped. Only a prompt that really holds the selected text counts, so the record is what the agent saw."""
         picked = _lessons(self.cfg, self.ctx.repo, sr.key.split("/")[0], date.today())
@@ -1360,7 +1222,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         if picked.ids and picked.text.rstrip("\n") in turn.prompt:
             self.run.emit("lessons_injected", key=sr.key, ids=list(picked.ids), digest=picked.digest)
 
-    def _read_result(self, sr: _StepRun) -> tuple[StepResult | None, str]:
+    def _read_result(self, sr: StepRun) -> tuple[StepResult | None, str]:
         """The agent's result, read from the workspace into the run directory's copy and checked there."""
         why = workspace.take_result(self.run, sr.key)
         if why:
@@ -1372,15 +1234,15 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
 
     # -- outcomes
 
-    def _effort_change(self, sr: _StepRun, called: _Called, result: StepResult) -> _Turn:
+    def _effort_change(self, sr: StepRun, called: Called, result: StepResult) -> Turn:
         """Always refuse: the runner sizes each step before it starts, so no prompt offers a change."""
         requested = str(result.effort)
         why = "the runner sizes each step before it starts"
         self.run.emit("effort_refused", key=sr.key, requested=requested, reason=why, agent_reason=result.reason)
         note = f"Your effort change to `{requested}` was refused: {why}. Carry on with the step at `{sr.effort}`."
-        return _Turn(f"{note}\n\n{self._result_partial(sr)}", sr.session)
+        return Turn(f"{note}\n\n{self._result_partial(sr)}", sr.session)
 
-    def _hold(self, sr: _StepRun, turn: _Turn, why: Interruption) -> _Turn | None:
+    def _hold(self, sr: StepRun, turn: Turn, why: Interruption) -> Turn | None:
         """The agent cannot work for now: wait, then return the next turn, or None when the run stopped.
 
         A usage limit waits for its reset, with no cap, since waiting is free. An outage backs off until
@@ -1412,7 +1274,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             return None
         if turn.wrap_up:  # a wrap-up turn is sent again as it was, with its caps, whether or not it reached the model
             return turn
-        return _Turn(self._continue_prompt(sr, {}), sr.session) if why.reached_model else turn
+        return Turn(self._continue_prompt(sr, {}), sr.session) if why.reached_model else turn
 
     def _wait_until(self, until: float) -> bool:
         """Sleep until `until` (epoch seconds); False as soon as a human paused or ended the run."""
@@ -1422,7 +1284,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             time.sleep(min(HOLD_POLL_S, max(0.0, until - time.time())))
         return not halted(self.run.refresh()["status"])
 
-    def _rollover(self, sr: _StepRun, outcome: AgentOutcome) -> _Turn | None:
+    def _rollover(self, sr: StepRun, outcome: AgentOutcome) -> Turn | None:
         """The session crossed `rollover_pct`: continue in a fresh one, or stop past `max_rollovers`. (`_loop` stops a
         wrap-up turn's rollover as the cap's kind before this: 3 turns can't do the step in a fresh session.)"""
         self.run.emit("rolled_over", key=sr.key, session_id=outcome.session_id, context_pct=outcome.context_pct)
@@ -1442,9 +1304,9 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             f"Continue the step from `{values['progress']}` and `{values['handoff']}`: read them first, "
             "check the work tree, and do not redo finished work."
         )
-        return _Turn(f"{lead}\n\n{self._prompt(sr)}", None)
+        return Turn(f"{lead}\n\n{self._prompt(sr)}", None)
 
-    def _fresh_refine(self, sr: _StepRun, gone: str) -> _Turn:
+    def _fresh_refine(self, sr: StepRun, gone: str) -> Turn:
         """A refine round could not resume the step's session (expired, rolled over): a fresh session gets
         the same prompt plus `progress.md` and `handoff.md`, at the same effort."""
         self.run.emit("resume_failed", key=sr.key, session_id=gone, effort=sr.effort)
@@ -1455,9 +1317,9 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             f"Read `{values['progress']}` and `{values['handoff']}` first: they say what the step did before. "
             "Then check the work tree and refine the step's existing output; do not start over."
         )
-        return _Turn(f"{lead}\n\n{self._prompt(sr)}", None)
+        return Turn(f"{lead}\n\n{self._prompt(sr)}", None)
 
-    def _failed_gates(self, sr: _StepRun) -> list[GateResult] | None:
+    def _failed_gates(self, sr: StepRun) -> list[GateResult] | None:
         """The step's gates, then its doc checks (`checks:`, on the diff since the step started); the failed ones.
         None when the step stopped or the run was halted while a timed-out gate waited (`_settle_timeouts`).
 
@@ -1508,7 +1370,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             results += checks
         return [] if gates_ok(results) else [r for r in results if not (r.passed or r.skipped)]
 
-    def _settle_timeouts(self, sr: _StepRun, results: list[GateResult], tree: str) -> list[GateResult] | None:
+    def _settle_timeouts(self, sr: StepRun, results: list[GateResult], tree: str) -> list[GateResult] | None:
         """A gate that timed out is no fault of the code the session wrote, so it costs no fix attempt: the runner
         waits (up to the longest timeout among the timed-out gates) for the full-tier gates other runs had running
         when it timed out (`gate_registry`), then runs just the timed-out gates once more.
@@ -1552,7 +1414,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         by_name = {r.name: r for r in retry}
         return [by_name.get(r.name, r) if r.timed_out else r for r in results]
 
-    def _gate_tier(self, sr: _StepRun, tree: str) -> dict:
+    def _gate_tier(self, sr: StepRun, tree: str) -> dict:
         """`run_gates_reusing`'s `tier` and `changed` for the step: at `gate_tier: affected`, the paths that differ
         between the commit the step started on and `tree`. A step with no start commit runs the full tier.
 
@@ -1593,20 +1455,20 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         left = ci_evidence.untested([p for p in changed if p not in mapped], patterns) if patterns else []
         return [*changed, *dict.fromkeys(src for src, _ in edges)], left
 
-    def _note_untested(self, sr: _StepRun) -> None:
+    def _note_untested(self, sr: StepRun) -> None:
         """Record `untested_paths` once for a verify gate set that ran on CI's evidence, when it has paths."""
         scope = self._ci_scope(sr.step) if self._ci_verifies(sr.key) else None
         if scope and scope[1]:
             self.run.emit("untested_paths", key=sr.key, paths=scope[1])
 
-    def _last_fix_gates(self, sr: _StepRun) -> list[str]:
+    def _last_fix_gates(self, sr: StepRun) -> list[str]:
         """The gates the step's latest `fix_attempt` named: the ones its fix was for."""
         attempts = [e for e in self.run.events.read() if e["type"] == "fix_attempt" and e.get("key") == sr.key]
         return [str(name) for name in (attempts[-1].get("gates") or [])] if attempts else []
 
     # -- G2: a fix round starts with the failed tests, and a step runs a gate's full set at most twice
 
-    def _full_failures(self, sr: _StepRun, gate: str) -> int:
+    def _full_failures(self, sr: StepRun, gate: str) -> int:
         """How many full-tier runs of `gate` failed (not skipped, not timed out) at `sr.key` since the step's latest
         `step_started` or approval (an approved stop starts the step's budget again, as it does `fix_attempts`).
         Read from the events, so the count survives a restart."""
@@ -1617,7 +1479,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
                    and e.get("gate") == gate and e.get("tier", "full") == "full" and not e.get("passed")
                    and not e.get("skipped") and not e.get("timed_out"))
 
-    def _note_failed_paths(self, sr: _StepRun, failed: list[GateResult]) -> None:
+    def _note_failed_paths(self, sr: StepRun, failed: list[GateResult]) -> None:
         """Fill `sr.failed_paths` for each failed full-tier result of a gate that has an `affected` command: the
         files its report (else its output tail) names (`gate_report.failed_paths`). `[]` when none is named."""
         runs = [(r, g.affected.paths) for r in failed if r.tier == "full" and not r.skipped and not r.timed_out
@@ -1635,7 +1497,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
                               capture_output=True, text=True, encoding="utf-8", errors="surrogateescape", check=False)
         return {p for p in proc.stdout.split("\0") if p} if proc.returncode == 0 else set()
 
-    def _failed_first(self, sr: _StepRun, names: list[str], tree: str) -> list[GateResult] | None:
+    def _failed_first(self, sr: StepRun, names: list[str], tree: str) -> list[GateResult] | None:
         """The affected-tier round of a fix attempt: each of `names` (the gates the last fix was for) that has an
         `affected` command and failed files on record runs on those files plus what changed since its latest full
         failure, one gate at a time. Returns the results that failed, or None when nothing ran or all passed (the
@@ -1665,12 +1527,12 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             failed += [r for r in got if not (r.passed or r.skipped or r.timed_out)]
         return failed or None
 
-    def _finish(self, sr: _StepRun, result: StepResult) -> Outcome:
+    def _finish(self, sr: StepRun, result: StepResult) -> Outcome:
         if self._fenced(sr.step, sr.key):  # checked again after the gates, before any snapshot or commit
             outside = self._outside_output(sr)
             if outside:
                 return self._fail(sr, outside)
-        if _mtime(self.run.progress_path()) in (None, sr.progress_mtime):
+        if step_state.mtime(self.run.progress_path()) in (None, sr.progress_mtime):
             self.run.emit("progress_not_updated", key=sr.key)
         sha = None
         tree = snapshot(self.worktree) if sr.step.gates else None  # what the gates passed on, for later checks
@@ -1703,7 +1565,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         self.run.emit("step_finished", key=sr.key, status="done", summary=result.summary, sha=sha, **extra)
         return "done"
 
-    def _record_output(self, sr: _StepRun) -> list[Violation]:
+    def _record_output(self, sr: StepRun) -> list[Violation]:
         """After a step committed its `output`: put the path in the run's backlog item when it is the run's spec or
         plan (`backlog_writes.after_output`). The violations that fail the step when the runner's own commit is refused;
         none when the step wrote nothing to record."""
@@ -1718,7 +1580,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             return [Violation("guard_violation", str(exc))]
         return []
 
-    def _remember_code_map(self, sr: _StepRun, result: StepResult) -> None:
+    def _remember_code_map(self, sr: StepRun, result: StepResult) -> None:
         """Keep the code map a finished step reported, once per entry (any case). A stopped step never gets here."""
         known = {str(c.get("text")).casefold() for c in self.run.state.get("code_map") or []}
         for entry in result.code_map:
@@ -1726,7 +1588,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
                 known.add(entry.casefold())
                 self.run.emit("code_noted", text=entry, key=sr.key)
 
-    def _remember_lessons_cited(self, sr: _StepRun, result: StepResult) -> None:
+    def _remember_lessons_cited(self, sr: StepRun, result: StepResult) -> None:
         """One `lesson_cited` per lesson a finished step cites that the step's latest `lessons_injected` carried;
         an id that was not injected is ignored. A stopped step never gets here."""
         if not result.lessons_cited:
@@ -1743,7 +1605,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         return any(e["type"] == "budget_soft_reached" and e.get("soft_usd") == soft for e in self.run.events.read())
 
     @staticmethod
-    def _refused_flag_summary(sr: _StepRun, flag: str | None) -> str:
+    def _refused_flag_summary(sr: StepRun, flag: str | None) -> str:
         """The CLI refused a flag before the session started: name it and the way out. No retry fixes it. A flag the
         runner passes means a CLI too old for it, so the key that drops it comes first and the other key second (the
         same CLI refuses that one next); any other flag came from the pack's own args."""
@@ -1765,18 +1627,18 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         return (f"{start}: run sessions need Claude Code {CLAUDE_MIN_VERSION} or later. Update the CLI, or turn the "
                 f"flag off: {first}, and {second}.")
 
-    def _stop(self, sr: _StepRun, kind: str, summary: str, extra: str = "") -> Outcome:
+    def _stop(self, sr: StepRun, kind: str, summary: str, extra: str = "") -> Outcome:
         raise_hitl(self.cfg, self.run, kind, sr.key, summary, extra=extra)
         return "stopped"
 
     # -- caps
 
-    def _wrap_up_turn(self, sr: _StepRun, cap: str) -> _Turn:
+    def _wrap_up_turn(self, sr: StepRun, cap: str) -> Turn:
         """The wrap-up turn after `cap`: the same session, told to write its result now."""
-        return _Turn(f"{WRAP_UP_PROMPT.format(cap=CAP_WORDS[cap])}\n\n{self._result_partial(sr)}", sr.session,
+        return Turn(f"{WRAP_UP_PROMPT.format(cap=CAP_WORDS[cap])}\n\n{self._result_partial(sr)}", sr.session,
                      wrap_up=cap)
 
-    def _cap_value(self, sr: _StepRun, cap: str, wrapped: bool) -> int | float | None:
+    def _cap_value(self, sr: StepRun, cap: str, wrapped: bool) -> int | float | None:
         """The cap in force on the call that hit `cap`: its turns or its USD (a wrap-up turn's own when `wrapped`)."""
         turns, usd = self._call_caps(sr, wrapped)
         if cap != "turns":
@@ -1785,13 +1647,13 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             return self.cfg.agents[sr.agent_name].max_turns
         return turns
 
-    def _emit_capped(self, sr: _StepRun, cap: str, turn: _Turn, wrap_up: bool) -> None:
+    def _emit_capped(self, sr: StepRun, cap: str, turn: Turn, wrap_up: bool) -> None:
         """`session_capped`: the call hit `cap`; `wrap_up` says a wrap-up turn follows (the count `run_agent_step`
         reads back after a restart)."""
         self.run.emit("session_capped", key=sr.key, cap=cap, session_id=sr.session,
                       limit=self._cap_value(sr, cap, bool(turn.wrap_up)), wrap_up=wrap_up)
 
-    def _capped(self, sr: _StepRun, cap: str, turn: _Turn) -> _Turn | None:
+    def _capped(self, sr: StepRun, cap: str, turn: Turn) -> Turn | None:
         """An editing step's call hit `cap` with no valid result: its one wrap-up turn, or a stop as the cap's kind
         when that turn is used (this is it, or one ran since the last approval or reopen)."""
         if turn.wrap_up or sr.wrap_ups >= 1:
@@ -1802,7 +1664,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         self._emit_capped(sr, cap, turn, wrap_up=True)
         return self._wrap_up_turn(sr, cap)
 
-    def _cap_stop(self, sr: _StepRun, cap: str, result: StepResult | None, wrapped: bool, how: str | None = None) -> None:
+    def _cap_stop(self, sr: StepRun, cap: str, result: StepResult | None, wrapped: bool, how: str | None = None) -> None:
         """Stop as `turn_cap` or `budget_cap`. The agent's own text (the wrap-up's summary and `signals.todo`) goes
         through `clean_fact`, one line each; the ways out are `hitl._how_to_go_on`'s, never the agent's. `how` says why
         a wrap-up turn did not finish when no call answered (it is cleaned the same way)."""
@@ -1835,7 +1697,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
                 extra = "### Left to do\n\n" + "\n".join(lines)
         self._stop(sr, CAP_KINDS[cap], summary, extra=extra)
 
-    def _outside_output(self, sr: _StepRun, missing_ok: bool = False) -> list[Violation]:
+    def _outside_output(self, sr: StepRun, missing_ok: bool = False) -> list[Violation]:
         """For a fenced step (`_fenced`): what in the tree is more than an edit of its `output`, against the step's
         baseline (`gitops.outside_only`). A step with no `output` has nothing it may edit, and one with no baseline has
         nothing to be checked against: both are violations too. With `missing_ok`, a step that is not a reconcile step
@@ -1852,7 +1714,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             found = [v for v in found if v.detail != missing]
         return found
 
-    def _reconcile_start(self, sr: _StepRun, fresh: bool) -> list[Violation]:
+    def _reconcile_start(self, sr: StepRun, fresh: bool) -> list[Violation]:
         """The baseline a reconcile step is checked against, then the check itself.
 
         The git state (`gitops.git_state`) is the one recorded at the step's first start in the run, kept across
@@ -1892,9 +1754,9 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         self.run.emit("reconcile_baseline", key=sr.key, baseline=base)
         return self._outside_output(sr, missing_ok=True)
 
-    def _fail(self, sr: _StepRun, violations: list[Violation]) -> Outcome:
+    def _fail(self, sr: StepRun, violations: list[Violation]) -> Outcome:
         """A guard tripped: the step fails with no retry, and a human looks at the tree."""
-        summary = f"Guard violation in {sr.key}: {_violation_text(violations)}"
+        summary = f"Guard violation in {sr.key}: {step_state.violation_text(violations)}"
         if sr.step.reconciles and any(v.kind == "outside_output" for v in violations):
             summary += (". Remove or revert the file(s) named here before you approve or reject: a later step commits "
                         "the whole work tree.")
@@ -1907,17 +1769,17 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
 
     # -- prompt pieces
 
-    def _rec(self, sr: _StepRun) -> dict:
+    def _rec(self, sr: StepRun) -> dict:
         return {**(self.run.state["steps"].get(sr.key) or {}), "agent": sr.agent_name, "role": sr.role}
 
     def _step_extra(self, key: str, extra: dict | None) -> dict:
         """`extra` plus the result path, written out because a headless agent cannot read its environment."""
         return {**(extra or {}), "result_file": str(self.run.agent_result_path(key)), "phase": key.split("/")[0]}
 
-    def _values(self, sr: _StepRun) -> dict[str, str]:
+    def _values(self, sr: StepRun) -> dict[str, str]:
         return _values(self.cfg, sr.step, self.ctx, sr.extra)
 
-    def _prompt(self, sr: _StepRun, resume: str | None = None) -> str:
+    def _prompt(self, sr: StepRun, resume: str | None = None) -> str:
         """The step's prompt for a turn that resumes session `resume`, or for a fresh session when it is None.
 
         A fresh session (the first turn, a rollover, a refine round whose session is gone)
@@ -1939,7 +1801,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
 
     # -- read-only roles (`agents.<name>.read_only_roles`)
 
-    def _decide_read_only(self, sr: _StepRun) -> None:
+    def _decide_read_only(self, sr: StepRun) -> None:
         """A fresh session's read-only setting (`sr.read_only`): its role is one of the agent's `read_only_roles`, the
         agent takes the setting, and the allow rule can name the workspace exactly. A workspace path it can't name runs
         the step as before, never read-only, and says so once per run (`read_only_skipped`); a dry run says nothing."""
@@ -1956,7 +1818,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             return
         sr.read_only = sr.read_only_seen = True
 
-    def _set_read_only_note(self, sr: _StepRun) -> None:
+    def _set_read_only_note(self, sr: StepRun) -> None:
         """A fresh read-only session's `{read_only_note}`: the note (its `{progress}` filled in here, because a value's
         own placeholders are never filled) and the table of the run's gate results to date when it has any. Any other
         fresh session, or a resumed turn, has none: a resumed session was told at its start."""
@@ -1967,19 +1829,19 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             extra["read_only_note"] = f"{note}\n\n{table}" if table else note
         sr.extra = extra
 
-    def _load_read_only(self, sr: _StepRun, row: dict, session: str) -> None:
+    def _load_read_only(self, sr: StepRun, row: dict, session: str) -> None:
         """A resumed session's read-only setting, from its step row (`agent_started.read_only`), whatever the config
         says now. A session from before the setting, or a row whose setting belongs to another session, is False."""
         sr.read_only = row.get("read_only") is True and row.get("read_only_session") == session
         sr.read_only_seen = sr.read_only_seen or sr.read_only
 
-    def _guard_read_only(self, sr: _StepRun) -> bool:
+    def _guard_read_only(self, sr: StepRun) -> bool:
         """The tree guard's `read_only` (`check_step`): this session is read-only, or an earlier session of the step
         since its baseline was (`read_only_seen`), whatever a fresh session decided since. The argv and the prompt
         follow `sr.read_only` alone."""
         return sr.read_only or sr.read_only_seen
 
-    def _self_contained(self, sr: _StepRun) -> bool:
+    def _self_contained(self, sr: StepRun) -> bool:
         """The call gets no skills listing (`--disable-slash-commands`), so its prompt names skill files, not skills: a
         read-only session, a reconcile step and the record step."""
         record = self.cfg.record_step
@@ -2006,7 +1868,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
 
     # -- the run brief
 
-    def _decide_brief(self, sr: _StepRun) -> None:
+    def _decide_brief(self, sr: StepRun) -> None:
         """A fresh session's brief: built and written (`sr.brief`, `sr.brief_text`) when this executor gives briefs,
         `context.run_brief` is on and the agent takes one; a brief that can't be built or written gives none, and
         the reason goes on the call's `agent_started` (`sr.brief_skipped`). A dry run builds it and writes nothing."""
@@ -2029,7 +1891,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         sr.brief, sr.brief_text = pin, text
         self._brief_texts[pin["sha256"]] = (text, pin)
 
-    def _build_brief(self, sr: _StepRun, phase_name: str, role: str) -> tuple[str, dict] | str:
+    def _build_brief(self, sr: StepRun, phase_name: str, role: str) -> tuple[str, dict] | str:
         try:
             body = _template(self.cfg, sr.step.prompt or DEFAULT_TEMPLATE).strip()
         except (OSError, UnicodeError) as exc:
@@ -2045,7 +1907,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             return f"the brief file could not be written: {exc}"[:BRIEF_REASON_MAX]
         return None
 
-    def _load_pin(self, sr: _StepRun, row: dict, session: str) -> None:
+    def _load_pin(self, sr: StepRun, row: dict, session: str) -> None:
         """A resumed session's pin, from its step row in state; its text when this executor wrote it, else rebuilt
         before the call. A pin that is malformed (`_pin_ok`) or bound to another session than `session` (the row's
         `brief_session`) is refused at the call (`sr.brief_invalid`), which then starts a fresh session."""
@@ -2058,7 +1920,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         cached = self._brief_texts.get(str(sr.brief.get("sha256"))) if sr.brief is not None else None
         sr.brief_text = cached[0] if cached is not None and _same_flags(cached[1], sr.brief) else None
 
-    def _ensure_brief(self, sr: _StepRun) -> str | None:
+    def _ensure_brief(self, sr: StepRun) -> str | None:
         """Before every call of a session with a pin: the pinned file holds exactly the pinned text. The text is the
         one kept in memory, or after a restart `build_brief` run again for the pinned phase and role; it must have the
         pinned digest and flags, and the pinned path must be this run's brief file named by that digest. Why the call
@@ -2092,7 +1954,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         self._brief_texts[sha] = (text, pin)
         return None
 
-    def _replace_brief(self, sr: _StepRun, turn: _Turn, why: str) -> _Turn | None:
+    def _replace_brief(self, sr: StepRun, turn: Turn, why: str) -> Turn | None:
         """The session's brief can't be given to its next call (a template changed between a shared session's tasks,
         an engine upgrade, a tampered file): a fresh session, which records a new pin, as `_rollover` does. A fresh
         session whose own brief failed this way goes on without one, so this never loops. A resumed turn's own message
@@ -2116,9 +1978,9 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             if old_lead and carried.startswith(old_lead):  # the fresh prompt has the step's lead already, whole
                 carried = carried[len(old_lead):].strip()
             prompt = f"{prompt.rstrip()}\n\n{BRIEF_CARRIED}\n\n{carried}\n"
-        return _Turn(prompt, None)
+        return Turn(prompt, None)
 
-    def _fresh_session(self, sr: _StepRun) -> str:
+    def _fresh_session(self, sr: StepRun) -> str:
         """The step goes on in a fresh session (a rollover, a refine round whose session is gone, a replaced brief).
         That session has seen nothing, so a lead built with the gate excerpt for a resumed session is built again with
         the whole report. Returns the lead it had before."""
@@ -2129,13 +1991,13 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             sr.lead = f"{self._fix_lead(sr, failed, 1, excerpt=False)}{note}"
         return old
 
-    def _result_partial(self, sr: _StepRun) -> str:
+    def _result_partial(self, sr: StepRun) -> str:
         """What a resume turn ends with: the one-line reminder, which names the result file. A session with no brief
         has no `_result.md` in its system prompt, so the contract follows the reminder."""
         text = RESULT_REMINDER if sr.brief is not None else f"{RESULT_REMINDER}\n\n{_template(self.cfg, RESULT).strip()}"
         return fmt(text, self._values(sr)).strip() + "\n"
 
-    def _refine_prompt(self, sr: _StepRun) -> str:
+    def _refine_prompt(self, sr: StepRun) -> str:
         """A refine round that resumes its session: the note and what it needs, no more. The session already holds the
         step (its preamble, head and body, or its brief), so there is no preamble, no step head and no body again, only
         the lead (gate output, when the round starts in a fix), the refine template filled in, the overlay's skill
@@ -2154,7 +2016,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         text = "\n\n".join(parts) + "\n"
         return f"{sr.lead}\n\n{text}" if sr.lead else text
 
-    def _continue_prompt(self, sr: _StepRun, answers: dict[str, str], approved: dict | None = None,
+    def _continue_prompt(self, sr: StepRun, answers: dict[str, str], approved: dict | None = None,
                          result: bool = True) -> str:
         if answers:
             lines = "\n".join(f"{qid}: {text}" for qid, text in answers.items())
@@ -2187,14 +2049,14 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         answered = [e for e in self.run.events.read() if e["type"] == "hitl_answered" and e.get("key") == key]
         return answered[-1].get("by") if answered else None
 
-    def _reminder_prompt(self, sr: _StepRun, error: str) -> str:
+    def _reminder_prompt(self, sr: StepRun, error: str) -> str:
         return (
             f"The runner found no valid result.json for this step ({error}). "
             "If the step is finished, write the result file now; otherwise finish the step first.\n\n"
             f"{self._result_partial(sr)}"
         )
 
-    def _citation_prompt(self, sr: _StepRun, needles: str) -> str:
+    def _citation_prompt(self, sr: StepRun, needles: str) -> str:
         return (
             f"The runner answered a question from a precedent, and the spec has no citation of it yet: {needles}. "
             "End the decision's line with the citation, as `(precedent: <that source>)`, under a "
@@ -2211,7 +2073,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             return None
         return proc.stdout if proc.returncode == 0 else None
 
-    def _citations_due(self, sr: _StepRun, tree: str) -> list[str]:
+    def _citations_due(self, sr: StepRun, tree: str) -> list[str]:
         """The needles of the applied precedents this step must cite in the spec; empty unless it changed the spec
         (`tree` is the work tree after the step; the caller asks only for a `done` result). A record step owes only its
         own question's citation, any other step the phase's. A precedent the spec already cites at the step's start is
@@ -2240,7 +2102,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
                 needles.append(needle)
         return needles
 
-    def _missing_citations(self, sr: _StepRun, tree: str) -> list[str]:
+    def _missing_citations(self, sr: StepRun, tree: str) -> list[str]:
         """The due needles that no line the step added to the spec contains (a plain substring test)."""
         needles = self._citations_due(sr, tree)
         if not needles:
@@ -2272,7 +2134,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         """The inbox section naming what was denied since the last approval, each once, so one fix covers it. A
         `read_only` step's denials are by design, so no rule is suggested for them."""
         seen: dict[str, None] = {}
-        for event in _after_approval(self.run.events.read(), key):
+        for event in step_state.after_approval(self.run.events.read(), key):
             if event["type"] == "permission_denied" and event.get("key") == key:
                 tool_input = event.get("input") if isinstance(event.get("input"), dict) else {}
                 target = tool_input.get("command") or tool_input.get("file_path") or ""
@@ -2292,7 +2154,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
     def _gate_report(self, failed: list[GateResult]) -> str:
         return failure_report(failed)
 
-    def _fix_lead(self, sr: _StepRun, failed: list[GateResult], attempt: int, excerpt: bool) -> str:
+    def _fix_lead(self, sr: StepRun, failed: list[GateResult], attempt: int, excerpt: bool) -> str:
         """The fix turn's lead. A session that has seen this step gets `excerpt`: the gate output cut to
         `context.resume_gate_lines`, each gate's log path kept. A step that starts fresh gets the whole report."""
         lead = (
@@ -2304,7 +2166,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         report = resume_report(failed, self.cfg.context.resume_gate_lines) if excerpt else self._gate_report(failed)
         return f"{lead}\n\n{report}"
 
-    def _fix_prompt(self, sr: _StepRun, failed: list[GateResult]) -> str:
+    def _fix_prompt(self, sr: StepRun, failed: list[GateResult]) -> str:
         return f"{self._fix_lead(sr, failed, sr.fixes, excerpt=True)}\n\n{self._result_partial(sr)}"
 
     def _uncommitted_forbidden(self, tree: str) -> list[str]:

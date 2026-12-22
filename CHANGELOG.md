@@ -9,6 +9,9 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [3.97] - 2026-12-21
 
+### Changed
+
+- `lanes.py`'s step state types and event readers moved into `step_state.py` (no behaviour change).
 ### Fixed
 
 - The settings save can turn GitHub Enterprise on for a connection whose token is `env:NAME` when NAME is set to a token-shaped value (issue #263); it used to be refused with no way to satisfy it.

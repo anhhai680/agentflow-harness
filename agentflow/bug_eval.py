@@ -78,7 +78,7 @@ KILL_WAIT_S = 5
 
 @dataclass(frozen=True)
 class GateStepRef:
-    """What `_fail` and `_stop` read of a step run (`lanes._StepRun`), for a gate step that has no session."""
+    """What `_fail` and `_stop` read of a step run (`step_state.StepRun`), for a gate step that has no session."""
 
     key: str
     step: Step
