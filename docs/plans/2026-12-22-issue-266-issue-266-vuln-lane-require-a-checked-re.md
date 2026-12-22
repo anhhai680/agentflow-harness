@@ -308,7 +308,6 @@ Commit message: `Make sync-prs skip the pull requests of vuln runs`
 ### Task 4: Triage facts, prompts and the patch skill
 
 **Depends on:** none
-**Parallel group:** A
 
 **Files:**
 - Modify: `agentflow/flow_control.py:87`, `agentflow/prompts/vuln_triage.md`, `agentflow/prompts/vuln_patch.md`, `agentflow/prompts/vuln_review.md`, `agentflow/skills/agentflow-patch/SKILL.md`, `agentflow/pack_fix.py` (`RETIRED`)
