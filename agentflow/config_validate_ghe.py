@@ -2,10 +2,8 @@
 that needs one, the keychain tool and the forge and tracker pair. Nothing here reads a token or imports `ghe_auth`."""
 from __future__ import annotations
 
-import shutil
-import sys
-
 from agentflow import integrations, integrations_run, layers
+from agentflow.config_validate_rules import _keychain_problem
 
 NEEDS_ONE = "GitHub Enterprise is on, so it needs at least one connection (hostname, organization, token)."
 IN_PACK = "is a personal setting a pack may never hold; put it in Your settings (your user config)"
@@ -32,12 +30,11 @@ class _GheChecks:
             return
         if raw is None or raw == []:
             self.error("github_enterprise.connections", NEEDS_ONE)
-        tool = "security" if sys.platform == "darwin" else "secret-tool"
-        if shutil.which(tool) is None:
+        problem = _keychain_problem("env:NAME or file")
+        if problem:
             for conn in conns:
                 if conn.token == "keychain":
-                    self.error(f"github_enterprise.connections[{conn.index}].token", f"token: keychain needs `{tool}` "
-                               "on PATH, and it is missing; use env:NAME or file")
+                    self.error(f"github_enterprise.connections[{conn.index}].token", f"token: {problem}")
 
     def ghe_pair(self) -> None:
         """D14: a `forge.host` and `tracker.kind` pair that names GitHub Enterprise and is not one it supports."""
