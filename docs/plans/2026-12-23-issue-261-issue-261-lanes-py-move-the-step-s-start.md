@@ -58,7 +58,7 @@ One task, because no alias is kept: the module, `Executor` and the test's patche
 - Consumes: `step_state.StepRun`, `step_state.mtime`, `step_state.violation_text`; what `Executor` provides (Step 2's annotations).
 - Produces: `agentflow.step_output_lane.StepOutput` and `agentflow.step_output_lane.READ_ONLY_REVERT`.
 
-- [ ] **Step 1: Point the existing test at the new module**
+- [x] **Step 1: Point the existing test at the new module**
 
 Line 16 becomes `from agentflow import conditions, doubt, lanes, metrics, step_output_lane`. The two patch lines of `test_the_reconcile_commit_holds_only_the_artifact_even_unchecked` become three; its assertions do not change:
 
@@ -71,7 +71,7 @@ monkeypatch.setattr(lanes, "git_state_changes", lambda *_a, **_k: [])  # the che
 Run: `uv run --no-project --with pyyaml --with pytest pytest "agentflow/tests/test_doubt_flow.py::test_the_reconcile_commit_holds_only_the_artifact_even_unchecked" --import-mode=prepend -q`
 Expected: a collection error, `ImportError: cannot import name 'step_output_lane' from 'agentflow'`.
 
-- [ ] **Step 2: Create `agentflow/step_output_lane.py`**
+- [x] **Step 2: Create `agentflow/step_output_lane.py`**
 
 Laid out as `prompt_lane.py`:
 
@@ -95,7 +95,7 @@ Imports at the top of the file:
 
 `Callable`, `Path`, `Ctx`, `Config`, `Step`, `StepResult` (`agentflow.hitl`), `Run` and `StepRun` are used only in annotations, so they go under `TYPE_CHECKING`.
 
-- [ ] **Step 3: Clean up `lanes.py`**
+- [x] **Step 3: Clean up `lanes.py`**
 
 - Delete the ten methods, `READ_ONLY_REVERT` and the comment `# -- event log`.
 - Add `from agentflow.step_output_lane import StepOutput`, and `StepOutput` as the last base of `Executor`.
@@ -105,7 +105,7 @@ Imports at the top of the file:
 Run: `uvx ruff@0.17.4 check .`
 Expected: `All checks passed!`
 
-- [ ] **Step 4: Load each module on its own**
+- [x] **Step 4: Load each module on its own**
 
 Two separate commands; each prints nothing and exits 0:
 
@@ -114,7 +114,7 @@ uv run --no-project --with pyyaml python -c "import agentflow.step_output_lane"
 uv run --no-project --with pyyaml python -c "import agentflow.lanes"
 ```
 
-- [ ] **Step 5: Compare the moved code with the old file (security check)**
+- [x] **Step 5: Compare the moved code with the old file (security check)**
 
 The moved methods hold guard checks, so prove they did not change. `HEAD` is still the commit before this task, because the runner commits after it.
 
@@ -136,7 +136,7 @@ print(len(new), sorted(k for k in new if new[k] != old.get(k)), sorted(set(new) 
 
 Expected: `12 [] ['Outcome'] []` (ten methods, `READ_ONLY_REVERT` and `Outcome`; none changed; only `Outcome` in both files; none lost).
 
-- [ ] **Step 6: Run the affected tests**
+- [x] **Step 6: Run the affected tests**
 
 They do not depend on each other, so run them at the same time. Expected: all pass, the test of Step 1 included.
 
@@ -150,7 +150,7 @@ uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_feat
 uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q
 ```
 
-- [ ] **Step 7: Leave the commit to the runner**
+- [x] **Step 7: Leave the commit to the runner**
 
 ---
 

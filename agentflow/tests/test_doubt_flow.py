@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from agentflow import conditions, doubt, lanes, metrics
+from agentflow import conditions, doubt, lanes, metrics, step_output_lane
 from agentflow.conditions import explain, make_ctx
 from agentflow.feature_lane import _open_findings
 from agentflow.hitl import answer, approve, reject
@@ -600,8 +600,9 @@ def test_a_reconcile_step_is_never_reverted_by_the_resolver(flow_repo):
 
 
 def test_the_reconcile_commit_holds_only_the_artifact_even_unchecked(flow, monkeypatch):
-    monkeypatch.setattr(lanes, "outside_only", lambda *_a, **_k: [])  # every tree check blinded
-    monkeypatch.setattr(lanes, "git_state_changes", lambda *_a, **_k: [])
+    monkeypatch.setattr(step_output_lane, "outside_only", lambda *_a, **_k: [])  # every tree check blinded
+    monkeypatch.setattr(step_output_lane, "git_state_changes", lambda *_a, **_k: [])
+    monkeypatch.setattr(lanes, "git_state_changes", lambda *_a, **_k: [])  # the check in `_call`
     run = begin(flow, {REVIEW: [found(HIGH), done("sạch")], RECONCILE: [EDITS_CODE]})
     assert go(flow, run) == "awaiting_approval"
     [sha] = committed(run)
