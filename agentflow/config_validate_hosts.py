@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import posixpath
 import shutil
-import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -22,7 +21,7 @@ from agentflow.config import (
     boards_state_ok, boards_tag_ok, boards_types_ok, early_pr_written, for_lane, speculation_shape,
 )
 from agentflow.step_agent import speculation_writes
-from agentflow.config_validate_rules import _find_keys, _lane_finish_syncs, _same_label, _walk_steps
+from agentflow.config_validate_rules import _find_keys, _keychain_problem, _lane_finish_syncs, _same_label, _walk_steps
 
 
 class _HostChecks:
@@ -696,13 +695,12 @@ class _HostChecks:
             self.error("azure_devops.connections", parked.line)
 
     def keychain_tool(self, conns: list) -> None:
-        tool = "security" if sys.platform == "darwin" else "secret-tool"
-        if shutil.which(tool) is not None:
+        problem = _keychain_problem("env:NAME or file")
+        if not problem:
             return
         for conn in conns:
             if conn.token == "keychain":
-                self.error(f"azure_devops.connections[{conn.index}].token", f"token: keychain needs `{tool}` on PATH, "
-                           "and it is missing; use env:NAME or file")
+                self.error(f"azure_devops.connections[{conn.index}].token", f"token: {problem}")
 
     def az_tool(self, conns: list) -> None:
         if shutil.which("az") is not None:
@@ -730,10 +728,10 @@ class _HostChecks:
             self.error("github.token", "must be one of keychain, file, gh, none or env:NAME (NAME in "
                        "[A-Z_][A-Z0-9_]{0,63})")
             return
-        tool = "security" if sys.platform == "darwin" else "secret-tool"
-        if value == "keychain" and self.cfg.switches.github and shutil.which(tool) is None:
-            self.error("github.token", f"github.token: keychain needs `{tool}` on PATH, and it is missing; use "
-                       "env:NAME, file or gh")
+        if value == "keychain" and self.cfg.switches.github:
+            problem = _keychain_problem("env:NAME, file or gh")
+            if problem:
+                self.error("github.token", f"github.token: {problem}")
 
     def pat_values(self) -> None:
         """An error for every PAT-shaped string in the pack file and in the user file."""

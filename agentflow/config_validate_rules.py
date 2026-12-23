@@ -1,11 +1,29 @@
-"""Part of `config_validate`: the pure helpers the checks share. Imports only `config` and the stdlib, so every check may import it."""
+"""Part of `config_validate`: the pure helpers the checks share. Imports only `config`, the pure `integrations` and the stdlib, so every check may import it."""
 from __future__ import annotations
 
 import posixpath
+import shutil
+import sys
 import unicodedata
 from typing import Any
 
+from agentflow import integrations
 from agentflow.config import Config, GRAPH_PATTERN_MAX, Step, _join, for_lane
+
+
+def _platform() -> str:
+    return sys.platform
+
+
+def _keychain_problem(use: str) -> str:
+    """Why `keychain` cannot be a token source on this machine, ending with the sources to `use` instead, or ""."""
+    tool = integrations.keychain_tool(_platform())
+    if tool is None:
+        where = "native Windows" if _platform() == "win32" else "this platform"
+        return f"keychain is not supported on {where}; use {use}"
+    if shutil.which(tool) is None:
+        return f"keychain needs `{tool}` on PATH, and it is missing; use {use}"
+    return ""
 
 
 def _graph_pattern_problem(pattern: str) -> str:

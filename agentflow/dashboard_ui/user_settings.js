@@ -136,6 +136,9 @@ const GIT_AUTHS = ["credential_manager", "pat"];
 const AZURE_OFF_NOTE = "Azure DevOps is off. Turn it on above and save to add connections.";
 const NEEDS_SAVE_NOTE = "Save your changes, then store a token here.";
 
+// False only when the server says this machine has no keychain agentflow can use (native Windows).
+const hasKeychain = (data) => { const on = integrationsOf(data); return !on || on.keychain !== false; };
+const noKeychainNote = (sources) => "agentflow has no keychain on this computer; set the token source to " + sources + ", then save.";
 const integrationsOf = (data) => (data && data.integrations && typeof data.integrations === "object" ? data.integrations : null);
 const azureOf = (data) => {
   const on = integrationsOf(data);
@@ -276,6 +279,8 @@ function recordsInput(field, id, scope) {
     return box;
   }
   const ro = !!field.readonly;
+  const keychain = hasKeychain(data);
+  const sourcesText = (keychain ? "keychain, " : "") + "file, az_cli or env:NAME";
   const rows = el("div", { class: "conn-rows" });
   const entries = [];
   const live = () => entries.filter((e) => !e.gone);
@@ -285,6 +290,7 @@ function recordsInput(field, id, scope) {
       const rec = { ...e.orig };
       const url = e.url.value.trim();
       const token = e.token.value.trim();
+      if (e.preset && !url && token === e.preset) continue;  // nothing typed yet: no connection
       if (url) rec.url = url; else delete rec.url;
       if (token) rec.token = token; else delete rec.token;
       if (e.orig.git_auth !== undefined || e.auth.value !== GIT_AUTHS[0]) rec.git_auth = e.auth.value; else delete rec.git_auth;
@@ -293,12 +299,13 @@ function recordsInput(field, id, scope) {
     setEdit(field, list.length ? list : null, scope);
   };
   const addRow = (orig, status) => {
+    const preset = !keychain && !Object.keys(orig).length ? "file" : "";  // an empty source means the keychain
     const url = el("input", { type: "text", value: orig.url || "", "aria-label": "Azure DevOps URL", disabled: ro,
       placeholder: "https URL of the organization or project, on dev.azure.com or <organization>.visualstudio.com" });
-    const token = el("input", { type: "text", value: orig.token || "", "aria-label": "Token source", disabled: ro, placeholder: "keychain, file, az_cli or env:NAME", list: TOKEN_SOURCES_ID });
+    const token = el("input", { type: "text", value: orig.token || preset, "aria-label": "Token source", disabled: ro, placeholder: sourcesText, list: TOKEN_SOURCES_ID });
     const auth = el("select", { "aria-label": "Git sign-in", disabled: ro }, GIT_AUTHS.map((o) => el("option", { value: o, text: o })));
     auth.value = orig.git_auth || GIT_AUTHS[0];
-    const entry = { orig: orig, url: url, token: token, auth: auth, gone: false };
+    const entry = { orig: orig, url: url, token: token, auth: auth, preset: preset, gone: false };
     entries.push(entry);
     url.addEventListener("input", collect);
     token.addEventListener("input", collect);
@@ -316,7 +323,8 @@ function recordsInput(field, id, scope) {
         el("button", { type: "button", class: "danger", text: "Remove", onclick: () => removeConnection(status) }));
     }
     const row = el("div", { class: "conn-row" }, el("div", { class: "map-row" }, url, token, auth, discard),
-      el("div", { class: "muted conn-line", text: status ? connectionLine(status) : NEEDS_SAVE_NOTE }), actions, out);
+      el("div", { class: "muted conn-line", text: status ? connectionLine(status) : NEEDS_SAVE_NOTE }),
+      !keychain && !preset && (orig.token || "keychain") === "keychain" ? el("div", { class: "conn-line", text: noKeychainNote(sourcesText) }) : null, actions, out);
     rows.append(row);
     return entry;
   };
@@ -328,7 +336,7 @@ function recordsInput(field, id, scope) {
   }
   const add = el("button", { type: "button", text: "+ Add a connection", disabled: ro || live().length >= (field.max || 8),
     onclick: () => { addRow({}, null).url.focus(); } });
-  const sources = el("datalist", { id: TOKEN_SOURCES_ID }, el("option", { value: "keychain" }), el("option", { value: "file" }),
+  const sources = el("datalist", { id: TOKEN_SOURCES_ID }, keychain ? el("option", { value: "keychain" }) : null, el("option", { value: "file" }),
     el("option", { value: AZ_CLI, label: "Azure CLI sign-in" }));
   box.append(rows, sources, el("div", { class: "opts" }, add));
   return box;
