@@ -48,6 +48,12 @@ class Hosts:
 GITHUB_ONLY = Hosts("github", "github")  # A1's answer, a cfg of None, a run with no recorded pair
 
 
+def hub_on(hosts: Hosts, switches: Switches) -> bool:
+    """The switch over a repository's `gh` calls (issues, Dependabot alerts, the vuln lane): GitHub Enterprise's on a
+    GitHub Enterprise forge, else GitHub's."""
+    return switches.github_enterprise if hosts.forge == "github_enterprise" else switches.github
+
+
 @dataclass(frozen=True)
 class Connection:
     index: int  # its position in azure_devops.connections (messages name it)
@@ -95,11 +101,6 @@ BOTH_OFF = "At least one integration must stay on."
 AZURE_VULN_LANE = "the vuln lane needs GitHub (Dependabot and its advisories); remove vuln from lanes on Azure Repos."
 AZURE_VULN_SYNC = "vuln.sync needs GitHub's Dependabot alerts; set it to false on Azure Repos."
 AZURE_VULN_REVIEW = "vuln.dependency_review needs GitHub's dependency review; set it to false on Azure Repos."
-GHE_VULN_LANE = (
-    "the vuln lane needs GitHub (Dependabot and its advisories); remove vuln from lanes on GitHub Enterprise."
-)
-GHE_VULN_SYNC = "vuln.sync needs GitHub's Dependabot alerts; set it to false on GitHub Enterprise."
-GHE_VULN_REVIEW = "vuln.dependency_review needs GitHub's dependency review; set it to false on GitHub Enterprise."
 PAIR_NEEDS_GHE_FORGE = "GitHub Enterprise issues need a GitHub Enterprise forge"
 PAIR_GHE_FORGE_TRACKER = "a GitHub Enterprise forge takes a GitHub Enterprise or Azure Boards tracker"
 NOTE_NO_CARDS = ("GitHub issue cards are not synced here: this repository's tracker is Azure Boards; set "

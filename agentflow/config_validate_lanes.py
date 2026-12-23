@@ -5,7 +5,7 @@ import posixpath
 import re
 import string
 
-from agentflow import feature_map, gitops, integrations, layers, pack
+from agentflow import feature_map, gitops, integrations, layers, pack, vuln_setup
 from agentflow.guards import has_bash_allow_rule
 from agentflow.vuln import SEVERITIES as VULN_SEVERITIES
 from agentflow.config import (
@@ -131,8 +131,6 @@ class _LaneChecks:
             return
         if self.cfg.hosts.forge == "azure_repos":
             self.error("lanes", integrations.AZURE_VULN_LANE)
-        elif self.cfg.hosts.forge == integrations.GHE:
-            self.error("lanes", integrations.GHE_VULN_LANE)
         found: set[str | None] = set()
 
         def walk(steps: list[Step]) -> None:
@@ -581,17 +579,14 @@ class _LaneChecks:
                 self.error("vuln.sync", integrations.AZURE_VULN_SYNC)
             if pol.dependency_review:
                 self.error("vuln.dependency_review", integrations.AZURE_VULN_REVIEW)
-        elif self.cfg.hosts.forge == integrations.GHE:
-            if pol.sync:
-                self.error("vuln.sync", integrations.GHE_VULN_SYNC)
-            if pol.dependency_review:
-                self.error("vuln.dependency_review", integrations.GHE_VULN_REVIEW)
         if pol.sync:
-            missing =[what for what, absent in (("vuln.source `dependabot`", pol.source != "dependabot"),
-                                                 ("`vuln` in lanes", "vuln" not in self.cfg.lanes),
-                                                 ("a vuln.probe gate", not pol.probe)) if absent]
+            missing = [(what, add) for what, add, absent in (
+                ("vuln.source `dependabot`", vuln_setup.SOURCE, pol.source != "dependabot"),
+                ("`vuln` in lanes", vuln_setup.LANE, "vuln" not in self.cfg.lanes),
+                ("a vuln.probe gate", vuln_setup.PROBE, not pol.probe)) if absent]
             if missing:
-                self.error("vuln.sync", f"is on, but the Backlog cannot start an alert without {' and '.join(missing)}")
+                self.error("vuln.sync", "is on, but the Backlog cannot start an alert without "
+                           f"{' and '.join(w for w, _ in missing)}; add {' and '.join(a for _, a in missing)}")
         if pol.dependency_review and "vuln" not in self.cfg.lanes:
             self.error("vuln.dependency_review", "is on, but only a run of the `vuln` lane reviews its dependencies, "
                        "and `vuln` is not in lanes")

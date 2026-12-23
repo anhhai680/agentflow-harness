@@ -461,12 +461,12 @@ def alert_number(ref: object) -> str:
     return match.group(1)
 
 
-def _api(path: str, repo: Path, number: str) -> object:
+def _api(path: str, repo: Path, number: str, at: dict) -> object:
     """`gh api <path>`'s JSON; a 403 or a 404 becomes a `GhError` that says which permission the token needs."""
     from agentflow.forge_github import GhError, gh_json
 
     try:
-        return gh_json(["api", path], cwd=repo)
+        return gh_json(["api", path], cwd=repo, **at)
     except GhError as exc:
         text = str(exc)
         if "HTTP 403" in text or "HTTP 404" in text:
@@ -483,22 +483,22 @@ def severity_query(floor: str) -> str:
     return ",".join(s for s in SEVERITIES if severity_at_least(s, floor))
 
 
-def list_open_alerts(repo: Path, floor: str) -> Any:
+def list_open_alerts(repo: Path, floor: str, cfg: Config | None = None) -> Any:
     """`gh api`'s reply for the open Dependabot alerts at or above `floor`, at most `ALERTS_MAX` of them (raises
-    `GhError`); `group_alerts` reads it."""
-    from agentflow.forge_github import gh_json
+    `HostError`); `group_alerts` reads it."""
+    from agentflow.forge_github import gh_json, host_kw
 
     return gh_json(["api", f"{ALERTS_API}?state=open&severity={severity_query(floor)}&per_page={ALERTS_MAX}"],
-                   cwd=repo)
+                   cwd=repo, **host_kw(repo, cfg))
 
 
-def open_dependabot_prs(repo: Path) -> Any:
+def open_dependabot_prs(repo: Path, cfg: Config | None = None) -> Any:
     """`gh pr list`'s reply for the open pull requests Dependabot authored (`number` and `title`; raises
-    `GhError`); `prs_naming` reads it."""
-    from agentflow.forge_github import gh_json
+    `HostError`); `prs_naming` reads it."""
+    from agentflow.forge_github import gh_json, host_kw
 
     return gh_json(["pr", "list", "--author", "app/dependabot", "--state", "open", "--json", "number,title",
-                    "--limit", "100"], cwd=repo)
+                    "--limit", "100"], cwd=repo, **host_kw(repo, cfg))
 
 
 def group_alerts(listing: object, floor: str) -> tuple[list[dict], int]:
@@ -585,13 +585,13 @@ def prs_naming(package: str, prs: object) -> list[int]:
     return found
 
 
-def _dependabot_prs(package: str, repo: Path) -> list[int]:
+def _dependabot_prs(package: str, repo: Path, at: dict) -> list[int]:
     """The open Dependabot PRs whose title names `package` as a whole token; [] when `gh` fails or prints junk."""
     from agentflow.forge_github import GhError, gh_json
 
     try:
         data = gh_json(["pr", "list", "--author", "app/dependabot", "--state", "open", "--search", package,
-                        "--json", "number,title,url", "--limit", str(PR_SEARCH_LIMIT)], cwd=repo)
+                        "--json", "number,title,url", "--limit", str(PR_SEARCH_LIMIT)], cwd=repo, **at)
     except GhError:
         return []
     return prs_naming(package, data)
@@ -647,22 +647,22 @@ def _alert_text(group: list[Alert], ids: list[str], severity: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def gather_alert(policy: VulnPolicy, ref: object, repo: Path, *, fork: str) -> tuple[dict, dict[str, bytes], list[str]]:
+def gather_alert(policy: VulnPolicy, ref: object, repo: Path, *, fork: str,
+                 cfg: Config | None = None) -> tuple[dict, dict[str, bytes], list[str]]:
     """`(params_update, files, warnings)` for `--alert <ref>`, read through `gh` before any run exists.
-
-    `params_update` holds `alert` (the number), `slug` (`<package>-<first GHSA id>`) and `advisory_ids` (the union of
-    the group's ids); `files` are `alert.json` (the validated facts) and `alert.md` (the advisory text, as data);
-    `warnings` are lines for the CLI. A refusal raises `ValueError` (an `AlertError` for a bad field) or `GhError`.
-    """
+    `params_update` holds `alert` (the number), `slug` (`<package>-<first GHSA id>`) and `advisory_ids` (the group's
+    ids); `files` are `alert.json` (the validated facts) and `alert.md` (the advisory text, as data); `warnings` are
+    lines for the CLI. A refusal raises `ValueError` (an `AlertError` for a bad field) or `HostError`."""
     from agentflow import gitops
+    from agentflow.forge_github import host_kw
     from agentflow.state import slugify
 
     if policy.source != "dependabot":
         raise ValueError('vuln.source is off ("" in the pack), so --alert can\'t start a run: set vuln.source: '
                          'dependabot, or fix the dependency by hand or with `agentflow run bug --task ...`')
     number = alert_number(ref)
-    repo = Path(repo)
-    data = _api(f"{ALERTS_API}/{number}", repo, number)
+    repo, at = Path(repo), host_kw(Path(repo), cfg)
+    data = _api(f"{ALERTS_API}/{number}", repo, number, at)
     try:
         primary = parse_alert(data)
     except AlertError as exc:
@@ -685,10 +685,10 @@ def gather_alert(policy: VulnPolicy, ref: object, repo: Path, *, fork: str) -> t
                          "alert is for another branch, or the manifest moved")
     query = urllib.parse.urlencode({"state": "open", "package": primary.package, "ecosystem": primary.ecosystem,
                                     "per_page": 100}, quote_via=urllib.parse.quote, safe="")
-    group, warnings = _group(primary, _api(f"{ALERTS_API}?{query}", repo, number), number)
+    group, warnings = _group(primary, _api(f"{ALERTS_API}?{query}", repo, number, at), number)
     ids = list(dict.fromkeys(i for alert in group for i in alert.ids))
     severity = max((a.severity for a in group), key=SEVERITIES.index)
-    prs = _dependabot_prs(primary.package, repo)
+    prs = _dependabot_prs(primary.package, repo, at)
     warnings += [f"Dependabot PR #{n} is open for {primary.package}; this run's PR will supersede it" for n in prs]
     facts = {
         "source": "dependabot", "alert": primary.number, "alerts": [a.number for a in group],
@@ -710,21 +710,21 @@ def gather_alert(policy: VulnPolicy, ref: object, repo: Path, *, fork: str) -> t
 ADVISORIES_API = "advisories"  # GitHub's global advisory database: public, so `gh` needs no token permission for it
 
 
-def _fetch_advisories(ghsa_or_cve: str, repo: Path) -> list[Advisory]:
+def _fetch_advisories(ghsa_or_cve: str, repo: Path, at: dict) -> list[Advisory]:
     """The global advisories for one id: a GHSA id is one `GET advisories/<id>`, a CVE id is one listing filtered by
     `cve_id`. The id was checked by `advisory_id`, and the query is encoded like an alert listing's."""
     from agentflow.forge_github import GhError, gh_json
 
     if CVE_ID.fullmatch(ghsa_or_cve):
         query = urllib.parse.urlencode({"cve_id": ghsa_or_cve, "per_page": 100}, quote_via=urllib.parse.quote, safe="")
-        data = gh_json(["api", f"{ADVISORIES_API}?{query}"], cwd=repo)
+        data = gh_json(["api", f"{ADVISORIES_API}?{query}"], cwd=repo, **at)
         if not isinstance(data, list):
             raise GhError(f"gh api {ADVISORIES_API} printed no list of advisories")
         found = [parse_advisory(entry) for entry in data]
         found = [a for a in found if a.cve == ghsa_or_cve]
     else:
         try:
-            data = gh_json(["api", f"{ADVISORIES_API}/{ghsa_or_cve}"], cwd=repo)
+            data = gh_json(["api", f"{ADVISORIES_API}/{ghsa_or_cve}"], cwd=repo, **at)
         except GhError as exc:
             if "HTTP 404" in str(exc):
                 raise ValueError(f"no GitHub advisory {ghsa_or_cve}") from exc
@@ -758,17 +758,15 @@ def _advisory_text(kept: list[tuple[Advisory, list[Vulnerability]]], ids: list[s
 
 
 def gather_advisory(policy: VulnPolicy, ref: object, package: object, manifest: object, repo: Path, *,
-                    fork: str) -> tuple[dict, dict[str, bytes], list[str]]:
+                    fork: str, cfg: Config | None = None) -> tuple[dict, dict[str, bytes], list[str]]:
     """`(params_update, files, warnings)` for `--advisory <ref> --package <package> --manifest <manifest>`, read from
-    GitHub's global advisory database through `gh` before any run exists. It keeps `gather_alert`'s contract.
-
+    the host's global advisory database through `gh` before any run exists. It keeps `gather_alert`'s contract.
     `params_update` holds `advisory` (the id), `slug` (`<package>-<first GHSA id>`) and `advisory_ids`; `files` are
     `alert.json` (the validated facts, `source: "advisory"`, `alert: null`, `alerts: []`) and `alert.md` (the
     advisories' text, as data). The advisory's text is never in the facts, the pull request or an argv. `vuln.source`
-    governs Dependabot intake only, so it isn't checked here. A refusal raises `ValueError` (an `AlertError` for a bad
-    field) or `GhError`.
-    """
+    governs Dependabot intake only. A refusal raises `ValueError` (an `AlertError` for a bad field) or `HostError`."""
     from agentflow import gitops
+    from agentflow.forge_github import host_kw
     from agentflow.state import slugify
 
     wanted = advisory_id(ref)
@@ -780,7 +778,7 @@ def gather_advisory(policy: VulnPolicy, ref: object, package: object, manifest: 
     if sha is None or gitops.read_blob(repo, sha, path, MANIFEST_MAX) is None:
         raise ValueError(f"the manifest {path} is not a file at project.fork_from ({fork}): the manifest is on "
                          "another branch, or it moved")
-    found = _fetch_advisories(wanted, repo)
+    found = _fetch_advisories(wanted, repo, at := host_kw(repo, cfg))
     live, _ = match_package(found, name)
     if not live:
         withdrawn = any(a.withdrawn and any(same_package(v.ecosystem, v.package, name) for v in a.vulnerabilities)
@@ -814,7 +812,7 @@ def gather_advisory(policy: VulnPolicy, ref: object, package: object, manifest: 
     package_name, ecosystem = kept[0][1][0].package, kept[0][1][0].ecosystem
     ghsas = list(dict.fromkeys(a.ghsa for a, _ in kept))
     ids = ghsas + list(dict.fromkeys(a.cve for a, _ in kept if a.cve and a.cve not in ghsas))
-    prs = _dependabot_prs(package_name, repo)
+    prs = _dependabot_prs(package_name, repo, at)
     warnings += [f"Dependabot PR #{n} is open for {package_name}; this run's PR will supersede it" for n in prs]
     facts = {
         "source": "advisory", "alert": None, "alerts": [], "ecosystem": ecosystem, "package": package_name,
@@ -886,14 +884,14 @@ def review_dependencies(cfg: Config, run: Run, worktree: Path, key: str, head: s
 
     `off` when `vuln.dependency_review` is false or `run` is not a vuln run (nothing is asked or recorded); `accepted`
     when a person approved the stop a failing review of this same `head` raised on `key` (nothing is asked again);
-    otherwise one `gh api <REVIEW_API>/<base>...<head>` (a GET: no fields; both full 40-hex shas, checked before `gh` sees them),
-    read by `review_changes` against the run's package (`alert.json`) and `vuln.min_severity`: `ok`, `new_advisory`
-    when the head adds an advisory at or above it, or `dependency_review_failed` for a `gh` error, a reply that is not
-    the documented shape or shows no change to the package yet, or a sha that cannot be read. The check fails closed:
-    nothing but `ok` and `accepted` lets the pull request be marked ready. Each verdict but `off` and `accepted` is a
-    `dependency_reviewed` event. Text from GitHub reaches the summary and the event only as `review_changes`' validated
-    fields or a `gh` error, and each passes `hitl.clean_fact`."""
-    from agentflow.forge_github import GhError, gh_json
+    otherwise one `gh api <REVIEW_API>/<base>...<head>` (a GET on the repository's host; both full 40-hex shas, checked
+    first), read by `review_changes` against the run's package (`alert.json`) and `vuln.min_severity`: `ok`,
+    `new_advisory` when the head adds an advisory at or above it, or `dependency_review_failed` for a host error, a
+    reply that is not the documented shape or shows no change to the package yet, or a sha that cannot be read. It
+    fails closed: only `ok` and `accepted` let the pull request be marked ready. Each verdict but `off` and `accepted`
+    is a `dependency_reviewed` event. Host text reaches the summary and the event only as `review_changes`' validated
+    fields or an error, and each passes `hitl.clean_fact`."""
+    from agentflow.forge_github import HostError, gh_json, host_kw
     from agentflow.gitops import commit_at
     from agentflow.hitl import clean_fact
 
@@ -917,9 +915,9 @@ def review_dependencies(cfg: Config, run: Run, worktree: Path, key: str, head: s
     else:
         try:
             alert = read_alert(run.dir)
-            reply = gh_json(["api", f"{REVIEW_API}/{base}...{head}"], cwd=worktree)
+            reply = gh_json(["api", f"{REVIEW_API}/{base}...{head}"], cwd=worktree, **host_kw(worktree, cfg))
             hits = review_changes(reply, floor, str(alert.get("package") or ""), str(alert.get("ecosystem") or ""))
-        except (GhError, AlertError) as exc:
+        except (HostError, AlertError) as exc:
             error = clean_fact(str(exc))
     hits = [{field: clean_fact(str(hit[field])) for field in ("ghsa", "severity", "package", "version", "manifest")}
             for hit in hits]

@@ -6,7 +6,7 @@ import sys
 
 import pytest
 import yaml
-from conftest import user_config_file
+from conftest import add_vuln_lane, user_config_file
 
 import agentflow
 from agentflow import integrations
@@ -129,15 +129,23 @@ def test_pairs(flow_repo):
     assert not [i for i in found if i[2] in (integrations.PAIR_NEEDS_GHE_FORGE, integrations.PAIR_GHE_FORGE_TRACKER)]
 
 
-def test_vuln_on_a_ghe_forge(flow_repo):
-    user(connections=[GOOD])
+@pytest.mark.parametrize("github", [True, False])
+def test_vuln_on_a_ghe_forge(flow_repo, github):
+    """The lane, its sync and its dependency review are accepted on GitHub Enterprise (issue #276), and `vuln.*` is
+    checked with GitHub off too."""
+    user(connections=[GOOD], github=github)
 
     def owned(data: dict) -> None:
+        add_vuln_lane(data)
         data["forge"] = {"host": "github_enterprise"}
-        data["lanes"] = [*data["lanes"], "vuln"]
-        data["vuln"] = {"sync": True, "dependency_review": True}
+        data["vuln"] = {"probe": "ok", "sync": True, "dependency_review": True}
 
-    found = [(i.level, i.path, i.message) for i in validate(flow_repo.configure(edit=owned), flow_repo.root)]
-    assert ("error", "lanes", integrations.GHE_VULN_LANE) in found
-    assert ("error", "vuln.sync", integrations.GHE_VULN_SYNC) in found
-    assert ("error", "vuln.dependency_review", integrations.GHE_VULN_REVIEW) in found
+    found = validate(flow_repo.configure(edit=owned), flow_repo.root)
+    assert [(i.path, i.message) for i in found if i.level == "error" and "vuln" in f"{i.path} {i.message}"] == []
+
+    def unprobed(data: dict) -> None:
+        owned(data)
+        data["vuln"]["probe"] = ""
+
+    found = validate(flow_repo.configure(edit=unprobed), flow_repo.root)
+    assert [i.path for i in found if i.level == "error" and i.path == "vuln.sync"] == ["vuln.sync"]

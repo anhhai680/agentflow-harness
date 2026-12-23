@@ -29,7 +29,7 @@ import tempfile
 import unicodedata
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal, TextIO
 
@@ -37,7 +37,7 @@ import yaml
 
 from agentflow import (
     backlog_file, detect, doctor, integrations, integrations_run, layers, pack, platform_compat, repo_set, safeio,
-    user_seed)
+    user_seed, vuln_setup)
 from agentflow.config import Config, ConfigError, Gate
 from agentflow.detect import Detected
 from agentflow.gates import GateResult, resolve, run_gates
@@ -183,9 +183,10 @@ def empty_backlog(d: Detected) -> bool:
     return not d.backlog_file and not _specs_kind(d, _checked(d)[2])
 
 
-def pack_data(d: Detected, *, base: dict, red: frozenset[str] = frozenset(), azure_repos: bool = False) -> dict:
+def pack_data(d: Detected, *, base: dict, red: frozenset[str] = frozenset(), azure_repos: bool = False,
+              alert_sync: bool = False) -> dict:
     """The data `render_pack` writes: what the pack states on top of `base` (`base_of(d.starter)`). `azure_repos` is
-    whether `origin` is on Azure Repos: its backlog claims then live on a branch."""
+    whether `origin` is on Azure Repos: its backlog claims then live on a branch. `alert_sync` turns `vuln.sync` on."""
     gates, sets, docs, _notes = _checked(d)
     data: dict[str, Any] = {"version": pack.PACK_VERSION, "engine": ENGINE_RANGE, "starter": d.starter,
                             "gates_confirmed": False, "agents": {"claude": {"permission_mode": "bypassPermissions"}}}
@@ -214,14 +215,16 @@ def pack_data(d: Detected, *, base: dict, red: frozenset[str] = frozenset(), azu
         data["gate_sets"] = _red_sets(sets, base, red)
     elif sets:
         data["gate_sets"] = sets
-    if d.probe and d.probe in gates:  # the probe gate survived `_checked`
-        data["vuln"] = {"probe": d.probe}
+    probe = d.probe if d.probe in gates else None  # the probe gate survived `_checked`
+    if vuln := vuln_setup.vuln_block(probe, base, sync=alert_sync):
+        data["vuln"] = vuln
     return data
 
 
-def render_pack(d: Detected, *, base: dict, red: frozenset[str] = frozenset(), azure_repos: bool = False) -> str:
+def render_pack(d: Detected, *, base: dict, red: frozenset[str] = frozenset(), azure_repos: bool = False,
+                alert_sync: bool = False) -> str:
     """The pack's text: top-level blocks dumped one by one, with whole comment lines between them."""
-    data = pack_data(d, base=base, red=red, azure_repos=azure_repos)
+    data = pack_data(d, base=base, red=red, azure_repos=azure_repos, alert_sync=alert_sync)
     blocks = [HEADER + _dump({key: data[key] for key in ("version", "engine", "starter", "gates_confirmed")}),
               f"# {PERMISSION_COMMENT}\n" + _dump({"agents": data["agents"]})]
     if "project" in data:
@@ -718,12 +721,13 @@ def _host_off(repo: Path) -> str | None:
                  if host in wanted and not getattr(switches, host)), None)
 
 
-def _azure_repos(repo: Path) -> bool:
-    """Whether `repo`'s `origin` is on Azure Repos (`forge.host` `auto`, as no pack exists yet). Never raises."""
+def _origin_hosts(repo: Path) -> integrations.Hosts:
+    """`repo`'s forge and tracker from its `origin` (`auto`, as no pack exists yet). Never raises. `init` sets them on
+    the provisional config, whose own hosts come from the state dir it lies in."""
     try:
-        return integrations_run.resolve(repo, "auto", "auto").forge == "azure_repos"
+        return integrations_run.resolve(repo, "auto", "auto")
     except (layers.LayerError, ValueError):
-        return False
+        return integrations.GITHUB_ONLY
 
 
 def init(repo: Path, *, starter: str | None, run_baseline: bool, out: TextIO) -> int:
@@ -753,7 +757,8 @@ def init(repo: Path, *, starter: str | None, run_baseline: bool, out: TextIO) ->
 
     found = detect.detect(repo, starter)
     base = base_of(found.starter)
-    azure = _azure_repos(repo)
+    hosts = _origin_hosts(repo)
+    azure = hosts.forge == "azure_repos"
     notes = [*found.notes, *_checked(found)[3]]
     provisional = pack.state_dir(repo) / "init" / "config.yaml"
     rows: list[BaselineRow] | None = None
@@ -764,6 +769,7 @@ def init(repo: Path, *, starter: str | None, run_baseline: bool, out: TextIO) ->
             cfg, extra = doctor.load_checked(provisional)
         except ConfigError as exc:
             return refuse(f"the pack it rendered does not load ({exc}); no pack was written")
+        cfg = replace(cfg, hosts=hosts)
         checks = [*extra, *doctor.run_checks(cfg, repo)]
         if run_baseline:
             if found.base_ref is None:
@@ -776,11 +782,12 @@ def init(repo: Path, *, starter: str | None, run_baseline: bool, out: TextIO) ->
                 except BaselineBusy as exc:
                     return refuse(f"{exc}; no pack was written")
         red = frozenset(r.gate for r in rows or [] if r.status == "fail")
-        data = pack_data(found, base=base, red=red, azure_repos=azure)
+        sync = vuln_setup.alert_sync(hosts.forge, checks)
+        data = pack_data(found, base=base, red=red, azure_repos=azure, alert_sync=sync)
         try:
             if os.path.islink(folder):
                 return refuse(SYMLINKED)
-            safeio.write_new(target, render_pack(found, base=base, red=red, azure_repos=azure))
+            safeio.write_new(target, render_pack(found, base=base, red=red, azure_repos=azure, alert_sync=sync))
         except FileExistsError:
             return refuse(ALREADY)
         except safeio.SymlinkRefused:
@@ -803,6 +810,8 @@ def init(repo: Path, *, starter: str | None, run_baseline: bool, out: TextIO) ->
     print("\ndoctor:", file=out)
     print(doctor.render(checks), file=out)
     print("", file=out)
+    if (vuln_note := vuln_setup.init_note(hosts.forge, data, base, checks)) is not None:
+        print(f"{vuln_note}\n", file=out)
     base_name = _show(found.base_branch)
     if rows is None:
         print(f"baseline not run: {why_not}" if why_not else

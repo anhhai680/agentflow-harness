@@ -263,8 +263,10 @@ A major-bump upgrade takes the plan, per-task build and branch review path and i
 A patch bump of a transitive npm package must carry its exact version in the root `package.json` `resolutions`: the runner checks the pin (`vuln.transitive_pin`), and the PR's `Pin:` line shows the result.
 - **GitHub:** the Dependabot alert or advisory the run started from, and the PR's Security advisory section
 - **Dashboard:** open alert groups appear as Backlog cards when `vuln.sync` is on
+- **GitHub Enterprise:** the same lane, alert cards and dependency review, with every call made on the connection's host with its token; `bin/agentflow doctor` there prints the `dependabot alerts` and `dependency review` rows. Azure Repos has no vuln lane.
+- **Setup:** `bin/agentflow init` writes `vuln.probe` and `vuln.source: dependabot` when CI runs an audit scanner (and, on GitHub Enterprise with readable alerts, `vuln.sync: true`); without a scanner it prints the settings to add
 - **See it work:** `bin/agentflow config show --effective vuln` prints the lane's source, probe and review settings, and a finished run's PR shows the Security advisory section with the probe's verdict (`vuln.py` writes it).
-- **Code:** [vuln.py](../agentflow/vuln.py), [transitive_pin.py](../agentflow/transitive_pin.py), [pin_lane.py](../agentflow/pin_lane.py)
+- **Code:** [vuln.py](../agentflow/vuln.py), [vuln_setup.py](../agentflow/vuln_setup.py), [transitive_pin.py](../agentflow/transitive_pin.py), [pin_lane.py](../agentflow/pin_lane.py)
 
 ## Learning
 

@@ -442,3 +442,17 @@ def enterprise_connection(repo: Path, cfg: Config) -> GheConnection:
 def forge_for_enterprise(connection: GheConnection) -> GitHubForge:
     """The forge for one GitHub Enterprise connection. It reads no token until a call is made."""
     return GitHubForge(enterprise_host(connection))
+
+
+def host_kw(repo: Path, cfg: Config | None) -> dict[str, GhHost]:
+    """The `host=` argument of the vuln lane's `gh` calls for `repo`: {} for github.com (and with no `cfg`). It raises
+    before any call, so an Enterprise repository never falls back to github.com: `HostOff` for a host that is switched
+    off, `HostError` for Azure Repos or when no Enterprise connection serves the repository."""
+    if cfg is None:
+        return {}
+    from agentflow import forge, integrations
+
+    if cfg.hosts.forge == "azure_repos":
+        raise HostError(integrations.AZURE_VULN_LANE)
+    host = forge.for_repo(repo, cfg).host
+    return {} if host.hostname is None else {"host": host}

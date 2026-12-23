@@ -38,7 +38,7 @@ def test_ghe_chapter_has_its_parts_in_order():
         "### 4. `git_auth`",
         "### 5. Pack keys",
         "### 6. Issues, claims and findings",
-        "### 7. The vuln lane is GitHub-only",
+        "### 7. The vuln lane",
         "### 8. A mixed workspace",
         "### 9. Troubleshooting with `doctor`",
     ]
@@ -52,7 +52,6 @@ def test_ghe_chapter_quotes_the_engine_lines():
         integrations.PARKED_LINE["github_enterprise"],
         integrations.NO_GHE_CONNECTION_LINE,
         integrations.BOTH_OFF,
-        integrations.GHE_VULN_LANE,
         "Add a connection and pass Test connection first",
         "Turn GitHub Enterprise off first, or add another connection.",
     ):

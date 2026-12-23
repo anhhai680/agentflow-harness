@@ -800,17 +800,17 @@ def live_switches() -> integrations.Switches:
 
 
 def _github_synced_off(cfg: Config) -> Config:
-    """`cfg` with the issue and Dependabot syncs turned off, for a repository whose user switch for GitHub is off:
+    """`cfg` with the issue and Dependabot syncs turned off, for a repository whose host's user switch is off:
     the refresh then makes no `gh` call and clears what those syncs cached."""
     return replace(cfg, issues=replace(cfg.issues, sync_label=""), vuln=replace(cfg.vuln, sync=False))
 
 
 def _board_hosts(data: dict, ctx: RepoContext) -> dict:
-    """The board answer with the repository's `parked` line (None when usable) and, with GitHub off, no issue or
-    Dependabot card and no note about either: what `backlog.sync_issues` and `sync_alerts` cached is not shown. A
-    repository whose tracker is Azure Boards keeps its issue cards and note: they are work items, not GitHub's."""
+    """The board answer with the repository's `parked` line (None when usable) and, with its host off (`hub_on`), no
+    issue or Dependabot card and no note about either: what `backlog.sync_issues` and `sync_alerts` cached is not shown.
+    A repository whose tracker is Azure Boards keeps its issue cards and note: they are work items, not GitHub's."""
     data["parked"] = repo_context.parked_line(ctx.cfg, ctx.repo)
-    if not live_switches().github:
+    if not integrations.hub_on(ctx.cfg.hosts, live_switches()):
         boards = ctx.cfg.hosts.tracker == "azure_boards"
         data["backlog"] = [card for card in data["backlog"] if card.get("kind") != "alert"
                            and (boards or card.get("kind") != "issue")]
@@ -837,7 +837,7 @@ def _user_integrations() -> dict:
 
 def _refresh(snap: Snapshot, ctx: RepoContext) -> None:
     try:
-        cfg = ctx.cfg if live_switches().github else _github_synced_off(ctx.cfg)
+        cfg = ctx.cfg if integrations.hub_on(ctx.cfg.hosts, live_switches()) else _github_synced_off(ctx.cfg)
         if module_queue.backlog_settings(cfg):
             backlog.refresh(cfg, ctx.repo)
         else:
@@ -1401,7 +1401,7 @@ class _Handler(BaseHTTPRequestHandler):
                                    _text(body, "to_phase"))
                 self._json(200, {"ok": True, "key": f"card:{item.id}", "id": item.id})
             elif path == "/api/backlog/file":
-                if body.get("op") == "add_issue" and not live_switches().github:  # a GitHub part, hidden with it off
+                if body.get("op") == "add_issue" and not integrations.hub_on(ctx.cfg.hosts, live_switches()):  # hidden too
                     self._error(404, "not found")
                     return
                 new_sha, notes = _file_edit(ctx.cfg, ctx.repo, body)

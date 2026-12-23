@@ -53,13 +53,6 @@ def test_names_lines_and_defaults():
         "GitHub Enterprise is on, but no connection matches this repository's host and organization. "
         "Add one in Your settings → Integrations."
     )
-    assert integrations.GHE_VULN_LANE == (
-        "the vuln lane needs GitHub (Dependabot and its advisories); remove vuln from lanes on GitHub Enterprise."
-    )
-    assert integrations.GHE_VULN_SYNC == "vuln.sync needs GitHub's Dependabot alerts; set it to false on GitHub Enterprise."
-    assert integrations.GHE_VULN_REVIEW == (
-        "vuln.dependency_review needs GitHub's dependency review; set it to false on GitHub Enterprise."
-    )
     assert PAIR_NEEDS_GHE_FORGE == "GitHub Enterprise issues need a GitHub Enterprise forge"
     assert PAIR_GHE_FORGE_TRACKER == "a GitHub Enterprise forge takes a GitHub Enterprise or Azure Boards tracker"
 
