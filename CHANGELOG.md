@@ -13,6 +13,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 - `lanes.py`'s in-step gate methods moved into the `StepGates` mixin (`step_gates_lane.py`), and the tier rules into `gate_tier.py` (no behaviour change).
 
+## [3.104] - 2026-12-23
+
+### Changed
+
+- `lanes.py`'s brief and read-only session methods moved into the `StepBrief` mixin (`brief_lane.py`) (no behaviour change).
+
 ## [3.103] - 2026-12-23
 
 ### Fixed
