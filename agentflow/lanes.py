@@ -19,7 +19,6 @@ runner commits only on top of the last `HEAD` it recorded (`commit_checks.runner
 from __future__ import annotations
 
 import dataclasses
-import os
 import re
 import shlex
 import sys
@@ -28,7 +27,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Literal, TextIO
 
-from agentflow import backlog_file, backlog_writes, graph_pin, graph_store
+from agentflow import graph_pin, graph_store
 from agentflow import (cap_rules, cross_review_lane, gate_report, overlays, pack, prompt_build, run_cap, run_env, sizing, verification, vuln,
                        pin_lane, step_gates_lane, step_state, workspace)
 from agentflow.agents import (CLAUDE_MIN_VERSION, LEAN_ARGS, NO_USER_SETTINGS, Agent, AgentCall, AgentOutcome, Interruption,
@@ -37,8 +36,8 @@ from agentflow.brief_lane import StepBrief
 from agentflow.bug_eval import BugEvalLane, exhausted_kind
 from agentflow.ci_lane import CILane
 from agentflow.ci_queue_lane import CIQueueLane
-from agentflow.commit_checks import RUNNER_COMMITS, runner_head
-from agentflow.conditions import Ctx, fmt
+from agentflow.commit_checks import runner_head
+from agentflow.conditions import Ctx
 from agentflow.config import (RUNNER_FLAGS, Config, Phase, Step, resolve_turn_cap, session_budget)
 from agentflow.feature_lane import FeatureLane
 from agentflow.finding_issue_lane import FindingIssueLane
@@ -47,16 +46,14 @@ from agentflow.flow_control import (
     current_refine,
     halted,
     refine_note_block,
-    refine_subject,
     writes_questions,
 )
 from agentflow.gates import GateResult
-from agentflow.gitops import (CommitRejected, GitError, NothingToCommit, commit, commit_artifact,
-                              commits_between, git_state_changes, head, outside_only, reconcile_baseline, shown)
+from agentflow.gitops import git_state_changes, head
 from agentflow.governor_lane import GovernorLane
 from agentflow.host_lane import HostLane
 from agentflow.graph_lane import GraphLane
-from agentflow.guards import Violation, changed_paths, check_step, path_matches, snapshot
+from agentflow.guards import Violation, changed_paths, check_step, snapshot
 from agentflow.hitl import ResultError, StepResult, clean_fact, notify_run, raise_hitl, read_result
 from agentflow.precedent_lane import STOPPED as PRECEDENT_STOPPED
 from agentflow.precedent_lane import PrecedentLane
@@ -65,6 +62,7 @@ from agentflow.prompt_lane import StepPrompts
 from agentflow.route_lane import RouteLane
 from agentflow.run_control import wait_for_agents
 from agentflow.sizing_lane import SizingLane
+from agentflow.step_output_lane import StepOutput
 from agentflow.step_state import Called, Mode, StepRun, Turn
 from agentflow.sync_lane import SyncLane
 from agentflow.wave_lane import WaveLane
@@ -91,15 +89,12 @@ def footer_next(text: str) -> str | None:
 
 
 
-READ_ONLY_REVERT = "Revert these before the run continues: a later step commits the whole work tree."
-
-
 # --------------------------------------------------------------------------- executor
 
 
 class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane, CIQueueLane, FindingIssueLane, SizingLane,
                RouteLane, GovernorLane, HostLane, GraphLane, PrecedentLane, ProofLane, cross_review_lane.CrossReviewLane, pin_lane.PinLane,
-               StepPrompts, StepBrief, step_gates_lane.StepGates):
+               StepPrompts, StepBrief, step_gates_lane.StepGates, StepOutput):
     """Runs a run's steps: `run_steps`/`run_step` (control flow, in `flow_control`), plan tasks and
     `finish` (in `feature_lane`), test expectations and fix-looping gate steps (in `bug_eval`) and the
     agent step lifecycle here. `dry_run` prints each agent's command line and calls nothing."""
@@ -820,77 +815,6 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         )
         return Turn(f"{lead}\n\n{self._prompt(sr)}", None)
 
-    def _finish(self, sr: StepRun, result: StepResult) -> Outcome:
-        if self._fenced(sr.step, sr.key):  # checked again after the gates, before any snapshot or commit
-            outside = self._outside_output(sr)
-            if outside:
-                return self._fail(sr, outside)
-        if step_state.mtime(self.run.progress_path()) in (None, sr.progress_mtime):
-            self.run.emit("progress_not_updated", key=sr.key)
-        sha = None
-        tree = snapshot(self.worktree) if sr.step.gates else None  # what the gates passed on, for later checks
-        if sr.step.commit is True:
-            subject = fmt(sr.step.message or f"Step {sr.key}", self._values(sr))
-            refine = current_refine(self.run, sr.phase.name)
-            parts = [subject, result.summary.strip()]
-            if refine is not None:  # refined work goes on top as a new commit, with the note
-                parts = [refine_subject(sr.step.id, subject), result.summary.strip(), refine_note_block(refine)]
-            message = "\n\n".join(part for part in parts if part)
-            try:
-                if self._fenced(sr.step, sr.key):  # its artifact alone, and the commit checked to hold exactly that
-                    sha = commit_artifact(self.worktree, message, self.cfg, fmt(str(sr.step.output), self.ctx),
-                                          expected_head=runner_head(self.run))
-                else:
-                    sha = commit(self.worktree, message, self.cfg, expected_head=runner_head(self.run),
-                                 forbid=self._forbid(sr))
-            except CommitRejected as exc:
-                return self._fail(sr, [Violation(exc.kind, str(exc))])
-            except NothingToCommit:
-                sha = None
-            if sha:
-                self.run.emit("step_committed", key=sr.key, sha=sha, summary=result.summary)
-                failed = self._record_output(sr)
-                if failed:
-                    return self._fail(sr, failed)
-        extra = {"tree": tree} if tree else {}
-        self._remember_code_map(sr, result)
-        self._remember_lessons_cited(sr, result)
-        self.run.emit("step_finished", key=sr.key, status="done", summary=result.summary, sha=sha, **extra)
-        return "done"
-
-    def _record_output(self, sr: StepRun) -> list[Violation]:
-        """After a step committed its `output`: put the path in the run's backlog item when it is the run's spec or
-        plan (`backlog_writes.after_output`). The violations that fail the step when the runner's own commit is refused;
-        none when the step wrote nothing to record."""
-        if not sr.step.output:
-            return []
-        try:
-            backlog_writes.after_output(self.cfg, self.run, self.worktree, self._values(sr),
-                                        fmt(str(sr.step.output), self._values(sr)))
-        except CommitRejected as exc:
-            return [Violation(exc.kind, str(exc))]
-        except backlog_file.EditRefused as exc:
-            return [Violation("guard_violation", str(exc))]
-        return []
-
-    def _remember_code_map(self, sr: StepRun, result: StepResult) -> None:
-        """Keep the code map a finished step reported, once per entry (any case). A stopped step never gets here."""
-        known = {str(c.get("text")).casefold() for c in self.run.state.get("code_map") or []}
-        for entry in result.code_map:
-            if entry.casefold() not in known:
-                known.add(entry.casefold())
-                self.run.emit("code_noted", text=entry, key=sr.key)
-
-    def _remember_lessons_cited(self, sr: StepRun, result: StepResult) -> None:
-        """One `lesson_cited` per lesson a finished step cites that the step's latest `lessons_injected` carried;
-        an id that was not injected is ignored. A stopped step never gets here."""
-        if not result.lessons_cited:
-            return
-        injected = [e for e in self.run.events.read() if e["type"] == "lessons_injected" and e.get("key") == sr.key]
-        carried = set(injected[-1].get("ids") or []) if injected else set()
-        for lesson_id in dict.fromkeys(result.lessons_cited):
-            if lesson_id in carried:
-                self.run.emit("lesson_cited", key=sr.key, id=lesson_id)
 
     def _soft_noted(self, soft: float) -> bool:
         """The run already said it passed this soft budget: a soft limit notifies once per value, and plan sizing
@@ -948,129 +872,3 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         summary, extra = cap_rules.stop_text(self.cfg, sr, cap, result, wrapped, how)
         self._stop(sr, cap_rules.CAP_KINDS[cap], summary, extra=extra)
 
-    def _outside_output(self, sr: StepRun, missing_ok: bool = False) -> list[Violation]:
-        """For a fenced step (`_fenced`): what in the tree is more than an edit of its `output`, against the step's
-        baseline (`gitops.outside_only`). A step with no `output` has nothing it may edit, and one with no baseline has
-        nothing to be checked against: both are violations too. With `missing_ok`, a step that is not a reconcile step
-        (it writes its `output`, as a speculated phase's step does) may not have written it yet: before it starts, and
-        after a call that stopped short of it. A reconcile step revises a file that is there, so it never may."""
-        if not sr.step.output:
-            return [Violation("outside_output", f"reconcile step {sr.step.id} has no output, so it may edit nothing")]
-        if sr.reconcile_base is None:
-            return [Violation("outside_output", f"reconcile step {sr.step.id} has no baseline to be checked against")]
-        rel = fmt(str(sr.step.output), self.ctx)
-        found = outside_only(self.worktree, rel, sr.reconcile_base)
-        if missing_ok and not sr.step.reconciles and not os.path.lexists(self.worktree / rel):
-            missing = f"{shown(rel)} was deleted or is not a regular file"
-            found = [v for v in found if v.detail != missing]
-        return found
-
-    def _reconcile_start(self, sr: StepRun, fresh: bool) -> list[Violation]:
-        """The baseline a reconcile step is checked against, then the check itself.
-
-        The git state (`gitops.git_state`) is the one recorded at the step's first start in the run, kept across
-        resumes, approvals and rounds: an approved stop never adopts a changed config, filter, attribute file or
-        replace ref. Only a human's `agentflow retry` of the step (`step_retry`) takes a new one. The flagged index
-        entries and the ignored paths are this attempt's: a resumed step keeps them, so a runner that died mid-turn
-        never adopts what that turn changed, and a fresh start or a human's approval reads them again (the human looked
-        at the tree). A git state that differs from the kept one is refused before those lists are read, since reading
-        them runs `git status`."""
-        original: dict | None = None
-        recorded: dict | None = None
-        for event in self.run.events.read():
-            if event.get("key") != sr.key:
-                continue
-            if event["type"] == "step_retry":
-                original = recorded = None
-            elif event["type"] == "hitl_approved":
-                recorded = None
-            elif event["type"] == "reconcile_baseline" and isinstance(event.get("baseline"), dict):
-                original = original or event["baseline"].get("git_state")
-                recorded = event["baseline"]
-        branch = self.run.state.get("branch")
-        if recorded is not None and not fresh:
-            sr.reconcile_base = {**recorded, "git_state": original or recorded.get("git_state")}
-            return self._outside_output(sr, missing_ok=True)
-        if original is not None:
-            changed = git_state_changes(self.worktree, {"branch": branch, "git_state": original})
-            if changed:
-                return changed
-        try:
-            base = reconcile_baseline(self.worktree, branch)
-        except (GitError, OSError, ValueError) as exc:
-            return [Violation("outside_output", f"cannot read the work tree's state, so it cannot be trusted: {exc}")]
-        if original is not None:
-            base["git_state"] = original
-        sr.reconcile_base = base
-        self.run.emit("reconcile_baseline", key=sr.key, baseline=base)
-        return self._outside_output(sr, missing_ok=True)
-
-    def _fail(self, sr: StepRun, violations: list[Violation]) -> Outcome:
-        """A guard tripped: the step fails with no retry, and a human looks at the tree."""
-        summary = f"Guard violation in {sr.key}: {step_state.violation_text(violations)}"
-        if sr.step.reconciles and any(v.kind == "outside_output" for v in violations):
-            summary += (". Remove or revert the file(s) named here before you approve or reject: a later step commits "
-                        "the whole work tree.")
-        if any(v.kind == "read_only_edit" for v in violations):
-            summary += f". {READ_ONLY_REVERT}"
-        self.run.emit("guard_tripped", key=sr.key, violations=[{"kind": v.kind, "detail": v.detail} for v in violations])
-        raise_hitl(self.cfg, self.run, "guard_violation", sr.key, summary)
-        self.run.emit("step_finished", key=sr.key, status="failed", summary=summary)
-        return "stopped"
-
-    def _uncommitted_forbidden(self, tree: str) -> list[str]:
-        """Forbidden paths that differ between `HEAD` and `tree` (changes nobody has committed): `guardrails.forbidden_paths`
-        and the lane's (`vuln.forbidden`), so a restart or a rebase never adopts an ignore file a vuln run left behind."""
-        base = head(self.worktree) + "^{tree}"
-        lane = str(self.run.state.get("pipeline") or "")
-        patterns = [*self.cfg.guardrails.forbidden_paths, *vuln.forbidden(self.cfg, lane)]
-        return [p for p in changed_paths(self.worktree, base, tree) if any(path_matches(p, g) for g in patterns)]
-
-    # -- event log
-
-    def _baseline(self, key: str, since: list[dict], started: dict) -> tuple[str, str] | list[Violation]:
-        """`(start_head, start_tree)` the guards compare a resumed step against, or the violations that
-        make the step fail before any call.
-
-        The recorded start, unless the runner committed other work since (another task while this one
-        was parked, a recorded decision, a person's constraint override): then `HEAD` and the tree as they are now
-        (`step_rebased`), so the runner's own commits never count as the agent moving `HEAD`. A rebase is refused when a
-        commit since the start is not one the runner recorded (an agent committed), or when the tree
-        holds an uncommitted change to a forbidden path: adopting either would hide it from the guards.
-        """
-        head_sha = started.get("start_head") or head(self.worktree)
-        tree = started.get("start_tree") or snapshot(self.worktree)
-        rebased = 0
-        for event in since:
-            if event["type"] == "step_rebased" and event.get("key") == key:
-                head_sha, tree, rebased = event["start_head"], event["start_tree"], event["seq"]
-        others = [e for e in since if e.get("sha") and e["seq"] > rebased
-                  and ((e["type"] == "step_committed" and e.get("key") != key) or e["type"] == "constraint_approved")]
-        if not others:
-            return head_sha, tree
-        ours = {e["sha"] for e in self.run.events.read()
-                if e["type"] in RUNNER_COMMITS and e.get("sha")}
-        try:
-            moved = commits_between(self.worktree, head_sha)
-        except GitError as exc:
-            return [Violation("agent_commit", f"cannot tell what moved HEAD since {head_sha[:12]}: {exc}")]
-        foreign = [sha for sha in moved if sha not in ours]
-        if foreign:
-            shown = ", ".join(sha[:12] for sha in foreign)
-            return [Violation("agent_commit", f"HEAD moved by commit(s) the runner did not make: {shown}")]
-        now_tree = snapshot(self.worktree)
-        dirty = self._uncommitted_forbidden(now_tree)
-        if dirty:
-            return [Violation("forbidden_path", path) for path in dirty]
-        now_head = head(self.worktree)
-        self.run.emit("step_rebased", key=key, start_head=now_head, start_tree=now_tree,
-                      reason=f"the runner committed {len(others)} other change(s) since the step started")
-        return now_head, now_tree
-
-    def _since_step_started(self, key: str) -> list[dict]:
-        """Events from the step's last `step_started` on (empty when it never started)."""
-        events = self.run.events.read()
-        for index in range(len(events) - 1, -1, -1):
-            if events[index]["type"] == "step_started" and events[index].get("key") == key:
-                return events[index:]
-        return []
