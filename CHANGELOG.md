@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.104] - 2026-12-23
+
+### Changed
+
+- `lanes.py`'s brief and read-only session methods moved into the `StepBrief` mixin (`brief_lane.py`) (no behaviour change).
+
 ## [3.103] - 2026-12-23
 
 ### Fixed
@@ -16,9 +22,6 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [3.102] - 2026-12-23
 
-### Changed
-
-- `lanes.py`'s brief and read-only session methods moved into the `StepBrief` mixin (`brief_lane.py`) (no behaviour change).
 ### Added
 
 - An approved spec for GitLab and GitLab Enterprise as code hosts and issue trackers, on macOS, Linux and Windows (`docs/specs/agentflow-gitlab.md`), and its backlog item. No code yet.
