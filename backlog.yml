@@ -605,3 +605,7 @@ items:
     title: "GitHub issue #259"
     status: done
     issue: 259
+  - id: gitlab
+    title: "Spec: GitLab and GitLab Enterprise as code hosts and issue trackers — V1"
+    status: backlog
+    spec: docs/specs/agentflow-gitlab.md
