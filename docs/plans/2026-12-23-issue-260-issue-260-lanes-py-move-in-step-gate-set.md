@@ -301,14 +301,14 @@ uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_port
 - Consumes: the final `lanes.py` of Task 2.
 - Produces: nothing a later task uses.
 
-- [ ] **Step 1: Recount `lanes.py` in `docs/large-files.md`**
+- [x] **Step 1: Recount `lanes.py` in `docs/large-files.md`**
 
 Run: `wc -l agentflow/lanes.py agentflow/step_gates_lane.py agentflow/gate_tier.py`
 Expected: `lanes.py` below 1515 (about 1,300), the other two under 1,000.
 
 Put the real count `<N>` in the `lanes.py` row, move the row to its place (largest first; at about 1,300 that is near `module_queue.py` 1311 and `agents.py` 1273) and renumber the `#` column. After the header's sentence on issue 258, add: "`lanes.py` recounted again on <build date>, after issue 260 moved the in-step gate methods into `step_gates_lane.py` (<N> lines)."
 
-- [ ] **Step 2: Update `ARCHITECTURES.md` §5**
+- [x] **Step 2: Update `ARCHITECTURES.md` §5**
 
 Directly after the `prompt_lane.py` row, add:
 
@@ -319,7 +319,7 @@ Directly after the `prompt_lane.py` row, add:
 
 In the diagram's "Executor mixins" box, add ` · step_gates_lane` after `prompt_lane`.
 
-- [ ] **Step 3: Bump the version**
+- [x] **Step 3: Bump the version**
 
 Read `main`'s current version with `git show origin/main:agentflow/pack.py`. The new version is `3.102`, or the next minor past `main` if it moved on. Set it in `pyproject.toml` and in `ENGINE_VERSION`; change nothing else in `pack.py` and leave the pack's `version:` key alone.
 
@@ -331,7 +331,7 @@ In `CHANGELOG.md`, rename `## [Unreleased]` to `## [3.102] - <build date, YYYY-M
 - `lanes.py`'s in-step gate methods moved into the `StepGates` mixin (`step_gates_lane.py`), and the tier rules into `gate_tier.py` (no behaviour change).
 ```
 
-- [ ] **Step 4: Verify**
+- [x] **Step 4: Verify**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py agentflow/tests/test_packaging.py --import-mode=prepend -q`
 Expected: all pass.
@@ -345,4 +345,4 @@ Expected: no output.
 Run: `git diff 068ccff4 -- agentflow/pack.py`
 Expected: only the `ENGINE_VERSION` line. `pack.py` is on the security overlay's list, so the review checks this too.
 
-- [ ] **Step 5: Leave the commit to the runner**
+- [x] **Step 5: Leave the commit to the runner**
