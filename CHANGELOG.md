@@ -7,11 +7,14 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
-## [3.103] - 2026-12-23
+## [3.106] - 2026-12-23
 
 ### Changed
 
 - `lanes.py`'s start-baseline and finish methods moved into the `StepOutput` mixin (`step_output_lane.py`) (no behaviour change).
+
+## [3.103] - 2026-12-23
+
 ### Fixed
 
 - On native Windows, `validate` no longer says `token: keychain` needs the Linux tool `secret-tool`, and no longer accepts it when a program of that name is on `PATH`: it says `keychain` is not supported there and names the sources to use.
