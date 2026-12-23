@@ -71,7 +71,7 @@ stdlib, `platform_compat` and `safeio`, and nothing else from the engine.
 TOOL_TIMEOUT_S = 10
 FILE_MAX_BYTES = 4096
 
-Fail = Callable[[str], Exception]     # a kind -> the host's own error, which this module raises
+Fail = Callable[[str], Exception]     # a kind -> the host's own error; it returns the error, and this module raises it
 
 @dataclass(frozen=True)
 class KeychainItem:
@@ -82,35 +82,76 @@ class KeychainItem:
     label: str                                # Linux: `--label`
     lookup_before_clear: bool = False         # Linux: `forget` looks the item up before it clears it
 
-def platform_name() -> str                                       # `sys.platform`; the one place tests patch
+def platform_name() -> str                                       # `sys.platform`, read at each call
 def keychain_tool(platform: str | None = None) -> str | None     # None asks about this machine
 
 def read_keychain(item: KeychainItem, fail: Fail) -> str
 def save_keychain(item: KeychainItem, secret: str, fail: Fail) -> None
-def clear_keychain(item: KeychainItem, fail: Fail) -> bool       # False when there was none
+def clear_keychain(item: KeychainItem, fail: Fail) -> bool       # see the table for what False means
 
 def read_file(path: Path, fail: Fail) -> str
 def write_file(path: Path, secret: str, fail: Fail) -> None
 def remove_file(path: Path, fail: Fail) -> bool                  # False when there was none
 ```
 
-- `keychain_tool` answers `security` for `darwin`, `secret-tool` for `linux*`, and None for anything else, as
-  `integrations.keychain_tool` does today.
-- `fail` is called with one of these kinds, exactly where today's code uses it:
+**The platform.** `keychain_tool` answers `security` for `darwin`, `secret-tool` for a name that starts with `linux`, and
+None for anything else, as `integrations.keychain_tool` does today. It doesn't check that the tool is installed. With no
+argument it asks `platform_name()`.
 
-| Kind | When |
-|---|---|
-| `no_tool` | the platform has no keychain, or the tool is not at an absolute path on `PATH` |
-| `tool_failed` | the tool can't start, times out or exits with an error; or `remove_file` gets an `OSError` |
-| `missing` | the keychain has no such item, or there is no such file |
-| `malformed` | the stored bytes are not ASCII; or `save_keychain` refuses an input (D9) |
-| `refused_file` | the file is not a regular file, not owner-only, too large, or was swapped during the read; or it can't be written |
+**The patch points.** This module calls `platform_name()` and `keychain_tool()` through its own globals, the second always
+with no argument. Every other module calls them as `token_store.<name>()` and never imports the bare name. So one patch
+of `token_store.platform_name` or `token_store.keychain_tool` reaches every caller.
 
-- `read_keychain` and `read_file` return ASCII text with at most one trailing `\n` dropped. The text can be empty. The
-  host then checks the token's shape.
-- **No error is raised from inside an `except` block**, so the raised error has `__cause__` and `__context__` both None
-  (D3, D7).
+**The commands.** The tool runs by its absolute path, with these arguments and nothing else. `S`, `A` and `L` are the
+item's `service`, `account` and `label`, and `ATTRS` is its `attributes` flattened to `name value name value`:
+
+| Function | `security` (macOS) | `secret-tool` (Linux) |
+|---|---|---|
+| `read_keychain` | `find-generic-password -s S -a A -w`; exit 44 is `missing` | `lookup service S ATTRS`; exit 1 with an empty stdout is `missing` |
+| `save_keychain` | `-i`, with stdin `add-generic-password -U -s S -a A -w <secret>\n` | `store --label L service S ATTRS`, with stdin `<secret>` and no newline |
+| `clear_keychain` | `delete-generic-password -s S -a A`; exit 44 returns False | `clear service S ATTRS`. With `lookup_before_clear`, the `lookup` runs first, and its "missing" returns False without a `clear` |
+
+- Any other exit status that is not 0 is `tool_failed`. Exit 0 from the last command makes `clear_keychain` return True.
+- **On Linux without `lookup_before_clear`, `clear_keychain` never returns False.** It returns True or raises
+  `tool_failed`, because no token may be read to find out. That is how GitHub Enterprise behaves today.
+- The value that `lookup_before_clear` reads is dropped: it is not decoded, checked or returned.
+- The environment is built from scratch: `PATH` (empty when unset), `HOME` when it is set, and for `secret-tool` only,
+  `DBUS_SESSION_BUS_ADDRESS` and `XDG_RUNTIME_DIR` when they are set. Stdin is closed when the table gives none.
+
+**The kinds.** `fail` is called with one of these, exactly where today's code uses it. The set is closed: each host looks a
+kind up in its own `_REASONS`, so a later change that adds a kind teaches it to every caller in the same change.
+
+| Kind | When | Raised by |
+|---|---|---|
+| `no_tool` | the platform has no keychain, or the tool is not at an absolute path on `PATH` | the three keychain functions |
+| `tool_failed` | the tool can't start, times out or exits with an error; or removing the file gets an `OSError` | the three keychain functions, `remove_file` |
+| `missing` | the keychain has no such item, or there is no such file | `read_keychain`, `read_file` |
+| `malformed` | the stored bytes are not ASCII; or `save_keychain` refuses an input (D9) | `read_keychain`, `read_file`, `save_keychain` |
+| `refused_file` | the file is not a regular file, not owner-only, too large, or was swapped during the read; or it can't be written | `read_file`, `write_file` |
+
+**Reading.** `read_keychain` and `read_file` return ASCII text with at most one trailing `\n` dropped. The text can be
+empty: `empty` is the host's kind, and the host then checks the token's shape.
+
+**Saving.** `save_keychain` checks `service`, `account` and `secret` against D9 on every platform, before it looks for a
+tool. An empty value is refused too. It doesn't check `label` or `attributes`, which only ever become separate arguments
+of `secret-tool`. It doesn't refuse a leading `-` either: that stays the host's rule.
+
+**The file.**
+
+- `write_file` creates the parent folder when needed and makes it owner-only. It then writes `secret` plus one `\n` as a
+  new owner-only file, or replaces whatever is at `path`.
+- `write_file` does **not** check `secret`. The host must pass non-empty ASCII with no newline, as `store` in both hosts
+  already ensures.
+- `remove_file` removes whatever is at `path` without following a link, and returns False when nothing is there.
+
+**Errors.**
+
+- A fault of the tool or the file system reaches the caller only as what `fail` returns.
+- **No error is raised from inside an `except` block, and `fail` is not called from inside one**, so the raised error has
+  `__cause__` and `__context__` both None (D3, D7). This holds as long as the caller isn't itself handling an exception.
 - A token reaches a tool only through its stdin, never argv.
+
+**Importing it is always allowed**, even with every host switched off: it loads no host module and reads nothing at import.
 
 **C2: `agentflow.host_http`.** Everything about an HTTPS exchange that does not depend on the host. It imports the
 stdlib and `forge.HostError`, and nothing else from the engine.
@@ -131,18 +172,48 @@ def exchange(request: urllib.request.Request, cap: int, fail: Fail, *,
              direct: bool = False) -> tuple[int, http.client.HTTPMessage, bytes]    # was `_exchange`
 ```
 
-- `exchange` makes one round trip. It verifies TLS with the default context, follows no redirect, reads at most `cap`
-  bytes plus one, and raises only what `fail` returns. `refused` means a redirect, and `network` means anything else
-  that kept a reply from arriving. An HTTP error status is a reply, not a fault.
-- `direct=True` ignores the proxy settings. Azure passes it only while its loopback test seam is on, as today.
+- `segment` quotes one path segment whole, so `/` becomes `%2F`; `.` and `..` become `%2E` and `%2E%2E`. Anything but a
+  non-empty string is a `ValueError`.
+- `redact` replaces each secret it is given with `[redacted]`, in the order given. Which strings those are is the host's
+  business: Azure's `_forms` (the token and its two base64 forms) stays in `ado_http.py`. **`secrets` is a collection of
+  strings, never one bare string**: Python would accept that and redact its single characters. `ado_http.redact(text,
+  token)` keeps taking one token.
+- `depth_ok` is True when lists and objects nest at most `DEPTH_MAX` deep. A bare value has depth 0.
+- `parse_json` returns `(ok, data)`. An empty or all-whitespace body is `(True, None)`. A body that is not UTF-8 JSON, or
+  nests too deep, is `(False, None)`. The text is redacted before it is parsed.
+- `retry_after` returns whole seconds from 0 to `RETRY_AFTER_MAX_S`, and a larger number becomes that maximum. It returns
+  None when the header is absent or is not 1 to 6 ASCII digits, such as a date or a negative number.
+- `exchange` makes one round trip and returns `(status, headers, body)`:
+  - It never retries, sleeps or judges a status. An HTTP error status is a reply, not a fault.
+  - It verifies TLS with the default context, and `TIMEOUT_S` limits each socket operation, not the whole call.
+  - `body` is at most `cap + 1` bytes. **The caller must check `len(body) > cap`**: that is how it learns the reply was
+    too large.
+  - A body that ends before its `Content-Length` is returned short, not reported. `parse_json` then refuses it as JSON.
+  - It doesn't check the URL. The host builds it from a fixed origin.
+  - `direct=True` ignores the proxy settings. Azure passes it only while its loopback test seam is on, as today.
+- `exchange` calls `fail` with one of two kinds, and a transport fault reaches the caller only as what `fail` returns. As
+  in C1, `fail` is called and its error raised outside any `except`, so nothing is chained.
+
+| Kind | When |
+|---|---|
+| `refused` | the reply is a redirect that `urllib` would follow. Nothing is sent to the new address |
+| `network` | anything else that kept a reply from arriving: DNS, a refused connection, TLS, a timeout, an error while reading the body, or a URL or header that Python refuses to send |
+
+- **A 3xx that `urllib` would not follow is returned as a status**: a 300 or a 304, one with no `Location`, or one that
+  points to a scheme other than HTTP, HTTPS or FTP. The host must refuse it, as Azure's `_status_error` does.
+- The two kinds are a closed set. `AdoError` looks a kind up in `MESSAGES`, so an unknown one would be a `KeyError`. When
+  L1 adds `tls`, the same change must keep an untrusted certificate `network` for Azure, or give Azure a `tls` message.
 - The redirect handler and the opener are private to this module.
-- `redact` replaces the strings it is given. Which strings those are is the host's business: Azure's `_forms` (the token
-  and its two base64 forms) stays in `ado_http.py`.
 
 ### Contracts this module needs
 
 `safeio` (`ensure_dir`, `write_new`, `replace_file`, `remove`, `read_bytes`), `platform_compat` (`owner_only`,
-`make_owner_only`) and `forge.HostError`, all unchanged.
+`make_owner_only`) and `forge.HostError`, all unchanged. `owner_only` answers False when it can't tell, and
+`make_owner_only` raises `OSError`, on every platform.
+
+What later slices need is in the GitLab spec, §3, §7 and §10. C1 and C2 fit it: L1 can name its own service, account and
+file, and can turn `refused` into its "this project has moved" text. No other spec names a contract it needs from
+`issue-278`.
 
 ## Design
 
@@ -153,6 +224,8 @@ small function that builds its `KeychainItem` from a connection. Each passes `la
 
 - **Removed from both:** `_platform`, `_tool_name`, `_find`, `_run`, `_keychain_get`, `_read_file`, `_store_file`,
   `_MAC_MISSING` and `_BUS`, with no alias left behind. The `no_tool` fix text asks `token_store.keychain_tool()`.
+- `ado_auth.py` also drops its own `TOOL_TIMEOUT_S` and `FILE_MAX_BYTES`, which nothing outside it reads. Its
+  `refused_file` text uses `token_store.FILE_MAX_BYTES`.
 - **Kept in `ado_auth.py`:** the whole `az_cli` path, with its own `_az_exe` and `_az`; `git_env`; `stop_text`.
 - **Kept in `ghe_auth.py`:** the cache, `gh_env` and the source names, plus `TOOL_TIMEOUT_S` and `FILE_MAX_BYTES` as
   one-line aliases of the shared values, because its tests read them.
@@ -166,11 +239,15 @@ authorization header, the retry on a 429, `_status_error`, `request`, `pages`, `
 It passes `AdoError` itself as `fail`. `git_auth.py`, `doctor.py` and `finding_issues.py`, which use `redact`,
 `_seam_port` and `_ORIGINS`, need no change.
 
+`TIMEOUT_S`, `DEPTH_MAX`, `RETRY_AFTER_MAX_S`, `_RETRY_AFTER`, `_REDACTED`, `_Refuse`, `_opener`, `_segment`, `_depth_ok`,
+`_json`, `_wait` and `_exchange` leave `ado_http.py` with no alias (D12). No other module or test reads them.
+
 ### 3. One answer about the keychain
 
 - `integrations.keychain_tool` is removed (D2). `integrations.py` stays pure.
 - `config_validate_rules._keychain_problem` calls `token_store.keychain_tool()`, and `token_store.platform_name()` for
-  the words "native Windows". Its own `_platform` is removed. Its messages do not change.
+  the words "native Windows". Its own `_platform` is removed. Its messages do not change. Its docstring, which says it
+  imports only `config`, `integrations` and the stdlib, gains `token_store`.
 - `dashboard.py:835` calls `token_store.keychain_tool()`. The import joins an existing line, because the file is over
   1,000 lines and may not grow.
 - `doctor` already gets its answer through the auth modules' errors, so it needs no change.
@@ -218,8 +295,8 @@ replaces it.
   report `missing`; remove. This part must not be skipped on Windows.
 - *The keychain tool,* with `subprocess.run` recorded and the platform name patched, so it needs no shell script: the
   exact argv and stdin of read, save and clear for an Azure-shaped and a GitHub Enterprise-shaped item on both tools,
-  including which one looks up before it clears; the minimal environment; a relative `PATH` entry; exit status 44 on
-  macOS and 1 on Linux; no tool on Windows.
+  including which one looks up before it clears, and that the other never answers False on Linux; the minimal
+  environment; a relative `PATH` entry; exit status 44 on macOS and 1 on Linux; no tool on Windows.
 - *Newlines:* `tok\n` reads as `tok`, and `tok\n\n` keeps one newline, so the host refuses it.
 - *Errors:* for each kind, `__cause__` and `__context__` are None. A sentinel token in a timeout's output, or beside a
   byte that is not ASCII, is nowhere in the error.
@@ -360,7 +437,16 @@ Derived while drafting:
 
 None. The idea questions are answered (D1–D5), and the issue, the GitLab spec and the code settle the rest.
 
+**Resolved (2026-12-23, API review)**
+
+1. Checked C1 and C2 against `ado_auth.py`, `ghe_auth.py`, `ado_http.py`, `integrations.py` and their tests, and against
+   what the GitLab spec expects of both modules (§3, §7, §10). There is no route, message or stored model. The signatures
+   did not change. The contracts now also state what today's code does at the edges: the exact commands and exit
+   statuses, who raises each kind, what `clear_keychain` answers on Linux, which 3xx replies come back as a status, the
+   `cap + 1` rule, the preconditions on `secret` and `secrets`, the patch points, and that both sets of kinds are closed.
+   These describe today's behaviour and D1–D14, so nothing needed a new question, and no decision record changes.
+
 ## Next step
 
-A human approves this spec (edit `Status: proposed` to `approved`). Then `api-and-interface-design` reviews the two
-contracts, and `writing-plans` writes the plan with `security-and-hardening`.
+The API review is done. A human approves this spec (edit `Status: proposed` to `approved`), then `writing-plans` writes
+the plan with `security-and-hardening`.
