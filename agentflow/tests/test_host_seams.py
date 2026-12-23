@@ -10,9 +10,14 @@ from __future__ import annotations
 import ast
 import importlib
 import inspect
+import sys
+import urllib.request
 from pathlib import Path
 
 import pytest
+
+from agentflow import forge
+from agentflow.tests.fake_ado import FakeAdo
 
 ENGINE = Path(__file__).resolve().parent.parent
 TESTS = ENGINE / "tests"
@@ -382,6 +387,44 @@ def _engine_imports(path: Path) -> set[str]:
 
 def test_the_shared_token_code_imports_no_host():
     assert _engine_imports(ENGINE / "token_store.py") == {"platform_compat", "safeio"}
+
+
+def test_the_shared_http_code_imports_no_host():
+    assert _engine_imports(ENGINE / "host_http.py") == {"forge"}
+
+
+def _fail(kind: str) -> forge.HostError:
+    """The `fail` of a test host. It is called outside any `except`, so nothing can be chained to what it returns."""
+    assert sys.exc_info()[1] is None
+    error = forge.HostError(kind)
+    error.kind = kind
+    return error
+
+
+def _exchange(fake: FakeAdo) -> tuple:
+    from agentflow import host_http  # here: the rest of this file runs without it
+
+    request = urllib.request.Request(fake.url + "x", headers={"Authorization": "secret"})
+    return host_http.exchange(request, 10, _fail, direct=True)
+
+
+def test_exchange_refuses_a_redirect_and_chains_nothing():
+    with FakeAdo() as fake, FakeAdo() as elsewhere:
+        fake.reply("GET", "/x", 302, None, {"Location": elsewhere.url + "stolen"})
+        with pytest.raises(forge.HostError) as err:
+            _exchange(fake)
+        assert err.value.kind == "refused"
+        assert err.value.__cause__ is None and err.value.__context__ is None
+        assert elsewhere.requests == []
+
+
+def test_exchange_returns_a_status_it_does_not_judge():
+    with FakeAdo() as fake:
+        fake.reply("GET", "/x", 302)
+        fake.reply("GET", "/x", 500, b"a" * 20)
+        first, second = _exchange(fake), _exchange(fake)
+    assert first[0] == 302
+    assert (second[0], second[2]) == (500, b"a" * 11)  # cap + 1 bytes
 
 
 def test_the_finding_lane_is_host_neutral():

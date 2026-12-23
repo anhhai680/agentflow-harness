@@ -1,9 +1,9 @@
 """The one HTTPS client for Azure DevOps' REST API (issue-156, slice A2; proposal section 6 and C5).
 
 An actor module, imported only when Azure is on. Everything a hostile reply or a hostile project name could do is
-closed here: the origin is fixed, each path segment is one quoted segment, a redirect is never followed (so the
-`Authorization` header goes nowhere else), TLS is verified, a reply is capped and depth-limited, and no `AdoError`
-holds a token, a header or any part of a reply: its text is one fixed message per kind.
+closed here or in `host_http`: the origin is fixed, each path segment is one quoted segment, a redirect is never
+followed (so the `Authorization` header goes nowhere else), TLS is verified, a reply is capped and depth-limited, and
+no `AdoError` holds a token, a header or any part of a reply: its text is one fixed message per kind.
 """
 
 from __future__ import annotations
@@ -13,25 +13,21 @@ import http.client
 import json
 import os
 import re
-import ssl
 import time
-import urllib.error
 import urllib.request
 from typing import Mapping, Sequence
 from urllib.parse import quote, urlencode
 
+from agentflow import host_http
 from agentflow.forge import HostError
 from agentflow.integrations import AZ_CLI, Connection
 
-TIMEOUT_S = 30
 REPLY_MAX = 8 * 1024 * 1024
-DEPTH_MAX = 64
 PAGES_MAX = 10
 API_VERSION = "7.1"
 COMMENTS_API_VERSION = "7.1-preview.4"  # the work item comments API (issue-160, C9)
 CONNECTION_DATA_API_VERSION = "7.1-preview.1"  # connectionData is preview only: plain 7.1 is a 400 (issue-186)
 API_VERSIONS = (API_VERSION, COMMENTS_API_VERSION, CONNECTION_DATA_API_VERSION)
-RETRY_AFTER_MAX_S = 60
 ERROR_BODY_MAX = 64 * 1024  # an error reply is read only to look for a policy, never returned
 CONTINUATION_MAX = 4096
 
@@ -65,10 +61,8 @@ MESSAGES: dict[str, str] = {
 }
 
 _SEAM = re.compile(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/")
-_RETRY_AFTER = re.compile(r"[0-9]{1,6}")
 _ORIGINS = (re.compile(r"https://dev\.azure\.com"), re.compile(r"https://[a-z0-9][a-z0-9-]{0,49}\.visualstudio\.com"))
 _METHODS = ("GET", "POST", "PATCH", "DELETE")
-_REDACTED = "[redacted]"
 
 
 class AdoError(HostError):
@@ -112,38 +106,17 @@ def base_url(conn: Connection) -> str:
     return conn.origin + ("/" + org if conn.origin == "https://dev.azure.com" else "") + "/"
 
 
-def _segment(text: object) -> str:
-    """One path segment: quoted whole, so `/`, `?`, `#`, `%` and a space can never start another part of the URL."""
-    if not isinstance(text, str) or not text:
-        raise ValueError("a path segment must be a non-empty string")
-    return quote(text, safe="").replace(".", "%2E") if text in (".", "..") else quote(text, safe="")
-
-
 def _url(
     conn: Connection, path: Sequence[str], query: Mapping[str, str] | None, project: bool, api_version: str = API_VERSION
 ) -> str:
     if isinstance(path, str):
         raise ValueError("path is a list of segments")
-    parts = [_segment(item) for item in path]
+    parts = [host_http.segment(item) for item in path]
     head = base_url(conn)
     if project and conn.project:
-        head += _segment(conn.project) + "/"
+        head += host_http.segment(conn.project) + "/"
     items = [("api-version", api_version)] + [(key, value) for key, value in (query or {}).items() if key != "api-version"]
     return head + "_apis/" + "/".join(parts) + "?" + urlencode(items, quote_via=quote)
-
-
-class _Refuse(urllib.request.HTTPRedirectHandler):
-    """A redirect is never followed: the `Authorization` header must not go to another place."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise AdoError("refused")
-
-
-def _opener() -> urllib.request.OpenerDirector:
-    handlers: list[urllib.request.BaseHandler] = [_Refuse(), urllib.request.HTTPSHandler(context=ssl.create_default_context())]
-    if _seam_port() is not None:
-        handlers.append(urllib.request.ProxyHandler({}))
-    return urllib.request.build_opener(*handlers)
 
 
 def _forms(token: str) -> list[str]:
@@ -156,82 +129,18 @@ def _forms(token: str) -> list[str]:
 
 def redact(text: str, token: str) -> str:
     """`text` with the token and its base64 forms replaced by `[redacted]`."""
-    for form in _forms(token):
-        text = text.replace(form, _REDACTED)
-    return text
+    return host_http.redact(text, _forms(token))
 
 
 _redact = redact  # A2's name
 
 
-def _depth_ok(data: object) -> bool:
-    stack = [(data, 1)]
-    while stack:
-        item, depth = stack.pop()
-        if isinstance(item, (dict, list)):
-            if depth > DEPTH_MAX:
-                return False
-            stack.extend((child, depth + 1) for child in (item.values() if isinstance(item, dict) else item))
-    return True
-
-
-def _json(body: bytes, token: str) -> tuple[bool, object]:
-    """(ok, data) from a reply body: an empty one is (True, None); anything else that is not valid UTF-8 JSON within
-    the depth guard is (False, None). The token is redacted from the text before it is parsed."""
-    if not body.strip():
-        return True, None
-    data: object = None
-    ok = False
-    try:
-        data = json.loads(_redact(body.decode("utf-8"), token))
-        ok = True
-    except (ValueError, RecursionError):  # UnicodeDecodeError is a ValueError
-        pass
-    if not ok or not _depth_ok(data):
-        return False, None
-    return True, data
-
-
 def _policy(body: bytes, token: str) -> bool:
-    ok, data = _json(body, token)
+    ok, data = host_http.parse_json(body, _forms(token))
     if not ok or not isinstance(data, dict):
         return False
     texts = [data.get(name) for name in ("typeKey", "message")]
     return any(isinstance(text, str) and pattern.search(text) for text in texts for pattern in POLICY_PATTERNS)
-
-
-def _wait(headers: http.client.HTTPMessage) -> int | None:
-    """Retry-After as whole seconds, 0 to 60 (more is 60), or None: a date, a negative or any text is not retried."""
-    value = (headers.get("Retry-After") or "").strip()
-    if _RETRY_AFTER.fullmatch(value) is None:
-        return None
-    return min(int(value), RETRY_AFTER_MAX_S)
-
-
-def _exchange(request: urllib.request.Request, cap: int) -> tuple[int, http.client.HTTPMessage, bytes]:
-    """One round trip: (status, headers, body up to `cap` bytes plus one). Every fault is raised from outside the
-    `except` that caught it, so no `AdoError` carries a chained exception that holds a header or a body."""
-    fault: str | None = None
-    reply = None
-    try:
-        reply = _opener().open(request, timeout=TIMEOUT_S)
-    except urllib.error.HTTPError as exc:
-        reply = exc
-    except AdoError:
-        raise
-    except (OSError, http.client.HTTPException, ValueError):  # URLError, TLS and timeouts are OSErrors
-        fault = "network"
-    if reply is None:
-        raise AdoError(fault or "network")
-    status, headers, body = 0, None, b""
-    try:
-        with reply:
-            status, headers, body = reply.status, reply.headers, reply.read(cap + 1)
-    except (OSError, http.client.HTTPException):
-        fault = "network"
-    if fault or headers is None:
-        raise AdoError("network")
-    return status, headers, body
 
 
 def _call(
@@ -270,16 +179,16 @@ def _call(
         headers["Content-Type"] = "application/json-patch+json" if patch else "application/json"
     for attempt in range(2):
         request = urllib.request.Request(url, data=data, headers=headers, method=method)
-        status, reply_headers, raw = _exchange(request, limit)
+        status, reply_headers, raw = host_http.exchange(request, limit, AdoError, direct=_seam_port() is not None)
         if 200 <= status < 300:
             if len(raw) > limit:
                 raise AdoError("refused")
-            ok, parsed = _json(raw, token)
+            ok, parsed = host_http.parse_json(raw, _forms(token))
             if not ok:
                 raise AdoError("refused")
             return parsed, reply_headers
         if status == 429:
-            wait = _wait(reply_headers)
+            wait = host_http.retry_after(reply_headers)
             if wait is None or attempt == 1:
                 raise AdoError("throttled", status, wait)
             time.sleep(wait)

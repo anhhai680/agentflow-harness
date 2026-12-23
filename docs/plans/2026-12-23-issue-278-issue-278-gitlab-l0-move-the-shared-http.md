@@ -342,7 +342,7 @@ Implements C2 and Design §2. It needs Task 1 only for `_engine_imports` in `tes
 - Consumes: `_engine_imports(path: Path) -> set[str]` from Task 1; `forge.HostError`.
 - Produces: C2, with the exact signatures of the spec. `Fail = Callable[[str], HostError]`.
 
-- [ ] **Step 1: Write the failing tests in `test_host_seams.py`**
+- [x] **Step 1: Write the failing tests in `test_host_seams.py`**
 
 `fail` in the second test checks `sys.exc_info()[1] is None` and returns a `forge.HostError` with a `kind`. `FakeAdo` is the loopback server that `test_ado_http.py` uses; both replies and the request go through `host_http.exchange(urllib.request.Request(fake.url + "x", headers={"Authorization": "secret"}), 10, fail, direct=True)`.
 
@@ -362,12 +362,12 @@ def test_exchange_returns_a_status_it_does_not_judge():
     assert (second[0], second[2]) == (500, b"a" * 11)  # cap + 1 bytes
 ```
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_host_seams.py --import-mode=prepend -q`
 Expected: the new tests fail, because `host_http` does not exist. (Import it inside the two `exchange` tests, so the rest of the file still runs.)
 
-- [ ] **Step 3: Create `agentflow/host_http.py`**
+- [x] **Step 3: Create `agentflow/host_http.py`**
 
 Move the bodies from `ado_http.py` with their docstrings and comments: `_segment` `:115`, `_depth_ok` `:167`, `_json` `:178`, `_wait` `:203`, `_exchange` `:211`, `_Refuse` `:135`, `_opener` `:142`, `_RETRY_AFTER`, `_REDACTED` and the three constants. The changes from that code:
 
@@ -375,13 +375,13 @@ Move the bodies from `ado_http.py` with their docstrings and comments: `_segment
 - The redirect handler raises a private `_Redirected(Exception)`. `exchange` catches it, notes `refused`, and raises `fail("refused")` after the `except`. `_Redirected` must not derive from `OSError` or `ValueError`, or it would become `network`.
 - `_opener(direct: bool)` adds the empty `ProxyHandler` only when `direct` is true.
 
-- [ ] **Step 4: Make `ado_http.py` use it**
+- [x] **Step 4: Make `ado_http.py` use it**
 
 - Delete what Design §2 lists, with no alias, and the unused imports (`ssl`, `urllib.error`).
 - `_url` uses `host_http.segment`. `redact(text, token)` is `host_http.redact(text, _forms(token))`, and `_redact = redact` stays. `_policy` and `_call` use `host_http.parse_json(raw, _forms(token))`, and `_call` uses `host_http.retry_after`.
 - `_call` calls `host_http.exchange(request, limit, AdoError, direct=_seam_port() is not None)`. The check `len(raw) > limit`, the retry and `_status_error` do not change.
 
-- [ ] **Step 5: Run the tests to see them pass**
+- [x] **Step 5: Run the tests to see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ado_http.py agentflow/tests/test_host_seams.py agentflow/tests/test_finding_issues.py --import-mode=prepend -q`
 Expected: all pass.
@@ -395,11 +395,11 @@ Expected: no output.
 Run: `uvx ruff@0.17.4 check .`
 Expected: `All checks passed!`
 
-- [ ] **Step 6: Security check**
+- [x] **Step 6: Security check**
 
 Confirm in the diff that TLS still uses `ssl.create_default_context()`, that a body is redacted before it is parsed, that the reply is still read up to `cap + 1` bytes, and that `direct` is false unless the loopback seam is on.
 
-- [ ] **Step 7: Leave the commit to the runner**
+- [x] **Step 7: Leave the commit to the runner**
 
 ---
 
