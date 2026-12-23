@@ -13,6 +13,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 - `lanes.py`'s in-step gate methods moved into the `StepGates` mixin (`step_gates_lane.py`), and the tier rules into `gate_tier.py` (no behaviour change).
 
+## [3.102] - 2026-12-23
+
+### Added
+
+- An approved spec for GitLab and GitLab Enterprise as code hosts and issue trackers, on macOS, Linux and Windows (`docs/specs/agentflow-gitlab.md`), and its backlog item. No code yet.
+
 ## [3.101] - 2026-12-22
 
 ### Changed
