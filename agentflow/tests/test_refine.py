@@ -280,7 +280,7 @@ def test_refine_resume_failed_fresh_session(pipe):
 
 def test_refine_resume_sends_only_the_note(pipe, monkeypatch):
     from agentflow import overlays
-    from agentflow.lanes import RESULT_REMINDER
+    from agentflow.prompt_lane import RESULT_REMINDER
     from conftest import brief_ready
 
     overlay = {"on": False}
