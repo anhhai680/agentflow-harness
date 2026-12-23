@@ -200,14 +200,14 @@ One task, because no alias is kept: the module, `Executor` and the test's patche
 - Consumes: Task 1's three functions, called through the module (`gate_tier.choose`).
 - Produces: `agentflow.step_gates_lane.StepGates` and `agentflow.step_gates_lane.TIMEOUT_POLL_S` (10.0).
 
-- [ ] **Step 1: Point the existing tests at the new module**
+- [x] **Step 1: Point the existing tests at the new module**
 
 `test_gate_timeout.py:12` becomes `from agentflow import autonomy, gate_registry, run_control, step_gates_lane`. Each of the eight patches becomes `monkeypatch.setattr(step_gates_lane, "TIMEOUT_POLL_S", 0.05)`. Change nothing else in the file.
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gate_timeout.py --import-mode=prepend -q`
 Expected: a collection error, `ImportError: cannot import name 'step_gates_lane' from 'agentflow'`.
 
-- [ ] **Step 2: Create `agentflow/step_gates_lane.py`**
+- [x] **Step 2: Create `agentflow/step_gates_lane.py`**
 
 - A short module docstring, as spec §Design 1 describes it.
 - `TIMEOUT_POLL_S` with its comment, and `_seconds`, word for word.
@@ -230,19 +230,19 @@ Imports at the top of the file:
 
 Security check (untrusted repository content): `_tracked_paths` moves unchanged, so git still gets an argument list with `HARDENED`, no shell, and `-z` output split on NUL.
 
-- [ ] **Step 3: Clean up `lanes.py` and the stale comment**
+- [x] **Step 3: Clean up `lanes.py` and the stale comment**
 
 - Delete the 11 methods, the `# -- G2` comment, `TIMEOUT_POLL_S` and `_seconds`. `HOLD_POLL_S`, `HOLD_SLACK_S`, `_loop`, `_stop` and `_finish` stay.
 - Add `from agentflow.step_gates_lane import StepGates`, and `StepGates` as the last base of `Executor`, after `StepPrompts`.
 - Remove the imports left unused; `ruff` names them. Expect ten: `gate_registry`, `gate_tier`, `gate_timeout_s`, `gates_ok`, `record_results`, `run_doc_checks`, `run_gates_reusing`, `resolve_gates`, `changed_since`, `HARDENED`. `gate_report` stays: `_loop` reads `MAX_FAILED_SHOWN`.
 - In the comment at `ci_lane.py:520`, `lanes._gate_tier` becomes `StepGates._gate_tier`.
 
-- [ ] **Step 4: Lint**
+- [x] **Step 4: Lint**
 
 Run: `uvx ruff@0.17.4 check .`
 Expected: `All checks passed!`
 
-- [ ] **Step 5: Load each module on its own**
+- [x] **Step 5: Load each module on its own**
 
 Six separate commands; each prints nothing and exits 0:
 
@@ -255,7 +255,7 @@ uv run --no-project --with pyyaml python -c "import agentflow.flow_control"
 uv run --no-project --with pyyaml python -c "import agentflow.autonomy"
 ```
 
-- [ ] **Step 6: Compare the moved code with the old file**
+- [x] **Step 6: Compare the moved code with the old file**
 
 ```bash
 uv run --no-project --with pyyaml python -c "
@@ -273,7 +273,7 @@ print(len(new), sorted(k for k in new if new[k] != old.get(k)), sorted(set(new) 
 
 Expected: `12 ['_ci_scope', '_gate_tier'] [] []` (the 11 methods and `_seconds`; two changed, none defined twice, none lost). Then read the diff to check the docstrings of those two, `TIMEOUT_POLL_S` and the `# -- G2` comment word for word.
 
-- [ ] **Step 7: Run the affected tests**
+- [x] **Step 7: Run the affected tests**
 
 They do not depend on each other, so they can run at the same time. Expected: all pass.
 
@@ -285,7 +285,7 @@ uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_grap
 uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q
 ```
 
-- [ ] **Step 8: Leave the commit to the runner**
+- [x] **Step 8: Leave the commit to the runner**
 
 ---
 
