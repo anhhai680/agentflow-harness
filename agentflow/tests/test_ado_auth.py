@@ -7,6 +7,7 @@ import base64
 import json
 import os
 import stat
+import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -15,7 +16,7 @@ import fake_az
 import pytest
 from fake_ado import AZ_SENTINEL, AZ_SENTINEL2
 
-from agentflow import ado_auth, integrations
+from agentflow import ado_auth, integrations, token_store
 from agentflow.ado_auth import AdoAuthError
 
 BIN = Path(__file__).parent / "bin"
@@ -75,13 +76,13 @@ def home(tmp_path, monkeypatch):
 
 @pytest.fixture
 def macos(home, monkeypatch):
-    monkeypatch.setattr(ado_auth, "_platform", lambda: "darwin")
+    monkeypatch.setattr(token_store, "platform_name", lambda: "darwin")
     return home
 
 
 @pytest.fixture
 def linux(home, monkeypatch):
-    monkeypatch.setattr(ado_auth, "_platform", lambda: "linux")
+    monkeypatch.setattr(token_store, "platform_name", lambda: "linux")
     return home
 
 
@@ -146,7 +147,7 @@ def test_env_source(home, monkeypatch):
 )
 @pytest.mark.parametrize("platform", ["darwin", "linux"])
 def test_store_refuses_bad_pats(home, monkeypatch, bad, platform):
-    monkeypatch.setattr(ado_auth, "_platform", lambda: platform)
+    monkeypatch.setattr(token_store, "platform_name", lambda: platform)
     with pytest.raises(AdoAuthError) as raised:
         ado_auth.store(conn(), bad)
     assert raised.value.kind == "malformed"
@@ -275,7 +276,7 @@ def test_no_fallback_between_sources(macos, monkeypatch):
 
 @pytest.mark.parametrize("platform", ["darwin", "linux"])
 def test_missing_tool(home, tmp_path, monkeypatch, platform):
-    monkeypatch.setattr(ado_auth, "_platform", lambda: platform)
+    monkeypatch.setattr(token_store, "platform_name", lambda: platform)
     empty = tmp_path / "nothing"
     empty.mkdir()
     monkeypatch.setenv("PATH", str(empty))
@@ -289,7 +290,7 @@ def test_missing_tool(home, tmp_path, monkeypatch, platform):
 
 def test_a_relative_path_entry_never_finds_a_tool(home, tmp_path, monkeypatch):
     """A `.` on PATH must not run a `security` planted in the working folder."""
-    monkeypatch.setattr(ado_auth, "_platform", lambda: "darwin")
+    monkeypatch.setattr(token_store, "platform_name", lambda: "darwin")
     planted = tmp_path / "work"
     planted.mkdir()
     tool = planted / "security"
@@ -334,7 +335,7 @@ def test_an_empty_keychain_value_is_empty(linux):
 
 @pytest.mark.parametrize("platform", ["darwin", "linux"])
 def test_forget(home, monkeypatch, platform):
-    monkeypatch.setattr(ado_auth, "_platform", lambda: platform)
+    monkeypatch.setattr(token_store, "platform_name", lambda: platform)
     a, b = conns(
         {"url": "https://dev.azure.com/contoso/one", "token": "keychain"},
         {"url": "https://dev.azure.com/contoso/two", "token": "keychain"},
@@ -433,7 +434,7 @@ def test_errors_hold_no_token(home, monkeypatch):
             action()
         raised.append(caught.value)
 
-    monkeypatch.setattr(ado_auth, "_platform", lambda: "darwin")
+    monkeypatch.setattr(token_store, "platform_name", lambda: "darwin")
     collect(lambda: ado_auth.store(conn(), PAT + "-"))
     collect(lambda: ado_auth.store(conn(token="env:ADO_PAT"), PAT))
     monkeypatch.setenv("ADO_PAT", PAT + " tail")
@@ -682,6 +683,32 @@ def test_az_stderr_never_reaches_the_error(az):
     with pytest.raises(AdoAuthError) as caught:
         ado_auth.token(az_conn())
     clean(caught.value, AZ_SENTINEL, "please run az login")
+
+
+def _times_out(monkeypatch, module, output: str) -> None:
+    """`module`'s `subprocess.run` times out, with `output` as what the tool had printed by then."""
+
+    def run(argv, **kwargs):
+        raise subprocess.TimeoutExpired(argv, 30, output=output.encode())
+
+    monkeypatch.setattr(module.subprocess, "run", run)
+
+
+def test_a_timed_out_az_chains_nothing(az, monkeypatch):
+    """A chained `TimeoutExpired` would carry `az`'s output, and so the token, into a traceback."""
+    _times_out(monkeypatch, ado_auth, AZ_SENTINEL)
+    with pytest.raises(AdoAuthError) as err:
+        ado_auth.token(az_conn())
+    assert err.value.kind == "az_failed"
+    assert err.value.__cause__ is None and err.value.__context__ is None
+
+
+def test_a_timed_out_keychain_tool_chains_nothing(macos, monkeypatch):
+    _times_out(monkeypatch, token_store, PAT)
+    with pytest.raises(AdoAuthError) as err:
+        ado_auth.token(conn())
+    assert err.value.kind == "tool_failed"
+    assert err.value.__cause__ is None and err.value.__context__ is None
 
 
 def test_two_threads_run_az_once(az):

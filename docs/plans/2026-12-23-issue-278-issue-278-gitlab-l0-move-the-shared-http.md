@@ -210,7 +210,7 @@ Implements Design §1 and the `_az` part of §4.
 - Consumes: C1 from Task 1.
 - Produces: nothing new. The public functions of `ado_auth.py` keep their signatures, kinds and texts.
 
-- [ ] **Step 1: Move the patches and write the new tests**
+- [x] **Step 1: Move the patches and write the new tests**
 
 - `test_ado_auth.py`: the seven patches of `ado_auth._platform` (`:78`, `:84`, `:149`, `:278`, `:292`, `:337`, `:436`) become `token_store.platform_name`.
 - `test_dashboard.py`: the `ado` fixture patches `token_store.platform_name`. `test_token_route_tool_errors` saves, patches and restores `token_store.keychain_tool`. The local `from agentflow import ado_auth` of both becomes `from agentflow import token_store`, so the file keeps its line count.
@@ -228,12 +228,12 @@ def test_a_timed_out_keychain_tool_chains_nothing(macos, monkeypatch):  # throug
     assert err.value.__cause__ is None and err.value.__context__ is None
 ```
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ado_auth.py --import-mode=prepend -q`
 Expected: both new tests fail, because `__cause__` is a `TimeoutExpired`. The tests patched to the other platform fail too.
 
-- [ ] **Step 3: Rewrite the storage half of `ado_auth.py`**
+- [x] **Step 3: Rewrite the storage half of `ado_auth.py`**
 
 - Add `_item(conn: Connection) -> token_store.KeychainItem`: service `KEYCHAIN_SERVICE`, account `conn.org`, attributes `(("org", conn.org),)`, label `f"agentflow Azure DevOps {conn.org}"`, `lookup_before_clear=True`.
 - `token`: the keychain and file sources return `_checked(...)` of `token_store.read_keychain` and `token_store.read_file(token_file(conn.org), ...)`. The `env` source still passes its value to `_checked` as it is, so a trailing newline there stays `malformed` (D8).
@@ -243,7 +243,7 @@ Expected: both new tests fail, because `__cause__` is a `TimeoutExpired`. The te
 - `_az` notes the fault inside the `except` and raises `az_failed` after it.
 - Delete `_platform`, `_tool_name`, `_find`, `_run`, `_keychain_get`, `_read_keychain`, `_read_file`, `_store_file`, `_MAC_MISSING`, `_BUS`, `TOOL_TIMEOUT_S`, `FILE_MAX_BYTES` and the unused imports (`stat`, `sys`, `platform_compat`, `safeio`). Keep `_az_exe` as it is (D13). The docstring gains one sentence that says `token_store` does the reading and storing.
 
-- [ ] **Step 4: Run the tests to see them pass**
+- [x] **Step 4: Run the tests to see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ado_auth.py agentflow/tests/test_ado_http.py agentflow/tests/test_git_auth.py --import-mode=prepend -q`
 Expected: all pass.
@@ -257,11 +257,11 @@ Expected: 5430 or less.
 Run: `uvx ruff@0.17.4 check .`
 Expected: `All checks passed!`
 
-- [ ] **Step 5: Security check**
+- [x] **Step 5: Security check**
 
 Read `git diff HEAD -- agentflow/ado_auth.py agentflow/tests/test_ado_auth.py`. Confirm that a bad PAT is still refused before any process or file, that `_REASONS`, `_fix` and `token_file` give the same texts and names, and that no existing assertion changed.
 
-- [ ] **Step 6: Leave the commit to the runner**
+- [x] **Step 6: Leave the commit to the runner**
 
 ---
 
