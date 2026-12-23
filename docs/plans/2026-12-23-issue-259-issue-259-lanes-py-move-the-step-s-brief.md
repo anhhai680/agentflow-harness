@@ -58,14 +58,14 @@ One task, because no alias is kept: the module, `Executor` and the test import c
 - Consumes: `prompt_build` (`build_brief`, `template`, `READ_ONLY_NOTE`, `DEFAULT_TEMPLATE`, `BRIEF_DIR`, `BRIEF_REASON_MAX`), `step_state.Turn`, `step_state.StepRun`, all unchanged.
 - Produces: `agentflow.brief_lane.StepBrief` and `agentflow.brief_lane.BRIEF_CARRIED`.
 
-- [ ] **Step 1: Point the existing tests at the new module**
+- [x] **Step 1: Point the existing tests at the new module**
 
 In `test_agent_step.py`, add `brief_lane` to the `from agentflow import ...` line (`:20`), after `agents`, and change `lanes.BRIEF_CARRIED` to `brief_lane.BRIEF_CARRIED` at `:504` and `:2440`. Change nothing else.
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest "agentflow/tests/test_agent_step.py::test_a_replaced_brief_keeps_the_answers_the_session_was_about_to_get" --import-mode=prepend -q`
 Expected: a collection ERROR, `ImportError: cannot import name 'brief_lane' from 'agentflow'`.
 
-- [ ] **Step 2: Create `agentflow/brief_lane.py`**
+- [x] **Step 2: Create `agentflow/brief_lane.py`**
 
 In this order:
 
@@ -108,7 +108,7 @@ In this order:
 
 - The 13 methods in today's order, `_decide_read_only` to `_fresh_session`, under their two section comments (`# -- read-only roles ...` and `# -- the run brief`).
 
-- [ ] **Step 3: Clean up `lanes.py`**
+- [x] **Step 3: Clean up `lanes.py`**
 
 - Delete the 13 methods, the three functions, the six constants and the three section comments that would head nothing (`the run brief`, twice, and `read-only roles`).
 - Keep `_uncommitted_forbidden`, `_rollover`, `_fresh_refine`, `_cap_stop`, `_fail`, `READ_ONLY_REVERT`, `_seconds`, and `self.briefs` and `self._brief_texts` in `__init__`.
@@ -118,7 +118,7 @@ In this order:
 Run: `uvx ruff@0.17.4 check .`
 Expected: `All checks passed!`
 
-- [ ] **Step 4: Load each module on its own**
+- [x] **Step 4: Load each module on its own**
 
 Four separate commands; each prints nothing and exits 0:
 
@@ -129,7 +129,7 @@ uv run --no-project --with pyyaml python -c "import agentflow.lanes"
 uv run --no-project --with pyyaml python -c "import agentflow.retro"
 ```
 
-- [ ] **Step 5: Compare the moved code with the old file**
+- [x] **Step 5: Compare the moved code with the old file**
 
 ```bash
 uv run --no-project --with pyyaml python -c "
@@ -155,7 +155,7 @@ Expected: `22 [] [] [] []` (13 methods, three functions and six constants; none 
 
 Run: `git diff --color-moved=dimmed-zebra 068ccff4 -- agentflow/lanes.py`
 
-- [ ] **Step 6: Run the affected tests**
+- [x] **Step 6: Run the affected tests**
 
 They do not depend on each other, so they can run at the same time. Expected: all pass.
 
@@ -167,7 +167,7 @@ uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_feat
 uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q
 ```
 
-- [ ] **Step 7: Check the security properties**
+- [x] **Step 7: Check the security properties**
 
 Use the `security-and-hardening` skill. Read all of `brief_lane.py` against the five properties of spec §Security and confirm each still holds in the moved code:
 
@@ -179,7 +179,7 @@ Use the `security-and-hardening` skill. Read all of `brief_lane.py` against the 
 
 The review phase has the `security-auditor` agent read the whole file too, because the overlay's trigger is only the version line in `pack.py`.
 
-- [ ] **Step 8: Leave the commit to the runner**
+- [x] **Step 8: Leave the commit to the runner**
 
 ---
 
