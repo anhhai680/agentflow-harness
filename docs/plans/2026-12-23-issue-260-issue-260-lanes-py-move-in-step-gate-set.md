@@ -65,7 +65,7 @@ Ways a slip would reach a person, most likely first, each with what catches it.
   - `choose(fix: list[str], ci_tier: dict | None, step_tier: str, start_head: str) -> dict | None`
   - `ci_scope(changed: Sequence[str], edges: Sequence[tuple[str, str]], patterns: Sequence[str]) -> tuple[list[str], list[str]]`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 """The tier a step's gates run at, and the verify step's scope when CI is the evidence (issue 260)."""
@@ -151,16 +151,16 @@ def test_ci_scope_does_not_change_its_arguments():
     assert (changed, edges, patterns) == (["a.py", "c.py"], [("tests/test_a.py", "a.py")], ["tests/**"])
 ```
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gate_tier.py --import-mode=prepend -q`
 Expected: a collection error, `ImportError: cannot import name 'gate_tier' from 'agentflow'`.
 
-- [ ] **Step 3: Create `agentflow/gate_tier.py`**
+- [x] **Step 3: Create `agentflow/gate_tier.py`**
 
 A short module docstring, then the three functions with the signatures and docstrings of spec §Design 2. The conditions are today's, from `lanes.py:967-975` and `:994-996`. Split on `"\n"`, not `splitlines()`. The only engine import is `from agentflow import ci_evidence`; `Mapping` and `Sequence` come from `collections.abc`.
 
-- [ ] **Step 4: Call the rules from `lanes.py`**
+- [x] **Step 4: Call the rules from `lanes.py`**
 
 - `_gate_tier`: keep the signature and docstring; the body is the one in spec §Design 2.
 - `_ci_scope`: keep everything up to and including the `edges = …` line, with its `# type: ignore` (Task 2 removes it); then `return gate_tier.ci_scope(changed, edges, patterns)`.
@@ -168,7 +168,7 @@ A short module docstring, then the three functions with the signatures and docst
 
 The file must not grow (`check-loc` hook): it gets a few lines shorter.
 
-- [ ] **Step 5: Run the tests and lint**
+- [x] **Step 5: Run the tests and lint**
 
 The test commands can run at the same time. Expected: all pass.
 
@@ -180,7 +180,7 @@ uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_port
 Run: `uvx ruff@0.17.4 check .`
 Expected: `All checks passed!`
 
-- [ ] **Step 6: Leave the commit to the runner**
+- [x] **Step 6: Leave the commit to the runner**
 
 ---
 

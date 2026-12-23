@@ -31,7 +31,7 @@ from typing import Literal, TextIO
 
 from agentflow import backlog_file, backlog_writes, graph_pin, graph_store
 from agentflow import brief as brief_mod
-from agentflow import (cap_rules, ci_evidence, cross_review_lane, gate_registry, gate_report, overlays, pack, prompt_build, run_cap, run_env, safeio, sizing, verification, vuln,
+from agentflow import (cap_rules, cross_review_lane, gate_registry, gate_report, gate_tier, overlays, pack, prompt_build, run_cap, run_env, safeio, sizing, verification, vuln,
                        pin_lane, step_state, workspace)
 from agentflow.agents import (CLAUDE_MIN_VERSION, LEAN_ARGS, NO_USER_SETTINGS, Agent, AgentCall, AgentOutcome, Interruption,
                               ignored_settings, read_only_allow)
@@ -964,15 +964,12 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
 
         A `ci` step's fix session under that evidence names its own paths (`extra["ci_fix_paths"]`, one per line): the
         run's changes and the files the failed check's log names, so its gates run at the affected tier too."""
-        fix_paths = [p for p in sr.extra.get("ci_fix_paths", "").split("\n") if p]
-        if fix_paths:
-            return {"tier": "affected", "changed": fix_paths}
-        ci_tier = self._ci_tier(sr.step, sr.key)
-        if ci_tier is not None:
-            return ci_tier
-        if sr.step.gate_tier != "affected" or not sr.start_head:
-            return {"tier": "full", "changed": ()}
-        return {"tier": "affected", "changed": changed_paths(self.worktree, sr.start_head, tree)}
+        fix_paths = gate_tier.fix_paths(sr.extra)
+        ci_tier = None if fix_paths else self._ci_tier(sr.step, sr.key)
+        tier = gate_tier.choose(fix_paths, ci_tier, sr.step.gate_tier, sr.start_head)
+        if tier is None:
+            return {"tier": "affected", "changed": changed_paths(self.worktree, sr.start_head, tree)}
+        return tier
 
     def _ci_verifies(self, key: str) -> bool:
         """Whether `key` is the verify step of a run whose evidence is CI's."""
@@ -991,9 +988,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             return None
         patterns = [p for g in resolve_gates(self.cfg, step.gates) if g.affected is not None for p in g.affected.paths]
         edges = self._test_edges(changed, patterns)  # type: ignore[attr-defined]
-        mapped = {dst for _, dst in edges}
-        left = ci_evidence.untested([p for p in changed if p not in mapped], patterns) if patterns else []
-        return [*changed, *dict.fromkeys(src for src, _ in edges)], left
+        return gate_tier.ci_scope(changed, edges, patterns)
 
     def _note_untested(self, sr: StepRun) -> None:
         """Record `untested_paths` once for a verify gate set that ran on CI's evidence, when it has paths."""
