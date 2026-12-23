@@ -7,6 +7,13 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.103] - 2026-12-23
+
+### Fixed
+
+- On native Windows, `validate` no longer says `token: keychain` needs the Linux tool `secret-tool`, and no longer accepts it when a program of that name is on `PATH`: it says `keychain` is not supported there and names the sources to use.
+- On native Windows, Your settings → Integrations no longer offers `keychain` for an Azure DevOps or GitHub Enterprise connection. A new connection starts with `file`, and a saved one that still uses `keychain` says what to choose instead.
+
 ## [3.101] - 2026-12-22
 
 ### Changed

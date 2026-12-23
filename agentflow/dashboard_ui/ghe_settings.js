@@ -149,6 +149,7 @@ function gheRecordsInput(field, id, scope) {
     return box;
   }
   const ro = !!field.readonly;
+  const keychain = hasKeychain(data);
   const saved = (baseOf(field) || []).filter((r) => r && typeof r === "object");
   const isSaved = (rec) => saved.some((s) => gheLower(s.hostname) === gheLower(rec.hostname) && gheLower(s.organization) === gheLower(rec.organization));
   const rows = el("div", { class: "conn-rows" });
@@ -170,8 +171,11 @@ function gheRecordsInput(field, id, scope) {
       placeholder: "github.example.com" });
     const org = el("input", { type: "text", value: orig.organization || "", "aria-label": "Organization (or user)", disabled: ro || kept,
       placeholder: "organization or user" });
-    const source = el("select", { "aria-label": "Token source", disabled: ro }, GHE_SOURCES.map((o) => el("option", { value: o, text: o })));
-    source.value = typeof orig.token === "string" && orig.token.startsWith("env:") ? "env" : GHE_SOURCES.includes(orig.token) ? orig.token : GHE_SOURCES[0];
+    const stuck = !keychain && orig.token === "keychain";  // still shown, so the row never hides what your file says
+    const sources = GHE_SOURCES.filter((o) => o !== "keychain" || keychain || stuck);
+    const source = el("select", { "aria-label": "Token source", disabled: ro },
+      sources.map((o) => el("option", { value: o, text: stuck && o === "keychain" ? "keychain (not supported here)" : o })));
+    source.value = typeof orig.token === "string" && orig.token.startsWith("env:") ? "env" : sources.includes(orig.token) ? orig.token : sources[0];
     const env = el("input", { type: "text", value: gheEnvName(orig.token), "aria-label": "Variable name", disabled: ro, placeholder: "variable name" });
     const envBox = el("div", {}, source.value === "env" ? env : null);
     const auth = el("select", { "aria-label": "Git sign-in", disabled: ro }, GHE_GIT_AUTHS.map((o) => el("option", { value: o, text: o })));
@@ -197,7 +201,8 @@ function gheRecordsInput(field, id, scope) {
       kept && !envRow ? el("button", { type: "button", text: "Save token", onclick: () => gheRequest("token", ...names(), pat, out) }) : null,
       kept ? el("button", { type: "button", class: "danger", text: "Remove", onclick: () => removeGheConnection(status || target) }) : null);
     const row = el("div", { class: "conn-row" }, el("div", { class: "map-row" }, hostname, org, source, envBox, auth, discard),
-      el("div", { class: "muted conn-line", text: text }), actions, out);
+      el("div", { class: "muted conn-line", text: text }),
+      stuck ? el("div", { class: "conn-line", text: noKeychainNote("file or env") }) : null, actions, out);
     rows.append(row);
     return entry;
   };
