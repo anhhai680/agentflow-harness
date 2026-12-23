@@ -7,7 +7,7 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
-## [3.105] - 2026-12-23
+## [3.106] - 2026-12-23
 
 ### Changed
 
@@ -19,6 +19,18 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 - On a GitHub Enterprise repository, the alerts, Dependabot pull request, advisory and dependency review calls use the connection's host and token, and make no call to github.com when the connection is missing, off or has no token.
 - With `github.enabled: false` and GitHub Enterprise on, its alerts sync, their cards show and `validate` checks `vuln.*`.
 - `agentflow init` writes `vuln.source: dependabot` beside the probe it finds, also on a `docs-only` project, turns `vuln.sync` on for a GitHub Enterprise repository with readable alerts, says why when it leaves it off, and checks the repository's own host (GitHub Enterprise or Azure Repos) instead of github.com.
+
+## [3.105] - 2026-12-23
+
+### Changed
+
+- `lanes.py`'s in-step gate methods moved into the `StepGates` mixin (`step_gates_lane.py`), and the tier rules into `gate_tier.py` (no behaviour change).
+
+## [3.104] - 2026-12-23
+
+### Changed
+
+- `lanes.py`'s brief and read-only session methods moved into the `StepBrief` mixin (`brief_lane.py`) (no behaviour change).
 
 ## [3.103] - 2026-12-23
 

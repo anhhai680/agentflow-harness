@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from agentflow import agents, cap_rules, gitops, governor, hitl, lanes, lessons, prompt_build, sizing, step_state
+from agentflow import agents, brief_lane, cap_rules, gitops, governor, hitl, lanes, lessons, prompt_build, sizing, step_state
 from agentflow.config import PROMPT_PLACEHOLDERS, Phase, Step
 from agentflow.conditions import fmt, make_ctx
 from agentflow.events import parse_iso
@@ -501,7 +501,7 @@ def test_a_fresh_session_after_a_resumed_refine_gets_the_whole_report_once(flow_
     else:
         prompt = calls[1]["argv"][-1]
         assert "--resume" not in calls[1]["argv"] and flow_repo.events(run, "brief_replaced")
-        assert "Rename the variable" in prompt.split(lanes.BRIEF_CARRIED)[1]  # the round's note is carried
+        assert "Rename the variable" in prompt.split(brief_lane.BRIEF_CARRIED)[1]  # the round's note is carried
     assert "row 1 end" in prompt and "row 150 end" in prompt and "lines shown" not in prompt
     assert prompt.count("### loud (") == 1 and prompt.count("The gates failed") == 1  # the lead's report, once
 
@@ -2437,7 +2437,7 @@ def test_a_replaced_brief_keeps_the_answers_the_session_was_about_to_get(flow_re
     prompt = fresh["argv"][-1]
     assert "a fresh session" in prompt and "## Step `impl`" in prompt  # the whole step, as a fresh session needs
     assert "A human answered your questions" in prompt and "q1: A" in prompt  # and nothing the human said is lost
-    assert prompt.index(lanes.BRIEF_CARRIED) < prompt.index("q1: A")
+    assert prompt.index(brief_lane.BRIEF_CARRIED) < prompt.index("q1: A")
     assert pins(flow_repo, run)[-1] != pins(flow_repo, run)[0] and brief_path(fresh) == pins(flow_repo, run)[-1]["path"]
 
 

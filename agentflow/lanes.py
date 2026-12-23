@@ -22,7 +22,6 @@ import dataclasses
 import os
 import re
 import shlex
-import subprocess
 import sys
 import time
 from datetime import UTC, date, datetime
@@ -30,17 +29,17 @@ from pathlib import Path
 from typing import Literal, TextIO
 
 from agentflow import backlog_file, backlog_writes, graph_pin, graph_store
-from agentflow import brief as brief_mod
-from agentflow import (cap_rules, ci_evidence, cross_review_lane, gate_registry, gate_report, overlays, pack, prompt_build, run_cap, run_env, safeio, sizing, verification, vuln,
-                       pin_lane, step_state, workspace)
+from agentflow import (cap_rules, cross_review_lane, gate_report, overlays, pack, prompt_build, run_cap, run_env, sizing, verification, vuln,
+                       pin_lane, step_gates_lane, step_state, workspace)
 from agentflow.agents import (CLAUDE_MIN_VERSION, LEAN_ARGS, NO_USER_SETTINGS, Agent, AgentCall, AgentOutcome, Interruption,
-                              ignored_settings, read_only_allow)
+                              ignored_settings)
+from agentflow.brief_lane import StepBrief
 from agentflow.bug_eval import BugEvalLane, exhausted_kind
 from agentflow.ci_lane import CILane
 from agentflow.ci_queue_lane import CIQueueLane
 from agentflow.commit_checks import RUNNER_COMMITS, runner_head
 from agentflow.conditions import Ctx, fmt
-from agentflow.config import (RUNNER_FLAGS, Config, Phase, Step, gate_timeout_s, resolve_turn_cap, session_budget)
+from agentflow.config import (RUNNER_FLAGS, Config, Phase, Step, resolve_turn_cap, session_budget)
 from agentflow.feature_lane import FeatureLane
 from agentflow.finding_issue_lane import FindingIssueLane
 from agentflow.flow_control import (
@@ -51,14 +50,13 @@ from agentflow.flow_control import (
     refine_subject,
     writes_questions,
 )
-from agentflow.gates import GateResult, gates_ok, record_results, results_table, run_doc_checks, run_gates_reusing
-from agentflow.gates import resolve as resolve_gates
-from agentflow.gitops import (CommitRejected, GitError, NothingToCommit, changed_since, commit, commit_artifact,
+from agentflow.gates import GateResult
+from agentflow.gitops import (CommitRejected, GitError, NothingToCommit, commit, commit_artifact,
                               commits_between, git_state_changes, head, outside_only, reconcile_baseline, shown)
 from agentflow.governor_lane import GovernorLane
 from agentflow.host_lane import HostLane
 from agentflow.graph_lane import GraphLane
-from agentflow.guards import HARDENED, Violation, changed_paths, check_step, path_matches, snapshot
+from agentflow.guards import Violation, changed_paths, check_step, path_matches, snapshot
 from agentflow.hitl import ResultError, StepResult, clean_fact, notify_run, raise_hitl, read_result
 from agentflow.precedent_lane import STOPPED as PRECEDENT_STOPPED
 from agentflow.precedent_lane import PrecedentLane
@@ -75,17 +73,10 @@ from agentflow.state import TERMINAL, Run
 Outcome = Literal["done", "skipped", "stopped"]
 
 HOLD_POLL_S = 30.0  # short sleeps against the wall clock: a machine asleep must not stretch a wait
-TIMEOUT_POLL_S = 10.0  # how often a timed-out gate looks again for the other gates it waits on (`_settle_timeouts`)
 HOLD_SLACK_S = 60.0  # past `resetsAt`: clock drift must not spend the first call after a limit
 BACKOFF_START_S = 60.0
 BACKOFF_MAX_S = 900.0
 
-BRIEF_FLAGS = ("rules", "skill", "files")
-BRIEF_LEAD = ("This is a fresh session: the runner could not give this step's earlier session its brief again. "
-              "Continue the step from `{progress}` and `{handoff}`: read them first, check the work tree, and do not "
-              "redo finished work.")
-BRIEF_CARRIED = ("## The message the earlier session was about to get\n\nThe runner was about to send this to the earlier "
-                 "session. Whatever it holds (answers, a note, gate output) still applies to this step: act on it.")
 RESUMABLE = ("running", "waiting_human")
 WAVE_TIMEOUT_MARGIN_MIN = 15  # a wave session does its members' work: this much longer than `defaults.step_timeout_min`
 UNSTARTED_STEP = (None, "pending")
@@ -98,36 +89,6 @@ def footer_next(text: str) -> str | None:
     return found[-1] if found else None
 
 
-# --------------------------------------------------------------------------- the run brief
-
-
-def _pin(value: object) -> dict | None:
-    """A recorded pin, or None (no brief, or a session from before the brief)."""
-    return value if isinstance(value, dict) else None
-
-
-PIN_FIELDS: dict[str, type] = {"path": str, "sha256": str, "rules": bool, "skill": bool, "files": bool, "phase": str,
-                               "role": str}  # what `build_brief` pins, every one of them
-PIN_OPTIONAL: dict[str, type] = {"rules_fallback": str}
-PIN_SHA = re.compile(r"[0-9a-f]{64}")
-
-
-def _pin_ok(pin: dict) -> bool:
-    """`pin` has exactly the fields `build_brief` gives, of their types (a flag is a bool, never a truthy stand-in) and
-    a full SHA-256 digest. Anything else is malformed: the session's brief is replaced, never trusted."""
-    fields = {**PIN_FIELDS, **PIN_OPTIONAL}
-    if not set(PIN_FIELDS) <= set(pin) <= set(fields):
-        return False
-    return all(type(pin[key]) is fields[key] for key in pin) and bool(PIN_SHA.fullmatch(pin["sha256"]))
-
-
-def _same_flags(a: dict, b: dict) -> bool:
-    return all(type(a.get(flag)) is bool and a.get(flag) is b.get(flag) for flag in BRIEF_FLAGS)
-
-
-def _seconds(seconds: float) -> str:
-    """A gate's timeout for a stop summary: `1.2 s`, or minutes from a minute on (`30 min`)."""
-    return f"{seconds / 60:g} min" if seconds >= 60 else f"{seconds:g} s"
 
 
 READ_ONLY_REVERT = "Revert these before the run continues: a later step commits the whole work tree."
@@ -138,7 +99,7 @@ READ_ONLY_REVERT = "Revert these before the run continues: a later step commits 
 
 class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane, CIQueueLane, FindingIssueLane, SizingLane,
                RouteLane, GovernorLane, HostLane, GraphLane, PrecedentLane, ProofLane, cross_review_lane.CrossReviewLane, pin_lane.PinLane,
-               StepPrompts):
+               StepPrompts, StepBrief, step_gates_lane.StepGates):
     """Runs a run's steps: `run_steps`/`run_step` (control flow, in `flow_control`), plan tasks and
     `finish` (in `feature_lane`), test expectations and fix-looping gate steps (in `bug_eval`) and the
     agent step lifecycle here. `dry_run` prints each agent's command line and calls nothing."""
@@ -859,214 +820,6 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         )
         return Turn(f"{lead}\n\n{self._prompt(sr)}", None)
 
-    def _failed_gates(self, sr: StepRun) -> list[GateResult] | None:
-        """The step's gates, then its doc checks (`checks:`, on the diff since the step started); the failed ones.
-        None when the step stopped or the run was halted while a timed-out gate waited (`_settle_timeouts`).
-
-        A gate that already passed in this run on the tree the step has now, with the same command, is not run
-        again (`run_gates_reusing`): that covers a `gates_first` step whose session changed nothing, and a step that
-        changed nothing after another step gated the same tree. In a fix attempt, the gates the last attempt named
-        run first; while one of them still fails, the rest wait for the next attempt (they still run, on the final
-        tree, before the step can finish)."""
-        results: list[GateResult] = []
-        tree = snapshot(self.worktree)
-        if sr.step.gates:
-            names = [g.name for g in resolve_gates(self.cfg, sr.step.gates)]
-            first = [n for n in dict.fromkeys(self._last_fix_gates(sr)) if n in names] if sr.fixes else []
-            log_dir = self.run.gate_log_dir(sr.key)
-            tiered = self._gate_tier(sr, tree)
-            self._note_untested(sr)
-
-            def run_set(which: list[str]) -> list[GateResult] | None:
-                got = run_gates_reusing(self.cfg, self.run, sr.key, which, self.worktree, log_dir, tree, **tiered)
-                record_results(self.run, sr.key, got, tree, with_tail=True)
-                return self._settle_timeouts(sr, got, tree)
-
-            if first:
-                affected_failed = self._failed_first(sr, first, tree)
-                if affected_failed:  # the failed tests still fail: another fix attempt, with no full run in between
-                    return affected_failed
-                settled = run_set(first)
-                if settled is None:
-                    return None
-                results = settled
-                if gates_ok(results):
-                    rest = [n for n in names if n not in first]
-                    more = run_set(rest) if rest else []
-                    if more is None:
-                        return None
-                    results += more
-                else:
-                    self.run.emit("gates_deferred", key=sr.key, tree=tree, gates=[n for n in names if n not in first])
-            else:
-                settled = run_set(names)
-                if settled is None:
-                    return None
-                results = settled
-        if sr.step.checks:
-            docs = self.cfg.project.docs
-            checks = run_doc_checks(sr.step.checks, self.worktree, sr.start_head, docs["idea"], docs["decisions"])
-            record_results(self.run, sr.key, checks, tree, with_tail=True)
-            results += checks
-        return [] if gates_ok(results) else [r for r in results if not (r.passed or r.skipped)]
-
-    def _settle_timeouts(self, sr: StepRun, results: list[GateResult], tree: str) -> list[GateResult] | None:
-        """A gate that timed out is no fault of the code the session wrote, so it costs no fix attempt: the runner
-        waits (up to the longest timeout among the timed-out gates) for the full-tier gates other runs had running
-        when it timed out (`gate_registry`), then runs just the timed-out gates once more.
-
-        Returns `results` with each timed-out gate replaced by its retry's result (a retry that fails is an
-        ordinary failure). None when the step stopped as `gate_timeout` (a retry timed out too) or a human paused
-        or ended the run during the wait. Every result is recorded: the first ones by the caller, the retry here."""
-        timed = [r for r in results if r.timed_out]
-        if not timed:
-            return results
-        names = [r.name for r in timed]
-        max_wait_s = max(gate_timeout_s(self.cfg, g) for g in resolve_gates(self.cfg, names))
-        others = gate_registry.running(exclude_run=self.run.id)
-        self.run.emit("gate_timeout_wait", key=sr.key, gates=names, max_wait_s=max_wait_s,
-                      waited_on=[f"{e.repo}/{e.run}/{e.gate}" for e in others])
-        deadline = time.monotonic() + max_wait_s
-        pending = set(others)
-        while pending:
-            if halted(self.run.refresh()["status"]):
-                return None
-            left = deadline - time.monotonic()
-            if left <= 0:
-                break
-            time.sleep(min(TIMEOUT_POLL_S, left))
-            pending &= set(gate_registry.running(exclude_run=self.run.id))
-        if halted(self.run.refresh()["status"]):
-            return None
-        retry = run_gates_reusing(self.cfg, self.run, sr.key, names, self.worktree, self.run.gate_log_dir(sr.key), tree,
-                                  **self._gate_tier(sr, tree))
-        record_results(self.run, sr.key, retry, tree, with_tail=True)
-        again = [r for r in retry if r.timed_out]
-        if again:
-            limits = {g.name: gate_timeout_s(self.cfg, g) for g in resolve_gates(self.cfg, [r.name for r in again])}
-            what = ", ".join(f"`{r.name}` (timeout {_seconds(limits[r.name])})" for r in again)
-            waited = (f"; it waited on {', '.join(f'{e.repo}/{e.run}/{e.gate}' for e in others)}"
-                      if others else "; no other gate was running")
-            self._stop(sr, "gate_timeout",
-                       f"Gate timed out twice, once more after waiting for the other gates: {what}{waited}. "
-                       "Raise the gate's `timeout_min`, or look at why it is slow.", extra=self._gate_report(again))
-            return None
-        by_name = {r.name: r for r in retry}
-        return [by_name.get(r.name, r) if r.timed_out else r for r in results]
-
-    def _gate_tier(self, sr: StepRun, tree: str) -> dict:
-        """`run_gates_reusing`'s `tier` and `changed` for the step: at `gate_tier: affected`, the paths that differ
-        between the commit the step started on and `tree`. A step with no start commit runs the full tier.
-
-        With `verify.evidence: ci`, the verify step runs at the affected tier too: its paths are everything the run
-        changed since its fork commit, plus the test files its pinned snapshot says import them. A gate with no
-        `affected` command still runs in full (`gates.run_gates`), and a run whose changes cannot be read runs the full tier.
-
-        A `ci` step's fix session under that evidence names its own paths (`extra["ci_fix_paths"]`, one per line): the
-        run's changes and the files the failed check's log names, so its gates run at the affected tier too."""
-        fix_paths = [p for p in sr.extra.get("ci_fix_paths", "").split("\n") if p]
-        if fix_paths:
-            return {"tier": "affected", "changed": fix_paths}
-        ci_tier = self._ci_tier(sr.step, sr.key)
-        if ci_tier is not None:
-            return ci_tier
-        if sr.step.gate_tier != "affected" or not sr.start_head:
-            return {"tier": "full", "changed": ()}
-        return {"tier": "affected", "changed": changed_paths(self.worktree, sr.start_head, tree)}
-
-    def _ci_verifies(self, key: str) -> bool:
-        """Whether `key` is the verify step of a run whose evidence is CI's."""
-        return self.cfg.verify.evidence == "ci" and key == verification.VERIFY_KEY
-
-    def _ci_scope(self, step: Step) -> tuple[list[str], list[str]] | None:
-        """For the verify step with CI as the evidence: the paths its affected tier runs over (the changes since the
-        fork commit, then the test files that import them) and the changed paths no test file was found for and no
-        verify gate's `affected.paths` matches. None when the fork commit or the changes cannot be read."""
-        base = self.run.state.get("base_sha")
-        if not isinstance(base, str) or not base:
-            return None
-        try:
-            changed = changed_since(self.worktree, base)
-        except GitError:
-            return None
-        patterns = [p for g in resolve_gates(self.cfg, step.gates) if g.affected is not None for p in g.affected.paths]
-        edges = self._test_edges(changed, patterns)  # type: ignore[attr-defined]
-        mapped = {dst for _, dst in edges}
-        left = ci_evidence.untested([p for p in changed if p not in mapped], patterns) if patterns else []
-        return [*changed, *dict.fromkeys(src for src, _ in edges)], left
-
-    def _note_untested(self, sr: StepRun) -> None:
-        """Record `untested_paths` once for a verify gate set that ran on CI's evidence, when it has paths."""
-        scope = self._ci_scope(sr.step) if self._ci_verifies(sr.key) else None
-        if scope and scope[1]:
-            self.run.emit("untested_paths", key=sr.key, paths=scope[1])
-
-    def _last_fix_gates(self, sr: StepRun) -> list[str]:
-        """The gates the step's latest `fix_attempt` named: the ones its fix was for."""
-        attempts = [e for e in self.run.events.read() if e["type"] == "fix_attempt" and e.get("key") == sr.key]
-        return [str(name) for name in (attempts[-1].get("gates") or [])] if attempts else []
-
-    # -- G2: a fix round starts with the failed tests, and a step runs a gate's full set at most twice
-
-    def _full_failures(self, sr: StepRun, gate: str) -> int:
-        """How many full-tier runs of `gate` failed (not skipped, not timed out) at `sr.key` since the step's latest
-        `step_started` or approval (an approved stop starts the step's budget again, as it does `fix_attempts`).
-        Read from the events, so the count survives a restart."""
-        events = self.run.events.read()
-        started = max((e["seq"] for e in events if e["type"] in ("step_started", "hitl_approved")
-                       and e.get("key") == sr.key), default=0)
-        return sum(1 for e in events if e["type"] == "gate_result" and e.get("key") == sr.key and e["seq"] > started
-                   and e.get("gate") == gate and e.get("tier", "full") == "full" and not e.get("passed")
-                   and not e.get("skipped") and not e.get("timed_out"))
-
-    def _note_failed_paths(self, sr: StepRun, failed: list[GateResult]) -> None:
-        """Fill `sr.failed_paths` for each failed full-tier result of a gate that has an `affected` command: the
-        files its report (else its output tail) names (`gate_report.failed_paths`). `[]` when none is named."""
-        runs = [(r, g.affected.paths) for r in failed if r.tier == "full" and not r.skipped and not r.timed_out
-                and (g := self.cfg.gates.get(r.name)) is not None and g.affected is not None]
-        if not runs:
-            return
-        tracked = self._tracked_paths()
-        for r, patterns in runs:
-            sr.failed_paths[r.name] = gate_report.failed_paths(r.report, r.raw_tail, tracked, patterns)
-
-    def _tracked_paths(self) -> set[str]:
-        """The files of the work tree as it is now (a snapshot, so a file the session added counts), or none."""
-        tree = snapshot(self.worktree)
-        proc = subprocess.run(["git", *HARDENED, "ls-tree", "-r", "-z", "--name-only", tree], cwd=self.worktree,
-                              capture_output=True, text=True, encoding="utf-8", errors="surrogateescape", check=False)
-        return {p for p in proc.stdout.split("\0") if p} if proc.returncode == 0 else set()
-
-    def _failed_first(self, sr: StepRun, names: list[str], tree: str) -> list[GateResult] | None:
-        """The affected-tier round of a fix attempt: each of `names` (the gates the last fix was for) that has an
-        `affected` command and failed files on record runs on those files plus what changed since its latest full
-        failure, one gate at a time. Returns the results that failed, or None when nothing ran or all passed (the
-        full set follows then: an affected pass is never evidence). A timed-out result is no G2 failure: it is
-        dropped, and the full run that follows deals with the timeout (`_settle_timeouts`)."""
-        events = self.run.events.read()
-        last = next((e for e in reversed(events) if e["type"] == "fix_attempt" and e.get("key") == sr.key), None)
-        recorded = (last or {}).get("failed_paths") or {}
-        failed: list[GateResult] = []
-        for name in names:
-            gate = self.cfg.gates.get(name)
-            if gate is None or gate.affected is None:
-                continue
-            paths = list(sr.failed_paths.get(name) or (recorded.get(name) or {}).get("paths") or [])
-            if not paths:
-                continue
-            base = next((e.get("tree") for e in reversed(events) if e["type"] == "gate_result" and e.get("key") == sr.key
-                         and e.get("gate") == name and e.get("tier", "full") == "full" and not e.get("passed")
-                         and not e.get("skipped") and not e.get("timed_out") and e.get("tree")), None)
-            try:
-                since = changed_paths(self.worktree, str(base), tree) if base else []
-            except (subprocess.CalledProcessError, OSError):
-                since = []
-            got = run_gates_reusing(self.cfg, self.run, sr.key, [name], self.worktree, self.run.gate_log_dir(sr.key),
-                                    tree, tier="affected", changed=[*dict.fromkeys([*paths, *since])])
-            record_results(self.run, sr.key, got, tree, with_tail=True)
-            failed += [r for r in got if not (r.passed or r.skipped or r.timed_out)]
-        return failed or None
-
     def _finish(self, sr: StepRun, result: StepResult) -> Outcome:
         if self._fenced(sr.step, sr.key):  # checked again after the gates, before any snapshot or commit
             outside = self._outside_output(sr)
@@ -1264,198 +1017,6 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         raise_hitl(self.cfg, self.run, "guard_violation", sr.key, summary)
         self.run.emit("step_finished", key=sr.key, status="failed", summary=summary)
         return "stopped"
-
-    # -- read-only roles (`agents.<name>.read_only_roles`)
-
-    def _decide_read_only(self, sr: StepRun) -> None:
-        """A fresh session's read-only setting (`sr.read_only`): its role is one of the agent's `read_only_roles`, the
-        agent takes the setting, and the allow rule can name the workspace exactly. A workspace path it can't name runs
-        the step as before, never read-only, and says so once per run (`read_only_skipped`); a dry run says nothing."""
-        sr.read_only = False
-        spec = self.cfg.agents.get(sr.agent_name)
-        if spec is None or sr.role not in spec.read_only_roles or not getattr(sr.agent, "takes_read_only_role", False):
-            return
-        try:
-            read_only_allow([self.run.agent_dir])  # the rules `agents.argv` builds: it raises the same way
-        except ValueError as exc:
-            if not (self.dry_run or sr.dry) and not any(
-                    e["type"] == "read_only_skipped" for e in self.run.events.read()):
-                self.run.emit("read_only_skipped", key=sr.key, reason=str(exc))
-            return
-        sr.read_only = sr.read_only_seen = True
-
-    def _set_read_only_note(self, sr: StepRun) -> None:
-        """A fresh read-only session's `{read_only_note}`: the note (its `{progress}` filled in here, because a value's
-        own placeholders are never filled) and the table of the run's gate results to date when it has any. Any other
-        fresh session, or a resumed turn, has none: a resumed session was told at its start."""
-        extra = {k: v for k, v in sr.extra.items() if k != "read_only_note"}
-        if sr.read_only:
-            note = fmt(getattr(sr.agent, "read_only_note", None) or prompt_build.READ_ONLY_NOTE, {"progress": self._values(sr)["progress"]})
-            table = results_table(self.run.events.read())
-            extra["read_only_note"] = f"{note}\n\n{table}" if table else note
-        sr.extra = extra
-
-    def _load_read_only(self, sr: StepRun, row: dict, session: str) -> None:
-        """A resumed session's read-only setting, from its step row (`agent_started.read_only`), whatever the config
-        says now. A session from before the setting, or a row whose setting belongs to another session, is False."""
-        sr.read_only = row.get("read_only") is True and row.get("read_only_session") == session
-        sr.read_only_seen = sr.read_only_seen or sr.read_only
-
-    def _guard_read_only(self, sr: StepRun) -> bool:
-        """The tree guard's `read_only` (`check_step`): this session is read-only, or an earlier session of the step
-        since its baseline was (`read_only_seen`), whatever a fresh session decided since. The argv and the prompt
-        follow `sr.read_only` alone."""
-        return sr.read_only or sr.read_only_seen
-
-    def _self_contained(self, sr: StepRun) -> bool:
-        """The call gets no skills listing (`--disable-slash-commands`), so its prompt names skill files, not skills: a
-        read-only session, a reconcile step and the record step."""
-        record = self.cfg.record_step
-        return sr.read_only or sr.step.reconciles or (record is not None and sr.step.id == record.id)
-
-    def _read_only_edits_left(self, since: list[dict], tree: str) -> list[str]:
-        """The paths the step's last `read_only_edit` violation named that `tree` still has changed against the start
-        of that failed session (its `step_started`, the first of `since`). A restart must not adopt them."""
-        if not since or not since[0].get("start_tree"):
-            return []
-        named: list[str] = []
-        for event in since:
-            if event["type"] == "guard_tripped":
-                found = [str(v.get("detail")) for v in event.get("violations") or []
-                         if isinstance(v, dict) and v.get("kind") == "read_only_edit"]
-                named = found or named
-        if not named:
-            return []
-        try:
-            still = set(changed_paths(self.worktree, str(since[0]["start_tree"]), tree))
-        except (subprocess.CalledProcessError, OSError):  # the start tree can't be read: every named path counts
-            return named
-        return [path for path in named if path in still]
-
-    # -- the run brief
-
-    def _decide_brief(self, sr: StepRun) -> None:
-        """A fresh session's brief: built and written (`sr.brief`, `sr.brief_text`) when this executor gives briefs,
-        `context.run_brief` is on and the agent takes one; a brief that can't be built or written gives none, and
-        the reason goes on the call's `agent_started` (`sr.brief_skipped`). A dry run builds it and writes nothing."""
-        sr.brief = sr.brief_text = sr.brief_skipped = sr.brief_invalid = None
-        if not (self.briefs and self.cfg.context.run_brief and getattr(sr.agent, "takes_brief", False)):
-            return
-        if sr.brief_refused:
-            sr.brief_skipped = sr.brief_refused
-            return
-        built = self._build_brief(sr, sr.phase.name, sr.role)
-        if isinstance(built, str):
-            sr.brief_skipped = built
-            return
-        text, pin = built
-        if not (self.dry_run or sr.dry):
-            why = self._write_brief(pin, text)
-            if why:
-                sr.brief_skipped = why
-                return
-        sr.brief, sr.brief_text = pin, text
-        self._brief_texts[pin["sha256"]] = (text, pin)
-
-    def _build_brief(self, sr: StepRun, phase_name: str, role: str) -> tuple[str, dict] | str:
-        try:
-            body = prompt_build.template(self.cfg, sr.step.prompt or prompt_build.DEFAULT_TEMPLATE).strip()
-        except (OSError, UnicodeError) as exc:
-            return f"the step's template could not be read: {exc}"[:prompt_build.BRIEF_REASON_MAX]
-        return prompt_build.build_brief(self.cfg, self.run, phase_name, sr.step, role, body, self._values(sr))
-
-    def _write_brief(self, pin: dict, text: str) -> str | None:
-        """Write the brief file afresh (whatever is at its path is replaced, never followed); why it failed, or None."""
-        try:
-            safeio.ensure_dir(self.run.dir / prompt_build.BRIEF_DIR)
-            safeio.replace_file(Path(str(pin["path"])), text.encode("utf-8"))
-        except OSError as exc:
-            return f"the brief file could not be written: {exc}"[:prompt_build.BRIEF_REASON_MAX]
-        return None
-
-    def _load_pin(self, sr: StepRun, row: dict, session: str) -> None:
-        """A resumed session's pin, from its step row in state; its text when this executor wrote it, else rebuilt
-        before the call. A pin that is malformed (`_pin_ok`) or bound to another session than `session` (the row's
-        `brief_session`) is refused at the call (`sr.brief_invalid`), which then starts a fresh session."""
-        sr.brief = _pin(row.get("brief"))
-        sr.brief_invalid = None
-        if sr.brief is not None and not _pin_ok(sr.brief):
-            sr.brief_invalid = "the pinned brief is malformed"
-        elif sr.brief is not None and row.get("brief_session") != session:
-            sr.brief_invalid = "the pinned brief belongs to another session"
-        cached = self._brief_texts.get(str(sr.brief.get("sha256"))) if sr.brief is not None else None
-        sr.brief_text = cached[0] if cached is not None and _same_flags(cached[1], sr.brief) else None
-
-    def _ensure_brief(self, sr: StepRun) -> str | None:
-        """Before every call of a session with a pin: the pinned file holds exactly the pinned text. The text is the
-        one kept in memory, or after a restart `build_brief` run again for the pinned phase and role; it must have the
-        pinned digest and flags, and the pinned path must be this run's brief file named by that digest. Why the call
-        can't have it, or None."""
-        pin = sr.brief
-        if pin is None:
-            return None
-        if sr.brief_invalid is not None:
-            return sr.brief_invalid
-        try:
-            phase, role, sha = str(pin["phase"]), str(pin["role"]), str(pin["sha256"])
-            path = Path(str(pin["path"]))
-        except (KeyError, TypeError, ValueError):
-            return "the pinned brief is malformed"
-        text = sr.brief_text
-        if text is None:
-            built = self._build_brief(sr, phase, role)
-            if isinstance(built, str):
-                return f"the brief could not be rebuilt: {built}"[:prompt_build.BRIEF_REASON_MAX]
-            text, rebuilt = built
-            if not _same_flags(rebuilt, pin):
-                return "the rebuilt brief does not hold what its pin says"
-        if brief_mod.digest(text) != sha:
-            return "the brief does not match its pinned digest"
-        if path != self.run.dir / prompt_build.BRIEF_DIR / brief_mod.file_name(phase, role, text):
-            return "the pinned path is not this run's brief file"
-        why = self._write_brief(pin, text)
-        if why:
-            return why
-        sr.brief_text = text
-        self._brief_texts[sha] = (text, pin)
-        return None
-
-    def _replace_brief(self, sr: StepRun, turn: Turn, why: str) -> Turn | None:
-        """The session's brief can't be given to its next call (a template changed between a shared session's tasks,
-        an engine upgrade, a tampered file): a fresh session, which records a new pin, as `_rollover` does. A fresh
-        session whose own brief failed this way goes on without one, so this never loops. A resumed turn's own message
-        (a human's or the runner's answers, an approval or reopen note, a fix turn's gate output) goes after the fresh
-        prompt, under `BRIEF_CARRIED`, so nothing it said is lost; a fresh turn's prompt is built again whole. During a
-        wrap-up turn it stops as the cap's kind instead (None), as a wrap-up turn's rollover does (`_loop`)."""
-        if turn.wrap_up:  # recorded, but nothing is replaced: no fresh session starts
-            self.run.emit("brief_replaced", key=sr.key, reason=why, session_id=turn.resume, wrap_up=True)
-            self._cap_stop(sr, turn.wrap_up, None, wrapped=True,
-                           how=f"the session's brief could not be given again: {why}")
-            return None
-        self.run.emit("brief_replaced", key=sr.key, reason=why, session_id=turn.resume)
-        if turn.resume is None:
-            sr.brief_refused = why
-        old_lead = self._fresh_session(sr)
-        values = self._values(sr)
-        lead = BRIEF_LEAD.format(progress=values["progress"], handoff=values["handoff"])
-        prompt = f"{lead}\n\n{self._prompt(sr)}"
-        if turn.resume is not None:
-            carried = turn.prompt.strip()
-            if old_lead and carried.startswith(old_lead):  # the fresh prompt has the step's lead already, whole
-                carried = carried[len(old_lead):].strip()
-            prompt = f"{prompt.rstrip()}\n\n{BRIEF_CARRIED}\n\n{carried}\n"
-        return Turn(prompt, None)
-
-    def _fresh_session(self, sr: StepRun) -> str:
-        """The step goes on in a fresh session (a rollover, a refine round whose session is gone, a replaced brief).
-        That session has seen nothing, so a lead built with the gate excerpt for a resumed session is built again with
-        the whole report. Returns the lead it had before."""
-        old = sr.lead
-        sr.session = None
-        if sr.lead_fix is not None:
-            failed, note = sr.lead_fix
-            sr.lead = f"{self._fix_lead(sr, failed, 1, excerpt=False)}{note}"
-        return old
 
     def _uncommitted_forbidden(self, tree: str) -> list[str]:
         """Forbidden paths that differ between `HEAD` and `tree` (changes nobody has committed): `guardrails.forbidden_paths`
