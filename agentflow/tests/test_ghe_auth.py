@@ -12,7 +12,7 @@ import pytest
 import yaml
 from conftest import user_config_file
 
-from agentflow import ghe_auth, pack
+from agentflow import ghe_auth, pack, token_store
 from agentflow.ghe_auth import GhEnterpriseAuthError
 from agentflow.integrations import GheConnection
 
@@ -59,7 +59,7 @@ def recorder(monkeypatch: pytest.MonkeyPatch, stdout: bytes = b"tok\n", code: in
         calls.append((argv, kwargs))
         return subprocess.CompletedProcess(argv, code, stdout, b"")
 
-    monkeypatch.setattr(ghe_auth.subprocess, "run", run)
+    monkeypatch.setattr(token_store.subprocess, "run", run)
     return calls
 
 
@@ -149,7 +149,7 @@ def test_file_source(tmp_path):
 
 
 def test_keychain_argv_on_macos(tmp_path, monkeypatch):
-    monkeypatch.setattr(ghe_auth, "_platform", lambda: "darwin")
+    monkeypatch.setattr(token_store, "platform_name", lambda: "darwin")
     tools = tmp_path / "tools"
     tool = fake_tool(tools, "security", out=SENTINEL + "\n")
     only_path(monkeypatch, tools)
@@ -166,7 +166,7 @@ def test_keychain_argv_on_macos(tmp_path, monkeypatch):
 
 
 def test_keychain_argv_on_linux(tmp_path, monkeypatch):
-    monkeypatch.setattr(ghe_auth, "_platform", lambda: "linux")
+    monkeypatch.setattr(token_store, "platform_name", lambda: "linux")
     tools = tmp_path / "tools"
     tool = fake_tool(tools, "secret-tool", out=SENTINEL)
     only_path(monkeypatch, tools)
@@ -183,7 +183,7 @@ def test_keychain_argv_on_linux(tmp_path, monkeypatch):
 
 
 def test_keychain_failures(tmp_path, monkeypatch):
-    monkeypatch.setattr(ghe_auth, "_platform", lambda: "darwin")
+    monkeypatch.setattr(token_store, "platform_name", lambda: "darwin")
     tools = tmp_path / "tools"
     only_path(monkeypatch, tools)
     fake_tool(tools, "security", code=44)
@@ -201,14 +201,14 @@ def test_keychain_failures(tmp_path, monkeypatch):
         ghe_auth.token(KEYCHAIN_CONN)
     assert err.value.kind == "no_tool"
     assert "security" in err.value.fix
-    monkeypatch.setattr(ghe_auth, "_platform", lambda: "win32")
+    monkeypatch.setattr(token_store, "platform_name", lambda: "win32")
     with pytest.raises(GhEnterpriseAuthError) as err:
         ghe_auth.token(KEYCHAIN_CONN)
     assert err.value.kind == "no_tool"
 
 
 def test_keychain_timeout_is_tool_failed(tmp_path, monkeypatch):
-    monkeypatch.setattr(ghe_auth, "_platform", lambda: "darwin")
+    monkeypatch.setattr(token_store, "platform_name", lambda: "darwin")
     tools = tmp_path / "tools"
     fake_tool(tools, "security", out=SENTINEL)
     only_path(monkeypatch, tools)
@@ -216,10 +216,44 @@ def test_keychain_timeout_is_tool_failed(tmp_path, monkeypatch):
     def slow(argv, **kwargs):
         raise subprocess.TimeoutExpired(argv, 10)
 
-    monkeypatch.setattr(ghe_auth.subprocess, "run", slow)
+    monkeypatch.setattr(token_store.subprocess, "run", slow)
     with pytest.raises(GhEnterpriseAuthError) as err:
         ghe_auth.token(KEYCHAIN_CONN)
     assert err.value.kind == "tool_failed"
+
+
+@pytest.mark.parametrize("source", ["keychain", "file"])
+def test_two_trailing_newlines_are_malformed(tmp_path, monkeypatch, source):
+    stored = SENTINEL + "\n\n"
+    if source == "keychain":
+        conn = KEYCHAIN_CONN
+        monkeypatch.setattr(token_store, "platform_name", lambda: "darwin")
+        tools = tmp_path / "tools"
+        fake_tool(tools, "security")
+        only_path(monkeypatch, tools)
+        recorder(monkeypatch, stdout=stored.encode())
+    else:
+        conn = FILE_CONN
+        write_token_file(conn, stored)
+    with pytest.raises(GhEnterpriseAuthError) as err:
+        ghe_auth.token(conn)
+    assert err.value.kind == "malformed"
+
+
+def test_a_timed_out_keychain_tool_chains_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(token_store, "platform_name", lambda: "darwin")
+    tools = tmp_path / "tools"
+    fake_tool(tools, "security")
+    only_path(monkeypatch, tools)
+
+    def slow(argv, **kwargs):
+        raise subprocess.TimeoutExpired(argv, 10, output=SENTINEL.encode())
+
+    monkeypatch.setattr(token_store.subprocess, "run", slow)
+    with pytest.raises(GhEnterpriseAuthError) as err:
+        ghe_auth.token(KEYCHAIN_CONN)
+    assert err.value.kind == "tool_failed"
+    assert err.value.__cause__ is None and err.value.__context__ is None
 
 
 def test_cache(monkeypatch):
@@ -274,7 +308,7 @@ def test_no_value_in_errors(tmp_path, monkeypatch):
     collect(SERVER)
     write_token_file(FILE_CONN, SENTINEL, mode=0o644)  # refused_file
     collect(FILE_CONN)
-    monkeypatch.setattr(ghe_auth, "_platform", lambda: "darwin")
+    monkeypatch.setattr(token_store, "platform_name", lambda: "darwin")
     tools = tmp_path / "tools"
     fake_tool(tools, "security", out=SENTINEL, code=1)  # tool_failed
     only_path(monkeypatch, tools)
@@ -315,7 +349,7 @@ def test_never_imported_with_ghe_off(tmp_path, tmp_cfg):
 
 
 def test_store_keychain_macos(tmp_path, monkeypatch):
-    monkeypatch.setattr(ghe_auth, "_platform", lambda: "darwin")
+    monkeypatch.setattr(token_store, "platform_name", lambda: "darwin")
     tools = tmp_path / "tools"
     tool = fake_tool(tools, "security")
     only_path(monkeypatch, tools)
@@ -333,7 +367,7 @@ def test_store_keychain_macos(tmp_path, monkeypatch):
 
 
 def test_store_keychain_linux(tmp_path, monkeypatch):
-    monkeypatch.setattr(ghe_auth, "_platform", lambda: "linux")
+    monkeypatch.setattr(token_store, "platform_name", lambda: "linux")
     tools = tmp_path / "tools"
     tool = fake_tool(tools, "secret-tool")
     only_path(monkeypatch, tools)
@@ -393,7 +427,7 @@ def test_store_refuses_a_file_it_cannot_write():
 
 
 def test_store_without_a_tool(tmp_path, monkeypatch):
-    monkeypatch.setattr(ghe_auth, "_platform", lambda: "darwin")
+    monkeypatch.setattr(token_store, "platform_name", lambda: "darwin")
     only_path(monkeypatch, tmp_path / "none")
     with pytest.raises(GhEnterpriseAuthError) as err:
         ghe_auth.store(KEYCHAIN_CONN, SENTINEL)
@@ -408,7 +442,7 @@ def test_store_drops_the_cache():
 
 
 def test_store_tool_failed(tmp_path, monkeypatch):
-    monkeypatch.setattr(ghe_auth, "_platform", lambda: "darwin")
+    monkeypatch.setattr(token_store, "platform_name", lambda: "darwin")
     tools = tmp_path / "tools"
     fake_tool(tools, "security", code=1)
     only_path(monkeypatch, tools)
@@ -439,7 +473,7 @@ def test_forget_drops_the_cache():
 
 
 def test_forget_never_reads(tmp_path, monkeypatch):
-    monkeypatch.setattr(ghe_auth, "_platform", lambda: "darwin")
+    monkeypatch.setattr(token_store, "platform_name", lambda: "darwin")
     tools = tmp_path / "tools"
     tool = fake_tool(tools, "security")
     only_path(monkeypatch, tools)
@@ -449,7 +483,7 @@ def test_forget_never_reads(tmp_path, monkeypatch):
         str(tool), "delete-generic-password", "-s", "agentflow-ghe", "-a", "github.contoso.com/fabrikam"]
     calls = recorder(monkeypatch, stdout=b"", code=0)
     assert ghe_auth.forget(KEYCHAIN_CONN, []) is True
-    monkeypatch.setattr(ghe_auth, "_platform", lambda: "linux")
+    monkeypatch.setattr(token_store, "platform_name", lambda: "linux")
     tool = fake_tool(tools, "secret-tool")
     calls = recorder(monkeypatch, stdout=b"", code=0)
     assert ghe_auth.forget(KEYCHAIN_CONN, []) is True
@@ -462,7 +496,7 @@ def test_forget_never_reads(tmp_path, monkeypatch):
 
 
 def test_forget_keeps_a_shared_keychain_item(tmp_path, monkeypatch):
-    monkeypatch.setattr(ghe_auth, "_platform", lambda: "darwin")
+    monkeypatch.setattr(token_store, "platform_name", lambda: "darwin")
     calls = recorder(monkeypatch, stdout=b"")
     twin = GheConnection(9, "github.contoso.com", "fabrikam", "keychain", "token")
     assert ghe_auth.forget(KEYCHAIN_CONN, [twin]) is False
@@ -470,7 +504,7 @@ def test_forget_keeps_a_shared_keychain_item(tmp_path, monkeypatch):
 
 
 def test_forget_tool_failed(tmp_path, monkeypatch):
-    monkeypatch.setattr(ghe_auth, "_platform", lambda: "darwin")
+    monkeypatch.setattr(token_store, "platform_name", lambda: "darwin")
     tools = tmp_path / "tools"
     fake_tool(tools, "security", code=1)
     only_path(monkeypatch, tools)

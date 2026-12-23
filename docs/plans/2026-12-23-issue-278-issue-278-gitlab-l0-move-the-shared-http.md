@@ -280,7 +280,7 @@ Implements Design §1 for GitHub Enterprise.
 - Consumes: C1 from Task 1.
 - Produces: nothing new. `ghe_auth.TOOL_TIMEOUT_S` and `ghe_auth.FILE_MAX_BYTES` stay, as aliases of the `token_store` values.
 
-- [ ] **Step 1: Move the patches and write the new tests**
+- [x] **Step 1: Move the patches and write the new tests**
 
 - Every patch of `ghe_auth._platform` becomes `token_store.platform_name`. Both patches of `ghe_auth.subprocess` (`:62`, `:219`) become `token_store.subprocess`.
 - New:
@@ -297,12 +297,12 @@ def test_a_timed_out_keychain_tool_chains_nothing(tmp_path, monkeypatch):      #
     assert err.value.__cause__ is None and err.value.__context__ is None
 ```
 
-- [ ] **Step 2: Run them to see them fail**
+- [x] **Step 2: Run them to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ghe_auth.py --import-mode=prepend -q`
 Expected: the timeout test fails, because `__cause__` is a `TimeoutExpired`. The tests patched to the other platform fail too. The newline test can already pass: it guards the move (D8).
 
-- [ ] **Step 3: Rewrite the storage half of `ghe_auth.py`**
+- [x] **Step 3: Rewrite the storage half of `ghe_auth.py`**
 
 - Add `_item(conn: GheConnection) -> token_store.KeychainItem`: service `KEYCHAIN_SERVICE`, account `account(conn)`, attributes `(("host", conn.hostname), ("org", conn.organization))`, label `f"agentflow GitHub Enterprise {account(conn)}"`. `lookup_before_clear` stays False: `forget` never reads a token.
 - `_checked` no longer drops a newline. `_read` drops one for `env:NAME` only, before `_checked`; the shared read has already dropped it for the other two sources (D8).
@@ -310,7 +310,7 @@ Expected: the timeout test fails, because `__cause__` is a `TimeoutExpired`. The
 - `TOOL_TIMEOUT_S = token_store.TOOL_TIMEOUT_S` and `FILE_MAX_BYTES = token_store.FILE_MAX_BYTES`.
 - Delete `_platform`, `_tool_name`, `_find`, `_run`, `_keychain_get`, `_read_keychain`, `_read_file`, `_store_file`, `_decoded`, `_MAC_MISSING`, `_BUS` and the unused imports (`shutil`, `stat`, `subprocess`, `sys`, `platform_compat`, `safeio`). The docstring gains one sentence that says `token_store` does the reading and storing.
 
-- [ ] **Step 4: Run the tests to see them pass**
+- [x] **Step 4: Run the tests to see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ghe_auth.py agentflow/tests/test_git_auth_ghe.py agentflow/tests/test_dashboard_ghe.py agentflow/tests/test_doctor_ghe.py --import-mode=prepend -q`
 Expected: all pass.
@@ -318,11 +318,11 @@ Expected: all pass.
 Run: `uvx ruff@0.17.4 check .`
 Expected: `All checks passed!`
 
-- [ ] **Step 5: Security check**
+- [x] **Step 5: Security check**
 
 Read `git diff HEAD -- agentflow/ghe_auth.py agentflow/tests/test_ghe_auth.py`. Confirm that `forget` on Linux runs `clear` and no `lookup`, that a PAT with a leading `-` is still refused before any process or file, that the texts and file names are the same, and that no existing assertion changed.
 
-- [ ] **Step 6: Leave the commit to the runner**
+- [x] **Step 6: Leave the commit to the runner**
 
 ---
 
