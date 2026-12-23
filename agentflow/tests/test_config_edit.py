@@ -1795,7 +1795,7 @@ def test_the_vuln_fields_round_trip(sparse_repo):
 
 def test_turning_vuln_sync_on_without_a_probe_is_refused(sparse_repo):
     proposal = _sparse_form(_sparse(sparse_repo), (["vuln", "sync"], True))
-    assert [(i.path, i.message) for i in proposal.errors] == [
+    assert [(i.path, i.message.split(";")[0]) for i in proposal.errors] == [  # the settings to add follow the `;`
         ("vuln.sync", "is on, but the Backlog cannot start an alert without a vuln.probe gate")]
 
 

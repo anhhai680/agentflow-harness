@@ -107,7 +107,7 @@ def gather(params: dict, repo: Path, epic_labels: Iterable[str] = (), vuln_polic
     if params.get("alert") not in (None, ""):
         if vuln_policy is None:
             raise ValueError("--alert needs the pack's vuln settings")
-        update, found, notes = vuln.gather_alert(vuln_policy, params["alert"], Path(repo), fork=fork_from)
+        update, found, notes = vuln.gather_alert(vuln_policy, params["alert"], Path(repo), fork=fork_from, cfg=cfg)
         params.update(update)
         files.update(found)
         warnings += notes
@@ -115,7 +115,8 @@ def gather(params: dict, repo: Path, epic_labels: Iterable[str] = (), vuln_polic
         if vuln_policy is None:
             raise ValueError("--advisory needs the pack's vuln settings")
         update, found, notes = vuln.gather_advisory(vuln_policy, params["advisory"], params.get("package"),
-                                                    params.get("manifest"), Path(repo), fork=fork_from)
+                                                    params.get("manifest"), Path(repo), fork=fork_from,
+                                                    cfg=cfg)
         params.update(update)
         files.update(found)
         warnings += notes

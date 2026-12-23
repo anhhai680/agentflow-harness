@@ -478,7 +478,7 @@ class _HostChecks:
             self.error(exc.path, exc.message)
         if not (cfg.switches.github or cfg.switches.azure_devops or cfg.switches.github_enterprise):
             self.error("github.enabled", integrations.BOTH_OFF)
-        if not cfg.switches.github:
+        if not cfg.switches.github and not integrations.hub_on(cfg.hosts, cfg.switches):
             self.add("note", "github.enabled", "GitHub is off: the vuln lane, GitHub issue cards, the Dependabot sync "
                      "and residual findings filed as GitHub issues are off here, so `issues.*` and `vuln.*` are "
                      "not checked.")

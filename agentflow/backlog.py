@@ -777,7 +777,7 @@ def sync_alerts(cfg: Config, repo: Path) -> str:
         return ""
     floor = cfg.vuln.min_severity
     try:
-        listing = vuln.list_open_alerts(repo, floor)
+        listing = vuln.list_open_alerts(repo, floor, cfg)
         groups, skipped = vuln.group_alerts(listing, floor)
     except (HostError, OSError, ValueError, TypeError, RecursionError) as exc:  # AlertError is a ValueError
         note = f"Dependabot alerts not updated: {_reason(exc)}"
@@ -785,7 +785,7 @@ def sync_alerts(cfg: Config, repo: Path) -> str:
         return note
     notes = []
     try:
-        prs = vuln.open_dependabot_prs(repo)
+        prs = vuln.open_dependabot_prs(repo, cfg)
     except (HostError, OSError, ValueError, TypeError, RecursionError):
         prs = []
         notes.append("Dependabot pull requests not read")

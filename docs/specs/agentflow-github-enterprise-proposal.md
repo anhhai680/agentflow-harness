@@ -85,8 +85,9 @@ Correct any of these now; the design below depends on them.
    contents, pull requests, issues and checks; doctor names a missing scope.
 5. **The host's TLS certificate is trusted** by the system store, or by the `git`/`gh` configuration the developer
    already has. agentflow adds no option that turns verification off.
-6. **The vuln lane stays `github.com`-only in V1.** Dependabot on GHE Server needs GitHub Advanced Security and
-   GitHub Connect, so its availability varies per installation.
+6. **The vuln lane works on GHE** (delta for issue #276, 2026-12-23; V1 had it `github.com`-only). Its availability
+   varies per installation: Dependabot alerts need GitHub Connect on GHE Server, and dependency review on a private
+   repository needs GitHub Advanced Security, so `doctor` reads both on the host (§7).
 
 ## Design
 
@@ -206,8 +207,14 @@ def token_variable(hostname: str) -> str:
 - **URLs.** `pr_url_pattern()` and `pr_ref()` use the connection's hostname:
   `^https://<re.escape(hostname)>/[\w.-]+/[\w.-]+/pull/\d{1,9}$`. `views.PR_URL` and `graph_runs._PR_URL` already
   ask the forge for its pattern. The job-log link pattern gets the same host.
-- **GitHub-only features.** On a `github_enterprise` forge, `validate` errors on `vuln` in `lanes`, `vuln.sync: true`
-  and `vuln.dependency_review: true`, with lines like Azure's `AZURE_VULN_*` (Assumption 6).
+- **The vuln lane** (delta, issue #276). `validate` accepts `vuln` in `lanes`, `vuln.sync` and
+  `vuln.dependency_review`; only Azure Repos refuses them. Every `gh` call the lane makes (alerts, Dependabot pull
+  requests, advisories, dependency review) takes its host and token from `forge.for_repo(...).host`
+  (`forge_github.host_kw`), so a missing, switched-off or tokenless connection stops the call with its own message and
+  never falls back to `github.com`. `integrations.hub_on(hosts, switches)` is the switch over those calls, so with
+  GitHub off and GHE on, alerts still sync, their cards show and `validate` checks `vuln.*`. `init` writes
+  `vuln.source: dependabot` with the probe, and turns `vuln.sync` on when there is an audit gate and the alerts can be
+  read on the host.
 - `issues.*` keys keep their meaning on GHE: same labels, same lanes, same sync. No `ghe_issues.*` block is needed,
   because a GHE issue is a GitHub issue.
 - Claims stay git refs on `origin` (`claims.py`), which works on GHE as on `github.com`. `backlog.claim_ref` keeps its
@@ -310,6 +317,8 @@ For each repository whose forge or tracker is `github_enterprise` (`doctor --all
 | `ghe scopes` | classic token: `X-OAuth-Scopes` includes `repo` (and `workflow` when `.github/workflows` exists at the base); fine-grained: read-only probes of the repository, its pulls and its issues | names the missing scope; **no write is probed** |
 | `ghe version` | `GET /api/v3/meta` `installed_version` (Enterprise Server only; skipped for `*.ghe.com`) | below 3.14: **warn only**, runs still start (D3) |
 | `ghe git auth` | `git ls-remote origin HEAD` with the chosen `git_auth` | push will fail |
+| `dependabot alerts` | as for `github.com`, on the connection's host (only when the vuln lane reads Dependabot and has a probe) | **warn**: the alerts can't be read |
+| `dependency review` | as for `github.com`, on the connection's host (only with `vuln.dependency_review`) | **warn**: the comparison can't be read |
 
 The `gh` rows for `github.com` run only for repositories whose forge or tracker is `github`.
 
@@ -348,9 +357,7 @@ PARKED_LINE["github_enterprise"] = ("This repository uses GitHub Enterprise (off
 NO_GHE_CONNECTION_LINE = ("GitHub Enterprise is on, but no connection matches this repository's host and "
                           "organization. Add one in Your settings → Integrations.")
 # BOTH_OFF keeps its text; validate and the dashboard save refuse it when all three switches are off.
-GHE_VULN_LANE = "the vuln lane needs GitHub (Dependabot and its advisories); remove vuln from lanes on GitHub Enterprise."
-GHE_VULN_SYNC = "vuln.sync needs GitHub's Dependabot alerts; set it to false on GitHub Enterprise."
-GHE_VULN_REVIEW = "vuln.dependency_review needs GitHub's dependency review; set it to false on GitHub Enterprise."
+def hub_on(hosts: Hosts, switches: Switches) -> bool: ...   # GHE's switch on a GHE forge, else GitHub's (issue #276)
 
 def resolve_hosts(forge_key: str, tracker_key: str, origin_host: str | None) -> Hosts: ...
     # forge "auto": "azure_repos" -> azure_repos, "github_enterprise" -> github_enterprise, anything else -> github.
@@ -492,7 +499,7 @@ TOKEN_FLOOR = frozenset({"AZURE_DEVOPS_EXT_PAT", "SYSTEM_ACCESSTOKEN", "GH_ENTER
 #   github_enterprise.connections[<i>].token   "must be keychain, file, or env:NAME with NAME in capitals, digits and _"
 #   <dotted key>                         "looks like a token; store it in the keychain, a file or a variable" (any
 #                                         value under github_enterprise with a token's shape; never the value)
-#   lanes / vuln.sync / vuln.dependency_review   GHE_VULN_LANE / GHE_VULN_SYNC / GHE_VULN_REVIEW (GHE forge)
+#   lanes / vuln.sync / vuln.dependency_review   no GHE error (issue #276); the vuln.* checks run under hub_on
 #   forge.host and tracker.kind accept "github_enterprise" (D14). A pair naming it that isn't one of: GHE forge
 #                                         with GHE tracker, GHE forge with azure_boards: error at "tracker.kind":
 #                                         "GitHub Enterprise issues need a GitHub Enterprise forge" | "a GitHub
@@ -680,8 +687,8 @@ E4 can run in parallel with E2 and E3 once E1 is merged.
   - `github.com` and Azure behaviour stays byte-identical with GHE off;
   - every new config key ships with its four obligations (Settings field or protected key, `validate`,
     `test_config_edit.py` case, playbook §14 line).
-- **Ask first:** adding an HTTP client for GHE instead of `gh`; a `gh` token source (D2); enabling the vuln lane on
-  GHE; any change to the engine floor.
+- **Ask first:** adding an HTTP client for GHE instead of `gh`; a `gh` token source (D2); any change to the engine
+  floor.
 - **Never:**
   - store a GHE token in YAML, argv, `.git/config`, an event, a log or a prompt;
   - send a GHE token to any host but the connection's own;
@@ -707,8 +714,6 @@ E4 can run in parallel with E2 and E3 once E1 is merged.
 
 ## Out of scope (deferred)
 
-- **The vuln lane on GHE:** Dependabot on GHE Server needs GHAS and GitHub Connect. A later delta adds it with a
-  doctor probe.
 - **GitHub Enterprise Cloud on `github.com` with SAML SSO token authorization:** the GitHub integration already
   covers it. A doctor hint for an unauthorized-SSO token is a later item.
 - **GitHub Apps or OAuth device flow** instead of a PAT: PAT-only in V1, as Azure D1.

@@ -4,6 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
+from agentflow import integrations
 from agentflow.config import Config, Issue
 from agentflow.config_validate_ghe import _GheChecks
 from agentflow.config_validate_hosts import _HostChecks
@@ -64,7 +65,8 @@ def validate(cfg: Config, repo: Path) -> list[Issue]:
     v.step_agents()
     v.gate_definitions()
     v.bug_lane()
-    if cfg.switches.github:
+    hub_on = integrations.hub_on(cfg.hosts, cfg.switches)  # GitHub's switch, or GitHub Enterprise's on its forge
+    if hub_on:
         v.vuln_lane()
     v.lanes()
     v.conditions()
@@ -74,7 +76,7 @@ def validate(cfg: Config, repo: Path) -> list[Issue]:
     v.memory()
     v.graph()
     v.verify()
-    if cfg.switches.github:  # GitHub off: no issue cards, no Dependabot sync, no vuln lane (`integrations` notes it)
+    if hub_on:  # off: no issue cards, no Dependabot sync, no vuln lane (`integrations` notes it)
         v.issue_policy()
         v.vuln()
     v.preflight()

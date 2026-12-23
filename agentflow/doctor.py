@@ -215,10 +215,10 @@ def _gh_fields_check(repo: Path) -> Check:
                  "update gh: the Backlog cannot read issue dependencies")
 
 
-def _dependabot_check(repo: Path) -> Check:
+def _dependabot_check(repo: Path, env: dict[str, str] | None = None) -> Check:
     """Whether the token reads Dependabot alerts: one read-only `GET` of one alert. `{owner}` and `{repo}` are filled
-    in by `gh` from the repository's remote."""
-    code, output = run_bounded(["gh", "api", "repos/{owner}/{repo}/dependabot/alerts?per_page=1"], repo)
+    in by `gh` from the repository's remote, or from `env`'s `GH_REPO` (GitHub Enterprise)."""
+    code, output = run_bounded(["gh", "api", "repos/{owner}/{repo}/dependabot/alerts?per_page=1"], repo, env)
     if code == 0:
         return Check("dependabot alerts", "ok", "Dependabot alerts readable")
     if "HTTP 403" in output:  # a warning: `run vuln --alert` refuses this token itself, naming the permission
@@ -250,11 +250,11 @@ def _merge_method_check(repo: Path, method: str) -> Check:
     return Check("merge method", "warn", f"the repository does not allow the {method} merge", fix)
 
 
-def _dependency_review_check(repo: Path, fork_from: str) -> Check:
+def _dependency_review_check(repo: Path, fork_from: str, env: dict[str, str] | None = None) -> Check:
     """Whether the token reads the dependency review API: one read-only `GET` comparing the base branch with itself, so it
     answers the same permission and dependency-graph questions as a real review."""
     ref = urllib.parse.quote(fork_from, safe="")
-    code, output = run_bounded(["gh", "api", f"{REVIEW_API}/{ref}...{ref}"], repo)
+    code, output = run_bounded(["gh", "api", f"{REVIEW_API}/{ref}...{ref}"], repo, env)
     if code == 0:
         return Check("dependency review", "ok", "dependency review readable")
     if "HTTP 403" in output:
@@ -598,7 +598,7 @@ def _ghe_checks(cfg: Config, repo: Path, on: integrations.Switches) -> list[Chec
         rows.append(version)
     from agentflow import doctor_ghe  # here: it imports this module
 
-    rows.append(doctor_ghe.ghe_git_row(repo, conn))
+    rows.extend([doctor_ghe.ghe_git_row(repo, conn), *doctor_ghe.ghe_vuln_rows(cfg, repo, conn, token)])
     return rows
 
 
