@@ -166,7 +166,7 @@ uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_port
 - Consumes: the final `lanes.py` of Task 1.
 - Produces: nothing a later task uses.
 
-- [ ] **Step 1: Recount `lanes.py` in `docs/large-files.md`**
+- [x] **Step 1: Recount `lanes.py` in `docs/large-files.md`**
 
 Run: `wc -l agentflow/lanes.py agentflow/step_output_lane.py`
 Expected: `lanes.py` about 200 lines shorter than before (about 1,315 from 1515), the new file about 240.
@@ -175,12 +175,12 @@ Put the real count `<N>` in the `lanes.py` row, move the row to its place (large
 
 If #259 and #260 are in the branch and `<N>` is 1,000 or less, drop the row instead and end the sentence with "(`<N>` lines, so it has no row)".
 
-- [ ] **Step 2: Update `ARCHITECTURES.md` §5**
+- [x] **Step 2: Update `ARCHITECTURES.md` §5**
 
 - Directly after the `prompt_lane.py` row (or after the last step mixin's row, if #259 or #260 added one), add: `| | `step_output_lane.py` | `StepOutput`, the `Executor` mixin that records and checks the baseline a step starts from (also after a resume, and for a fenced step), and ends the step: the output check, the commit, the backlog record, the code map and cited lessons, or the guard failure. |`
 - In the diagram's "Executor mixins" box, add ` · step_output_lane` at the end of the list.
 
-- [ ] **Step 3: Bump the version**
+- [x] **Step 3: Bump the version**
 
 Read `main`'s current version with `git show origin/main:agentflow/pack.py`. The new version is `3.102`, or the next minor past `main` if it moved on. Set it in `pyproject.toml` and in `ENGINE_VERSION`; change nothing else in `pack.py` and leave the pack's `version:` key alone.
 
@@ -192,7 +192,7 @@ In `CHANGELOG.md`, rename `## [Unreleased]` to `## [3.102] - <build date, YYYY-M
 - `lanes.py`'s start-baseline and finish methods moved into the `StepOutput` mixin (`step_output_lane.py`) (no behaviour change).
 ```
 
-- [ ] **Step 4: Verify**
+- [x] **Step 4: Verify**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py agentflow/tests/test_packaging.py --import-mode=prepend -q`
 Expected: all pass.
@@ -206,4 +206,4 @@ Expected: no output.
 Run: `git diff HEAD -- agentflow/pack.py`
 Expected: only the `ENGINE_VERSION` line. `pack.py` is on the security overlay's list, so the review checks this too.
 
-- [ ] **Step 5: Leave the commit to the runner**
+- [x] **Step 5: Leave the commit to the runner**

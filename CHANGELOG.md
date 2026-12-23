@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.102] - 2026-12-23
+
+### Changed
+
+- `lanes.py`'s start-baseline and finish methods moved into the `StepOutput` mixin (`step_output_lane.py`) (no behaviour change).
+
 ## [3.101] - 2026-12-22
 
 ### Changed

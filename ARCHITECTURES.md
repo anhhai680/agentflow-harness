@@ -171,7 +171,7 @@ flowchart TB
         pipeline["pipeline.py<br/>phase loop (_Loop)"]
         flowctl["flow_control.py<br/>StepControl: next step, step kinds"]
         lanes["lanes.py<br/>Executor: agent step lifecycle"]
-        mixins["Executor mixins:<br/>feature_lane · wave_lane · bug_eval · sync_lane · ci_lane<br/>sizing_lane · route_lane · governor_lane · graph_lane · precedent_lane · pin_lane · prompt_lane"]
+        mixins["Executor mixins:<br/>feature_lane · wave_lane · bug_eval · sync_lane · ci_lane<br/>sizing_lane · route_lane · governor_lane · graph_lane · precedent_lane · pin_lane · prompt_lane · step_output_lane"]
         autonomy["autonomy.py<br/>Resolver, refine rounds"]
         doubt["doubt.py<br/>spec/plan doubt review"]
         overlays["overlays.py<br/>security overlay"]
@@ -281,6 +281,7 @@ A command's argparse declaration lives in the module that holds its handler, as 
 | | `cap_rules.py` | Pure: a step's per-call turn and spend caps, its one wrap-up turn, and the text of a `turn_cap` or `budget_cap` stop. `lanes.py` emits the events and raises the stop. |
 | | `prompt_build.py` | Builds a step's prompt (`build_prompt`) and a fresh session's run brief and its pin (`build_brief`), with their placeholder values and fixed texts. Used by `lanes.py`, its mixins and `retro.py`. |
 | | `prompt_lane.py` | `StepPrompts`, the `Executor` mixin that builds the text of each turn (first, continue, refine, reminder, fix) and of a stop's report, and checks that the spec cites the precedents the runner applied (the rule is in `precedent.py`). |
+| | `step_output_lane.py` | `StepOutput`, the `Executor` mixin that records and checks the baseline a step starts from (also after a resume, and for a fenced step), and ends the step: the output check, the commit, the backlog record, the code map and cited lessons, or the guard failure. |
 | | `gates.py` | Runs a step's gates: the full, affected or skipped tier of each, the live `<gate>.log` (written as the command prints), the per-gate timeout (`timeout_min`), the `gate_started` event, and the optional JUnit `report`. |
 | | `gate_report.py` | Pure: the failed paths of a gate, read from its test report (or its output tail), each kept only when it is relative, free of `..`, tracked by git and matched by the gate's globs. Feeds the failed-first fix round. |
 | | `gate_registry.py` | The machine-wide list of the full-tier gates running now (`<user state root>/gates_running/`), advice that fails open: a gate that timed out waits on it before its one retry. |
