@@ -71,7 +71,7 @@ Implements C1 and Design §3 and §4.
 - Consumes: `safeio.ensure_dir`, `write_new`, `replace_file`, `remove`, `read_bytes`; `platform_compat.owner_only`, `make_owner_only`.
 - Produces: C1, with the exact signatures of the spec. `Fail = Callable[[str], Exception]`. Also the test helper `_engine_imports(path: Path) -> set[str]` in `test_host_seams.py`, which Task 4 uses.
 
-- [ ] **Step 1: Write `agentflow/tests/test_token_store.py`**
+- [x] **Step 1: Write `agentflow/tests/test_token_store.py`**
 
 Shared by the tests; no shell script, so the file runs on Windows:
 
@@ -131,7 +131,7 @@ A fixture `tool(monkeypatch, tmp_path)` returns a function `(platform, *replies)
 | `test_remove_never_follows_a_link` | the link is gone and its target is still there |
 | `test_a_failed_remove` | `safeio.remove` patched to raise `PermissionError`: `tool_failed` |
 
-- [ ] **Step 2: Point the existing tests at `token_store`, and add the seam test**
+- [x] **Step 2: Point the existing tests at `token_store`, and add the seam test**
 
 - `test_validate_keychain.py`: import `github_auth` and `token_store` only; `keychain_errors` patches `token_store.platform_name`. The docstring names `token_store` and `github_auth` as the runtime. The equality test becomes:
 
@@ -149,12 +149,12 @@ def test_the_shared_token_code_imports_no_host():
     assert _engine_imports(ENGINE / "token_store.py") == {"platform_compat", "safeio"}
 ```
 
-- [ ] **Step 3: Run the tests to see them fail**
+- [x] **Step 3: Run the tests to see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_token_store.py agentflow/tests/test_validate_keychain.py agentflow/tests/test_dashboard_js_keychain.py --import-mode=prepend -q`
 Expected: collection errors, `cannot import name 'token_store' from 'agentflow'`.
 
-- [ ] **Step 4: Create `agentflow/token_store.py`**
+- [x] **Step 4: Create `agentflow/token_store.py`**
 
 Take the bodies from `ado_auth.py`: `_find` `:189`, `_run` `:197`, `_keychain_get` `:215`, the decoding in `_read_keychain` `:230`, `_read_file` `:241`, `store` `:428-436`, `_store_file` `:439`, `forget` `:467-486`, with their comments. The changes from that code:
 
@@ -164,13 +164,13 @@ Take the bodies from `ado_auth.py`: `_find` `:189`, `_run` `:197`, `_keychain_ge
 - `write_file` calls `safeio.replace_file` directly when `platform_name() == "win32"`, with a comment that says why (see "One Windows defect" above). `ensure_dir` and both `make_owner_only` calls stay on every platform.
 - The module docstring states: the imports it may have, that a token goes to a tool only by stdin, that `fail` is called and raised outside any `except` and why, and the closed set of kinds.
 
-- [ ] **Step 5: Move the callers**
+- [x] **Step 5: Move the callers**
 
 - `integrations.py`: delete `keychain_tool`.
 - `config_validate_rules.py`: delete `_platform` and the imports of `sys` and `integrations`, which nothing else there uses. `_keychain_problem` calls `token_store.keychain_tool()` and `token_store.platform_name()`; its messages do not change. The module docstring names `token_store` in place of `integrations`.
 - `dashboard.py`: line 835 passes `token_store.keychain_tool() is not None`. The import joins an existing line: `reverts_run, token_store,`. `sys` stays, other code uses it.
 
-- [ ] **Step 6: Run the tests to see them pass**
+- [x] **Step 6: Run the tests to see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_token_store.py agentflow/tests/test_validate_keychain.py agentflow/tests/test_dashboard_js_keychain.py agentflow/tests/test_host_seams.py agentflow/tests/test_integrations.py agentflow/tests/test_validate_ghe.py agentflow/tests/test_dashboard_ghe.py --import-mode=prepend -q`
 Expected: all pass, and no test of `test_token_store.py` is skipped.
@@ -187,11 +187,11 @@ Expected: 1887 or less.
 Run: `uvx ruff@0.17.4 check .`
 Expected: `All checks passed!`
 
-- [ ] **Step 7: Security check**
+- [x] **Step 7: Security check**
 
 Compare `token_store.py` with `ado_auth.py:189-272` and `:439-450` side by side. Confirm that no check was dropped or reordered (regular file, owner-only, size, bounded read, same identity after the read), that no `raise` or `fail(` sits inside an `except`, and that no argv holds a secret.
 
-- [ ] **Step 8: Leave the commit to the runner**
+- [x] **Step 8: Leave the commit to the runner**
 
 ---
 

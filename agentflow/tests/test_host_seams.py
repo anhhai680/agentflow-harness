@@ -361,6 +361,29 @@ def test_the_azure_forge_runs_no_gh():
     assert violations(path, path.read_text(encoding="utf-8")) == []
 
 
+def _engine_imports(path: Path) -> set[str]:
+    """The names of the engine modules `path` imports: absolute or relative, at the top level or inside a function."""
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                parts = alias.name.split(".")
+                if parts[0] == "agentflow":
+                    found.add(parts[1] if len(parts) > 1 else parts[0])
+        elif isinstance(node, ast.ImportFrom):
+            parts = (node.module or "").split(".") if node.module else []
+            if parts[:1] == ["agentflow"]:
+                parts = parts[1:]
+            elif node.level == 0:
+                continue
+            found.update(parts[:1] or [alias.name for alias in node.names])
+    return found
+
+
+def test_the_shared_token_code_imports_no_host():
+    assert _engine_imports(ENGINE / "token_store.py") == {"platform_compat", "safeio"}
+
+
 def test_the_finding_lane_is_host_neutral():
     path = ENGINE / "finding_issue_lane.py"
     tree = ast.parse(path.read_text(encoding="utf-8"))

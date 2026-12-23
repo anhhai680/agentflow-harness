@@ -180,7 +180,7 @@ from agentflow import (
     preflight,
     repo_context,
     repo_set,
-    reverts_run,
+    reverts_run, token_store,
     worktree_cleanup_run,
 )
 from agentflow.artifacts import (
@@ -832,7 +832,7 @@ def _user_integrations() -> dict:
         connections = ghe_connections = None
     gh = doctor.gh_sign_in(Path.home()) if on.github else None
     log = integrations_view.read_log() if on.azure_devops or on.github_enterprise else []
-    return integrations_view.user_status(on, connections, log, gh, ghe_connections, integrations.keychain_tool(sys.platform) is not None)
+    return integrations_view.user_status(on, connections, log, gh, ghe_connections, token_store.keychain_tool() is not None)
 
 
 def _refresh(snap: Snapshot, ctx: RepoContext) -> None:
