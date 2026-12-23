@@ -417,7 +417,7 @@ Implements Design §6 and the last seam test of §5.
 - Consumes: the finished modules of Tasks 1 to 4.
 - Produces: nothing a later task uses.
 
-- [ ] **Step 1: Add the seam test that needs both hosts moved**
+- [x] **Step 1: Add the seam test that needs both hosts moved**
 
 ```python
 def test_only_the_token_modules_name_the_linux_keychain_tool():
@@ -430,16 +430,16 @@ def test_only_the_token_modules_name_the_linux_keychain_tool():
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_host_seams.py --import-mode=prepend -q`
 Expected: all pass. A failure names a copy that Task 2 or 3 left behind.
 
-- [ ] **Step 2: Add the new test file to the `windows` job**
+- [x] **Step 2: Add the new test file to the `windows` job**
 
 In `.github/workflows/ci.yml`, put `agentflow/tests/test_token_store.py` on its own line after `agentflow/tests/test_events.py` in the "pytest (Windows subset)" command. Change nothing else in the workflow (D5).
 
-- [ ] **Step 3: Update `ARCHITECTURES.md` §5**
+- [x] **Step 3: Update `ARCHITECTURES.md` §5**
 
 - After the `ado_auth.py`, `ado_http.py` row, add: `| | `host_http.py`, `token_store.py` | The host-neutral half of a code host's client (issue-278), which names no host and imports none. `host_http.py` makes one HTTPS round trip (TLS checked, no redirect followed, a capped body) and has the reply checks: redaction, the JSON depth limit and `Retry-After`. `token_store.py` reads, stores and deletes a token in the platform's keychain (`security` or `secret-tool`) or in an owner-only file, and `keychain_tool()` is the one answer to which tool the machine has, for `validate` and the dashboard too. Each takes the host's `fail(kind)` and raises what it returns outside any `except`, so no error chains an exception that holds a token. `github_auth.py` still has its own copy. |`
 - In the `ado_auth.py`, `ado_http.py` row and the `ghe_auth.py` row, add that they read and store tokens through `token_store.py`, and that `ado_http.py` sends through `host_http.py`.
 
-- [ ] **Step 4: Bump the version**
+- [x] **Step 4: Bump the version**
 
 Read `main`'s version with `git show origin/main:agentflow/pack.py`. The new version is `3.107`, or the next minor past `main` if it moved on. Set it in `pyproject.toml` and in `ENGINE_VERSION`; change nothing else in `pack.py`.
 
@@ -456,7 +456,7 @@ In `CHANGELOG.md`, rename `## [Unreleased]` to `## [3.107] - <build date, YYYY-M
 - On native Windows, a token file that agentflow saves for the first time can be read back: it no longer ends in a carriage return.
 ```
 
-- [ ] **Step 5: Verify the whole change**
+- [x] **Step 5: Verify the whole change**
 
 The three test commands do not depend on each other. Expected: all pass.
 
@@ -475,7 +475,7 @@ Expected: no output.
 Run: `git diff 32657f24 -- agentflow/pack.py`
 Expected: only the `ENGINE_VERSION` line.
 
-- [ ] **Step 6: Hand over what the run can't do**
+- [x] **Step 6: Hand over what the run can't do**
 
 Put these in the result file's `risks`, so that they reach the PR body:
 
@@ -483,4 +483,4 @@ Put these in the result file's `risks`, so that they reach the PR body:
 2. A person files a follow-up issue for the same chained exception in `github_auth.py`, at lines 207 and 263 (D3).
 3. The real-file tests run on Windows only in CI: check that the `windows` job's log lists no skipped test of `test_token_store.py`.
 
-- [ ] **Step 7: Leave the commit to the runner**
+- [x] **Step 7: Leave the commit to the runner**

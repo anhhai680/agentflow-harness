@@ -393,6 +393,13 @@ def test_the_shared_http_code_imports_no_host():
     assert _engine_imports(ENGINE / "host_http.py") == {"forge"}
 
 
+def test_only_the_token_modules_name_the_linux_keychain_tool():
+    found = {path.name for path in _engine_modules()
+             if any(isinstance(n, ast.Constant) and n.value == "secret-tool"
+                    for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))))}
+    assert found == {"token_store.py", "github_auth.py"}
+
+
 def _fail(kind: str) -> forge.HostError:
     """The `fail` of a test host. It is called outside any `except`, so nothing can be chained to what it returns."""
     assert sys.exc_info()[1] is None

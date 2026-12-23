@@ -7,6 +7,17 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.107] - 2026-12-23
+
+### Changed
+
+- The keychain, token-file and HTTPS code that Azure DevOps and GitHub Enterprise use moved into `token_store.py` and `host_http.py`, one copy each (stored tokens keep working).
+
+### Fixed
+
+- An Azure DevOps or GitHub Enterprise token error no longer carries a chained exception that could hold the token, such as the output of a keychain tool or `az` that timed out.
+- On native Windows, a token file that agentflow saves for the first time can be read back: it no longer ends in a carriage return.
+
 ## [3.106] - 2026-12-23
 
 ### Changed
