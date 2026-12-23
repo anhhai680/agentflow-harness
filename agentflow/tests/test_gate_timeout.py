@@ -9,7 +9,7 @@ import threading
 import time
 from datetime import UTC, datetime
 
-from agentflow import autonomy, gate_registry, lanes, run_control
+from agentflow import autonomy, gate_registry, run_control, step_gates_lane
 import pytest
 from test_agent_step import KEY, hitl_kinds, make_phase, make_step, run_step
 
@@ -36,7 +36,7 @@ def register_other(pid: int, gate: str = "e2e") -> None:
 
 
 def test_timeout_retries_once_without_fix_session(flow_repo, tmp_path, monkeypatch):
-    monkeypatch.setattr(lanes, "TIMEOUT_POLL_S", 0.05)
+    monkeypatch.setattr(step_gates_lane, "TIMEOUT_POLL_S", 0.05)
     configure(flow_repo, hang_once(tmp_path / "marker"))
     run = flow_repo.new_run()
     assert run_step(flow_repo, make_step(gates=["slowgate"], fix_loop=True)) == "done"
@@ -50,7 +50,7 @@ def test_timeout_retries_once_without_fix_session(flow_repo, tmp_path, monkeypat
 
 
 def test_second_timeout_stops_gate_timeout(flow_repo, monkeypatch):
-    monkeypatch.setattr(lanes, "TIMEOUT_POLL_S", 0.05)
+    monkeypatch.setattr(step_gates_lane, "TIMEOUT_POLL_S", 0.05)
     configure(flow_repo, "sleep 30")
     run = flow_repo.new_run()
     assert run_step(flow_repo, make_step(gates=["slowgate"], fix_loop=True)) == "stopped"
@@ -68,7 +68,7 @@ def at(event: dict) -> datetime:
 
 def test_timeout_waits_for_running_gates(flow_repo, tmp_path, monkeypatch):
     """The retry starts once the other gate has left, long before `max_wait_s` (6 s) is up."""
-    monkeypatch.setattr(lanes, "TIMEOUT_POLL_S", 0.05)
+    monkeypatch.setattr(step_gates_lane, "TIMEOUT_POLL_S", 0.05)
     configure(flow_repo, hang_once(tmp_path / "marker"), timeout_min=0.1)  # 6 s
     run = flow_repo.new_run()
     other = subprocess.Popen(["sleep", "60"])
@@ -105,7 +105,7 @@ def test_timeout_waits_for_running_gates(flow_repo, tmp_path, monkeypatch):
 
 def test_timeout_wait_ends_after_max_wait(flow_repo, tmp_path, monkeypatch):
     """A gate that never leaves is waited on for `max_wait_s` (1.2 s), then the retry runs anyway."""
-    monkeypatch.setattr(lanes, "TIMEOUT_POLL_S", 0.05)
+    monkeypatch.setattr(step_gates_lane, "TIMEOUT_POLL_S", 0.05)
     configure(flow_repo, hang_once(tmp_path / "marker"))
     run = flow_repo.new_run()
     other = subprocess.Popen(["sleep", "60"])
@@ -123,7 +123,7 @@ def test_timeout_wait_ends_after_max_wait(flow_repo, tmp_path, monkeypatch):
 
 
 def test_timeout_wait_ends_on_pause(flow_repo, tmp_path, monkeypatch):
-    monkeypatch.setattr(lanes, "TIMEOUT_POLL_S", 0.05)
+    monkeypatch.setattr(step_gates_lane, "TIMEOUT_POLL_S", 0.05)
     configure(flow_repo, hang_once(tmp_path / "marker"), timeout_min=0.05)  # 3 s
     run = flow_repo.new_run()
     other = subprocess.Popen(["sleep", "60"])
@@ -152,7 +152,7 @@ def test_timeout_wait_ends_on_pause(flow_repo, tmp_path, monkeypatch):
 
 
 def test_timeout_does_not_use_fix_attempts(flow_repo, tmp_path, monkeypatch):
-    monkeypatch.setattr(lanes, "TIMEOUT_POLL_S", 0.05)
+    monkeypatch.setattr(step_gates_lane, "TIMEOUT_POLL_S", 0.05)
     flow_repo.configure({"defaults": {"fix_attempts": 0},
                          "gates": {"slowgate": {"run": hang_once(tmp_path / "marker"), "timeout_min": TIMEOUT_MIN}}})
     run = flow_repo.new_run()
@@ -162,7 +162,7 @@ def test_timeout_does_not_use_fix_attempts(flow_repo, tmp_path, monkeypatch):
 
 
 def test_a_retry_that_fails_is_an_ordinary_failure(flow_repo, tmp_path, monkeypatch):
-    monkeypatch.setattr(lanes, "TIMEOUT_POLL_S", 0.05)
+    monkeypatch.setattr(step_gates_lane, "TIMEOUT_POLL_S", 0.05)
     marker = tmp_path / "marker"
     run_cmd = f"if [ -f {marker} ]; then echo broken; exit 1; else touch {marker}; sleep 30; fi"
     configure(flow_repo, run_cmd)
@@ -173,7 +173,7 @@ def test_a_retry_that_fails_is_an_ordinary_failure(flow_repo, tmp_path, monkeypa
 
 
 def test_prerun_timeout_is_not_fix_first(flow_repo, tmp_path, monkeypatch):
-    monkeypatch.setattr(lanes, "TIMEOUT_POLL_S", 0.05)
+    monkeypatch.setattr(step_gates_lane, "TIMEOUT_POLL_S", 0.05)
     configure(flow_repo, hang_once(tmp_path / "marker"))
     run = flow_repo.new_run()
     step = make_step(gates=["slowgate"], fix_loop=True, gates_first=True)
