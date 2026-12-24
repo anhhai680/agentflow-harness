@@ -1425,7 +1425,7 @@ class _Handler(BaseHTTPRequestHandler):
                 if kind == "issue":
                     raise backlog.Refused(backlog.leaves_text(ctx.cfg, name))
                 if kind == "alert":
-                    raise backlog.Refused(f"alert #{name} leaves Backlog when Dependabot closes it, or when "
+                    raise backlog.Refused("the alert card leaves Backlog when Dependabot closes the alerts, or when "
                                           "vuln.sync is turned off")
                 if kind != "card":
                     raise backlog.Refused(backlog.unremovable(ctx.cfg))

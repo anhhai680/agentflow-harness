@@ -23,11 +23,11 @@ reads them through `tracker_azure.sync`, a card is labelled `AB#<N> · <title>`,
 (`_taken_card`: its owner, phase and age, from the cached progress comment).
 
 Open Dependabot alerts are a fourth kind, when `vuln.sync` is on: `refresh` saves what `alert_cards` reads into
-`backlog_state.json`. A group's card is `alert:<N>` (N: its lowest alert number). Start runs the vuln lane on the
-lowest alert in the group that has a patched version, and the card reads "in progress" while a run of that package
-and manifest holds it.
+`backlog_state.json`. With `vuln.batch` (the default) they are one card, `alert:all`, whose Start runs the vuln lane with
+`--all-alerts`. With it off, a group's card is `alert:<N>` (N: its lowest alert number) and Start runs the lane on its
+lowest alert with a patched version. `alert_cards` says when such a card can start, and why it can't.
 
-Item keys are typed so they cannot clash: `module:<id>`, `card:<id>`, `issue:<number>`, `alert:<number>` and `run:<id>`.
+Item keys are typed so they cannot clash: `module:<id>`, `card:<id>`, `issue:<number>`, `alert:<N|all>` and `run:<id>`.
 """
 
 from __future__ import annotations
@@ -277,8 +277,8 @@ def _label_of_run(run: Run) -> str:
         return str(params["module"])
     if params.get("issue"):
         return _ref(str(params["issue"]), {"boards": run.state.get("tracker") == BOARDS})
-    if params.get("alert"):
-        return f"alert #{params['alert']}"
+    if params.get("alert") or params.get("all_alerts"):
+        return f"alert #{params['alert']}" if params.get("alert") else alert_cards.ALL_LABEL
     return _one_line(str(params.get("task") or params.get("topic") or run.id), 40)
 
 
@@ -770,7 +770,7 @@ def sync_alerts(cfg: Config, repo: Path) -> str:
         if _load_state(repo).get("alerts"):
             _save_state(repo, alerts=[], alerts_note="")
         return ""
-    changes = alert_cards.read(cfg, repo)
+    changes = alert_cards.refreshed(cfg, repo, _load_state(repo).get("alert_prs"))
     _save_state(repo, **changes)
     return changes["alerts_note"]
 
@@ -1092,13 +1092,7 @@ def _picture(cfg: Config, repo: Path) -> dict:
            "issues": _synced(cfg, state), "file_items": {i.id: i for i in file_items},
            "dropped": [{"id": i.id, "title": i.title} for i in file_items if i.status == "dropped"],
            "file_note": _file_note(problems), "backlog_sha256": digest}
-    pic["alerts"] = _synced_alerts(cfg, state)
-    pic["alert_runs"] = {}  # the lowest alert number of each held group -> the run that holds it
-    vuln_runs = alert_cards.vuln_runs(runs) if pic["alerts"] else []
-    for group in pic["alerts"]:
-        holder = alert_cards.holder(group, vuln_runs)
-        if holder is not None:
-            pic["alert_runs"][group["alerts"][0]] = holder
+    pic.update(alert_cards.picture(cfg, runs, _synced_alerts(cfg, state), state.get("alert_prs")))
     issues = []
     for entry in pic["issues"]:
         record = book.issue_overlay(entry["number"])
@@ -1151,7 +1145,7 @@ def _label_of(key: str, pic: dict) -> str:
     if kind == "issue":
         return _ref(name, pic)
     if kind == "alert":
-        return f"alert #{name}"
+        return alert_cards.ALL_LABEL if name == alert_cards.ALL else f"alert #{name}"
     return name
 
 
@@ -1288,21 +1282,7 @@ def snapshot(cfg: Config, repo: Path, now: datetime | None = None) -> dict:
             card["addable"] = (entry["lane"] == lane and card["status"] not in ("starting", "taken")
                                and module not in remote and module not in pic["file_items"])
         cards.append(card)
-    for group in pic["alerts"]:
-        lowest = group["alerts"][0]
-        number, holder = str(lowest), pic["alert_runs"].get(lowest)
-        card = make(f"alert:{number}", "alert", number, f"{group['package']} ({group['ecosystem']})", "vuln",
-                    book.alert_overlay(number), severity=group["severity"], manifest=group["manifest"],
-                    alerts=group["alerts"], ids=group["ids"], dependabot_prs=group["dependabot_prs"],
-                    url=group["url"])
-        if card["status"] != "starting":
-            if holder is not None:
-                card["status"], card["note"] = "in_progress", f"run {holder.id} holds it"
-            elif not group["fixable"]:
-                card["status"], card["note"] = "no_fix", "no patched version yet"
-            else:
-                card["status"] = "ready"
-        cards.append(card)
+    cards += alert_cards.cards(pic, make)
     done = [{"key": f"module:{n.id}", "id": n.id, "reason": by_entry[n.id].get("done_reason") or finished.MERGED}
             for n in pic["nodes"] if by_entry[n.id]["status"] == "done"]
     live_runs = [{"key": f"run:{r.id}", "label": _label_of_run(r), "kind": "run"} for r in _live_runs(pic["runs"])]
@@ -1931,8 +1911,8 @@ def parse_key(key: Any) -> tuple[str, str]:
     kind, _, name = str(key).partition(":")
     if kind not in ("module", "card", "issue", "alert") or not name:
         raise Invalid("name a card (card:<id>), a module (module:<id>), an issue (issue:<number>) "
-                      "or an alert group (alert:<number>)")
-    if kind in ("issue", "alert"):
+                      "or an alert group (alert:<number>, or alert:all)")
+    if kind == "issue" or (kind == "alert" and name != alert_cards.ALL):
         try:
             name = str(int(intake.issue_number(name) if kind == "issue" else vuln.alert_number(name)))
         except ValueError as exc:
@@ -1996,19 +1976,10 @@ def begin_start(cfg: Config, repo: Path, key: str, confirm: bool = False) -> Sta
             params, new_module = _issue_run_params(cfg, item_lane, name, pic)
             to_phase = None
         elif kind == "alert":
-            if not _alerts_on(cfg):
-                raise Refused("alert sync is off")
-            group = next((g for g in pic["alerts"] if str(g["alerts"][0]) == name), None)
-            if group is None:
-                raise Refused(f"alert #{name} is not an open alert group at or above {cfg.vuln.min_severity} "
-                              "as of the last refresh")
-            if not group["fixable"]:
-                raise Refused(f"alert #{name}: no patched version yet")
-            holder = pic["alert_runs"].get(group["alerts"][0])
-            if holder is not None:
-                raise Refused(f"alert #{name}: run {holder.id} holds {group['package']} in {group['manifest']}")
-            item_lane, item = "vuln", book.alert_overlay(name)
-            params, new_module, to_phase = {"alert": str(group["fixable"][0])}, None, None
+            params, refusal = alert_cards.start_params(cfg, pic, name)
+            if refusal:
+                raise Refused(refusal)
+            item_lane, item, new_module, to_phase = "vuln", book.alert_overlay(name), None, None
         else:
             item = book.items.get(name)
             if item is None or item.source != "form" or item.status == "removed":
@@ -2055,7 +2026,7 @@ def begin_start(cfg: Config, repo: Path, key: str, confirm: bool = False) -> Sta
                            params={"issue": name}, new_module=None, after=[], to_phase=None, label=_ref(name, pic))
             elif kind == "alert":
                 log.append("item_added", by=BY, id=ident, lane=item_lane, kind="alert", source="alert",
-                           params={"alert": name}, new_module=None, after=[], to_phase=None, label=f"alert #{name}")
+                           params={"alert": name}, new_module=None, after=[], to_phase=None, label=_label_of(key, pic))
             else:
                 log.append("item_added", by=BY, id=ident, lane=item_lane, kind="module", source="map",
                            params={"module": name}, new_module=None, after=[], to_phase=None, label=name)
@@ -2068,9 +2039,9 @@ def begin_start(cfg: Config, repo: Path, key: str, confirm: bool = False) -> Sta
 def _live_clash(params: dict, lane: str, runs: list[Run]) -> str | None:
     for run in _live_runs(runs):
         have = run.state.get("params") or {}
-        for name in ("module", "issue", "alert"):
+        for name in ("module", "issue", "alert", "all_alerts"):
             if name in params and str(have.get(name)) == str(params[name]) and (name != "module" or run.state.get("pipeline") == lane):
-                return f"{name} {params[name]} already has a live run ({run.id})"
+                return f"{alert_cards.param_label(name, params[name])} already has a live run ({run.id})"
     return None
 
 

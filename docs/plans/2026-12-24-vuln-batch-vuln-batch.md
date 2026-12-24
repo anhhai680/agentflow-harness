@@ -472,7 +472,7 @@ Status, first match wins (spec §4):
 
 New alerts are open numbers in no target and no left-out entry of the batch; left open are the numbers in its `standing(...).left_open` that are still open.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_three_packages_make_one_card(abk_batch): ...                  # one alert card, highest severity, alerts and packages counted, manifests in order
@@ -491,11 +491,11 @@ def test_board_lines_of_the_batch_card(): ...
     # alertLines -> ["5 alerts in 3 packages", "requirements.txt, web/package.json", "Dependabot PR #7 open"]; a one-package card unchanged
 ```
 
-- [ ] **Step 2: Run** `T agentflow/tests/test_alert_cards.py` — Expected: FAIL
-- [ ] **Step 3: Implement.** `alert_cards.holder` also matches a live or `done` run by any of `targets_of(facts)`. `snapshot` uses only the cached states. The refusal to remove the card reads `the alert card leaves Backlog when Dependabot closes the alerts, or when vuln.sync is turned off`. `board.js` shows at most 5 manifests, then `and N more`, and sets text only.
-- [ ] **Step 4: Security checks:** `alert_prs` is validated on read (state from the fixed set, number a positive int, run id of a run here); `parse_key` accepts `all` literally and nothing else new; no `innerHTML`; the note holds only run ids and counts.
-- [ ] **Step 5: Run** `T agentflow/tests/test_alert_cards.py agentflow/tests/test_backlog.py agentflow/tests/test_vuln_ghe.py agentflow/tests/test_dashboard_js.py`, `T agentflow/tests/test_dashboard.py -k alert`, lint and the portability gate — Expected: PASS
-- [ ] **Step 6: Commit** — `Show all open alerts as one Backlog card`
+- [x] **Step 2: Run** `T agentflow/tests/test_alert_cards.py` — Expected: FAIL
+- [x] **Step 3: Implement.** `alert_cards.holder` also matches a live or `done` run by any of `targets_of(facts)`. `snapshot` uses only the cached states. The refusal to remove the card reads `the alert card leaves Backlog when Dependabot closes the alerts, or when vuln.sync is turned off`. `board.js` shows at most 5 manifests, then `and N more`, and sets text only.
+- [x] **Step 4: Security checks:** `alert_prs` is validated on read (state from the fixed set, number a positive int, run id of a run here); `parse_key` accepts `all` literally and nothing else new; no `innerHTML`; the note holds only run ids and counts.
+- [x] **Step 5: Run** `T agentflow/tests/test_alert_cards.py agentflow/tests/test_backlog.py agentflow/tests/test_vuln_ghe.py agentflow/tests/test_dashboard_js.py`, `T agentflow/tests/test_dashboard.py -k alert`, lint and the portability gate — Expected: PASS
+- [x] **Step 6: Commit** — `Show all open alerts as one Backlog card`
 
 ### Task 11: Prompts and the patch skill for more than one target
 
