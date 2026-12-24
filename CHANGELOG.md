@@ -18,6 +18,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 - A repository on `gitlab.com` is parked instead of being taken for GitHub; `forge.host: github` in the pack keeps the old behaviour.
 - `GITLAB_TOKEN`, `GITLAB_ACCESS_TOKEN`, `GITLAB_PRIVATE_TOKEN`, `GL_TOKEN` and `CI_JOB_TOKEN` no longer reach agents and gates; a gate that needs one must use another variable name.
 
+## [3.108] - 2026-12-24
+
+### Added
+
+- A spec for batching all open Dependabot alerts into one `vuln` run and one pull request (`docs/specs/agentflow-vuln-batch.md`, backlog item `vuln-batch`; not built yet).
+
 ## [3.107] - 2026-12-23
 
 ### Changed
