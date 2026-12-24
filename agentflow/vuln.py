@@ -389,7 +389,9 @@ PROBE_LOG_DIR = "probe"  # under the step's gate log dir, so the probe's log nev
 def run_probe(cfg: Config, run: Run, worktree: Path, key: str, expect: str, *,
               guard: Callable[[str], list[str]] | None = None) -> tuple[str, list[str], GateResult]:
     """Run the pack's probe gate (`vuln.probe`) in `worktree` for the step `key` and judge its output against the run's
-    advisory ids (`alert.json`): `(verdict, matched ids, the gate's result)`. Its log is `<gate log dir>/probe/`.
+    advisory ids: `(verdict, matched ids, the gate's result)`. Its log is `<gate log dir>/probe/`. The ids are those of
+    the run's targets (`vuln_batch`, from `alert.json` and the run's events): for `advisory_present` every target a
+    person did not approve to skip, for `advisory_cleared` every target still kept.
 
     Emits `expectation_checked` with `ok` (`present` for `advisory_present`, `absent` for `advisory_cleared`), the
     `verdict`, the `tree` the probe ran on, and for a "failed" verdict the `reason` (also the result's `reason`).
@@ -397,8 +399,9 @@ def run_probe(cfg: Config, run: Run, worktree: Path, key: str, expect: str, *,
     paths it finds (left in the tree, or written by the probe): any makes `ok` false and goes in `forbidden`, so no
     evidence is ever recorded for a tree the guards refuse. The caller acts on them; the verdict stays the probe's.
 
-    The verdict is "failed", and nothing is run, when the run's ids cannot be read or `vuln.probe` names no gate: a
-    probe that cannot run is never a clean scan."""
+    The verdict is "failed", and nothing is run, when the run's facts cannot be read, no target (so no id) is left to
+    look for, or `vuln.probe` names no gate: a probe that cannot run is never a clean scan."""
+    from agentflow import vuln_batch  # it imports this module
     from agentflow.config import ADVISORY_CLEARED, ADVISORY_PRESENT
     from agentflow.gates import GateResult, run_gates
     from agentflow.guards import snapshot
@@ -409,7 +412,12 @@ def run_probe(cfg: Config, run: Run, worktree: Path, key: str, expect: str, *,
     tree = snapshot(worktree)
     why = ""
     try:
-        ids = [str(i) for i in read_alert(run.dir)["ids"]]
+        facts, events = read_alert(run.dir), run.events.read()
+        targets = (vuln_batch.unskipped(facts, events) if expect == ADVISORY_PRESENT
+                   else vuln_batch.standing(facts, events).kept)
+        ids = vuln_batch.union(targets)["ids"]
+        if not ids:  # `judge` would read no id in the output as "absent"
+            why = "no target of the run is left to probe for"
     except AlertError as exc:
         ids, why = [], str(exc)
     if not why and name not in cfg.gates:

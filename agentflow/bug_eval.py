@@ -57,7 +57,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from agentflow import pin_lane, platform_compat, run_env, safeio, vuln
+from agentflow import pin_lane, platform_compat, run_env, safeio, vuln, vuln_batch
 from agentflow.config import ADVISORY_CLEARED, ADVISORY_PRESENT
 from agentflow.gates import GateResult, gates_ok, record_results, run_gates, summarize
 from agentflow.guards import Violation, changed_paths, command_allowed, path_matches, snapshot
@@ -273,10 +273,16 @@ class BugEvalLane:
 
     def _run_probe_step(self, step: Step, key: str) -> str:
         """A gate step with `expect: advisory_present` (`advisory_red`): the probe must run cleanly and name at least
-        one of the run's advisory ids before any agent patches anything."""
+        one of the run's advisory ids before any agent patches anything. A target none of whose ids it names leaves the
+        run (`_keep_reproduced`)."""
         if self.current_wait() is not None:
             return "stopped"
         sr = GateStepRef(key, step)
+        if self._all_skipped():
+            raise_hitl(self.cfg, self.run, "blocked", key, "Every target of the run was skipped at triage, so there is "
+                       "nothing to patch, and approving this stop cannot bring one back: cancel the run "
+                       f"(`agentflow cancel {self.run.id}`).", human_only=True)
+            return "stopped"
         verdict, matched, result, touched = self._probe(key, ADVISORY_PRESENT)
         if touched:
             return self._fail(sr, touched)
@@ -287,8 +293,33 @@ class BugEvalLane:
             return self._stop(sr, "advisory_not_reproduced", f"The probe gate `{result.name}` ran cleanly but does "
                               "not name the alert's advisory, so the run cannot show the patch fixes it: the alert may "
                               "be stale, or the scanner may not see it.", extra=report)
-        self.run.emit("step_finished", key=key, status="done", summary=f"advisory reported: {', '.join(matched)}")
+        kept = self._keep_reproduced(key)
+        self.run.emit("step_finished", key=key, status="done", summary=f"advisory reported: {', '.join(kept)}")
         return "done"
+
+    def _all_skipped(self) -> bool:
+        """Whether a person approved a skip for every target. False when the facts cannot be read: the probe says why."""
+        try:
+            return not vuln_batch.unskipped(vuln.read_alert(self.run.dir), self.run.events.read())
+        except vuln.AlertError:
+            return False
+
+    def _keep_reproduced(self, key: str) -> list[str]:
+        """After a passing `advisory_present` check: record each target the probe newly left out (`target_dropped`),
+        write `targets.md` for a batch run, and return the kept targets' ids."""
+        facts, events = vuln.read_alert(self.run.dir), self.run.events.read()
+        standing = vuln_batch.standing(facts, events)
+        unskipped = vuln_batch.unskipped(facts, events)
+        said = {(e.get("ecosystem"), e.get("package"), e.get("manifest"))
+                for e in events if e.get("type") == "target_dropped"}
+        for target in unskipped:
+            if target not in standing.kept and target.key not in said:
+                self.run.emit("target_dropped", key=key, ecosystem=target.ecosystem, package=target.package,
+                              manifest=target.manifest, alerts=list(target.alerts), ids=list(target.ids),
+                              reason=vuln_batch.NOT_REPRODUCED)
+        if vuln_batch.is_batch(facts):
+            safeio.replace_file(self.run.dir / "targets.md", vuln_batch.targets_page(standing).encode("utf-8"))
+        return vuln_batch.union(standing.kept)["ids"]
 
     def _run_cleared_step(self, step: Step, key: str) -> str:
         """A gate step with `expect: advisory_cleared` (`advisory_green`): the probe must run cleanly and name none of
@@ -309,7 +340,8 @@ class BugEvalLane:
         pin = pin_lane.run_check(self.cfg, self.run, self.worktree, key)
         if not pin_lane.go_on(self.cfg, self.run, key, pin, "blocked"):
             return "stopped"
-        ids = vuln.read_alert(self.run.dir)["ids"]
+        standing = vuln_batch.standing(vuln.read_alert(self.run.dir), self.run.events.read())
+        ids = vuln_batch.union(standing.kept)["ids"]
         self.run.emit("step_finished", key=key, status="done", summary=f"advisory cleared: {', '.join(ids)}")
         return "done"
 

@@ -351,3 +351,18 @@ def standing(facts: Mapping, events: Sequence[Mapping]) -> Standing:
         kept, unseen = reproduced(kept, matched)
     left = [*left_out_of(facts), *skipped, *(_target_left(t, NOT_REPRODUCED) for t in unseen)]
     return Standing(tuple(kept), tuple(left))
+
+
+def _page_line(entry: Target | LeftOut) -> str:
+    if entry.package:
+        return f"- {entry.package} ({entry.ecosystem}) in {entry.manifest}"
+    return "- " + (", ".join(f"alert #{n}" for n in entry.alerts) or "an alert")  # one that could not be read
+
+
+def targets_page(standing: Standing) -> str:
+    """`targets.md`: what the patch upgrades (`## Patch`) and what stays open, with why (`## Left out`)."""
+    from agentflow.hitl import clean_fact
+
+    patch = [_page_line(t) for t in standing.kept]
+    left = [f"{_page_line(o)}: {clean_fact(o.reason)}" for o in standing.left_open]
+    return "\n".join(["## Patch", "", *(patch or ["- (none)"]), "", "## Left out", "", *(left or ["- (none)"])]) + "\n"

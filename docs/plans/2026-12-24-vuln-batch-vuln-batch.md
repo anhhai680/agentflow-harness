@@ -342,7 +342,7 @@ def test_a_single_run_with_a_skip(flow_repo): ...                      # today's
 
 This is the spec's riskiest change (§5). `run_probe` keeps its signature and picks the ids: every `unskipped` target's for `advisory_present`, every `standing(...).kept` target's for `advisory_cleared`. **An empty id list is the verdict `failed` and runs nothing**: `judge` would read it as `absent`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_a_probe_that_sees_one_ecosystem_drops_the_other(flow_repo, gh_alerts): ...
@@ -359,11 +359,11 @@ def test_finish_reprobes_the_kept_set(flow_repo, gh_alerts): ...         # a bas
 def test_an_old_run_without_targets_probes_as_today(flow_repo, gh_alerts): ...  # `targets` removed from alert.json mid-run
 ```
 
-- [ ] **Step 2: Run** `T agentflow/tests/test_vuln_batch_probe.py` — Expected: FAIL
-- [ ] **Step 3: Implement.** `_run_probe_step` stops first when `unskipped` is empty. After an ok present check it emits `target_dropped` per newly dropped target and, for a batch, writes `targets.md` with `safeio.replace_file`. The two summaries name the kept ids. `_advisory_cleared` requires the cleared check after the **last** ok present check.
-- [ ] **Step 4: Security checks:** the kept set comes from `standing` alone, never from a file an agent can write; `targets.md` is written by the runner in the run directory and holds only validated fields and `clean_fact` reasons; a probe the guards refused (`forbidden`) drops nothing.
-- [ ] **Step 5: Run** `T agentflow/tests/test_vuln_batch_probe.py agentflow/tests/test_vuln_lane.py agentflow/tests/test_vuln_major.py agentflow/tests/test_conformance.py agentflow/tests/test_workspace.py`, lint and the portability gate — Expected: PASS
-- [ ] **Step 6: Commit** — `Judge the audit probe per target, and drop what it never named`
+- [x] **Step 2: Run** `T agentflow/tests/test_vuln_batch_probe.py` — Expected: FAIL
+- [x] **Step 3: Implement.** `_run_probe_step` stops first when `unskipped` is empty. After an ok present check it emits `target_dropped` per newly dropped target and, for a batch, writes `targets.md` with `safeio.replace_file`. The two summaries name the kept ids. `_advisory_cleared` requires the cleared check after the **last** ok present check.
+- [x] **Step 4: Security checks:** the kept set comes from `standing` alone, never from a file an agent can write; `targets.md` is written by the runner in the run directory and holds only validated fields and `clean_fact` reasons; a probe the guards refused (`forbidden`) drops nothing.
+- [x] **Step 5: Run** `T agentflow/tests/test_vuln_batch_probe.py agentflow/tests/test_vuln_lane.py agentflow/tests/test_vuln_major.py agentflow/tests/test_conformance.py agentflow/tests/test_workspace.py`, lint and the portability gate — Expected: PASS
+- [x] **Step 6: Commit** — `Judge the audit probe per target, and drop what it never named`
 
 ### Task 8: The pin check and the dependency review cover every kept target
 
