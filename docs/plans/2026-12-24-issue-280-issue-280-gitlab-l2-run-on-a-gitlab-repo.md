@@ -554,7 +554,7 @@ In `test_host_lane.py`: a GitLab run is held with `host_disabled` and its own ki
 - Consumes: `git_auth.gitlab_source`, `redact`, `explain` (Task 2); `gitops._origin_env`, `git_network.network_args`, `doctor.run_bounded`.
 - Produces: `gitlab_git_row(repo: Path, conn: GitLabConnection) -> Check`, the row `gitlab git auth`, last in `gitlab_checks`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 - `test_git_auth_ok_is_the_last_row`: detail `git reads origin (env)`; with `credential_manager` and with an SSH `origin` git runs without the header and the detail says so.
 - `test_git_auth_fails`, for a rejected token (the detail is `GITLAB_REJECTED_LINE`), a host that can't be reached, and git's `SSL certificate problem: unable to get local issuer certificate`. Replace `run_bounded`'s result for the last one.
@@ -563,9 +563,9 @@ In `test_host_lane.py`: a GitLab run is held with `host_disabled` and its own ki
 - `test_git_auth_never_prompts`: the environment has `GIT_TERMINAL_PROMPT=0`.
 - The existing tests that list the six rows expect seven when all is green; the row is absent when an earlier row ends the list.
 
-- [ ] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_doctor_gitlab.py --import-mode=prepend -q`. Expected: FAIL
+- [x] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_doctor_gitlab.py --import-mode=prepend -q`. Expected: FAIL
 
-- [ ] **Step 3: Implement** as `doctor_ghe.ghe_git_row` (:31) does, with these fixes:
+- [x] **Step 3: Implement** as `doctor_ghe.ghe_git_row` (:31) does, with these fixes:
 
 ```python
 GITLAB_GIT_FIX = "check `token` and `git_auth` of {kind}.connections[{index}] in your user config, and that git can reach {hostname}"
@@ -575,7 +575,7 @@ GIT_CA_FIX_WINDOWS = "; for the certificate, set git's http.sslBackend to schann
 
 The certificate part is added when git's text has "certificate" or `SEC_E_`, in any letter case.
 
-- [ ] **Step 4: Run them again**, with `agentflow/tests/test_doctor_ghe_git.py agentflow/tests/test_host_seams.py` added. Expected: PASS
+- [x] **Step 4: Run them again**, with `agentflow/tests/test_doctor_ghe_git.py agentflow/tests/test_host_seams.py` added. Expected: PASS
 
 ---
 
