@@ -630,7 +630,7 @@ Spec: C10, Design §8 (first table row, "With the switch off", "The `integration
 - Consumes: `integrations_run.start_line`, `parked`, `gitlab_connection_for`; `integrations.GITLAB_KINDS`, `GITLAB_NOT_AVAILABLE`, `NO_GITLAB_CONNECTION_LINE`; `doctor.Check(name, status, detail, fix)`.
 - Produces: `doctor_integrations.integrations_check(cfg: Config, repo: Path) -> Check`; `doctor_gitlab.gitlab_checks(cfg: Config, repo: Path, on: Switches) -> list[Check]`.
 
-- [ ] **Step 1: Write the failing tests** (fixtures and helpers as in `test_doctor_ghe.py`)
+- [x] **Step 1: Write the failing tests** (fixtures and helpers as in `test_doctor_ghe.py`)
 
 ```python
 @pytest.mark.parametrize("host", ["gitlab", "gitlab_enterprise"])
@@ -653,14 +653,14 @@ def test_a_github_repository_imports_no_gitlab_module(...): ...
     # subprocess: after run_checks, doctor_gitlab, gitlab_auth and gitlab_http are not in sys.modules
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_doctor_gitlab.py --import-mode=prepend -q`
 Expected: FAIL (no `gitlab connection` row)
 
-- [ ] **Step 3: Implement.** Move `_integrations_check` out and extend it: a parked GitLab repository gets a fix that names the user config key, and `start_line == GITLAB_NOT_AVAILABLE` gives the warning, with the fix "you can set up and check the connection now; runs come in a later version". Both new modules import `doctor` at the top, and `run_checks` imports them inside the function, as `doctor_ghe.py` does. Add the GitLab rows after the GitHub Enterprise ones, under `if needs(cfg.hosts) & set(GITLAB_KINDS)`. `doctor.py` must not grow past 1340 lines.
+- [x] **Step 3: Implement.** Move `_integrations_check` out and extend it: a parked GitLab repository gets a fix that names the user config key, and `start_line == GITLAB_NOT_AVAILABLE` gives the warning, with the fix "you can set up and check the connection now; runs come in a later version". Both new modules import `doctor` at the top, and `run_checks` imports them inside the function, as `doctor_ghe.py` does. Add the GitLab rows after the GitHub Enterprise ones, under `if needs(cfg.hosts) & set(GITLAB_KINDS)`. `doctor.py` must not grow past 1340 lines.
 
-- [ ] **Step 4: Run and see them pass**
+- [x] **Step 4: Run and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_doctor_gitlab.py agentflow/tests/test_doctor.py agentflow/tests/test_doctor_ghe.py agentflow/tests/test_switches.py --import-mode=prepend -q`
 Expected: PASS. Then lint and the `portability` gate.

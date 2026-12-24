@@ -283,17 +283,6 @@ _WIQL_PROBE = "SELECT [System.Id] FROM WorkItems WHERE [System.Id] = 0"
 _FIELD_MAX = 80  # the most of an event's field a row repeats
 
 
-def _integrations_check(cfg: Config, repo: Path) -> Check:
-    """The first row: the forge and tracker this repository uses, or the parked line that says why a run cannot start."""
-    try:
-        parked = integrations_run.parked(cfg, repo)
-    except layers.LayerError as exc:
-        return Check("integrations", "fail", f"could not read the user file: {exc}", "repair the user file")
-    if parked is not None:
-        return Check("integrations", "fail", parked.line, "open Your settings → Integrations in `agentflow dashboard`")
-    return Check("integrations", "ok", f"forge {cfg.hosts.forge}, tracker {cfg.hosts.tracker}")
-
-
 def _switches(cfg: Config) -> integrations.Switches:
     """The host switches now (the user file, read live), or the loaded ones when the file cannot be read."""
     try:
@@ -1246,10 +1235,12 @@ def _gate_checks(cfg: Config) -> tuple[list[Check], bool]:
 
 
 def run_checks(cfg: Config, repo: Path) -> list[Check]:
-    """Every check, in order: the integrations (the forge and tracker this repository uses, or why it is parked), the agents, the user's Claude settings a run skips, then, when GitHub is on and the repository uses it, `gh`, its issue fields (with `issues.sync_label`), Dependabot alerts (when the pack can run the vuln lane), the dependency review API (with `vuln.dependency_review`) and the merge method (with `ci.auto_merge`); the Azure DevOps rows (when it is on and the repository uses it); one warning per write owed to a host that was off; the remote, the claims on it (a `backlog` pack with `backlog.claims`), Docker (when a gate runs it), the state dir, the workspace (when the user's settings name one), the Windows platform rows (on `win32`), keeping the
+    """Every check, in order: the integrations (the forge and tracker this repository uses, or why it is parked), the agents, the user's Claude settings a run skips, then, when GitHub is on and the repository uses it, `gh`, its issue fields (with `issues.sync_label`), Dependabot alerts (when the pack can run the vuln lane), the dependency review API (with `vuln.dependency_review`) and the merge method (with `ci.auto_merge`); the Azure DevOps rows (when it is on and the repository uses it); the GitHub Enterprise or GitLab rows (when the repository uses that host); one warning per write owed to a host that was off; the remote, the claims on it (a `backlog` pack with `backlog.claims`), Docker (when a gate runs it), the state dir, the workspace (when the user's settings name one), the Windows platform rows (on `win32`), keeping the
     machine awake, the inherited environment, the knowledge graph (with `graph.enabled`), the gates and the vuln probe."""
+    from agentflow import doctor_integrations  # here: it imports this module
+
     gate_checks, uses_docker = _gate_checks(cfg)
-    checks = [_integrations_check(cfg, repo), *_agent_checks(cfg, repo)]
+    checks = [doctor_integrations.integrations_check(cfg, repo), *_agent_checks(cfg, repo)]
     if (settings := _user_settings_check(cfg)) is not None:
         checks.append(settings)
     on = _switches(cfg)
@@ -1263,11 +1254,7 @@ def run_checks(cfg: Config, repo: Path) -> list[Check]:
             checks.append(_dependency_review_check(repo, cfg.project.fork_from))
         if cfg.ci.get("auto_merge") and shutil.which("gh"):
             checks.append(_merge_method_check(repo, str(cfg.ci.get("merge_method") or "squash")))
-    if on.azure_devops:
-        checks.extend(_ado_checks(cfg, repo))
-    if "github_enterprise" in integrations.needs(cfg.hosts):
-        checks.extend(_ghe_checks(cfg, repo, on))
-    checks.extend(_owed_checks(repo))
+    checks.extend(doctor_integrations.host_rows(cfg, repo, on))
     checks.append(_remote_check(repo))
     github_git = _github_git_auth_row(repo)
     if github_git is not None:
