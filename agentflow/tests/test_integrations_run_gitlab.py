@@ -222,31 +222,33 @@ from types import SimpleNamespace
 from agentflow import integrations
 from agentflow.forge import HostError
 module = importlib.import_module("agentflow." + sys.argv[2])
-found = []
-for kind in integrations.GITLAB_KINDS:
-    for on in (False, True):
-        cfg = SimpleNamespace(hosts=integrations.Hosts(kind, kind),
-                              switches=integrations.Switches(True, True, True, on, on))
-        try:
-            module.for_repo(".", cfg)
-            found.append(["returned"])
-        except integrations.HostOff as exc:
-            found.append(["off", exc.host])
-        except HostError as exc:
-            found.append(["error", str(exc)])
-hosts = ("agentflow.forge_github", "agentflow.tracker_github", "agentflow.forge_azure", "agentflow.tracker_azure")
-print(json.dumps({"found": found, "loaded": sorted(m for m in hosts if m in sys.modules)}))
+def ask(kind, on):
+    cfg = SimpleNamespace(hosts=integrations.Hosts(kind, kind),
+                          switches=integrations.Switches(True, True, True, on, on))
+    try:
+        return ["returned", module.for_repo(".", cfg).name]
+    except integrations.HostOff as exc:
+        return ["off", exc.host]
+    except HostError as exc:
+        return ["error", str(exc)]
+hosts = ("agentflow.forge_github", "agentflow.tracker_github", "agentflow.forge_azure", "agentflow.tracker_azure",
+         "agentflow.forge_gitlab", "agentflow.tracker_gitlab")
+off = [ask(kind, False) for kind in integrations.GITLAB_KINDS]
+loaded = sorted(m for m in hosts if m in sys.modules)
+print(json.dumps({"off": off, "loaded": loaded, "on": [ask(kind, True) for kind in integrations.GITLAB_KINDS]}))
 """
 
 
-@pytest.mark.parametrize("module", ["forge", "tracker"])
-def test_for_repo_refuses_before_any_import(module):
+@pytest.mark.parametrize("module, on", [
+    ("forge", [["returned", "gitlab"], ["returned", "gitlab_enterprise"]]),
+    ("tracker", [["error", GITLAB_NOT_AVAILABLE], ["error", GITLAB_NOT_AVAILABLE]]),
+])
+def test_for_repo_refuses_before_any_import(module, on):
     done = subprocess.run([sys.executable, "-I", "-c", FOR_REPO, str(ROOT), module], cwd=ROOT, capture_output=True,
                           text=True, timeout=120)
     assert done.returncode == 0, done.stderr
     out = json.loads(done.stdout.strip().splitlines()[-1])
-    assert out == {"found": [["off", "gitlab"], ["error", GITLAB_NOT_AVAILABLE], ["off", "gitlab_enterprise"],
-                             ["error", GITLAB_NOT_AVAILABLE]], "loaded": []}
+    assert out == {"off": [["off", "gitlab"], ["off", "gitlab_enterprise"]], "loaded": [], "on": on}
 
 
 # --------------------------------------------------------------------------- what the commands and the page show

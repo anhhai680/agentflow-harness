@@ -83,6 +83,16 @@ class Parked:
 
 GITLAB_NOT_AVAILABLE = "GitLab runs are not available in this version yet."  # in every GitLab line until L2
 
+# What L3 to L5 build (issue-280, C6): shown whole, never matched by a part of the text.
+GITLAB_NO_CI = "Reading GitLab pipelines is not available in this version yet."
+GITLAB_NO_MERGE = "Reading merged GitLab merge requests, and merging one, is not available in this version yet."
+GITLAB_NO_SYNC = "Keeping GitLab merge requests mergeable is not available in this version yet."
+GITLAB_NO_ISSUES = "GitLab issues are not available in this version yet; start the run with --task or --module."
+GITLAB_NO_FINDINGS = "Filing findings as GitLab issues is not available in this version yet; use `human` or `carry`."
+GITLAB_HOST_MOVED = ("{run} started on GitLab host {host}, and origin is not on that host now; a run never changes host. "
+                     "Put origin back, or cancel the run and start a new one.")
+GITLAB_NO_CONFIG = "This run's config could not be loaded, so its GitLab connection is unknown; nothing was sent."
+
 # The only texts for these cases (C8), used by validate, doctor, run, queue, the dashboard and init.
 PARKED_LINE: dict[str, str] = {
     "github": "This repository uses GitHub (off). Turn it on in Your settings → Integrations.",

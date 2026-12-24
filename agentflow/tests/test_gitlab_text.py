@@ -114,7 +114,7 @@ def _engine_trees() -> dict[str, ast.AST]:
 def test_only_the_text_module_creates_safe_text():
     trees = _engine_trees()
     assert {name for name, tree in trees.items() if _makes_safe(tree)} == {"gitlab_text.py"}
-    assert {name for name, tree in trees.items() if _uses_send(tree)} <= SENDERS
+    assert {name for name, tree in trees.items() if _uses_send(tree)} == SENDERS
 
 
 @pytest.mark.parametrize("source", [

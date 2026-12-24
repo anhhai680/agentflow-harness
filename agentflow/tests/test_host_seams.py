@@ -360,7 +360,7 @@ def test_only_these_modules_import_the_gitlab_client():
         if path.name not in {"gitlab_http.py", "gitlab_auth.py"}
         and _imports_azure_client(ast.parse(path.read_text(encoding="utf-8")), GITLAB_CLIENT)
     }
-    assert found == {"doctor_gitlab.py", "git_auth.py"}
+    assert found == {"doctor_gitlab.py", "forge_gitlab.py", "git_auth.py"}
 
 
 def test_only_these_modules_import_the_azure_client():

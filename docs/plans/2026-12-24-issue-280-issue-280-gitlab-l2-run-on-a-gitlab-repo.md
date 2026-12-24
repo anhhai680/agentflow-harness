@@ -270,9 +270,9 @@ class FakeGitLab:
 
 `serve` makes the fake answer C4's request table for one project (`fabrikam/platform/api`). A scripted `reply` still wins. A create for a branch pair that already has an open MR is a 409. A `title` sets `draft` by its prefix. `detailed_merge_status` is `draft_status` for a draft, else `mergeable`.
 
-- [ ] **Step 1: Write the failing merge-state tests** in `test_gitlab_checks.py`: every row of Design §3's table, each `head_pipeline.status` of `ci_must_pass`, and `has_conflicts: True` with each status (always `("CONFLICTING", "DIRTY")`). Only the value `True` is a conflict. `{}`, `None`, a number or a list in any field, and an unknown status give `("UNKNOWN", "UNKNOWN")`, and nothing raises.
+- [x] **Step 1: Write the failing merge-state tests** in `test_gitlab_checks.py`: every row of Design §3's table, each `head_pipeline.status` of `ci_must_pass`, and `has_conflicts: True` with each status (always `("CONFLICTING", "DIRTY")`). Only the value `True` is a conflict. `{}`, `None`, a number or a list in any field, and an unknown status give `("UNKNOWN", "UNKNOWN")`, and nothing raises.
 
-- [ ] **Step 2: Write the failing forge tests** in `test_forge_gitlab.py`, for both kinds, with `integrations_run._origin_url` patched to a nested subgroup
+- [x] **Step 2: Write the failing forge tests** in `test_forge_gitlab.py`, for both kinds, with `integrations_run._origin_url` patched to a nested subgroup
 
 *Opening and taking over:*
 - `test_create`: one `POST` to `/api/v4/projects/fabrikam%2Fplatform%2Fapi/merge_requests`, whose body has exactly the five keys of C4, `Draft: ` once, `remove_source_branch: False`, and a description where `/merge` is escaped. The URL is built from `origin`, although the reply's `web_url` names another host. `work_item="5"` changes nothing.
@@ -310,16 +310,16 @@ def test_a_replaced_token_is_read_again(...):           # Review Focus 2
 - `test_pr_ref_and_pattern`: C4's rules; never raises, also for None and with no `origin`, where the pattern matches nothing.
 - `test_forge_for_reads_nothing`: `_origin_url`, `load_user_settings` and `token` are patched to fail.
 
-- [ ] **Step 3: Update the seam tests.** `test_host_seams.py` expects exactly `{"doctor_gitlab.py", "forge_gitlab.py", "git_auth.py"}`. The scan in `test_gitlab_text.py` now expects exactly `{"forge_gitlab.py"}` as the user of `send`. In `test_for_repo_refuses_before_any_import`, the `forge` case returns the forge when on and still `["off", kind]` when off. Add `forge_gitlab` and `tracker_gitlab` to its `hosts` list, and check `loaded` after the "off" cases alone.
+- [x] **Step 3: Update the seam tests.** `test_host_seams.py` expects exactly `{"doctor_gitlab.py", "forge_gitlab.py", "git_auth.py"}`. The scan in `test_gitlab_text.py` now expects exactly `{"forge_gitlab.py"}` as the user of `send`. In `test_for_repo_refuses_before_any_import`, the `forge` case returns the forge when on and still `["off", kind]` when off. Add `forge_gitlab` and `tracker_gitlab` to its `hosts` list, and check `loaded` after the "off" cases alone.
 
-- [ ] **Step 4: Run them**
+- [x] **Step 4: Run them**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gitlab_checks.py agentflow/tests/test_forge_gitlab.py agentflow/tests/test_host_seams.py agentflow/tests/test_gitlab_text.py agentflow/tests/test_integrations_run_gitlab.py agentflow/tests/test_forge.py --import-mode=prepend -q`
 Expected: FAIL
 
-- [ ] **Step 5: Implement.** Follow `forge_azure.AzureForge` (`create_draft_pr` and `_adopt` from :375). Resolve `origin` and the connection once, on first use. Read the token into a local for each call, and on an `auth` error call `drop_cached` before raising. Only a failed `POST` with kind `conflict` starts the search for an earlier draft; a failure to write the description afterwards raises its own error. Compile the URL pattern with `re.escape` and `re.IGNORECASE`.
+- [x] **Step 5: Implement.** Follow `forge_azure.AzureForge` (`create_draft_pr` and `_adopt` from :375). Resolve `origin` and the connection once, on first use. Read the token into a local for each call, and on an `auth` error call `drop_cached` before raising. Only a failed `POST` with kind `conflict` starts the search for an earlier draft; a failure to write the description afterwards raises its own error. Compile the URL pattern with `re.escape` and `re.IGNORECASE`.
 
-- [ ] **Step 6: Run them again.** The command of Step 4. Expected: PASS
+- [x] **Step 6: Run them again.** The command of Step 4. Expected: PASS
 
 ---
 
