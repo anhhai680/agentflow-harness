@@ -8,7 +8,7 @@ Module `issue-280`, from GitHub issue #280. It is slice **L2** of the approved
 [`agentflow-gitlab.md`](agentflow-gitlab.md) ("the GitLab spec": §4, §6, §7, §8 and D8, D16, D17, D19, D21, D22). That
 spec settles what is built. This one settles how L2 fits the code at `97aa470f`, where the line numbers come from.
 D1–D4 are the answers to the four idea questions, D5–D11 were taken as settled with them, and D12–D27 are derived from
-the issue, the GitLab spec and the code.
+the issue, the GitLab spec and the code. D28 answers the question the API review left.
 
 In short:
 
@@ -122,6 +122,7 @@ imports it only when that pair's switch is on; with the switch off it raises `Ho
 NOT_GITLAB_ORIGIN = "origin is not a GitLab remote of this repository's host, so agentflow will not call GitLab for it."
 OTHER_PROJECT_URL = "That merge request URL is not one of this repository's, so agentflow will not use it."
 NOT_ON_GITLAB = "That call is for Azure Repos only, so agentflow does not make it on GitLab."
+MR_NOT_OPEN = "That merge request is not open, so agentflow will not mark it ready."
 
 def forge_for(repo: Path, cfg: Config) -> GitLabForge: ...   # reads nothing: no file, no `origin`, no token
 ```
@@ -150,7 +151,7 @@ The requests, all under `/api/v4/`. `<project>` is `origin`'s whole path as one 
 | find an earlier draft | `GET projects/<project>/merge_requests` (`pages`) | `state=opened`, `source_branch`, `target_branch` | `iid`, `draft`, `author.id`, `source_project_id`, `target_project_id` |
 | whose token it is | `GET user` | | `id` |
 | description | `PUT projects/<project>/merge_requests/<iid>` | `description` | nothing |
-| mark ready | `GET`, then `PUT`, on the same path | `title` | `draft`, `title`; then `draft` |
+| mark ready | `GET`, then `PUT`, on the same path | `title` | `state`, `draft`, `title`; then `draft` |
 | head and merge state | `GET projects/<project>/merge_requests/<iid>` | | `iid`, `sha`, `title`, `state`, `draft`, `source_branch`, and C3's fields |
 | `comment` | `POST projects/<project>/merge_requests/<iid>/notes` | `body` | nothing |
 
@@ -309,7 +310,9 @@ try then gets a `conflict`. The forge lists the open MRs with the same two branc
 
 It then writes the current description to it. In any other case the original conflict stands and the run stops.
 
-**Marking ready.** The forge reads the MR. If `draft` is already `false`, it writes nothing. Else it sends
+**Marking ready.** The forge reads the MR. Only an MR whose `state` is `opened` is marked ready. Any other state (closed,
+merged or locked) is `HostError(MR_NOT_OPEN)` before anything is written, also when the MR is no longer a draft, and the
+run stops as `blocked`, as on GitHub. For an open MR: if `draft` is already `false`, it writes nothing. Else it sends
 `title(current title, draft=False)`, so an edit a person made to the title is kept. The reply must say `draft: false`,
 else `HostError`.
 
@@ -413,6 +416,7 @@ at `origin` itself, not at the pack, and no other host gets the option.
 | `origin` moves to another host | resume is refused with `GITLAB_HOST_MOVED` |
 | `origin` moves to another project on the same host | the run's MR URL no longer matches, so every MR call is refused and the run stops |
 | The user file can't be read | an owed write counts as "off"; a resume fails closed |
+| A person closes or merges the MR | marking it ready raises `MR_NOT_OPEN` and the run stops as `blocked` (Design §1) |
 
 `host_lane.py`, `integrations_run._settle`, `claim_sync.py` and `config_trust.py` each have a GitHub Enterprise case
 today, and gain a GitLab one beside it.
@@ -548,6 +552,7 @@ def update_pr_body(self, wt: Path, url: str, body_file: Path) -> None:
 - [ ] After a create that GitLab accepted and the run didn't record, the next try uses the same MR. An MR by another
       author, from a fork, or no longer a draft is left alone.
 - [ ] A reply to "mark ready" that still says `draft: true` stops the run.
+- [ ] "Mark ready" on a closed, merged or locked MR, draft or not, writes no title and stops the run as `blocked`.
 - [ ] The run records `ci_not_watched` once per pushed commit, and the ready MR's description says that CI wasn't watched.
 - [ ] Each method in C4 that a later slice owns raises its fixed line, or answers "couldn't be read" where it may not
       raise.
@@ -648,21 +653,22 @@ the four checks listed there:
 | D26 | The "CI wasn't watched" line is the last such event only. | A description that lists older commits would confuse a reviewer. |
 | D27 | No change to the CI workflow. | The `windows` job already runs `test_windows_e2e.py`. |
 
+**From the API review** (2026-12-24)
+
+| # | Decision | Why |
+|---|---|---|
+| D28 | Only an `opened` MR is marked ready. Any other state raises `MR_NOT_OPEN` before a write, draft or not. | GitLab accepts a title edit on a closed MR, so a run could end as ready for review on an MR nobody can review. GitHub refuses the same call. |
+
 ## Open Questions
 
-The missing security paths are a task for a person, not an open decision (D4).
+None. The missing security paths are a task for a person, not an open decision (D4).
 
-1. **What does "mark ready" do when a person has closed or merged the MR during the run?** Design §1 says only that an MR
-   that is already not a draft is left as it is. On GitHub, `gh pr ready` refuses a closed or merged pull request, and the
-   run stops as `blocked`. GitLab lets a closed MR's title be edited, so without a rule the run would end as "ready for
-   review" on a closed MR.
-   - **A (recommended):** `mark_ready` writes only to an MR whose `state` is `opened`. For any other state it raises a
-     `HostError` with a fixed text, and the run stops as `blocked`, as on GitHub. This includes an MR that a person has
-     already merged.
-   - **B:** the same for a closed MR, but a merged one counts as done: the step finishes and nothing is written.
-   - **C:** no check: the title is changed whatever the state is.
+**Resolved (2026-12-24, API review, each as recommended)**
+
+- **Q1 — Marking ready an MR a person closed or merged.** Only an `opened` MR is marked ready; any other state stops the
+  run as `blocked` before a write, as on GitHub (D28; Design §1 and §8, C4, success criteria).
 
 ## Next step
 
-The API review of C1–C8 was done on 2026-12-24 and left question 1. After its answer and a person's approval of this
+The API review of C1–C8 was done on 2026-12-24, and its one question is resolved. After a person's approval of this
 spec: `writing-plans` with `security-and-hardening` (lane: feature).
