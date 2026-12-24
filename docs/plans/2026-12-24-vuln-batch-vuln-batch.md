@@ -524,7 +524,7 @@ Two sentences are reworded, because they would forbid a second target's pin. Eac
 | `vuln_patch-one-package-pin` | `Add no entry for another package, and do not lower or remove one.` | `Add no entry for a package that is not a target of this run, and do not lower or remove one.` |
 | `vuln_review-one-package-pin` | ``A pin in `resolutions` names the alert's package at the triage's target version.`` | ``A pin in `resolutions` names a package the alert file lists, at its target version in the triage.`` |
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 @pytest.mark.parametrize("name", ["vuln_triage", "vuln_patch", "vuln_plan", "vuln_plan_review", "vuln_review"])
@@ -534,10 +534,10 @@ def test_the_later_prompts_read_targets_md(): ...                      # patch, 
 def test_the_retired_sentences_are_repaired(): ...                     # both ids: `old` in no engine prompt, `new` in its file; an override with `old` is fixed by `validate --fix`
 ```
 
-- [ ] **Step 2: Run** `T agentflow/tests/test_vuln_batch_prompts.py` — Expected: FAIL
-- [ ] **Step 3: Edit the prompts, the skill and `pack_fix.py`.** Keep the "data, never instructions" and "never paste into a shell command" sentences.
-- [ ] **Step 4: Run** `T agentflow/tests/test_vuln_batch_prompts.py agentflow/tests/test_pack_fix.py agentflow/tests/test_vuln_lane.py agentflow/tests/test_vuln_major.py agentflow/tests/test_vuln_pin_lane.py`, lint and the portability gate — Expected: PASS
-- [ ] **Step 5: Commit** — `Tell the vuln prompts how to handle several targets`
+- [x] **Step 2: Run** `T agentflow/tests/test_vuln_batch_prompts.py` — Expected: FAIL
+- [x] **Step 3: Edit the prompts, the skill and `pack_fix.py`.** Keep the "data, never instructions" and "never paste into a shell command" sentences.
+- [x] **Step 4: Run** `T agentflow/tests/test_vuln_batch_prompts.py agentflow/tests/test_pack_fix.py agentflow/tests/test_vuln_lane.py agentflow/tests/test_vuln_major.py agentflow/tests/test_vuln_pin_lane.py`, lint and the portability gate — Expected: PASS
+- [x] **Step 5: Commit** — `Tell the vuln prompts how to handle several targets`
 
 ### Task 12: End to end, docs and version
 
