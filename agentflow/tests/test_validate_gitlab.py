@@ -2,11 +2,13 @@
 and the all-off rule."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 import yaml
 from conftest import run_git, user_config_file
 
-from agentflow import integrations, integrations_run, token_store
+from agentflow import integrations, integrations_run, layers, token_store
 from agentflow.config_validate import validate
 
 NEEDS_ONE = {
@@ -148,6 +150,79 @@ def test_a_right_pair_is_no_error(flow_repo, monkeypatch, kind):
     user(**{kind: {"enabled": True, "connections": [GOOD[kind]]}})
     found = issues(flow_repo, patch)
     assert at(found, "forge.host") == at(found, "tracker.kind") == []
+
+
+# --------------------------------------------------------------------------- what a later slice builds (issue-280, C8)
+
+BACKLOG = {"work_source": {"kind": "backlog", "path": "backlog.yml"}}  # claims on and `claim_ref: refs` by default
+LATER = [
+    ("autonomy.residual_findings", {"autonomy": {"residual_findings": "issue"}},
+     "must be human or carry on a GitLab forge: filing findings as GitLab issues is not available in this version yet"),
+    ("verify.evidence", {"verify": {"evidence": "ci"}},
+     "must be local on a GitLab forge: reading GitLab pipelines is not available in this version yet"),
+    ("ci.auto_merge", {"ci": {"auto_merge": ["bug"]}},
+     "must be empty on a GitLab forge: merging a GitLab merge request is not available in this version yet"),
+    ("ci.keep_mergeable", {"ci": {"keep_mergeable": ["bug"]}},
+     "must be empty on a GitLab forge: keeping GitLab merge requests mergeable is not available in this version yet"),
+    ("backlog.claim_ref", BACKLOG,
+     "must be branch on a GitLab forge: GitLab does not document that it keeps refs/agentflow/claims over git"),
+]
+LATER_PATHS = [path for path, _, _ in LATER]
+
+
+def errors_at(found: list[tuple[str, str, str]], path: str) -> list[tuple[str, str, str]]:
+    return [issue for issue in at(found, path) if issue[0] == "error"]
+
+
+@pytest.mark.parametrize("path, patch, message", LATER)
+@pytest.mark.parametrize("on", [True, False])
+@pytest.mark.parametrize("kind", KINDS)
+def test_what_a_later_slice_builds_is_an_error(flow_repo, monkeypatch, kind, on, path, patch, message):
+    patch = {**on_gitlab(flow_repo, monkeypatch, kind), **patch}
+    user(**{kind: {"enabled": on, "connections": [GOOD[kind]]}})
+    assert errors_at(issues(flow_repo, patch), path) == [("error", path, message)]
+
+
+@pytest.mark.parametrize("path, patch, message", LATER)
+def test_the_same_settings_are_fine_on_github(flow_repo, path, patch, message):
+    user()
+    assert message not in [text for _, _, text in issues(flow_repo, patch)]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_default_residual_findings_is_an_error(flow_repo, monkeypatch, kind):
+    def engine_workflow(data: dict) -> None:  # only such a pack gets the engine's `autonomy` block, so its default
+        for key in layers.WORKFLOW_KEYS:
+            data.pop(key, None)
+
+    patch = on_gitlab(flow_repo, monkeypatch, kind)
+    user(**{kind: {"enabled": True, "connections": [GOOD[kind]]}})
+    cfg = flow_repo.configure(patch, edit=engine_workflow)
+    assert "residual_findings" not in Path(cfg.path).read_text(encoding="utf-8")  # the key isn't in the pack
+    found = [(i.level, i.path, i.message) for i in validate(cfg, flow_repo.root)]
+    path, _, message = LATER[0]
+    assert errors_at(found, path) == [("error", path, message)]
+
+
+@pytest.mark.parametrize("mode", ["human", "carry"])
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_gitlab_pack_with_the_two_lines_is_clean(flow_repo, monkeypatch, kind, mode):
+    patch = {**on_gitlab(flow_repo, monkeypatch, kind), **BACKLOG, "autonomy": {"residual_findings": mode},
+             "backlog": {"claim_ref": "branch"}}
+    user(**{kind: {"enabled": True, "connections": [GOOD[kind]]}})
+    found = issues(flow_repo, patch)
+    assert [issue for path in LATER_PATHS for issue in errors_at(found, path)] == []
+
+
+@pytest.mark.parametrize("change", [
+    {**BACKLOG, "backlog": {"claims": False}},
+    {"work_source": {"kind": "capability_map", "path": "docs/specs/CAPABILITY-MAP.md"}},
+])
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_claim_rule_needs_claims_on_a_backlog_pack(flow_repo, monkeypatch, kind, change):
+    patch = {**on_gitlab(flow_repo, monkeypatch, kind), **change}
+    user(**{kind: {"enabled": True, "connections": [GOOD[kind]]}})
+    assert errors_at(issues(flow_repo, patch), "backlog.claim_ref") == []
 
 
 @pytest.mark.parametrize("kind", KINDS)

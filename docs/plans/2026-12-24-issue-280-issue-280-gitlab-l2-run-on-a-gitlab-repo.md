@@ -222,7 +222,7 @@ GITLAB_REJECTED_LINE = (
 - Consumes: `self.error(path, message)`, `cfg.hosts.forge`, `work_source.kind(cfg)`.
 - Produces: the method `gitlab_later()`, called by `gitlab()` right after `gitlab_vuln()`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 LATER = [("autonomy.residual_findings", {"autonomy": {"residual_findings": "issue"}}, "must be human or carry on …"), ...]
@@ -239,11 +239,11 @@ def test_a_gitlab_pack_with_the_two_lines_is_clean(flow_repo): ...       # carry
 def test_the_claim_rule_needs_claims_on_a_backlog_pack(flow_repo): ...   # claims off, or another work source: no error
 ```
 
-- [ ] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_validate_gitlab.py --import-mode=prepend -q`. Expected: FAIL
+- [x] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_validate_gitlab.py --import-mode=prepend -q`. Expected: FAIL
 
-- [ ] **Step 3: Implement `gitlab_later`.** It returns at once unless `cfg.hosts.forge in integrations.GITLAB_KINDS`, and it doesn't look at the switch. Each message is one module constant. The claim rule has the condition of `config_validate_hosts.py:558`.
+- [x] **Step 3: Implement `gitlab_later`.** It returns at once unless `cfg.hosts.forge in integrations.GITLAB_KINDS`, and it doesn't look at the switch. Each message is one module constant. The claim rule has the condition of `config_validate_hosts.py:558`.
 
-- [ ] **Step 4: Run them again**, with `agentflow/tests/test_integrations_run_gitlab.py agentflow/tests/test_config_edit.py` added. Expected: PASS
+- [x] **Step 4: Run them again**, with `agentflow/tests/test_integrations_run_gitlab.py agentflow/tests/test_config_edit.py` added. Expected: PASS
 
 ---
 
