@@ -15,9 +15,18 @@ import pytest
 import yaml
 from conftest import ROOT, run_git, user_config_file
 
-from agentflow import doctor_gitlab, gitlab_auth, gitlab_http, host_http, integrations_run, platform_compat, token_store
+from agentflow import (
+    doctor_gitlab,
+    gitlab_auth,
+    gitlab_http,
+    host_http,
+    integrations_run,
+    pack,
+    platform_compat,
+    token_store,
+)
 from agentflow.config import Config, load_config
-from agentflow.doctor import Check, run_checks
+from agentflow.doctor import Check, render, run_checks
 from agentflow.integrations import (
     GITLAB_NOT_AVAILABLE,
     NO_GITLAB_CONNECTION_LINE,
@@ -425,6 +434,49 @@ def test_every_version_error_warns(code, tmp_cfg, repo, fake):
     fake.reply("GET", VERSION, code, {})
     row = row_of(all_rows(tmp_cfg, repo), "gitlab version")
     assert row.status == "warn" and row.detail.startswith("GitLab") and row.fix
+
+
+@pytest.mark.parametrize("source", ["keychain", "file", "env:MY_GL_PAT"])
+def test_a_sentinel_stays_in_its_source(source, tmp_cfg, repo, fake, monkeypatch, capsys):
+    """With all six rows green, and again with a 401 whose body echoes the token: the token is in no row, output, argv of
+    the keychain tool, or file under the state and config roots other than the token file."""
+    sentinel = "GL-SENTINEL-SOURCE-8d2c"
+    token_file = gitlab_auth.token_file(GitLabConnection(0, "gitlab", "gitlab.com", "fabrikam", source, "token"))
+    argv_log = repo / "keychain.argv"
+    if source == "keychain":
+        stored = repo / "keychain.secret"  # what the tool answers with, outside both roots
+        stored.write_text(sentinel, encoding="utf-8")
+        tool = repo / "fakebin" / "security"
+        tool.write_text(f"#!/bin/sh\necho \"$*\" >> '{argv_log}'\ncat '{stored}'\n", encoding="utf-8")
+        tool.chmod(tool.stat().st_mode | stat.S_IXUSR)
+        monkeypatch.setattr(token_store, "platform_name", lambda: "darwin")
+    elif source == "file":
+        token_store.write_file(token_file, sentinel, AssertionError)
+    else:
+        monkeypatch.setenv("MY_GL_PAT", sentinel)
+    origin(repo, "https://gitlab.com/fabrikam/api.git")
+    write_user(gitlab={"enabled": True, "connections": [{"path": "fabrikam", "token": source}]})
+    cfg = load(tmp_cfg)
+    green(fake)
+
+    first = run_checks(cfg, repo)
+    assert [(c.name, c.status) for c in first if c.name.startswith("gitlab ")] == [(name, "ok") for name in NAMES]
+    fake._replies.pop(("GET", SELF))
+    fake.reply("GET", SELF, 401, {"message": f"{sentinel} was revoked", "error": sentinel})
+    second = run_checks(cfg, repo)
+    refused = [c for c in second if c.name.startswith("gitlab ")][-1]
+    assert (refused.name, refused.status) == ("gitlab token valid", "fail")
+    assert fake.requests and all(request["token"] for request in fake.requests)
+
+    shown = capsys.readouterr()
+    assert sentinel not in repr(first + second) + render(first) + render(second) + shown.out + shown.err
+    if source == "keychain":
+        argv = argv_log.read_text(encoding="utf-8")
+        assert "find-generic-password" in argv and sentinel not in argv
+    for root in (pack.user_state_root(), user_config_file().parent):
+        for path in root.rglob("*"):
+            if path.is_file() and path != token_file:
+                assert sentinel.encode() not in path.read_bytes(), path
 
 
 def test_nothing_from_a_reply_is_shown(tmp_cfg, repo, fake):

@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -12,6 +14,7 @@ from pathlib import Path
 import pytest
 import test_dashboard
 import test_init
+import test_switches
 import yaml
 from conftest import ROOT, run_git, user_config_file
 from test_backlog import ClaimBoard
@@ -27,8 +30,10 @@ from agentflow.integrations import (
     Hosts,
     HostOff,
 )
-from agentflow.pipeline import start_refusal
+from agentflow.pipeline import RunOptions, start, start_refusal
 from agentflow.state import runs_root
+from agentflow.tests import fake_gitlab
+from agentflow.tests.fake_gitlab import FakeGitLab
 
 # Fixtures the tests of other files define, under their own names.
 dash = test_dashboard.dash
@@ -36,6 +41,7 @@ bdash = test_dashboard.bdash
 idash = test_dashboard.idash
 toy_repo = test_init.toy_repo
 fakebin = test_init.fakebin
+fake_checks = test_switches.fake_checks
 
 KINDS = ["gitlab", "gitlab_enterprise"]
 CASES = ["off", "no_match", "match"]
@@ -358,3 +364,78 @@ def test_no_gh_call(pair, pack_repo_python, tmp_path, gh, monkeypatch, capsys):
         assert module_queue.run_queue(cfg, repo, 5, lambda m: "r", once=True, log=lambda m: None) == 0
     capsys.readouterr()
     assert not gh.exists() or gh.read_text(encoding="utf-8") == ""
+
+
+# --------------------------------------------------------------------------- end to end
+
+
+ABSENT = """
+import sys
+sys.path.insert(0, sys.argv[1])
+from pathlib import Path
+from agentflow import doctor, flow
+from agentflow.config import load_config
+repo = Path.cwd()
+code = flow.main(["run", "feature", "--module", "demo", "--dry-run"])
+flow.main(["validate"])
+rows = doctor.run_checks(load_config(repo / ".agentflow" / "config.yaml"), repo)
+assert rows[0].name == "integrations"
+loaded = [name for name in ("gitlab_auth", "gitlab_http") if "agentflow." + name in sys.modules]
+print("RESULT", code, loaded)
+"""
+
+
+@pytest.mark.parametrize("url, code", [("https://gitlab.com/fabrikam/api.git", 2),
+                                       ("https://github.com/acme/app.git", 0)])
+def test_absent_when_off(url, code, pack_repo_python, gh, monkeypatch):
+    write_user(gitlab={"enabled": False, "connections": [CONNECTIONS["gitlab"]]},
+               gitlab_enterprise={"enabled": False, "connections": [CONNECTIONS["gitlab_enterprise"]]})
+    repo = origin(pack_repo_python, url)
+    monkeypatch.setenv("GL_PAT", "GL-SENTINEL-TOKEN-off")
+    for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.setenv(name, "http://127.0.0.1:9")  # no git command may reach a real host
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
+    with FakeGitLab() as served:
+        for name, value in fake_gitlab.env(served).items():
+            monkeypatch.setenv(name, value)
+        done = subprocess.run([sys.executable, "-c", ABSENT, str(ROOT)], cwd=repo, capture_output=True, text=True,
+                              timeout=120)
+        assert done.returncode == 0, done.stderr
+        assert done.stdout.strip().splitlines()[-1] == f"RESULT {code} []"
+        assert served.requests == []
+
+
+def test_a_github_run_never_shows_a_gitlab_token(flow_repo, fake_checks, tmp_path, monkeypatch):
+    """A GitHub run with the GitLab switch on: the connection's `env:NAME` and the five floor names reach no agent and
+    no gate, and their value is in no argv, event, run file or state file."""
+    sentinel = "GL-SENTINEL-TOKEN-run-77ac"
+    names = ["MY_GL_PAT", "GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "GITLAB_PRIVATE_TOKEN", "GL_TOKEN", "CI_JOB_TOKEN"]
+    for name in names:
+        monkeypatch.setenv(name, sentinel)
+    monkeypatch.setenv("AGENTFLOW_FAKE_ENV", ",".join(["PATH", *names]))
+    write_user(gitlab={"enabled": True, "connections": [{"path": "fabrikam", "token": "env:MY_GL_PAT"}]})
+    dump = tmp_path / "gate-env.jsonl"
+    record = f"import json, os; open({str(dump)!r}, 'a').write(json.dumps(dict(os.environ)) + chr(10))"
+    gate = f"{shlex.quote(sys.executable)} -c {shlex.quote(record)}"
+    cfg = test_switches.lane(flow_repo, {"gates": {"ok": {"run": gate}}})
+    assert cfg.switches.gitlab and os.environ["MY_GL_PAT"] == sentinel
+
+    run = start(cfg, flow_repo.root, "feature", {"module": "demo"}, RunOptions())
+    assert test_switches.finish_lane(run, cfg)[0] == "done"
+
+    gate_envs = [json.loads(line) for line in dump.read_text(encoding="utf-8").splitlines()]
+    calls = flow_repo.calls()
+    assert gate_envs and calls
+    envs = [*gate_envs, *(call["env"] for call in calls)]
+    assert all("PATH" in env for env in envs)  # both kinds of record really hold an environment
+    held = [sorted(set(names) & set(env)) for env in envs]
+    assert not any(held), held  # only the names: a failure never prints an environment
+    records = {
+        "gate environments": json.dumps(gate_envs), "agent calls": json.dumps(calls),
+        "gh argv": json.dumps(test_switches.gh_calls(fake_checks)), "events": json.dumps(run.events.read()),
+        "run files": test_switches.written_text(run.dir),
+        "state files": test_switches.written_text(runs_root(flow_repo.root).parent),
+        "config files": test_switches.written_text(user_config_file().parent),
+    }
+    assert [where for where, text in records.items() if sentinel in text] == []

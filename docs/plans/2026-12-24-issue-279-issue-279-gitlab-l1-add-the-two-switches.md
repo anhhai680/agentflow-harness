@@ -937,7 +937,7 @@ Spec: Design §9 ("Absent when off", "Secrets", "Platforms"), §10, "Success cri
 
 **Interfaces:** Consumes everything above. Produces nothing new.
 
-- [ ] **Step 1: Write the end-to-end tests.** They cover finished code, so they may pass at once. For each, break the rule it guards (for example, take `GITLAB_TOKEN` out of `TOKEN_FLOOR`), see it fail, and restore the code.
+- [x] **Step 1: Write the end-to-end tests.** They cover finished code, so they may pass at once. For each, break the rule it guards (for example, take `GITLAB_TOKEN` out of `TOKEN_FLOOR`), see it fail, and restore the code.
 
 ```python
 # test_integrations_run_gitlab.py
@@ -958,14 +958,14 @@ def test_a_sentinel_stays_in_its_source(source, ...):
     # output, argv of the fake keychain tool, or file under the state and config roots other than the token file
 ```
 
-- [ ] **Step 2: Run them**
+- [x] **Step 2: Run them**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_integrations_run_gitlab.py agentflow/tests/test_doctor_gitlab.py --import-mode=prepend -q`
 Expected: PASS
 
-- [ ] **Step 3: Add the Windows tests.** In the `windows` job of `ci.yml`, add `agentflow/tests/test_gitlab_auth.py agentflow/tests/test_gitlab_http.py` after `test_token_store.py`. Read both files once for POSIX-only steps (`chmod`, symlinks, `/bin` paths): give each a Windows branch or a `skipif`, but keep "an owner-only file is written and read" and "a file others can read is refused" running there.
+- [x] **Step 3: Add the Windows tests.** In the `windows` job of `ci.yml`, add `agentflow/tests/test_gitlab_auth.py agentflow/tests/test_gitlab_http.py` after `test_token_store.py`. Read both files once for POSIX-only steps (`chmod`, symlinks, `/bin` paths): give each a Windows branch or a `skipif`, but keep "an owner-only file is written and read" and "a file others can read is refused" running there.
 
-- [ ] **Step 4: Update the docs**
+- [x] **Step 4: Update the docs**
   - **Playbook §14**, below the new keys, "Storing a GitLab token by hand": the three sources; the file's folder, and that the exact path is in the fix of `doctor`'s `gitlab token` row; and both commands, which prompt for the token, so it is never typed on a command line:
     `security add-generic-password -U -s agentflow-gitlab -a <hostname>/<path> -w` (`-w` last, with no value) and
     `secret-tool store --label "agentflow GitLab" service agentflow-gitlab host <hostname> path <path>`.
@@ -974,13 +974,13 @@ Expected: PASS
   - **`ARCHITECTURES.md` §5**: a row for the new modules; five switches in the `integrations.py` row; `doctor_integrations.py`.
   - **`CLAUDE.md`**, seam rules: `gitlab.enabled` and `gitlab_enterprise.enabled` in the list of switches that make a host absent, and "only `doctor_gitlab.py` imports `gitlab_auth` or `gitlab_http`".
 
-- [ ] **Step 5: Changelog and version.** Under `## [Unreleased]`:
+- [x] **Step 5: Changelog and version.** Under `## [Unreleased]`:
   - Added: the two switches, connections and token sources, with `validate` checks and the six `doctor` rows; GitLab runs aren't available yet.
   - Changed: a repository on `gitlab.com` is parked instead of being taken for GitHub; `forge.host: github` in the pack keeps the old behaviour. `GITLAB_TOKEN`, `GITLAB_ACCESS_TOKEN`, `GITLAB_PRIVATE_TOKEN`, `GL_TOKEN` and `CI_JOB_TOKEN` no longer reach agents and gates; a gate that needs one must use another variable name.
 
   Then follow `CLAUDE.md` "Changelog and versions". `main` already holds 3.108, so use the next free number, at least **3.109**; check with `git show origin/main:pyproject.toml`. Raise it in `pyproject.toml` and `pack.py`, and rename the section.
 
-- [ ] **Step 6: Run the final checks**
+- [x] **Step 6: Run the final checks**
 
 Run each command and expect what is shown:
 
@@ -994,4 +994,4 @@ git diff --stat 54e18775 -- agentflow/tests/fixtures  # empty
 git diff --numstat 54e18775                           # no file over 1,000 lines grew
 ```
 
-- [ ] **Step 7: Name the follow-up for a person.** In the step's result summary, list the paths of the spec's "For a person to do", for the PR body: a person adds them to `overlays.security.when_paths` before L2 starts. The run may not edit `.agentflow/**`.
+- [x] **Step 7: Name the follow-up for a person.** In the step's result summary, list the paths of the spec's "For a person to do", for the PR body: a person adds them to `overlays.security.when_paths` before L2 starts. The run may not edit `.agentflow/**`.
