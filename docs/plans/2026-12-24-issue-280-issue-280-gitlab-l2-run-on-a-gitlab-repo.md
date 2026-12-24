@@ -479,7 +479,7 @@ def test_a_feature_run_ends_with_a_ready_mr(flow_repo, monkeypatch, fake, kind):
 - Consumes: `run.state["gitlab_host"]` (Task 6), `write_gitlab_user` (Task 2), the `cflow` fixture and helpers of `test_integrations_run.py`.
 - Produces: `config_trust.gitlab_host_moved(run) -> str | None`; `integrations_run.gitlab_off(cfg, repo, run=None) -> bool`.
 
-- [ ] **Step 1: Write the failing tests**, one for each row of Design §8 that isn't Task 7's
+- [x] **Step 1: Write the failing tests**, one for each row of Design §8 that isn't Task 7's
 
 In `test_gitlab_changes.py`, in the form of `test_ghe_owed.py` and `test_ghe_run_record.py`, for both kinds:
 - `test_cancel_owes_the_claim_release`, with the switch off, **no matching connection**, and **a user file that can't be read** (Review Focus 4): one `host_write_pending` with the run's own kind, `claim_release` and `cancelled`, and no push to `origin`.
@@ -494,14 +494,14 @@ In `test_gitlab_changes.py`, in the form of `test_ghe_owed.py` and `test_ghe_run
 
 In `test_host_lane.py`: a GitLab run is held with `host_disabled` and its own kind while the switch is off; it is held with `cause: no_connection` and `NO_GITLAB_CONNECTION_LINE[kind]` in the notification while no connection matches; it goes on when either is back.
 
-- [ ] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gitlab_changes.py agentflow/tests/test_host_lane.py --import-mode=prepend -q`. Expected: FAIL
+- [x] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gitlab_changes.py agentflow/tests/test_host_lane.py --import-mode=prepend -q`. Expected: FAIL
 
-- [ ] **Step 3: Implement**, each beside its GitHub Enterprise case.
+- [x] **Step 3: Implement**, each beside its GitHub Enterprise case.
   - `gitlab_host_moved` parses `origin` with `gitlab_hosts() | {recorded host}`, and `pin_hosts` raises for either answer.
   - `_settle` skips a GitLab write while `gitlab_off(live, run.repo, run)`. `_do` uses the run's own pair for a GitLab event, never `GITHUB_ONLY`.
   - `release_run` and `release_merged` ask `gitlab_off`, and owe the write under `run_hosts(run).forge`.
 
-- [ ] **Step 4: Run them again**, with `agentflow/tests/test_integrations_run.py agentflow/tests/test_ghe_owed.py agentflow/tests/test_ghe_run_record.py agentflow/tests/test_claim_runs.py` added. Expected: PASS
+- [x] **Step 4: Run them again**, with `agentflow/tests/test_integrations_run.py agentflow/tests/test_ghe_owed.py agentflow/tests/test_ghe_run_record.py agentflow/tests/test_claim_runs.py` added. Expected: PASS
 
 ---
 
