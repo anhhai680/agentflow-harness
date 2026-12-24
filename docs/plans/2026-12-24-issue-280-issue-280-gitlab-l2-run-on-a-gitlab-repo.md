@@ -372,7 +372,7 @@ In `test_integrations_run_gitlab.py`, the `tracker` case of `test_for_repo_refus
 - Consumes: Tasks 4 and 5, so that a started run has a forge and a tracker.
 - Produces: `integrations_run.start_line(cfg, repo, params=None) -> str | None`; `Run.create(..., host_facts=None)`; `git_auth.host_facts(cfg: Config, repo: Path) -> dict[str, str]`, the one helper outside `pipeline.py` that the spec asks for; `run.state["gitlab_host"]`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 # test_integrations.py: the four lines, whole
@@ -393,14 +393,14 @@ In `test_integrations_run_gitlab.py`:
 
 In `test_doctor_gitlab.py`, `integrations_row == Check("integrations", "ok", f"forge {host}, tracker {host}")`, and `NOT_YET_FIX` goes.
 
-- [ ] **Step 2: Run them**
+- [x] **Step 2: Run them**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_integrations.py agentflow/tests/test_integrations_run_gitlab.py agentflow/tests/test_doctor_gitlab.py agentflow/tests/test_state.py::test_run_started_github_git_auth_is_optional --import-mode=prepend -q`
 Expected: FAIL
 
-- [ ] **Step 3: Implement.** `start_line` refuses an issue only when `params` holds a non-empty `issue`. `start_refusal` passes `params` on. `host_facts` returns the GitHub, GitHub Enterprise and GitLab facts that exist, and leaves out each None. `Run.create` checks the keys before it makes a directory. `pipeline.py` and `state.py` must not be longer than before. Remove `pipeline.py`'s imports that nothing uses any more.
+- [x] **Step 3: Implement.** `start_line` refuses an issue only when `params` holds a non-empty `issue`. `start_refusal` passes `params` on. `host_facts` returns the GitHub, GitHub Enterprise and GitLab facts that exist, and leaves out each None. `Run.create` checks the keys before it makes a directory. `pipeline.py` and `state.py` must not be longer than before. Remove `pipeline.py`'s imports that nothing uses any more.
 
-- [ ] **Step 4: Run them again**, with `agentflow/tests/test_ghe_run_record.py agentflow/tests/test_github_https_run.py agentflow/tests/test_pipeline.py agentflow/tests/test_doctor.py` added. Expected: PASS. `grep -rn GITLAB_NOT_AVAILABLE agentflow` prints nothing.
+- [x] **Step 4: Run them again**, with `agentflow/tests/test_ghe_run_record.py agentflow/tests/test_github_https_run.py agentflow/tests/test_pipeline.py agentflow/tests/test_doctor.py` added. Expected: PASS. `grep -rn GITLAB_NOT_AVAILABLE agentflow` prints nothing.
 
 ---
 

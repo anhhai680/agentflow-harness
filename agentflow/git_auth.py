@@ -22,8 +22,12 @@ import re
 import urllib.parse
 from collections.abc import Mapping
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from agentflow import forge, integrations, integrations_gitlab, integrations_run, layers
+
+if TYPE_CHECKING:
+    from agentflow.config import Config
 
 GIT_CONFIG_COUNT_LINE = "GIT_CONFIG_COUNT in agentflow's environment is not a number from 0 to 999; fix or unset it."
 
@@ -307,6 +311,23 @@ def github_source(repo: Path) -> str | None:
         return github_auth.source_name(github_auth.configured())
     except (layers.LayerError, github_auth.GitHubAuthError):
         return SOURCE_UNKNOWN
+
+
+def host_facts(cfg: Config, repo: Path) -> dict[str, str]:
+    """What a run's `run_started` records about its hosts, each only when it exists: the server of its own the run
+    begins on (`ghe_host`, `gitlab_host`: the connection's hostname) and the name of the source of each git token
+    (`github_git_auth`, `ghe_git_auth`, `gitlab_git_auth`). Never a token: it reads none."""
+    ghe = integrations.GHE in integrations.needs(cfg.hosts)
+    ghe_conn = integrations_run.ghe_connection_for(repo, cfg) if ghe else None
+    gitlab_conn = integrations_run.gitlab_connection_for(repo, cfg)  # None, and nothing read, for another forge
+    facts = {
+        "github_git_auth": github_source(repo),
+        "ghe_host": ghe_conn.hostname if ghe_conn else None,
+        "ghe_git_auth": ghe_source(repo) if ghe else None,
+        "gitlab_host": gitlab_conn.hostname if gitlab_conn else None,
+        "gitlab_git_auth": gitlab_source(repo) if gitlab_conn else None,
+    }
+    return {name: value for name, value in facts.items() if value is not None}
 
 
 def _azure_env(url: str, remote: forge.Remote) -> dict[str, str]:

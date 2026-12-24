@@ -28,7 +28,6 @@ from agentflow import (
 from agentflow.config import Config, load_config
 from agentflow.doctor import Check, render, run_checks
 from agentflow.integrations import (
-    GITLAB_NOT_AVAILABLE,
     NO_GITLAB_CONNECTION_LINE,
     PARKED_LINE,
     Switches,
@@ -51,7 +50,6 @@ CONNECTIONS = {
     "gitlab_enterprise": {"hostname": "gitlab.contoso.com", "path": "fabrikam", "token": "env:GL_PAT"},
 }
 HOSTNAMES = {"gitlab": "gitlab.com", "gitlab_enterprise": "gitlab.contoso.com"}
-NOT_YET_FIX = "you can set up and check the connection now; runs come in a later version"
 
 
 @pytest.fixture(autouse=True)
@@ -142,7 +140,7 @@ def test_connected(host, tmp_cfg, repo):
     gitlab_user(host)
     integrations_row, rows = rows_of(tmp_cfg, repo)
     assert rows[0] == Check("gitlab connection", "ok", f"{HOSTNAMES[host]}/fabrikam ({host}.connections[0])")
-    assert integrations_row == Check("integrations", "warn", GITLAB_NOT_AVAILABLE, NOT_YET_FIX)
+    assert integrations_row == Check("integrations", "ok", f"forge {host}, tracker {host}")
 
 
 def test_the_token_row(tmp_cfg, repo):

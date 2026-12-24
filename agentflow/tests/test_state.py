@@ -1496,7 +1496,11 @@ def test_a5_required_rows(run, etype, fields):
 
 def test_run_started_github_git_auth_is_optional(repo, cfg):
     plain = Run.create(cfg, repo, "feature", {"module": "crm"})
-    named = Run.create(cfg, repo, "feature", {"module": "crm"}, github_git_auth="gh")
+    named = Run.create(cfg, repo, "feature", {"module": "crm"}, host_facts={"github_git_auth": "gh"})
+    before = sorted(p.name for p in runs_root(repo).iterdir())
+    with pytest.raises(ValueError):  # a key outside the five would overwrite an event field: nothing is created
+        Run.create(cfg, repo, "feature", {"module": "crm"}, host_facts={"forge": "github"})
+    assert sorted(p.name for p in runs_root(repo).iterdir()) == before
     [plain_event] = [e for e in plain.events.read() if e["type"] == "run_started"]
     [named_event] = [e for e in named.events.read() if e["type"] == "run_started"]
     assert "github_git_auth" not in plain_event

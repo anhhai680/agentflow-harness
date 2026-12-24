@@ -63,7 +63,7 @@ from agentflow.autonomy import (
     runner_settles,
 )
 from agentflow import (
-    auto_merge, backlog_writes, claim_sync, claims_boards, constraint, doubt, finding_issues, git_auth, governor, graph_pin, integrations, integrations_run, layers, overlays, pack, platform_run, preflight, route_lane, run_env, safeio, slots, speculation,
+    auto_merge, backlog_writes, claim_sync, claims_boards, constraint, doubt, finding_issues, git_auth, governor, graph_pin, integrations_run, layers, overlays, pack, platform_run, preflight, route_lane, run_env, safeio, slots, speculation,
     work_source, worktree_cleanup_run, cross_review,
 )
 from agentflow.commit_checks import runner_head
@@ -166,7 +166,7 @@ def _free_branch(repo: Path, name: str) -> str:
 
 class StartRefused(Exception):
     """A run, dry run or explain was refused before anything existed: `line` is the one fixed sentence to print
-    (a parked or no-connection line of `integrations`, or `GITLAB_NOT_AVAILABLE`). The CLI exits 2."""
+    (a parked or no-connection line of `integrations`, or `GITLAB_NO_ISSUES`). The CLI exits 2."""
 
     def __init__(self, line: str) -> None:
         super().__init__(line)
@@ -175,11 +175,10 @@ class StartRefused(Exception):
 
 def start_refusal(cfg: Config, repo: Path, params: dict) -> str | None:
     """Why a run for `repo` may not start now, or None. A repository whose host is off or has no connection is
-    parked, and a GitLab one has no runs yet (`integrations_run.start_line`). It fails closed: a user file that cannot be
-    read refuses the start with the reason. Pure of side effects. `params` is kept for the callers: no pair is
-    refused by its parameters any more (an `--issue` on an Azure Boards tracker is a work item, issue-160)."""
+    parked, and a GitLab one cannot start from an issue yet (`integrations_run.start_line`, which reads `params`). It
+    fails closed: a user file that cannot be read refuses the start with the reason. Pure of side effects."""
     try:
-        line = integrations_run.start_line(cfg, repo)
+        line = integrations_run.start_line(cfg, repo, params)
     except layers.LayerError as exc:
         return str(exc)
     return line if line is not None else platform_run.sh_refusal()
@@ -242,12 +241,8 @@ def start(cfg: Config, repo: Path, pipeline: str, params: dict, opts: RunOptions
         # one hold of the slots lock: the check again, the run and its number, so a start that lost the last number
         # while it read its inputs raises `SlotsFull` with no run created
         with slots.starting(cfg, repo) as take:
-            ghe = integrations.GHE in integrations.needs(cfg.hosts)
-            conn = integrations_run.ghe_connection_for(repo, cfg) if ghe else None
             run = Run.create(cfg, repo, pipeline, params, run_id=claimed[0] if claimed else None,
-                             github_git_auth=git_auth.github_source(repo),
-                             ghe_host=conn.hostname if conn else None,
-                             ghe_git_auth=git_auth.ghe_source(repo) if ghe else None)
+                             host_facts=git_auth.host_facts(cfg, repo))
             if claimed:
                 claim_sync.record(cfg, run, claimed[1])
             take(run)

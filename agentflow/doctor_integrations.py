@@ -1,6 +1,6 @@
-"""The doctor's host rows. The first is `integrations`: the forge and tracker a repository uses, the parked line that
-says why a run cannot start, or a warning that runs are not available for it yet (issue-279, D19). `host_rows` picks
-the other hosts' rows. `doctor.run_checks` imports this module."""
+"""The doctor's host rows. The first is `integrations`: the forge and tracker a repository uses, or the parked line
+that says why a run cannot start (issue-279, D19). `host_rows` picks the other hosts' rows. `doctor.run_checks` imports
+this module."""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from agentflow.config import Config
 from agentflow.doctor import Check
 
 SETTINGS_FIX = "open Your settings → Integrations in `agentflow dashboard`"
-NOT_YET_FIX = "you can set up and check the connection now; runs come in a later version"
 
 
 def gitlab_fix(host: str, line: str) -> str:
@@ -26,14 +25,11 @@ def integrations_check(cfg: Config, repo: Path) -> Check:
     name = "integrations"
     try:
         parked = integrations_run.parked(cfg, repo)
-        line = None if parked is not None else integrations_run.start_line(cfg, repo)
     except layers.LayerError as exc:
         return Check(name, "fail", f"could not read the user file: {exc}", "repair the user file")
     if parked is not None:
         fix = gitlab_fix(parked.host, parked.line) if parked.host in integrations.GITLAB_KINDS else SETTINGS_FIX
         return Check(name, "fail", parked.line, fix)
-    if line == integrations.GITLAB_NOT_AVAILABLE:
-        return Check(name, "warn", line, NOT_YET_FIX)
     return Check(name, "ok", f"forge {cfg.hosts.forge}, tracker {cfg.hosts.tracker}")
 
 

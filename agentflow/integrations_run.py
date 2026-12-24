@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 import os
 import subprocess
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -161,13 +162,15 @@ def parked(cfg: Config, repo: Path) -> Parked | None:
     return found if isinstance(found, Parked) else None
 
 
-def start_line(cfg: Config, repo: Path) -> str | None:
-    """The line that refuses a start for `repo`, or None: `parked`'s line, whatever its host, else
-    `GITLAB_NOT_AVAILABLE` for a GitLab pair, which has no runs yet. It raises what `parked` raises."""
+def start_line(cfg: Config, repo: Path, params: Mapping[str, object] | None = None) -> str | None:
+    """The line that refuses a start for `repo`, or None: `parked`'s line, whatever its host, else `GITLAB_NO_ISSUES`
+    for a GitLab pair whose `params` name an `issue`, which it cannot read yet. It raises what `parked` raises."""
     found = parked(cfg, repo)
     if found is not None:
         return found.line
-    return integrations.GITLAB_NOT_AVAILABLE if cfg.hosts.forge in integrations.GITLAB_KINDS else None
+    if cfg.hosts.forge in integrations.GITLAB_KINDS and (params or {}).get("issue") not in (None, ""):
+        return integrations.GITLAB_NO_ISSUES
+    return None
 
 
 # --------------------------------------------------------------------------- owed writes (a host that is off)
