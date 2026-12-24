@@ -75,11 +75,11 @@ Order: 1–3 together, then 4, then 5 and 6 together, then 7 and 10 together, th
   - `vuln_start.check(cfg: Config, lane: str, params: Mapping, from_phase: str | None) -> None`: raises today's `ValueError`s with today's exact text and order
   - `vuln.pr_lines` stays as a delegator with an import inside the function. `vuln.TARGET_MAX` stays defined in `vuln.py`, and `vuln_pr` imports it. `vuln.code_change_paths` stays where it is.
 
-- [ ] **Step 1: Record the baseline.** Run: `T agentflow/tests/test_vuln.py agentflow/tests/test_vuln_lane.py agentflow/tests/test_vuln_pin_lane.py agentflow/tests/test_vuln_major.py` — Expected: PASS
-- [ ] **Step 2: Move `SCOPE_SHOWN`, `_code`, `_probe_line`, `_versions`, `_review_line` and the body of `pr_lines` to `vuln_pr.py`**, unchanged. `pin_lane` uses `vuln_pr.code` and `vuln_pr.TARGET_MAX`.
-- [ ] **Step 3: Move the vuln checks of `pipeline.start` (lines 210–231) into `vuln_start.check`**, unchanged, and call it from the same place. `_past_triage` moves too if nothing else uses it.
-- [ ] **Step 4: Run Step 1's command, `T agentflow/tests/test_pipeline.py agentflow/tests/test_auto_merge.py`, lint and the portability gate.** Expected: PASS, with no test file changed. `wc -l agentflow/vuln.py agentflow/pipeline.py`: under 1,000, and under 1,347.
-- [ ] **Step 5: Commit** — `Move the vuln PR section and start checks into their own modules`
+- [x] **Step 1: Record the baseline.** Run: `T agentflow/tests/test_vuln.py agentflow/tests/test_vuln_lane.py agentflow/tests/test_vuln_pin_lane.py agentflow/tests/test_vuln_major.py` — Expected: PASS
+- [x] **Step 2: Move `SCOPE_SHOWN`, `_code`, `_probe_line`, `_versions`, `_review_line` and the body of `pr_lines` to `vuln_pr.py`**, unchanged. `pin_lane` uses `vuln_pr.code` and `vuln_pr.TARGET_MAX`.
+- [x] **Step 3: Move the vuln checks of `pipeline.start` (lines 210–231) into `vuln_start.check`**, unchanged, and call it from the same place. `_past_triage` moves too if nothing else uses it.
+- [x] **Step 4: Run Step 1's command, `T agentflow/tests/test_pipeline.py agentflow/tests/test_auto_merge.py`, lint and the portability gate.** Expected: PASS, with no test file changed. `wc -l agentflow/vuln.py agentflow/pipeline.py`: under 1,000, and under 1,347.
+- [x] **Step 5: Commit** — `Move the vuln PR section and start checks into their own modules`
 
 ### Task 2: Move the alert cards out of `backlog.py`
 

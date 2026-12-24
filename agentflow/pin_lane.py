@@ -15,7 +15,7 @@ from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal
 
-from agentflow import gitops, safeio, vuln
+from agentflow import gitops, safeio, vuln, vuln_pr
 from agentflow.gates import GateResult
 from agentflow.gitops import GitError
 from agentflow.guards import snapshot
@@ -211,11 +211,11 @@ def _pin_line(cfg: Config | None, run: Run, alert: Mapping, pushed_tree: str) ->
         return unchecked
     if mode != "required":
         return f"Pin: not required ({'minor' if mode == 'optional' else 'major'} bump)"
-    pin = vuln._code(clean_fact(f"{passed['fields'][0]} = {passed['version']}"))
-    parent = clean_fact(str((_triage_facts(run) or {}).get("parent") or ""))[:vuln.TARGET_MAX]
+    pin = vuln_pr.code(clean_fact(f"{passed['fields'][0]} = {passed['version']}"))
+    parent = clean_fact(str((_triage_facts(run) or {}).get("parent") or ""))[:vuln_pr.TARGET_MAX]
     via = ""
     if parent.replace("`", "").strip() and parent != "none":
-        via = f"; via {vuln._code(parent)}, from the triage"
+        via = f"; via {vuln_pr.code(parent)}, from the triage"
     return f"Pin: {pin} (not listed in the root package.json{via})"
 
 
