@@ -427,7 +427,7 @@ def setup(flow, monkeypatch, fake, *, kind="gitlab", token="env", git_auth="toke
 
 It writes the user file and the token, sets the fake's environment, patches `integrations_run._origin_url` to the project's URL while git keeps the local bare `origin`, sets `receive.advertisePushOptions` to `true` on that bare repository, and configures the pack with `autonomy.residual_findings: carry` and `backlog.claim_ref: branch` on autopilot. The `gh` first on `PATH` fails the test when it is called.
 
-- [ ] **Step 1: Write the failing tests** in `test_gitlab_run.py`
+- [x] **Step 1: Write the failing tests** in `test_gitlab_run.py`
 
 ```python
 @pytest.mark.parametrize("kind", KINDS)
@@ -451,16 +451,16 @@ def test_a_feature_run_ends_with_a_ready_mr(flow_repo, monkeypatch, fake, kind):
 - `test_the_merge_state_may_stay_unknown`: `detailed_merge_status: checking` throughout doesn't stop the run.
 - `test_ci_lines`, on plain events: `ci_round` lines as today; then the GitLab line for the last `ci_not_watched` only; nothing for a reason of `azure_repos`.
 
-- [ ] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gitlab_run.py --import-mode=prepend -q`. Expected: FAIL (the `ci` step stops with `GITLAB_NO_CI`)
+- [x] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gitlab_run.py --import-mode=prepend -q`. Expected: FAIL (the `ci` step stops with `GITLAB_NO_CI`)
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
   - Move `_ci_unwatched` to `CIUnwatchedLane`, with `reason=self.cfg.hosts.forge` and a docstring that says GitLab takes it until L3. `CILane` inherits the mixin.
   - In `run_ci`, on a GitLab forge: a run that already has `pr_marked_ready` finishes at once, whatever `ci.auto_merge` says; otherwise return `_ci_unwatched(key, url)` before the `while` loop.
   - In `_ready`, leave out "CI passed, but " when the pushed sha has a `ci_not_watched` event.
   - Move `_ci_lines` to `pr_ci_lines.ci_lines`. The new line is a list item (`- agentflow did not watch …`), like the lines beside it, with Design §5's text.
   - `ci_lane.py` stays under 1,000 lines and `feature_lane.py` gets shorter.
 
-- [ ] **Step 4: Run them again**, with `agentflow/tests/test_ci.py agentflow/tests/test_azure_lane.py agentflow/tests/test_azure_repos_run.py` added. Expected: PASS
+- [x] **Step 4: Run them again**, with `agentflow/tests/test_ci.py agentflow/tests/test_azure_lane.py agentflow/tests/test_azure_repos_run.py` added. Expected: PASS
 
 ---
 
