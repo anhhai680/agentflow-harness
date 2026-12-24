@@ -434,7 +434,7 @@ Spec: Design §6 (last bullet).
 - Consumes: `UserSettings.gitlab`, `UserSettings.gitlab_enterprise`.
 - Produces: five more names in `run_env.TOKEN_FLOOR`; `floor_names` also covers the `env:NAME` of both lists.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 GITLAB_NAMES = ["GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "GITLAB_PRIVATE_TOKEN", "GL_TOKEN", "CI_JOB_TOKEN"]
@@ -458,14 +458,14 @@ def test_a_gitlab_token_named_path_keeps_path():
     assert run_env.floor_names({"PATH": "x"}) == set()
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_run_env.py --import-mode=prepend -q`
 Expected: FAIL (an empty set)
 
-- [ ] **Step 3: Implement.** Turn `_ghe_env_names(settings)` into `_listed_env_names(block: dict) -> frozenset[str]`, which reads one raw `connections` list, and join it over the three blocks in `_load_connection_env_names`.
+- [x] **Step 3: Implement.** Turn `_ghe_env_names(settings)` into `_listed_env_names(block: dict) -> frozenset[str]`, which reads one raw `connections` list, and join it over the three blocks in `_load_connection_env_names`.
 
-- [ ] **Step 4: Run the command of Step 2.** Expected: PASS, the GitHub Enterprise cases unchanged. Then lint and the `portability` gate.
+- [x] **Step 4: Run the command of Step 2.** Expected: PASS, the GitHub Enterprise cases unchanged. Then lint and the `portability` gate.
 
 ---
 
