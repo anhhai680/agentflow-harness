@@ -304,7 +304,7 @@ def test_cli_flag_explain_and_spawn(...): ...
 - `Shared id: <ids> also belong to <package> in <manifest>; the run cannot clear while the skipped one is still reported`
 - at the end, `Entries that match no target: <n>`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_a_batch_triage_has_one_block_per_target(flow_repo): ...       # the headings, "Target version:" twice; the event's two `targets` rows, facts == {}
@@ -322,11 +322,11 @@ def test_nothing_is_speculated_past_a_skip(flow_repo): ...             # specula
 def test_a_single_run_with_a_skip(flow_repo): ...                      # today's page plus one `Skip:` row; it asks too
 ```
 
-- [ ] **Step 2: Run** `T agentflow/tests/test_vuln_batch_triage.py` — Expected: FAIL
-- [ ] **Step 3: Implement.** `_render_triage` picks the batch form with `is_batch`, and a run whose `alert.json` can't be read keeps today's form. In `settle`, the condition becomes `needs_approval(phase) or vuln_batch.proposed_skips(self.run.events.read(), name)`; it stays line-neutral.
-- [ ] **Step 4: Security checks:** each model value goes through `clean_fact` on its own line; a skip is shown before the approval that applies it; `approved_skips` is the only path from a skip to a removal.
-- [ ] **Step 5: Run** `T agentflow/tests/test_vuln_batch_triage.py agentflow/tests/test_vuln_lane.py agentflow/tests/test_vuln_bump.py agentflow/tests/test_vuln_major.py agentflow/tests/test_approval_ramp.py agentflow/tests/test_speculation.py`, lint and the portability gate — Expected: PASS
-- [ ] **Step 6: Commit** — `Triage each target of a vuln run, and let only a person approve a skip`
+- [x] **Step 2: Run** `T agentflow/tests/test_vuln_batch_triage.py` — Expected: FAIL
+- [x] **Step 3: Implement.** `_render_triage` picks the batch form with `is_batch`, and a run whose `alert.json` can't be read keeps today's form. In `settle`, the condition becomes `needs_approval(phase) or vuln_batch.proposed_skips(self.run.events.read(), name)`; it stays line-neutral.
+- [x] **Step 4: Security checks:** each model value goes through `clean_fact` on its own line; a skip is shown before the approval that applies it; `approved_skips` is the only path from a skip to a removal.
+- [x] **Step 5: Run** `T agentflow/tests/test_vuln_batch_triage.py agentflow/tests/test_vuln_lane.py agentflow/tests/test_vuln_bump.py agentflow/tests/test_vuln_major.py agentflow/tests/test_approval_ramp.py agentflow/tests/test_speculation.py`, lint and the portability gate — Expected: PASS
+- [x] **Step 6: Commit** — `Triage each target of a vuln run, and let only a person approve a skip`
 
 ### Task 7: The probe proves each target
 

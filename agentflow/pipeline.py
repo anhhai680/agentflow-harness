@@ -64,7 +64,7 @@ from agentflow.autonomy import (
 )
 from agentflow import (
     auto_merge, backlog_writes, claim_sync, claims_boards, constraint, doubt, finding_issues, git_auth, governor, graph_pin, integrations, integrations_run, layers, overlays, pack, platform_run, preflight, route_lane, run_env, safeio, slots, speculation,
-    work_source, worktree_cleanup_run, cross_review, vuln_start,
+    work_source, worktree_cleanup_run, cross_review, vuln_start, vuln_batch,
 )
 from agentflow.commit_checks import runner_head
 from agentflow.conditions import Ctx, evaluate, fmt, make_ctx
@@ -95,7 +95,7 @@ from agentflow.issue_status import mark, release
 from agentflow.lanes import Executor, Outcome, footer_next
 from agentflow.state import MARKED_DONE_SKIP, TERMINAL, Run, engine_refusal, speculating
 
-TRIAGE_PAGE_LIMIT = 20_000  # bytes of `triage.md` the approval page carries
+TRIAGE_PAGE_LIMIT = 2_000_000  # bytes of `triage.md` the approval page carries: 100 targets, so no skip is cut off
 DEFAULT_SHOW = ["handoff", "diff", "step_results", "skipped_steps", "gates", "review_findings"]
 DONE_STEPS = ("done", "unchanged")
 
@@ -130,7 +130,7 @@ def _governor_key(phase: str) -> str:
 
 
 def needs_approval(phase: Phase) -> bool:
-    """Whether a human approves `phase` once it ran: its own `needs_approval` in `config.yaml`, nothing else."""
+    """Whether `config.yaml` has a human approve `phase` once it ran. `_Loop.settle` also asks when its triage skips."""
     return phase.needs_approval
 
 
@@ -622,7 +622,7 @@ class _Loop:
                 return outcome, ran
 
     def settle(self, names: list[str], index: int, executor: Executor) -> str | None:
-        """The phase's steps are finished: wait for its human, or go on by itself once nothing blocks it.
+        """The phase's steps are finished: wait for its human (always, on a triage skip), or go on once nothing blocks.
 
         Blocking findings get a refine round the runner opens itself, up to `autonomy.finding_rounds`.
         After those, the findings go to a human on the phase's approval page. A phase with a `reconciles` step gets
@@ -636,7 +636,7 @@ class _Loop:
             walked, outcome = self.settle_doubt(names, index, executor, lane)
             if walked:
                 return outcome
-        if needs_approval(phase):
+        if needs_approval(phase) or vuln_batch.proposed_skips(self.run.events.read(), name):
             if self.held_back(name):
                 return "awaiting_approval"
             # imported here: approval_ramp reads the scorecard, which reads `retro`, which imports this module
