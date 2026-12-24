@@ -85,7 +85,7 @@ Spec: C2, Design §2 (first three bullets).
 **Interfaces:**
 - Produces: `forge.GITLAB = "gitlab"`, `forge.GITLAB_ENTERPRISE = "gitlab_enterprise"`, `Remote.parse(url, enterprise_hosts=frozenset(), gitlab_hosts=frozenset())`, `host_of(url, enterprise_hosts=frozenset(), gitlab_hosts=frozenset())`. For a GitLab remote `owner` holds every segment but the last, joined with `/`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 GL = frozenset({"gitlab.contoso.com"})
@@ -122,18 +122,18 @@ def test_gitlab_com_is_never_an_enterprise_host():
     assert host_of("https://github.com/a/b", frozenset(), frozenset({"github.com"})) == "github"
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_forge.py --import-mode=prepend -q`
 Expected: FAIL (`unexpected keyword argument 'gitlab_hosts'`)
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 Add `_gitlab(segments: list[str], kind: str, hostname: str) -> Remote | None`: at least two segments, none equal to `-`, the last without `.git` and not empty. In `parse`, add `gitlab.com` and `gitlab_hosts` to the SCP allow-list and test both after the built-in hosts and `enterprise`, in the `https` and `ssh` branches (`ssh` needs the user `git`). Update the docstrings and the comment on `hostname`.
 
-- [ ] **Step 4: Check that no caller changes.** Run `grep -rn "Remote.parse\|host_of(" agentflow --include="*.py"` and confirm that each caller outside `tests/` compares `remote.host` with the kind it wants. If one doesn't, stop and report it.
+- [x] **Step 4: Check that no caller changes.** Run `grep -rn "Remote.parse\|host_of(" agentflow --include="*.py"` and confirm that each caller outside `tests/` compares `remote.host` with the kind it wants. If one doesn't, stop and report it.
 
-- [ ] **Step 5: Run and see them pass**
+- [x] **Step 5: Run and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_forge.py agentflow/tests/test_forge_ghe.py agentflow/tests/test_host_seams.py --import-mode=prepend -q`
 Expected: PASS. Then lint and the `portability` gate.
