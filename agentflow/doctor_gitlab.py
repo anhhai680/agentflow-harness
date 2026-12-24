@@ -25,4 +25,12 @@ def gitlab_checks(cfg: Config, repo: Path, on: integrations.Switches) -> list[Ch
     if conn is None:
         line = integrations.NO_GITLAB_CONNECTION_LINE[host]
         return [Check(name, "fail", line, gitlab_fix(host, line))]
-    return [Check(name, "ok", f"{conn.hostname}/{conn.path} ({host}.connections[{conn.index}])")]
+    rows = [Check(name, "ok", f"{conn.hostname}/{conn.path} ({host}.connections[{conn.index}])")]
+    from agentflow import gitlab_auth
+
+    try:
+        gitlab_auth.token(conn)
+    except gitlab_auth.GitLabAuthError as exc:
+        return [*rows, Check("gitlab token", "fail", str(exc), exc.fix)]
+    rows.append(Check("gitlab token", "ok", gitlab_auth.source_label(conn.token)))
+    return rows

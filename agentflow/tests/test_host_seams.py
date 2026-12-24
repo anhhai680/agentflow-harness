@@ -334,17 +334,33 @@ AZURE_CLIENT_IMPORTERS = {
 AZURE_CLIENT_REQUIRED = {"doctor.py", "integrations_view.py", "forge_azure.py", "tracker_azure.py", "claims_boards.py"}
 
 
-def _imports_azure_client(tree: ast.Module) -> bool:
-    """Any `import`/`from ... import` of `ado_http` or `ado_auth`, at the top level or inside a function."""
+def _imports_azure_client(tree: ast.Module, client: set[str] = AZURE_CLIENT) -> bool:
+    """Any `import`/`from ... import` of a `client` module (`ado_http` or `ado_auth` unless another set is given), at
+    the top level or inside a function."""
     for node in ast.walk(tree):
-        if isinstance(node, ast.Import) and any(a.name.split(".")[-1] in AZURE_CLIENT for a in node.names):
+        if isinstance(node, ast.Import) and any(a.name.split(".")[-1] in client for a in node.names):
             return True
         if isinstance(node, ast.ImportFrom):
-            if (node.module or "").split(".")[-1] in AZURE_CLIENT:
+            if (node.module or "").split(".")[-1] in client:
                 return True
-            if (node.module or "") in ("agentflow", "") and any(a.name in AZURE_CLIENT for a in node.names):
+            if (node.module or "") in ("agentflow", "") and any(a.name in client for a in node.names):
                 return True
     return False
+
+
+# -- the GitLab client is imported only by its doctor rows until runs exist (issue-279) --------------------------------
+
+GITLAB_CLIENT = {"gitlab_http", "gitlab_auth"}
+
+
+def test_only_doctor_gitlab_imports_the_gitlab_client():
+    found = {
+        path.name
+        for path in _engine_modules()
+        if path.name not in {"gitlab_http.py", "gitlab_auth.py"}
+        and _imports_azure_client(ast.parse(path.read_text(encoding="utf-8")), GITLAB_CLIENT)
+    }
+    assert found == {"doctor_gitlab.py"}
 
 
 def test_only_these_modules_import_the_azure_client():

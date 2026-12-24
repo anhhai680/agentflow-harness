@@ -12,7 +12,7 @@ import pytest
 import yaml
 from conftest import ROOT, run_git, user_config_file
 
-from agentflow import doctor_gitlab, integrations_run
+from agentflow import doctor_gitlab, gitlab_auth, integrations_run, platform_compat
 from agentflow.config import Config, load_config
 from agentflow.doctor import Check, run_checks
 from agentflow.integrations import (
@@ -21,6 +21,7 @@ from agentflow.integrations import (
     PARKED_LINE,
     Switches,
 )
+from agentflow.integrations_gitlab import GitLabConnection
 
 ENGINE_BIN = Path(__file__).resolve().parent / "bin"
 SYSTEM_PATH = os.environ.get("PATH", "")
@@ -50,9 +51,11 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("GL_PAT", "GL-SENTINEL-TOKEN-4b1e")
     monkeypatch.setenv("FAKE_GH_LOG", str(tmp_path / "gh.log"))
     integrations_run._ORIGINS.clear()  # the repository's origin is read once per process
+    gitlab_auth._CACHE.clear()
     run_git(tmp_path, "init", "-q", "-b", "main")
     yield tmp_path
     integrations_run._ORIGINS.clear()
+    gitlab_auth._CACHE.clear()
 
 
 def origin(repo: Path, url: str) -> None:
@@ -115,6 +118,23 @@ def test_connected(host, tmp_cfg, repo):
     integrations_row, rows = rows_of(tmp_cfg, repo)
     assert rows[0] == Check("gitlab connection", "ok", f"{HOSTNAMES[host]}/fabrikam ({host}.connections[0])")
     assert integrations_row == Check("integrations", "warn", GITLAB_NOT_AVAILABLE, NOT_YET_FIX)
+
+
+def test_the_token_row(tmp_cfg, repo):
+    origin(repo, URLS["gitlab"])
+    write_user(gitlab={"enabled": True, "connections": [{"path": "fabrikam", "token": "file"}]})
+    path = gitlab_auth.token_file(GitLabConnection(0, "gitlab", "gitlab.com", "fabrikam", "file", "token"))
+    _, rows = rows_of(tmp_cfg, repo)
+    assert [(c.name, c.status) for c in rows] == [("gitlab connection", "ok"), ("gitlab token", "fail")]
+    assert str(path) in rows[1].fix and str(path) not in rows[1].detail
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.touch(mode=0o600)  # by hand, as the fix says
+    path.write_text("GL-SENTINEL-TOKEN-4b1e\n", encoding="utf-8")
+    platform_compat.make_owner_only(path, directory=False)
+    _, rows = rows_of(tmp_cfg, repo)
+    assert rows[1] == Check("gitlab token", "ok", "the token file")
+    assert "GL-SENTINEL-TOKEN-4b1e" not in repr(rows)
 
 
 def test_a_user_file_that_cannot_be_read(tmp_cfg, repo):

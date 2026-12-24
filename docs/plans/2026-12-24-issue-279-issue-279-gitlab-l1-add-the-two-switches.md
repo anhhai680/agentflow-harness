@@ -682,7 +682,7 @@ Spec: C5, Design §6, D2, D20, D21, D24. Template: `ghe_auth.py`.
 - Consumes: `token_store.KeychainItem`, `read_keychain(item, fail)`, `read_file(path, fail)`, `platform_name()`, `keychain_tool()`; `pack.user_state_root()`; `GitLabConnection`.
 - Produces: C5 exactly. No `store` and no `forget`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 CONN = GitLabConnection(0, "gitlab", "gitlab.com", "fabrikam", "file", "token")
@@ -736,16 +736,16 @@ def test_only_doctor_gitlab_imports_the_gitlab_client():
     assert found == {"doctor_gitlab.py"}   # modules other than gitlab_auth.py and gitlab_http.py that import either one
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gitlab_auth.py agentflow/tests/test_doctor_gitlab.py agentflow/tests/test_host_seams.py --import-mode=prepend -q`
 Expected: FAIL (`No module named 'agentflow.gitlab_auth'`)
 
-- [ ] **Step 3: Implement `gitlab_auth.py`** in the shape of `ghe_auth.py`: `_CACHE` keyed on hostname, path, source and the user file's mtime, a lock, `_checked`, and `_error(kind, conn)`. The token pattern is `[A-Za-z0-9_.-]{1,512}`. Hash the UTF-8 text `account(conn)`. The fix for `file` gives the full path; the fix for `keychain` names the item as the tests say. `source_label` and the row's detail stay short; only the fix holds a path.
+- [x] **Step 3: Implement `gitlab_auth.py`** in the shape of `ghe_auth.py`: `_CACHE` keyed on hostname, path, source and the user file's mtime, a lock, `_checked`, and `_error(kind, conn)`. The token pattern is `[A-Za-z0-9_.-]{1,512}`. Hash the UTF-8 text `account(conn)`. The fix for `file` gives the full path; the fix for `keychain` names the item as the tests say. `source_label` and the row's detail stay short; only the fix holds a path.
 
-- [ ] **Step 4: Add the `gitlab token` row** to `gitlab_checks`, importing `gitlab_auth` inside the function and after the connection is found. A failure ends the list.
+- [x] **Step 4: Add the `gitlab token` row** to `gitlab_checks`, importing `gitlab_auth` inside the function and after the connection is found. A failure ends the list.
 
-- [ ] **Step 5: Run the command of Step 2.** Expected: PASS. Then lint and the `portability` gate.
+- [x] **Step 5: Run the command of Step 2.** Expected: PASS. Then lint and the `portability` gate.
 
 ---
 
