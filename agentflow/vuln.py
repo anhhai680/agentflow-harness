@@ -902,12 +902,14 @@ def review_dependencies(cfg: Config, run: Run, worktree: Path, key: str, head: s
     `off` when `vuln.dependency_review` is false or `run` is not a vuln run (nothing is asked or recorded); `accepted`
     when a person approved the stop a failing review of this same `head` raised on `key` (nothing is asked again);
     otherwise one `gh api <REVIEW_API>/<base>...<head>` (a GET on the repository's host; both full 40-hex shas, checked
-    first), read by `review_changes` against the run's package (`alert.json`) and `vuln.min_severity`: `ok`,
-    `new_advisory` when the head adds an advisory at or above it, or `dependency_review_failed` for a host error, a
-    reply that is not the documented shape or shows no change to the package yet, or a sha that cannot be read. It
+    first), read by `review_changes` against `vuln.min_severity` and the run's package (`alert.json`; in a batch run
+    each kept target's): `ok`, `new_advisory` when the head adds an advisory at or above it, or
+    `dependency_review_failed` for a host error, a reply that is not the documented shape or shows no change to one of
+    those packages yet, or a sha that cannot be read. It
     fails closed: only `ok` and `accepted` let the pull request be marked ready. Each verdict but `off` and `accepted`
     is a `dependency_reviewed` event. Host text reaches the summary and the event only as `review_changes`' validated
     fields or an error, and each passes `hitl.clean_fact`."""
+    from agentflow import vuln_batch  # it imports this module
     from agentflow.forge_github import HostError, gh_json, host_kw
     from agentflow.gitops import commit_at
     from agentflow.hitl import clean_fact
@@ -933,7 +935,13 @@ def review_dependencies(cfg: Config, run: Run, worktree: Path, key: str, head: s
         try:
             alert = read_alert(run.dir)
             reply = gh_json(["api", f"{REVIEW_API}/{base}...{head}"], cwd=worktree, **host_kw(worktree, cfg))
-            hits = review_changes(reply, floor, str(alert.get("package") or ""), str(alert.get("ecosystem") or ""))
+            packages = [(str(alert.get("package") or ""), str(alert.get("ecosystem") or ""))]
+            if vuln_batch.is_batch(alert):
+                packages = [(t.package, t.ecosystem) for t in vuln_batch.standing(alert, events).kept]
+            if not packages:
+                raise AlertError("the run keeps no target to review")
+            # every call returns the reply's hits, whichever package it looks for, so one of them is kept
+            hits = [review_changes(reply, floor, package, ecosystem) for package, ecosystem in packages][0]
         except (HostError, AlertError) as exc:
             error = clean_fact(str(exc))
     hits = [{field: clean_fact(str(hit[field])) for field in ("ghsa", "severity", "package", "version", "manifest")}

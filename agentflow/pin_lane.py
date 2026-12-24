@@ -5,17 +5,18 @@ The check runs after a clean probe at `patch` (a refusal goes to the step's fix 
 refusal stops for a person), and `recheck` is the audit's and each later push's door to it. A check that can't run
 never passes: it stops for a person, and approving the stop only runs it again. Each verdict is one `pin_checked`
 event, bound to the tree it read. Direct or transitive is read at the run's fork commit; the pins it compares with are
-the merge base's. The work tree's `package.json` is untrusted: it is never read through a symlink, and nothing is
-written."""
+the merge base's. In a batch run (`vuln_batch`) one check covers every kept target, each in its own manifest's folder,
+and passes only when all of them do. The work tree's `package.json` is untrusted: it is never read through a symlink,
+and nothing is written."""
 
 from __future__ import annotations
 
 import subprocess
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
-from agentflow import gitops, safeio, vuln, vuln_pr
+from agentflow import gitops, safeio, vuln, vuln_batch, vuln_pr
 from agentflow.gates import GateResult
 from agentflow.gitops import GitError
 from agentflow.guards import snapshot
@@ -25,6 +26,7 @@ from agentflow.transitive_pin import (
     MANIFEST_MAX,
     OK,
     REFUSED,
+    REQUIRED,
     PinRule,
     Verdict,
     check,
@@ -48,44 +50,55 @@ class _CannotRun(Exception):
     """The check can't be made. Its text is the reason: one line, bounded."""
 
 
+class _Row(NamedTuple):
+    """The verdict on one target; `mode` is "" when it got no rule."""
+
+    package: str
+    manifest: str
+    mode: str
+    verdict: Verdict
+
+
 def current_rule(cfg: Config, run: Run) -> PinRule | None:
-    """The run's pin rule; None when nothing is checked, before the triage, and where the alert can't decide."""
+    """The run's pin rule: a `required` one if any kept target has one, else the first. None when nothing is checked,
+    before the triage, and where the alert can't decide."""
     worktree = str(run.state.get("worktree") or "")
     if not worktree or not _applies(cfg, run):
         return None
     try:
-        found = _rule(run, _alert(run), Path(worktree))
+        found = _rules(run, _alert(run), Path(worktree))
     except (_CannotRun, *_GIT_ERRORS):
         return None
-    return found[0] if found else None
+    rules = [ruled[0] for _, ruled in found if not isinstance(ruled, Verdict)]
+    return next((rule for rule in rules if rule.mode == REQUIRED), rules[0] if rules else None)
 
 
 def run_check(cfg: Config, run: Run, worktree: Path, key: str) -> Verdict | None:
-    """Check the work tree's `package.json` and record one `pin_checked`; None, with no event, when nothing is
-    checked."""
+    """Check the work tree's `package.json` of each target and record one `pin_checked`; None, with no event, when
+    nothing is checked."""
     if not _applies(cfg, run):
         return None
-    package, mode, tree = "", "", None
+    batch, package, tree = False, "", ""
+    rows: list[_Row] = []
+    verdict = None
     try:
         alert = _alert(run)
-        package = _package(alert)
-        found = _rule(run, alert, worktree)
-        if found is None:
+        batch = vuln_batch.is_batch(alert)
+        package = "" if batch else _package(alert)
+        found = _rules(run, alert, worktree)
+        if not found:
             return None
-        rule, folder = found
-        mode = rule.mode
-        _require_standalone(run, worktree, folder)
-        tree = snapshot(worktree)  # before the manifest is read: the verdict is about this tree or a later one
-        base = _blob_text(worktree, _comparison_sha(run), _join(folder, "package.json"))
-        verdict = check(rule, _head_text(worktree, folder), base)
-    except _CannotRun as exc:
-        verdict = Verdict(CANNOT_RUN, str(exc))
-    except _GIT_ERRORS as exc:
-        verdict = Verdict(CANNOT_RUN, f"git could not read the repository ({type(exc).__name__})")
-    if tree is None:
-        tree = _tree_or_empty(worktree)
-    run.emit("pin_checked", key=key, ok=verdict.status == OK, status=verdict.status, tree=tree, package=package,
-             mode=mode, fields=list(verdict.fields), version=verdict.version, reason=verdict.reason)
+        tree = snapshot(worktree)  # before a manifest is read: the verdicts are about this tree or a later one
+        rows = _judged(run, worktree, found)
+    except (_CannotRun, *_GIT_ERRORS) as exc:
+        verdict = _cannot_run(exc)
+    verdict = verdict or (_overall(rows) if batch else rows[0].verdict)
+    modes = [row.mode for row in rows if row.mode]
+    mode = REQUIRED if REQUIRED in modes else next(iter(modes), "")
+    each = {"targets": [_event_row(row) for row in rows]} if batch else {}
+    run.emit("pin_checked", key=key, ok=verdict.status == OK, status=verdict.status,
+             tree=tree or _tree_or_empty(worktree), package=package, mode=mode, fields=list(verdict.fields),
+             version=verdict.version, reason=verdict.reason, **each)
     return verdict
 
 
@@ -161,15 +174,42 @@ def _folder(alert: Mapping) -> str:
     raise _CannotRun("alert.json names no manifest path that is relative and stays in the repository")
 
 
-def _rule(run: Run, alert: Mapping, repo: Path) -> tuple[PinRule, str] | None:
-    """(the rule, the alert's folder), or None for a package nothing is checked for."""
+def _targets(run: Run, alert: Mapping) -> list[tuple[Mapping, Mapping | None]]:
+    """(a target as `alert.json` names it, its triage facts) for each one to check: the alert itself, or in a batch
+    run each kept target with its row of the last triage."""
+    if not vuln_batch.is_batch(alert):
+        return [(alert, _triage_facts(run))]
+    try:
+        kept = vuln_batch.standing(alert, run.events.read()).kept
+    except vuln.AlertError as exc:
+        raise _CannotRun("alert.json names no usable targets") from exc
+    rows = _last_triage(run).get("targets")
+    facts = {(row.get("ecosystem"), row.get("package"), row.get("manifest")): row.get("facts")
+             for row in (rows if isinstance(rows, list) else []) if isinstance(row, Mapping)}
+    return [(target.row(), found if isinstance(found := facts.get(target.key), Mapping) else None) for target in kept]
+
+
+def _rules(run: Run, alert: Mapping, repo: Path) -> list[tuple[Mapping, tuple[PinRule, str] | Verdict]]:
+    """Each target that is checked, with its (rule, folder), or with the verdict that says why it has none."""
+    found: list[tuple[Mapping, tuple[PinRule, str] | Verdict]] = []
+    for target, facts in _targets(run, alert):
+        try:
+            ruled: tuple[PinRule, str] | Verdict | None = _rule(run, target, facts, repo)
+        except (_CannotRun, *_GIT_ERRORS) as exc:
+            ruled = _cannot_run(exc)
+        if ruled is not None:
+            found.append((target, ruled))
+    return found
+
+
+def _rule(run: Run, alert: Mapping, facts: Mapping | None, repo: Path) -> tuple[PinRule, str] | None:
+    """(the rule, the manifest's folder) of one target, or None for a package nothing is checked for."""
     ecosystem, package = alert.get("ecosystem"), _package(alert)
     if ecosystem not in vuln.ECOSYSTEMS or not package:
         raise _CannotRun("alert.json names no usable ecosystem or package")
     folder = _folder(alert)
     if ecosystem != "npm":
         return None
-    facts = _triage_facts(run)
     if facts is None:
         raise _CannotRun("the run has no usable triage (no triage_rendered event)")
     advisories = alert.get("advisories")
@@ -179,10 +219,63 @@ def _rule(run: Run, alert: Mapping, repo: Path) -> tuple[PinRule, str] | None:
     return None if rule is None else (rule, folder)
 
 
+def _judged(run: Run, worktree: Path,
+            found: list[tuple[Mapping, tuple[PinRule, str] | Verdict]]) -> list[_Row]:
+    """The verdict on each of `found`. A folder's manifests are read and refused once. The other rules of the same
+    folder are `check`'s `also`, so an entry one rule lets pass is judged by its own."""
+    ruled = [r for _, r in found if not isinstance(r, Verdict)]
+    manifests: dict[str, tuple[str | None, str | None] | Verdict] = {}
+    rows = []
+    for target, mine in found:
+        mode, verdict = "", mine
+        if not isinstance(mine, Verdict):
+            rule, folder = mine
+            if folder not in manifests:
+                manifests[folder] = _manifests(run, worktree, folder)
+            read = manifests[folder]
+            also = {other.package for other, theirs in ruled if theirs == folder} - {rule.package}
+            mode, verdict = rule.mode, read if isinstance(read, Verdict) else check(rule, *read, also)
+        rows.append(_Row(_package(target), str(target.get("manifest") or ""), mode, verdict))
+    return rows
+
+
+def _manifests(run: Run, worktree: Path, folder: str) -> tuple[str | None, str | None] | Verdict:
+    """The texts of `folder`'s `package.json` in the work tree and at the merge base, or why they can't be judged."""
+    try:
+        _require_standalone(run, worktree, folder)
+        base = _blob_text(worktree, _comparison_sha(run), _join(folder, "package.json"))
+    except (_CannotRun, *_GIT_ERRORS) as exc:
+        return _cannot_run(exc)
+    return _head_text(worktree, folder), base
+
+
+def _cannot_run(exc: Exception) -> Verdict:
+    reason = str(exc) if isinstance(exc, _CannotRun) else f"git could not read the repository ({type(exc).__name__})"
+    return Verdict(CANNOT_RUN, reason)
+
+
+def _overall(rows: list[_Row]) -> Verdict:
+    """A batch run's verdict: the first refusal, else the first check that can't run, else ok."""
+    failed = (next((r for r in rows if r.verdict.status == REFUSED), None)
+              or next((r for r in rows if r.verdict.status != OK), None))
+    if failed is None:
+        return Verdict(OK)
+    return Verdict(failed.verdict.status, f"{failed.package} in {_shown(failed.manifest)}: {failed.verdict.reason}")
+
+
+def _event_row(row: _Row) -> dict:
+    return {"package": row.package, "manifest": row.manifest, "ok": row.verdict.status == OK,
+            "status": row.verdict.status, "mode": row.mode, "fields": list(row.verdict.fields),
+            "version": row.verdict.version, "reason": row.verdict.reason}
+
+
+def _last_triage(run: Run) -> Mapping:
+    return next((e for e in reversed(run.events.read()) if e["type"] == "triage_rendered"), {})
+
+
 def _triage_facts(run: Run) -> Mapping | None:
     """The facts of the last `triage_rendered` event; None when there is none."""
-    triage = next((e for e in reversed(run.events.read()) if e["type"] == "triage_rendered"), {})
-    facts = triage.get("facts")
+    facts = _last_triage(run).get("facts")
     return facts if isinstance(facts, Mapping) else None
 
 
@@ -200,7 +293,7 @@ def _pin_line(cfg: Config | None, run: Run, alert: Mapping, pushed_tree: str) ->
     if not worktree:
         return unchecked
     try:
-        found = _rule(run, alert, Path(worktree))
+        found = _rule(run, alert, _triage_facts(run), Path(worktree))
     except (_CannotRun, *_GIT_ERRORS):
         return unchecked
     if found is None:

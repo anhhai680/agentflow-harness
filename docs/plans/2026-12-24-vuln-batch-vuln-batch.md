@@ -381,7 +381,7 @@ def test_an_old_run_without_targets_probes_as_today(flow_repo, gh_alerts): ...  
   - `pin_lane.current_rule(cfg, run)`: a `required` rule if any kept target has one, else the first rule, else `None`.
   - One `pin_checked` per check, as today. For a batch, `package` is `""`, `ok` means every target passed, `mode` is `required` when any target's is, and `status`/`reason` come from the first refusal, else the first check that can't run (its reason starts with the package). It adds `targets: [{package, manifest, ok, status, mode, fields, version, reason}]`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_two_pins_in_one_manifest(flow_repo, gh_alerts): ...           # lodash and minimist, both transitive patches: both pins -> ok, two rows
@@ -395,11 +395,11 @@ def test_review_needs_a_change_to_every_kept_package(...): ...
     # the compare shows requests only -> dependency_review_failed naming flask; both -> ok; a dropped package is not needed; one hit is listed once
 ```
 
-- [ ] **Step 2: Run** `T agentflow/tests/test_vuln_batch_pins.py` — Expected: FAIL
-- [ ] **Step 3: Implement.** `also` holds only targets that have a rule of their own, so every allowed entry is judged by one. `review_dependencies` makes one request and calls `review_changes` once per kept target.
-- [ ] **Step 4: Security checks:** an entry excused by `also` is always judged by that package's own rule in the same pass; the symlink and workspace-owner refusals run once per manifest folder; an unread `alert.json` is still "cannot run".
-- [ ] **Step 5: Run** `T agentflow/tests/test_vuln_batch_pins.py agentflow/tests/test_transitive_pin.py agentflow/tests/test_vuln_pin_lane.py agentflow/tests/test_vuln.py agentflow/tests/test_vuln_lane.py agentflow/tests/test_auto_merge.py`, lint and the portability gate — Expected: PASS
-- [ ] **Step 6: Commit** — `Check the npm pin and the dependency review for every kept target`
+- [x] **Step 2: Run** `T agentflow/tests/test_vuln_batch_pins.py` — Expected: FAIL
+- [x] **Step 3: Implement.** `also` holds only targets that have a rule of their own, so every allowed entry is judged by one. `review_dependencies` makes one request and calls `review_changes` once per kept target.
+- [x] **Step 4: Security checks:** an entry excused by `also` is always judged by that package's own rule in the same pass; the symlink and workspace-owner refusals run once per manifest folder; an unread `alert.json` is still "cannot run".
+- [x] **Step 5: Run** `T agentflow/tests/test_vuln_batch_pins.py agentflow/tests/test_transitive_pin.py agentflow/tests/test_vuln_pin_lane.py agentflow/tests/test_vuln.py agentflow/tests/test_vuln_lane.py agentflow/tests/test_auto_merge.py`, lint and the portability gate — Expected: PASS
+- [x] **Step 6: Commit** — `Check the npm pin and the dependency review for every kept target`
 
 ### Task 9: The PR names every target and every alert left open
 
