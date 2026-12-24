@@ -57,7 +57,8 @@ connection names is still read as GitHub (D6).
 
 ## Contracts
 
-There is no route, message or event. The contracts are config keys, fixed texts and Python modules.
+There is no new route, message or event. The contracts are config keys, fixed texts and Python modules. C9 lists what
+the existing routes and commands show for a GitLab repository.
 
 ### Contracts this module provides
 
@@ -79,14 +80,58 @@ gitlab_enterprise:
       token: env:CONTOSO_GITLAB_TOKEN
 ```
 
+| Key | Required | Default |
+|---|---|---|
+| `enabled` | no | `false` |
+| `connections` | with the switch on | `[]` |
+| `hostname` (`gitlab_enterprise` only), `path`, `token` | yes | none |
+| `git_auth` | no | `token` |
+
 `forge.host` and `tracker.kind` also accept `gitlab` and `gitlab_enterprise`.
 
-**C2: names.** The switch, the forge kind and the tracker kind share one name for each host: `gitlab` and
-`gitlab_enterprise`. They are appended to `integrations.HOSTS`, `FORGES` and `TRACKERS`. `forge.py` gains the constants
-`GITLAB` and `GITLAB_ENTERPRISE`. `Switches` gains two fields that default to `False`, so existing two- and
-three-argument calls stay valid.
+**C2: names and pure rules.** The switch, the forge kind and the tracker kind share one name for each host: `gitlab` and
+`gitlab_enterprise`. They are appended, in that order, to `integrations.HOSTS`, `FORGES` and `TRACKERS`.
 
-**C3: `integrations_gitlab.py`** (pure: no file, clock, process or network):
+```python
+# forge.py
+GITLAB = "gitlab"
+GITLAB_ENTERPRISE = "gitlab_enterprise"
+Remote.parse(url, enterprise_hosts=frozenset(), gitlab_hosts=frozenset()) -> Remote | None
+host_of(url, enterprise_hosts=frozenset(), gitlab_hosts=frozenset()) -> str | None
+
+# integrations.py
+@dataclass(frozen=True)
+class Switches:
+    ...                                  # the three fields of today, unchanged
+    gitlab: bool = False
+    gitlab_enterprise: bool = False
+
+class GitLabPairError(ValueError):       # str() is PAIR_GITLAB
+    hosts: Hosts                         # the pair to load instead: one GitLab kind on both sides (D14)
+
+def resolve_hosts(forge_key, tracker_key, origin_host) -> Hosts: ...    # may now raise GitLabPairError
+def verdict(hosts, switches, connection, ghe_connection=None, gitlab_connection: object | None = None) -> Usable | Parked: ...
+
+# layers.py
+class UserSettings(NamedTuple):
+    ...                                  # the fields of today, unchanged
+    gitlab: dict = {}
+    gitlab_enterprise: dict = {}
+
+def switch_values(merged: dict) -> tuple[bool, ...]: ...    # one value per name in HOSTS, in that order
+```
+
+- Every new parameter and field comes last and has a default, so today's calls stay valid.
+- `Remote` gains no field. For a GitLab remote, `hostname` is lower-case, and `owner` and `name` keep the URL's case.
+- `GitLabPairError.hosts` uses the forge's GitLab kind when it has one, else the tracker's. An unknown key value is still
+  a plain `ValueError`, raised first.
+- For a GitLab pair, `needs` returns that one switch. `verdict` answers `Parked(kind, …)` with a line of C4, or `Usable`.
+  "Usable" means only that the switch and the connection are there: `start_line` (C8) still refuses the run.
+- `verdict` only tests `gitlab_connection` for None, so its type is `object | None`. `integrations.py` must not import
+  `integrations_gitlab`, not even for a type: `test_integrations.py` allows it one engine import, `forge.HostError`. The
+  import goes the other way.
+
+**C3: `integrations_gitlab.py`** (pure: no file, clock, process or network; of the engine, it imports `integrations` only):
 
 ```python
 GITLAB_COM = "gitlab.com"
@@ -105,9 +150,16 @@ def match_path(conns: Sequence[GitLabConnection], hostname: str, project: str) -
 def shared_hostnames(ghe: Sequence[GheConnection], gitlab: Sequence[GitLabConnection]) -> list[GitLabConnection]: ...
 ```
 
-- `parse_connections` never raises. It returns the valid connections, and `(dotted path, message)` for every problem. A
-  message never holds a value.
-- `match_path` is the function in the GitLab spec's "Code style".
+- `parse_connections` never raises, whatever `raw` is. It returns the valid connections in list order, and
+  `(dotted path, message)` for every problem. An entry with a problem is left out but keeps its index.
+  - The dotted path starts with `<kind>.connections`. A problem with the list is reported there, one with an entry or an
+    unknown key at `[i]`, and one with a field at `[i].<key>`. A repeated pair is reported at the later entry's `[i]`.
+  - `raw` that isn't a list is one problem, and so is None. `validate` passes `[]` when the key is absent, as it does for
+    GitHub Enterprise.
+  - A message never holds a value. It may name an unknown key, cut to 40 characters, and one that starts with a known
+    token prefix is shown as `<hidden>`.
+- `match_path` is the function in the GitLab spec's "Code style". `project` is `<owner>/<name>` of the `Remote`. Its
+  callers pass the connections of one kind.
 - `shared_hostnames` returns the GitLab Enterprise connections whose hostname a GitHub Enterprise connection also has.
 
 **C4: fixed texts**, constants in `integrations.py`, shared by every caller:
@@ -122,17 +174,25 @@ def shared_hostnames(ghe: Sequence[GheConnection], gitlab: Sequence[GitLabConnec
 | `PAIR_GITLAB` | a GitLab forge and tracker go only with each other; for a repository on GitLab, leave forge.host and tracker.kind at auto or set both to the same GitLab host |
 
 The four longer lines are built from `GITLAB_NOT_AVAILABLE`, so L2 removes the last sentence in one place.
+`NO_GITLAB_CONNECTION_LINE` is a new dict beside today's two single constants. A caller recognises a case by
+`Parked.host` and by comparing the whole line with the constant, never by a part of the text.
 
 **C5: `gitlab_auth.py`** (actor), shaped like `ghe_auth.py`:
 
 ```python
-class GitLabAuthError(Exception): ...         # .kind, .fix; its text never holds a token
+KEYCHAIN_SERVICE = "agentflow-gitlab"
+
+class GitLabAuthError(forge.HostError): ...   # .kind, .fix; neither they nor its text ever hold a token
 def account(conn: GitLabConnection) -> str: ...        # "<hostname>/<path>"
 def token_file(conn: GitLabConnection) -> Path: ...    # <user state root>/secrets/gitlab-<hash>.token
 def source_label(source: str) -> str: ...
 def token(conn: GitLabConnection) -> str: ...
-def drop_cached(conn: GitLabConnection) -> None: ...
+def drop_cached(conn: GitLabConnection) -> None: ...   # never raises
 ```
+
+- `kind` is one of `missing`, `empty`, `malformed`, `refused_file`, `no_tool` and `tool_failed`: the five kinds of
+  `token_store`, plus `empty`, with the meanings they have in `ghe_auth.py`. L6 adds `env_source` with `store`.
+- `token` raises only `GitLabAuthError`. `source_label` never repeats a value that isn't a valid source.
 
 These names are a storage format from this version on. L6 writes to the same places, so they can't change later:
 
@@ -142,37 +202,104 @@ These names are a storage format from this version on. L6 writes to the same pla
 | Linux keyring | attributes `service agentflow-gitlab`, `host <hostname>`, `path <path>` |
 | File name | `gitlab-` + the first 32 hex characters of the SHA-256 of the UTF-8 text `<hostname>/<path>` + `.token` |
 
-`<hostname>` and `<path>` are lower-case everywhere in this table.
+`<hostname>` and `<path>` are lower-case everywhere in this table, and the `gitlab` kind always uses `gitlab.com`. A test
+pins this example: the file for `gitlab.com/fabrikam` is `gitlab-5d1b7f29fa2a6b29842ed74748cad548.token`.
 
 **C6: `gitlab_http.py`** (actor), read-only in L1:
 
 ```python
 KINDS = ("auth", "scope", "forbidden", "not_found", "conflict", "throttled", "server", "network", "tls", "moved", "refused")
-class GitLabError(HostError): ...             # .kind, .status, .message
-def get(conn, token, path: Sequence[str], *, query=None, limit=REPLY_MAX) -> object: ...
-def pages(conn, token, path: Sequence[str], *, query=None) -> list[object]: ...
+MESSAGES: dict[str, str]                      # one fixed text per kind
+REPLY_MAX = 8 * 1024 * 1024
+PAGES_MAX = 10
+PER_PAGE = 100
+
+class GitLabError(HostError):                 # str() is .message
+    kind: str
+    status: int | None
+    message: str
+
+def get(conn: GitLabConnection, token: str, path: Sequence[str], *,
+        query: Mapping[str, str] | None = None, limit: int = REPLY_MAX) -> object: ...
+def pages(conn: GitLabConnection, token: str, path: Sequence[str], *,
+          query: Mapping[str, str] | None = None) -> list[object]: ...
 def redact(text: str, token: str) -> str: ...
 ```
 
-`path` is a list of segments, each quoted whole. There is no function that writes: L2 adds it together with
-`gitlab_text.safe`, so no version can post unescaped text.
+- `path` is a list of segments after `/api/v4/`, each quoted whole, so a project is `["projects", "fabrikam/platform"]`.
+  A bare string or an empty segment is a `ValueError`, raised before any request.
+- `get` returns the parsed JSON, or None for an empty 2xx, as `ado_http.request` does. The caller checks the shape.
+- `pages` returns the joined lists. It sets `per_page` and `page` itself, and a `query` that holds either is a
+  `ValueError`. A page that isn't a list is `refused`. An error on any page raises, so a partial list is never returned.
+- `status` is the HTTP status of a 4xx or 5xx reply, else None (`network`, `tls`, `moved`, a 3xx, an unusable 2xx).
+- There is no function that writes: L2 adds it together with `gitlab_text.safe`, so no version can post unescaped text.
 
-**C7: `host_http.exchange`** calls `fail("tls")` when the certificate check fails. Its other kinds don't change.
+| Kind | Message |
+|---|---|
+| `auth` | GitLab refused the token: it may be expired, revoked or for another host. |
+| `scope` | The GitLab token is missing a scope that this call needs. |
+| `forbidden` | GitLab doesn't let this token do that: its role may be too low. |
+| `not_found` | GitLab has no such resource, or the token cannot see it. |
+| `conflict` | GitLab refused the change because the resource has changed or is in conflict. |
+| `throttled` | GitLab is throttling requests. (With a wait: `Retry after <n> seconds.` follows, as for Azure.) |
+| `server` | GitLab reported a server error. |
+| `network` | GitLab could not be reached. |
+| `tls` | GitLab's certificate isn't trusted on this machine, or is for another name. |
+| `moved` | GitLab says this project has moved; update the repository's `origin`. |
+| `refused` | GitLab sent a reply agentflow refuses to use. |
+
+**C7: `host_http.exchange`** calls `fail("tls")` when the certificate check fails. `Fail` is then called with exactly one
+of `refused`, `network` and `tls`. When it calls each of the first two doesn't change otherwise, and the error is still
+raised outside any `except`. `ado_http` is the only other caller. It passes a function that maps `tls` to `network`, and
+`AdoError`, its `KINDS` and its `MESSAGES` don't change.
 
 **C8: `integrations_run.py`** gains:
 
 ```python
 def gitlab_hosts() -> frozenset[str]: ...                                  # hostnames of valid gitlab_enterprise connections
 def gitlab_connection_for(repo: Path, cfg: Config) -> GitLabConnection | None: ...
-def start_line(cfg: Config, repo: Path) -> str | None: ...                 # the parked line, else GITLAB_NOT_AVAILABLE, else None
+def start_line(cfg: Config, repo: Path) -> str | None: ...                 # the line that refuses a start, or None
 ```
 
-None of them reads a token. Like `enterprise_hosts`, they raise `layers.LayerError` for a user file that can't be read.
+- `start_line` returns the line of `parked()` when the repository is parked, whatever its host. Otherwise it returns
+  `GITLAB_NOT_AVAILABLE` for a GitLab pair, and None for any other. L2 changes only the GitLab case.
+- `gitlab_hosts` doesn't depend on the switch, as `enterprise_hosts` doesn't, and never holds `gitlab.com`.
+- None of them reads a token. Like `enterprise_hosts`, they raise `layers.LayerError` for a user file that can't be read.
+- `resolve` and `parked` keep their signatures. `resolve` may now raise `GitLabPairError`.
+
+**C9: what the existing surfaces show.** No shape, status or exit code changes; only new values appear.
+
+| Surface | For a GitLab repository |
+|---|---|
+| `run`, `run --dry-run`, `explain` | the line of `start_line` on stderr, exit 2 |
+| `queue` | the same line, once per tick, and no start |
+| `POST /api/backlog/start` | 409 `{"error": <the same line>}` |
+| `/api/info` and `/api/repos` | `hosts.forge` and `hosts.tracker` are `gitlab` or `gitlab_enterprise` |
+| `parked` in `/api/repos` and the board | the line of `parked()`; null with the switch on and a matching connection |
+| `integrations` in `/api/info` and in `GET /api/user-config` | unchanged: no GitLab key until L6 |
+
+`HOST_LABELS` in `dashboard_ui/repos.js` gains the same two names as `repo_context.HOST_LABELS`, because
+`test_host_labels_equal_the_python_table` keeps the two equal. So the page draws a `GitLab` host badge from L1 on.
+
+**C10: `doctor_gitlab.py`:**
+
+```python
+def gitlab_checks(cfg: Config, repo: Path, on: Switches) -> list[Check]: ...
+```
+
+- It returns the rows of Design §8 as `doctor.Check`, in that order, and never raises for a user file, a token or a
+  GitLab error. `doctor.run_checks` imports it only when `needs(cfg.hosts)` holds a GitLab switch.
+- The six row names are fixed, and the same for both hosts. Later slices add their rows after `gitlab version`, in the
+  order of the GitLab spec's §8.
 
 ### Contracts this module needs
 
 `host_http.py` and `token_store.py` as `agentflow-issue-278.md` defines them (C1 and C2 there), `forge.HostError`,
-`pack.user_state_root`, and `layers.load_user_settings`.
+`integrations.GheConnection`, `pack.user_state_root`, `layers.load_user_settings`, `layers.user_config_path` and
+`doctor.Check`. All but `host_http` (C7) are used as they are.
+
+L2–L7 have no spec of their own yet. What they need from this one is in the GitLab spec, §1–§3, §7 and §8. No other
+spec's "Contracts this module needs" names `issue-279` (checked 2026-12-24).
 
 ## Design
 
@@ -208,7 +335,7 @@ in the indexes, and an unknown key is an error. In addition:
   `PAIR_GITLAB`. This check comes before the GitHub Enterprise pair rules, so there is one message.
 - **A refused pair fails closed (D14).** `config._loaded_hosts` turns a refused pair into GitHub-only today, and `run`
   doesn't validate first, so a GitLab repository could still reach `gh`. The `ValueError` for a GitLab pair therefore
-  carries the pair to load instead: the GitLab kind on both sides, the forge's when it has one. The repository is then
+  (`GitLabPairError`, C2) carries the pair to load instead: the GitLab kind on both sides, the forge's when it has one. The repository is then
   parked or refused like any other GitLab one, while `validate` reports the pair.
 
 ### 3. Parking and refusing
@@ -229,7 +356,8 @@ in the indexes, and an unknown key is an error. In addition:
   doesn't start a run, such as `sync-prs`.
 - **`hub_on` returns `False` for a GitLab forge.** It returns GitHub's switch for any forge it doesn't know, which would
   let the issue and Dependabot syncs call `gh` for a GitLab repository.
-- `repo_context.HOST_LABELS` gains `GitLab` and `GitLab Enterprise`, for the `--all` views.
+- `repo_context.HOST_LABELS` gains `GitLab` and `GitLab Enterprise`, for the `--all` views, and so does its copy in
+  `dashboard_ui/repos.js` (C9).
 
 ### 4. Settings layers
 
@@ -262,6 +390,8 @@ in the indexes, and an unknown key is an error. In addition:
 - Whether the machine has a keychain is asked of `token_store`, through the shared `_keychain_problem`.
 - The vuln checks live here because `config_validate` skips its own when `hub_on` is `False`. Their texts are the Azure
   ones with "a GitLab forge" for "Azure Repos".
+- A refused pair is reported once. `ghe_pair` in `config_validate_ghe.py` already reports any `ValueError` of `resolve`
+  at `tracker.kind`, so it covers `GitLabPairError` and the new mixin adds no check of its own.
 - `backlog.claim_ref` isn't checked: claims are L5.
 
 ### 6. Tokens and the token floor
@@ -337,6 +467,8 @@ GitHub Enterprise rows. A failure in the first three rows ends the list.
 - **The `tls` fix depends on the platform**, asked of `token_store.platform_name()`. On macOS and Linux: set
   `SSL_CERT_FILE` to a file that holds the public CAs and the company's; on macOS it adds that a CA in Keychain isn't
   seen. On native Windows: add the CA to the Windows certificate store. No fix suggests turning checks off.
+- **An error in a later row** is judged as in `gitlab token valid`. For the project call, `throttled` and `server` warn,
+  and any other kind fails with the kind's own message. For `version`, every error warns.
 - With the switch off there is one failing row, and neither `gitlab_auth` nor `gitlab_http` is imported.
 - **The `integrations` row** points at Your settings today, which has no GitLab toggle. For a parked GitLab repository
   its fix names the user config key. With the switch on and a connection found, it is a warning with
@@ -431,7 +563,8 @@ The full suite runs in CI only.
 - **New, tests:** the six files in Design §9, in `agentflow/tests/`.
 - **Edited, code:** `integrations.py`, `integrations_run.py`, `forge.py`, `tracker.py`, `layers.py`, `config.py`,
   `defaults/config.yaml`, `config_validate.py`, `config_validate_hosts.py`, `config_edit.py`, `run_env.py`,
-  `host_http.py`, `ado_http.py`, `pipeline.py`, `doctor.py`, `repo_context.py`, and `pack.py` (the version only).
+  `host_http.py`, `ado_http.py`, `pipeline.py`, `doctor.py`, `repo_context.py`, `dashboard_ui/repos.js` (two labels), and
+  `pack.py` (the version only).
 - **Edited, other:** the tests in Design §9, `.github/workflows/ci.yml`, `pyproject.toml` and the docs in §10.
 
 ## Code style
@@ -490,8 +623,9 @@ The run can't edit `.agentflow/**`, so the PR body lists these paths. A person a
   its connection is removed, owed writes, a run whose `origin` moved, and the `issue_status` path that has no config.
 - **L3, L4:** CI and the `gitlab ci config` row; merging and the `gitlab merge settings` row.
 - **L5:** the tracker, claims, and the `backlog.claim_ref: branch` check.
-- **L6:** the panels, routes and badges, storing and forgetting a token from the page, and new wording for the lines in
-  C4 that points at Your settings. Until then the Backlog shows a parked GitLab repository with the plain `parked` badge.
+- **L6:** the panels, routes and `needs GitLab (off)` badges, storing and forgetting a token from the page, and new wording for the lines in
+  C4 that points at Your settings. Until then the Backlog shows a parked GitLab repository with the plain `parked` badge
+  beside its host's name.
 - **L7:** `init` and `detect.py` for GitLab, and playbook §21. Until then, `init` with the switch on writes the same pack
   as for GitHub, and `validate` says what to change in it (the `vuln` lane).
 - Custom HTTPS ports, relative URLs, Windows Credential Manager and `github_auth.py`, as in the GitLab spec.
@@ -549,7 +683,25 @@ Derived:
 None. The idea questions are answered (D1–D3), and the issue, the GitLab spec and the code settle the rest. Assumption 3
 lists the GitLab facts that no real server has confirmed.
 
+**Resolved (2026-12-24, API review)**
+
+No question was left for a person. C1–C8 were checked against the code at `8a21281c`, the contracts of
+`agentflow-issue-278.md` and the GitLab spec. No decision (D1–D26) changed. What was made exact, each from a rule the
+docs or the code already set:
+
+1. **C2:** the signatures and field orders are written out, and a refused pair is `GitLabPairError` with its `hosts`.
+   `verdict` takes the connection as `object | None`, because `integrations.py` may import nothing but
+   `forge.HostError`.
+2. **C3:** where each problem is reported, and that an unknown key shaped like a token is never named.
+3. **C5:** `GitLabAuthError` is a `HostError`, like `GhEnterpriseAuthError`, so a caller that catches host errors catches
+   it. Its kinds are a closed set, and one file name is pinned by an example.
+4. **C6 and C7:** types, the fixed message of each kind, when `status` is None, and what `get` and `pages` return or
+   raise. They follow `ado_http.py`.
+5. **C9 (new):** the existing commands and routes keep their shapes and codes. `HOST_LABELS` in `dashboard_ui/repos.js`
+   has to change in L1, because a test keeps it equal to the Python table.
+6. **C10 (new):** the entry point and fixed row names of `doctor_gitlab.py`, which L2–L4 extend.
+
 ## Next step
 
-A human approves this spec (edit `Status: proposed` to `approved`). It defines module contracts, so
-`api-and-interface-design` reviews them next, and then `writing-plans` writes the plan with `security-and-hardening`.
+The API review is done. A human approves this spec (edit `Status: proposed` to `approved`), and then `writing-plans`
+writes the plan with `security-and-hardening`.
