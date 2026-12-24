@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import os
+import ssl
 import stat
 import subprocess
 import sys
+import types
+from datetime import date
 from pathlib import Path
 
 import pytest
 import yaml
 from conftest import ROOT, run_git, user_config_file
 
-from agentflow import doctor_gitlab, gitlab_auth, integrations_run, platform_compat
+from agentflow import doctor_gitlab, gitlab_auth, gitlab_http, host_http, integrations_run, platform_compat, token_store
 from agentflow.config import Config, load_config
 from agentflow.doctor import Check, run_checks
 from agentflow.integrations import (
@@ -22,7 +25,11 @@ from agentflow.integrations import (
     Switches,
 )
 from agentflow.integrations_gitlab import GitLabConnection
+from agentflow.tests import fake_gitlab
+from agentflow.tests.fake_gitlab import FakeGitLab
 
+SELF = "/api/v4/personal_access_tokens/self"
+DESCRIPTION = {"id": 1, "user_id": 7, "scopes": ["api"], "active": True, "revoked": False, "expires_at": None}
 ENGINE_BIN = Path(__file__).resolve().parent / "bin"
 SYSTEM_PATH = os.environ.get("PATH", "")
 KINDS = ["gitlab", "gitlab_enterprise"]
@@ -36,6 +43,15 @@ CONNECTIONS = {
 }
 HOSTNAMES = {"gitlab": "gitlab.com", "gitlab_enterprise": "gitlab.contoso.com"}
 NOT_YET_FIX = "you can set up and check the connection now; runs come in a later version"
+
+
+@pytest.fixture(autouse=True)
+def fake(monkeypatch: pytest.MonkeyPatch):
+    """Autouse: a connection with a readable token never leaves this machine."""
+    with FakeGitLab() as served:
+        for name, value in fake_gitlab.env(served).items():
+            monkeypatch.setenv(name, value)
+        yield served
 
 
 @pytest.fixture
@@ -174,3 +190,95 @@ def test_a_github_repository_imports_no_gitlab_module(tmp_cfg, repo):
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=repo,
                           env={**os.environ, "PYTHONPATH": str(ROOT)})
     assert done.returncode == 0, done.stderr
+
+
+def valid_row(tmp_cfg, repo: Path, monkeypatch: pytest.MonkeyPatch) -> Check:
+    """The `gitlab token valid` row of a connected `gitlab.com` repository, on 2026-12-24."""
+    monkeypatch.setattr(doctor_gitlab, "_today", lambda: date(2026, 12, 24))
+    origin(repo, URLS["gitlab"])
+    gitlab_user("gitlab")
+    _, rows = rows_of(tmp_cfg, repo)
+    assert [c.name for c in rows] == ["gitlab connection", "gitlab token", "gitlab token valid"]
+    return rows[2]
+
+
+@pytest.mark.parametrize("change, status, part", [
+    ({}, "ok", ""), ({"expires_at": "2027-06-01"}, "ok", "2027-06-01"), ({"expires_at": "2027-01-01"}, "ok", "2027-01-01"),
+    ({"expires_at": "2026-12-31"}, "warn", "2026-12-31"), ({"expires_at": "soon"}, "ok", ""),
+    ({"expires_at": "2027-13-45"}, "ok", ""), ({"expires_at": "2027-06-01\n"}, "ok", ""), ({"expires_at": 5}, "ok", ""),
+    ({"revoked": True}, "fail", ""), ({"active": False}, "fail", ""),
+])
+def test_token_valid(change, status, part, tmp_cfg, repo, fake, monkeypatch):
+    fake.reply("GET", SELF, 200, {**DESCRIPTION, **change})
+    row = valid_row(tmp_cfg, repo, monkeypatch)
+    assert row.status == status and part in row.detail
+    if not part and status == "ok":
+        assert row.detail == "the token is accepted"  # a date that is no date is never shown
+    assert fake.requests == [{"method": "GET", "path": SELF, "query": "", "token": True}]
+
+
+@pytest.mark.parametrize("code, status", [(401, "fail"), (404, "warn"), (429, "warn"), (503, "warn"), (418, "fail")])
+def test_token_valid_errors(code, status, tmp_cfg, repo, fake, monkeypatch):
+    fake.reply("GET", SELF, code, {})
+    row = valid_row(tmp_cfg, repo, monkeypatch)
+    assert row.status == status and row.fix
+    kind = {401: "auth", 429: "throttled", 503: "server", 418: "refused"}.get(code)
+    assert row.detail == (gitlab_http.MESSAGES[kind] if kind else "this GitLab server can't describe a token")
+    conn = integrations_run.gitlab_connection_for(repo, load(tmp_cfg))
+    monkeypatch.setenv("GL_PAT", "another-token")
+    # after a 401 the source is read again; any other reply keeps the cached token
+    assert gitlab_auth.token(conn) == ("another-token" if code == 401 else "GL-SENTINEL-TOKEN-4b1e")
+
+
+def test_a_network_fault_fails_the_row(tmp_cfg, repo, monkeypatch):
+    monkeypatch.setenv("AGENTFLOW_GITLAB_BASE", "http://127.0.0.1:1/")  # a closed port
+    row = valid_row(tmp_cfg, repo, monkeypatch)
+    assert (row.status, row.detail) == ("fail", gitlab_http.MESSAGES["network"])
+    assert "gitlab.com" in row.fix
+
+
+def test_a_scope_error_proves_the_token(tmp_cfg, repo, fake, monkeypatch):
+    fake.reply("GET", SELF, 403, {"error": "insufficient_scope"})
+    assert valid_row(tmp_cfg, repo, monkeypatch).status == "ok"
+    conn = integrations_run.gitlab_connection_for(repo, load(tmp_cfg))
+    _, reply, kind = doctor_gitlab._valid_row(conn, gitlab_auth.token(conn))
+    assert (reply, kind) == (None, "scope")
+
+
+@pytest.mark.parametrize("body", [b"[]", b"null", b'"x"'], ids=["list", "null", "text"])
+def test_a_reply_that_is_not_an_object(body, tmp_cfg, repo, fake, monkeypatch):
+    fake.reply("GET", SELF, 200, body)
+    row = valid_row(tmp_cfg, repo, monkeypatch)
+    assert (row.status, row.detail) == ("fail", gitlab_http.MESSAGES["refused"])
+
+
+@pytest.mark.parametrize("platform, parts, absent", [
+    ("darwin", ["SSL_CERT_FILE", "Keychain"], []), ("linux", ["SSL_CERT_FILE"], ["Keychain"]),
+    ("win32", ["Windows certificate store"], ["SSL_CERT_FILE"]),
+])
+def test_the_tls_fix(platform, parts, absent, tmp_cfg, repo, monkeypatch):
+    def fails(request, timeout):
+        raise ssl.SSLCertVerificationError(1, "certificate verify failed")
+
+    origin(repo, URLS["gitlab"])
+    gitlab_user("gitlab")
+    cfg = load(tmp_cfg)
+    monkeypatch.setattr(host_http, "_opener", lambda direct: types.SimpleNamespace(open=fails))
+    monkeypatch.setattr(token_store, "platform_name", lambda: platform)
+    row = doctor_gitlab.gitlab_checks(cfg, repo, Switches(github=True, azure_devops=False, gitlab=True))[-1]
+    assert (row.name, row.status, row.detail) == ("gitlab token valid", "fail", gitlab_http.MESSAGES["tls"])
+    assert all(part in row.fix for part in parts) and not any(part in row.fix for part in absent)
+
+
+def test_a_failing_row_ends_the_list(tmp_cfg, repo, fake, monkeypatch):
+    origin(repo, URLS["gitlab"])
+    gitlab_user("gitlab")
+    monkeypatch.delenv("GL_PAT")
+    _, rows = rows_of(tmp_cfg, repo)
+    assert [(c.name, c.status) for c in rows] == [("gitlab connection", "ok"), ("gitlab token", "fail")]
+    assert fake.requests == []
+    monkeypatch.setenv("GL_PAT", "GL-SENTINEL-TOKEN-4b1e")
+    fake.reply("GET", SELF, 401, {})
+    _, rows = rows_of(tmp_cfg, repo)
+    assert (rows[-1].name, rows[-1].status) == ("gitlab token valid", "fail")
+    assert [r["path"] for r in fake.requests] == [SELF]

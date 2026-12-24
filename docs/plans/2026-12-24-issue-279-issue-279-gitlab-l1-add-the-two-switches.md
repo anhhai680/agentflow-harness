@@ -766,7 +766,7 @@ Spec: C6, Design §7, and §8 row 3 with "The `tls` fix". Template: `ado_http.py
   - C6 exactly: `KINDS`, `MESSAGES`, `REPLY_MAX`, `PAGES_MAX`, `PER_PAGE`, `GitLabError`, `get`, `pages`, `redact`.
   - `fake_gitlab.FakeGitLab`, a context manager with `.url`, `.reply(method, path, status, body=None, headers=None)` and `.requests`: a list of `{"method", "path", "query", "token"}`, where `token` is a bool and its value is never kept. `fake_gitlab.env(fake) -> dict[str, str]` is `AGENTFLOW_TESTING=1` and `AGENTFLOW_GITLAB_BASE=<url>`.
 
-- [ ] **Step 1: Write the failing client tests**
+- [x] **Step 1: Write the failing client tests**
 
 ```python
 def test_a_call(fake):   # get(CONN, SENTINEL, ["projects", "fabrikam/platform"], query={"a": "b c"})
@@ -816,7 +816,7 @@ def test_there_is_no_way_to_write():
     assert not {"post", "put", "patch", "delete", "request"} & {name.lower() for name in vars(gitlab_http)}
 ```
 
-- [ ] **Step 2: Write the failing doctor tests.** Patch `doctor_gitlab._today() -> date` to 2026-12-24. The reply to `personal_access_tokens/self` is `{"id": 1, "user_id": 7, "scopes": ["api"], "active": true, "revoked": false, "expires_at": null}` with the change shown.
+- [x] **Step 2: Write the failing doctor tests.** Patch `doctor_gitlab._today() -> date` to 2026-12-24. The reply to `personal_access_tokens/self` is `{"id": 1, "user_id": 7, "scopes": ["api"], "active": true, "revoked": false, "expires_at": null}` with the change shown.
 
 ```python
 @pytest.mark.parametrize("change, status, part", [
@@ -839,16 +839,16 @@ def test_the_tls_fix(platform, parts, absent): ...
 def test_a_failing_row_ends_the_list(...): ...
 ```
 
-- [ ] **Step 3: Run them and see them fail**
+- [x] **Step 3: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gitlab_http.py agentflow/tests/test_doctor_gitlab.py --import-mode=prepend -q`
 Expected: FAIL (`No module named 'agentflow.gitlab_http'`)
 
-- [ ] **Step 4: Implement `gitlab_http.py`.** `exchange` calls `fail("refused")` only for a followed redirect, so the client's own `fail` turns it into `moved` when `path[0] == "projects"`. A redirect that `exchange` returns as a status (301, 302, 303, 307 or 308 without a usable `Location`) is judged the same way. Read at most 64 KiB of an error body, and only to look for `insufficient_scope`. Parse `x-next-page` with an ASCII `[0-9]{1,9}` `fullmatch`.
+- [x] **Step 4: Implement `gitlab_http.py`.** `exchange` calls `fail("refused")` only for a followed redirect, so the client's own `fail` turns it into `moved` when `path[0] == "projects"`. A redirect that `exchange` returns as a status (301, 302, 303, 307 or 308 without a usable `Location`) is judged the same way. Read at most 64 KiB of an error body, and only to look for `insufficient_scope`. Parse `x-next-page` with an ASCII `[0-9]{1,9}` `fullmatch`.
 
-- [ ] **Step 5: Implement the row.** Put the mapping of a `GitLabError` to a status and a fix in one function, because Task 10 uses it too: `_problem_row(name: str, error: GitLabError, conn: GitLabConnection, warn: frozenset[str]) -> Check`. It drops the cached token for `auth` and picks the `tls` fix from `token_store.platform_name()`. `_valid_row(conn, token) -> tuple[Check, dict | None, str | None]` returns the row, the reply and the error's kind, so the scopes and project rows make no second call.
+- [x] **Step 5: Implement the row.** Put the mapping of a `GitLabError` to a status and a fix in one function, because Task 10 uses it too: `_problem_row(name: str, error: GitLabError, conn: GitLabConnection, warn: frozenset[str]) -> Check`. It drops the cached token for `auth` and picks the `tls` fix from `token_store.platform_name()`. `_valid_row(conn, token) -> tuple[Check, dict | None, str | None]` returns the row, the reply and the error's kind, so the scopes and project rows make no second call.
 
-- [ ] **Step 6: Run and see them pass**
+- [x] **Step 6: Run and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gitlab_http.py agentflow/tests/test_doctor_gitlab.py agentflow/tests/test_host_seams.py agentflow/tests/test_ado_http.py --import-mode=prepend -q`
 Expected: PASS. Then lint and the `portability` gate.
