@@ -547,7 +547,7 @@ def test_the_retired_sentences_are_repaired(): ...                     # both id
 - Modify: `docs/feature-map.md` (`vuln-lane`), `docs/agentflow-playbook.md` (§8's Backlog paragraph at line 331, §10, §13 "Patching a security alert", §14 `vuln` steps), `ARCHITECTURES.md` §5, `docs/large-files.md`, `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py`
 - Test: `test_vuln_batch_lane.py`
 
-- [ ] **Step 1: Write the acceptance tests** (whole runs, on `batch_run`'s setup)
+- [x] **Step 1: Write the acceptance tests** (whole runs, on `batch_run`'s setup)
 
 ```python
 def test_two_packages_one_run_one_pr(flow_repo, gh_alerts): ...
@@ -559,8 +559,8 @@ def test_one_major_target_takes_the_plan_path(flow_repo, gh_alerts): ...
 def test_every_listed_alert_is_accounted_for(flow_repo, gh_alerts): ...    # success criterion 3: numbers in the PR == numbers in the listing at or above the floor
 ```
 
-- [ ] **Step 2: Run** `T agentflow/tests/test_vuln_batch_lane.py` — Expected: PASS. A failure here is a gap in an earlier task's module: fix it there, with a unit test.
-- [ ] **Step 3: Update the docs.** Feature map: the `--all-alerts` command, the one card, `vuln.batch`, the new modules under Code; the id stays `vuln-lane`. Playbook §10: `agentflow run vuln --all-alerts [--detach]   # every open alert in one run and one PR (section 13)`. §13: what is left out and why, skipping at the triage approval, the per-target probe and its shared-id limit, and how to free a hold (merge, close or archive). `ARCHITECTURES.md`: a row each for `vuln_batch.py`, `vuln_start.py`, `vuln_holds.py`, `vuln_pr.py` and `alert_cards.py`. `large-files.md`: drop `vuln.py`, update the counts that fell.
-- [ ] **Step 4: Bump the version to 3.109** in `pyproject.toml` and `agentflow/pack.py`, or to the next free minor if `main` has it (then Task 11's `retired_in` changes too). Rename `## [Unreleased]` to `## [3.109] - <today>` under a fresh empty one, with **Added:** `run vuln --all-alerts` and `vuln.batch`; **Changed:** with `vuln.sync`, the Backlog shows one card for all alerts (`vuln.batch: false` keeps one per package).
-- [ ] **Step 5: Run** `T agentflow/tests/test_vuln_batch_lane.py agentflow/tests/test_feature_map.py agentflow/tests/test_packaging.py agentflow/tests/test_dev_guards.py agentflow/tests/test_plug_and_play.py`, then `bin/agentflow validate`, lint and the portability gate. Expected: PASS, `0 warnings`; `git status --short agentflow/tests/fixtures/explain` prints nothing.
-- [ ] **Step 6: Commit** — `Prove the vuln batch end to end, document it, and bump to 3.109`
+- [x] **Step 2: Run** `T agentflow/tests/test_vuln_batch_lane.py` — Expected: PASS. A failure here is a gap in an earlier task's module: fix it there, with a unit test.
+- [x] **Step 3: Update the docs.** Feature map: the `--all-alerts` command, the one card, `vuln.batch`, the new modules under Code; the id stays `vuln-lane`. Playbook §10: `agentflow run vuln --all-alerts [--detach]   # every open alert in one run and one PR (section 13)`. §13: what is left out and why, skipping at the triage approval, the per-target probe and its shared-id limit, and how to free a hold (merge, close or archive). `ARCHITECTURES.md`: a row each for `vuln_batch.py`, `vuln_start.py`, `vuln_holds.py`, `vuln_pr.py` and `alert_cards.py`. `large-files.md`: drop `vuln.py`, update the counts that fell.
+- [x] **Step 4: Bump the version to 3.109** in `pyproject.toml` and `agentflow/pack.py`, or to the next free minor if `main` has it (then Task 11's `retired_in` changes too). Rename `## [Unreleased]` to `## [3.109] - <today>` under a fresh empty one, with **Added:** `run vuln --all-alerts` and `vuln.batch`; **Changed:** with `vuln.sync`, the Backlog shows one card for all alerts (`vuln.batch: false` keeps one per package).
+- [x] **Step 5: Run** `T agentflow/tests/test_vuln_batch_lane.py agentflow/tests/test_feature_map.py agentflow/tests/test_packaging.py agentflow/tests/test_dev_guards.py agentflow/tests/test_plug_and_play.py`, then `bin/agentflow validate`, lint and the portability gate. Expected: PASS, `0 warnings`; `git status --short agentflow/tests/fixtures/explain` prints nothing.
+- [x] **Step 6: Commit** — `Prove the vuln batch end to end, document it, and bump to 3.109`

@@ -7,6 +7,17 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.109] - 2026-12-24
+
+### Added
+
+- `agentflow run vuln --all-alerts`: one run for every open Dependabot alert with a patched version, ending in one pull request that names every alert it leaves open. The probe proves each package, and only a person's triage approval can skip one.
+- The `vuln.batch` setting (default `true`).
+
+### Changed
+
+- With `vuln.sync`, the Backlog shows one card for all alerts (`vuln.batch: false` keeps one card per package and manifest).
+
 ## [3.108] - 2026-12-24
 
 ### Added
