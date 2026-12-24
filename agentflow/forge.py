@@ -222,7 +222,8 @@ def for_repo(repo: Path | str, cfg: Config | None = None) -> Forge:
     (or a stand-in with no `hosts` or `switches`) means GitHub with the default switches. A host whose switch is off
     raises `integrations.HostOff`; Azure Repos with its switch on gets a new `forge_azure.AzureForge` per call (it holds
     the repository and the config, and runs nothing until a method is called). Every `HostOff` comes before any import
-    of a host module. The GitHub Enterprise branch (switch on, no `github` switch needed) reads `origin` and the user
+    of a host module. There is no GitLab forge yet: with its switch on, a GitLab repository gets a `HostError` that says
+    so. The GitHub Enterprise branch (switch on, no `github` switch needed) reads `origin` and the user
     file, never a token; it raises `HostError` when no connection serves the repository. The other branches run no
     process and read no file. `integrations` is imported here because it imports this module."""
     from agentflow import integrations
@@ -241,6 +242,10 @@ def for_repo(repo: Path | str, cfg: Config | None = None) -> Forge:
         from agentflow import forge_github
 
         return forge_github.forge_for_enterprise(forge_github.enterprise_connection(Path(repo), cfg))
+    if hosts.forge in integrations.GITLAB_KINDS:  # before the fall-through: `gh` never stands in for GitLab
+        if not getattr(switches, hosts.forge):
+            raise integrations.HostOff(hosts.forge)
+        raise HostError(integrations.GITLAB_NOT_AVAILABLE)
     if not switches.github:
         raise integrations.HostOff("github")
     from agentflow import forge_github

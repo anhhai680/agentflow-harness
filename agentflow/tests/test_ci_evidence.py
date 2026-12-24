@@ -15,7 +15,7 @@ def test_effective_ci_paths_azure_floor():
     assert effective_ci_paths(None, "azure_repos")[-3:] == ["azure-pipelines*.yml", ".azure-pipelines/**", ".azuredevops/**"]
 
 
-@pytest.mark.parametrize("host", ["", "github", "gitlab"])
+@pytest.mark.parametrize("host", ["", "github", "bitbucket"])
 def test_effective_ci_paths_other_hosts_unchanged(host):
     assert effective_ci_paths(["ci/**"], host) == effective_ci_paths(["ci/**"]) == [".github/workflows/**", "ci/**"]
     assert effective_ci_paths(None, host) == [".github/workflows/**"]

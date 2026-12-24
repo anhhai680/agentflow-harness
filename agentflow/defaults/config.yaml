@@ -171,9 +171,9 @@ gitlab_enterprise:             # the self-managed GitLab switch and its connecti
   enabled: false               # true: repositories on a self-managed GitLab host are served, through a matching connection (no runs yet)
   connections: []              # `{hostname, path, token, git_auth}` per host and group or project; never holds a PAT
 forge:
-  host: auto                   # auto (from `origin`) | github | azure_repos | github_enterprise: the code host of this repository
+  host: auto                   # auto (from `origin`) | github | azure_repos | github_enterprise | gitlab | gitlab_enterprise: the code host of this repository
 tracker:
-  kind: auto                   # auto (github for a GitHub forge, azure_boards for Azure Repos) | github | azure_boards | github_enterprise
+  kind: auto                   # auto (follows the forge; azure_boards for Azure Repos) | github | azure_boards | github_enterprise | gitlab | gitlab_enterprise (a GitLab forge and tracker are the same one)
 azure_boards:
   project: ""                  # for a GitHub repository with an azure_boards tracker: the project whose connection serves it
   in_progress_tag: agentflow:in-progress  # the tag a run puts on its work item; on Azure Boards the tag is the claim ("" only with backlog.claims off)

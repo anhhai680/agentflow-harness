@@ -14,14 +14,18 @@ from agentflow.forge import HostError
 from agentflow.integrations import (
     GITHUB_ONLY,
     NO_CONNECTION_LINE,
+    NO_GITLAB_CONNECTION_LINE,
+    PAIR_GITLAB,
     PARKED_LINE,
     Connection,
+    GitLabPairError,
     Hosts,
     HostOff,
     Parked,
     Switches,
     UnbuiltTracker,
     Usable,
+    hub_on,
     needs,
     resolve_hosts,
     verdict,
@@ -53,10 +57,77 @@ def test_resolve_hosts_table(forge_key, tracker_key, origin_host, want):
     assert resolve_hosts(forge_key, tracker_key, origin_host) == want
 
 
-@pytest.mark.parametrize(("forge_key", "tracker_key"), [("gitlab", "auto"), ("auto", "jira")])
+@pytest.mark.parametrize(("forge_key", "tracker_key"), [("bitbucket", "auto"), ("auto", "jira")])
 def test_resolve_hosts_refuses_unknown_keys(forge_key, tracker_key):
     with pytest.raises(ValueError):
         resolve_hosts(forge_key, tracker_key, None)
+
+
+G, E = "gitlab", "gitlab_enterprise"
+
+
+@pytest.mark.parametrize(
+    ("forge_key", "tracker_key", "origin_host", "want"),
+    [
+        ("auto", "auto", G, Hosts(G, G)),
+        ("auto", "auto", E, Hosts(E, E)),
+        (G, "auto", None, Hosts(G, G)),
+        (E, E, "github", Hosts(E, E)),
+        ("auto", G, G, Hosts(G, G)),
+        ("github", "auto", G, Hosts("github", "github")),
+    ],
+)
+def test_resolve_gitlab(forge_key, tracker_key, origin_host, want):
+    assert resolve_hosts(forge_key, tracker_key, origin_host) == want
+
+
+@pytest.mark.parametrize(
+    ("forge_key", "tracker_key", "origin_host", "loads"),
+    [
+        (G, E, None, G),
+        (E, G, None, E),
+        (G, "github", None, G),
+        ("github", G, None, G),
+        ("auto", G, "github", G),
+        ("auto", "github", G, G),
+        ("azure_repos", E, None, E),
+        ("github_enterprise", G, None, G),
+        (G, "azure_boards", None, G),
+        (E, "github_enterprise", None, E),
+    ],
+)
+def test_a_wrong_gitlab_pair(forge_key, tracker_key, origin_host, loads):
+    with pytest.raises(GitLabPairError) as err:
+        resolve_hosts(forge_key, tracker_key, origin_host)
+    assert str(err.value) == PAIR_GITLAB and err.value.hosts == Hosts(loads, loads)
+
+
+def test_an_unknown_key_is_reported_before_the_pair():
+    with pytest.raises(ValueError) as err:
+        resolve_hosts("gitlab", "jira", None)
+    assert not isinstance(err.value, GitLabPairError)
+
+
+@pytest.mark.parametrize("kind", [G, E])
+def test_gitlab_verdict(kind):
+    pair, on = Hosts(kind, kind), Switches(False, False, **{kind: True})
+    assert needs(pair) == frozenset({kind})
+    assert verdict(pair, Switches(True, True, True), None) == Parked(kind, PARKED_LINE[kind])
+    assert verdict(pair, on, None) == Parked(kind, NO_GITLAB_CONNECTION_LINE[kind])
+    assert verdict(pair, on, None, None, object()) == Usable()
+    assert hub_on(pair, Switches(True, True, True, True, True)) is False
+
+
+def test_the_gitlab_pair_and_connection_texts_are_the_spec_texts():
+    assert PAIR_GITLAB == ("a GitLab forge and tracker go only with each other; for a repository on GitLab, leave "
+                           "forge.host and tracker.kind at auto or set both to the same GitLab host")
+    assert NO_GITLAB_CONNECTION_LINE == {
+        "gitlab": ("GitLab is on, but no connection matches this repository. Add one under gitlab.connections in your "
+                   "user config. GitLab runs are not available in this version yet."),
+        "gitlab_enterprise": ("GitLab Enterprise is on, but no connection matches this repository. Add one under "
+                              "gitlab_enterprise.connections in your user config. GitLab runs are not available in "
+                              "this version yet."),
+    }
 
 
 @pytest.mark.parametrize(
@@ -116,8 +187,8 @@ def test_lines_are_the_spec_texts():
 def test_defaults_and_names():
     assert integrations.HOSTS == ("github", "azure_devops", "github_enterprise", "gitlab", "gitlab_enterprise")
     assert integrations.GITLAB_KINDS == ("gitlab", "gitlab_enterprise")
-    assert integrations.FORGES == ("github", "azure_repos", "github_enterprise")
-    assert integrations.TRACKERS == ("github", "azure_boards", "github_enterprise")
+    assert integrations.FORGES == ("github", "azure_repos", "github_enterprise", "gitlab", "gitlab_enterprise")
+    assert integrations.TRACKERS == ("github", "azure_boards", "github_enterprise", "gitlab", "gitlab_enterprise")
     assert integrations.DEFAULT_SWITCHES == Switches(github=True, azure_devops=False)
     assert GITHUB_ONLY == Hosts("github", "github")
 

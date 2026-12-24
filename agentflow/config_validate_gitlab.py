@@ -1,6 +1,6 @@
 """Part of `config_validate`: the GitLab checks (issue-279, Design §5): the personal keys, the connections' shape, a
-hostname GitHub Enterprise also has, the switch that needs a connection and the keychain tool. Nothing here reads a
-token."""
+hostname GitHub Enterprise also has, the switch that needs a connection, the keychain tool and the vuln keys a GitLab
+forge cannot have. Nothing here reads a token."""
 from __future__ import annotations
 
 from agentflow import integrations, integrations_gitlab, layers
@@ -18,6 +18,7 @@ class _GitLabChecks:
     def gitlab(self) -> None:
         """`gitlab.*` and `gitlab_enterprise.*`, whichever the switches say: the shape is always checked, the token
         source and the need for one connection only while the switch is on."""
+        self.gitlab_vuln()
         for kind in integrations.GITLAB_KINDS:
             for key in ("enabled", "connections"):
                 origin = layers.origin_of(self.cfg.layer_origins, f"{kind}.{key}")
@@ -44,3 +45,16 @@ class _GitLabChecks:
                 for conn in conns:
                     if conn.token == "keychain":
                         self.error(f"{kind}.connections[{conn.index}].token", f"token: {problem}")
+
+    def gitlab_vuln(self) -> None:
+        """D8: the vuln lane and the two `vuln.*` keys on a GitLab forge. They are checked here because
+        `config_validate` skips its own vuln checks there (`integrations.hub_on` is False)."""
+        if self.cfg.hosts.forge not in integrations.GITLAB_KINDS:
+            return
+        for path, wanted, azure_text in (
+            ("lanes", "vuln" in self.cfg.lanes, integrations.AZURE_VULN_LANE),
+            ("vuln.sync", self.cfg.vuln.sync, integrations.AZURE_VULN_SYNC),
+            ("vuln.dependency_review", self.cfg.vuln.dependency_review, integrations.AZURE_VULN_REVIEW),
+        ):
+            if wanted:
+                self.error(path, azure_text.replace("Azure Repos", "a GitLab forge"))

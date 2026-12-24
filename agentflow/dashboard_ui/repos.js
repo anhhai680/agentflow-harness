@@ -57,7 +57,7 @@ function parkedBadge(line) {
 
 // The names the badges show for the hosts a repository uses (`{forge, tracker}`, as `/api/repos` rows and `/api/info`
 // give them). It equals `repo_context.HOST_LABELS`; a host with no label here draws no badge.
-const HOST_LABELS = { github: "GitHub", github_enterprise: "GitHub Enterprise", azure_repos: "Azure Repos", azure_boards: "Azure Boards" };
+const HOST_LABELS = { github: "GitHub", github_enterprise: "GitHub Enterprise", azure_repos: "Azure Repos", azure_boards: "Azure Boards", gitlab: "GitLab", gitlab_enterprise: "GitLab Enterprise" };
 
 // The badge texts of one repository's hosts: its forge, then its tracker when that is another host. `[]` for anything
 // that is not an object with a known host, so a page that cannot read the hosts draws nothing. While GitHub Enterprise

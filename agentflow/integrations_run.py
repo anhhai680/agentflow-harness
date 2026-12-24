@@ -15,9 +15,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import forge, integrations, layers, platform_compat
+from agentflow import forge, integrations, integrations_gitlab, layers, platform_compat
 from agentflow.events import parse_iso
 from agentflow.integrations import Connection, GheConnection, Hosts, Parked, Switches
+from agentflow.integrations_gitlab import GitLabConnection
 
 if TYPE_CHECKING:
     from agentflow.config import Config
@@ -62,10 +63,24 @@ def enterprise_hosts() -> frozenset[str]:
     return frozenset(conn.hostname for conn in conns)
 
 
+def gitlab_hosts() -> frozenset[str]:
+    """The hostnames of the user file's valid `gitlab_enterprise.connections`, whatever the switch says, as
+    `enterprise_hosts`. `gitlab.com` is built in and never among them. It reads no token. Raises the `layers.LayerError`
+    of a user file that cannot be read."""
+    raw = layers.load_user_settings().gitlab_enterprise.get("connections")
+    return frozenset(conn.hostname for conn in integrations_gitlab.parse_connections("gitlab_enterprise", raw)[0])
+
+
 def resolve(repo: Path, forge_key: str, tracker_key: str) -> Hosts:
-    """The forge and tracker `repo` uses, from its `origin`, the hostnames of the user's GitHub Enterprise connections
-    and the two config keys. Raises `integrations.resolve_hosts`' `ValueError` and `enterprise_hosts`' `LayerError`."""
-    return integrations.resolve_hosts(forge_key, tracker_key, forge.host_of(_origin_url(repo), enterprise_hosts()))
+    """The forge and tracker `repo` uses, from its `origin`, the hostnames of the user's GitHub Enterprise and GitLab
+    Enterprise connections and the two config keys. The user file is read only when it is needed to tell the host: a
+    `gitlab.com` origin, or a GitLab `forge.host`, stays on GitLab beside a file that cannot be read. Raises
+    `integrations.resolve_hosts`' `ValueError` and `enterprise_hosts`' `LayerError`."""
+    url = _origin_url(repo)
+    origin_host = forge.host_of(url)
+    if origin_host != forge.GITLAB and forge_key not in integrations.GITLAB_KINDS:
+        origin_host = forge.host_of(url, enterprise_hosts(), gitlab_hosts())
+    return integrations.resolve_hosts(forge_key, tracker_key, origin_host)
 
 
 def connection_for(repo: Path, cfg: Config) -> Connection | None:
@@ -107,6 +122,21 @@ def ghe_connection_for(repo: Path, cfg: Config) -> GheConnection | None:
     return integrations.match_ghe(conns, remote.hostname, remote.owner)
 
 
+def gitlab_connection_for(repo: Path, cfg: Config) -> GitLabConnection | None:
+    """The user's GitLab connection that serves `repo`, or None: the pair is not GitLab, `origin` is not on the pair's
+    own kind of host, or no connection's path holds `origin`'s project. Only the user file's connections count. It
+    reads no token."""
+    kind = cfg.hosts.forge
+    if kind not in integrations.GITLAB_KINDS:
+        return None
+    remote = forge.Remote.parse(_origin_url(repo), enterprise_hosts(), gitlab_hosts())
+    if remote is None or remote.host != kind:
+        return None
+    raw = getattr(layers.load_user_settings(), kind).get("connections")
+    conns = integrations_gitlab.parse_connections(kind, raw)[0]
+    return integrations_gitlab.match_path(conns, remote.hostname, f"{remote.owner}/{remote.name}")
+
+
 def boards_project(repo: Path, cfg: Config) -> str:
     """The Azure DevOps project a run's work items live in: `origin`'s project on an `azure_repos` forge, else
     `azure_boards.project` for an `azure_boards` tracker, else `""` (also when the value is not a non-empty string).
@@ -125,8 +155,18 @@ def boards_project(repo: Path, cfg: Config) -> str:
 def parked(cfg: Config, repo: Path) -> Parked | None:
     """Why `repo` is parked (`integrations.verdict` of its pair, the user file's switches now and its connection), or
     None when it is usable. It fails closed: a `LayerError` from `switches()` propagates."""
-    found = integrations.verdict(cfg.hosts, switches(), connection_for(repo, cfg), ghe_connection_for(repo, cfg))
+    found = integrations.verdict(cfg.hosts, switches(), connection_for(repo, cfg), ghe_connection_for(repo, cfg),
+                                 gitlab_connection_for(repo, cfg))
     return found if isinstance(found, Parked) else None
+
+
+def start_line(cfg: Config, repo: Path) -> str | None:
+    """The line that refuses a start for `repo`, or None: `parked`'s line, whatever its host, else
+    `GITLAB_NOT_AVAILABLE` for a GitLab pair, which has no runs yet. It raises what `parked` raises."""
+    found = parked(cfg, repo)
+    if found is not None:
+        return found.line
+    return integrations.GITLAB_NOT_AVAILABLE if cfg.hosts.forge in integrations.GITLAB_KINDS else None
 
 
 # --------------------------------------------------------------------------- owed writes (a host that is off)

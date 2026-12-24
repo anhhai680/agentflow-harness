@@ -166,7 +166,7 @@ def _free_branch(repo: Path, name: str) -> str:
 
 class StartRefused(Exception):
     """A run, dry run or explain was refused before anything existed: `line` is the one fixed sentence to print
-    (`integrations.PARKED_LINE`, `NO_CONNECTION_LINE` or `NO_GHE_CONNECTION_LINE`). The CLI exits 2."""
+    (a parked or no-connection line of `integrations`, or `GITLAB_NOT_AVAILABLE`). The CLI exits 2."""
 
     def __init__(self, line: str) -> None:
         super().__init__(line)
@@ -175,14 +175,14 @@ class StartRefused(Exception):
 
 def start_refusal(cfg: Config, repo: Path, params: dict) -> str | None:
     """Why a run for `repo` may not start now, or None. A repository whose host is off or has no connection is
-    parked (`integrations_run.parked`, read from the user file now). It fails closed: a user file that cannot be
+    parked, and a GitLab one has no runs yet (`integrations_run.start_line`). It fails closed: a user file that cannot be
     read refuses the start with the reason. Pure of side effects. `params` is kept for the callers: no pair is
     refused by its parameters any more (an `--issue` on an Azure Boards tracker is a work item, issue-160)."""
     try:
-        found = integrations_run.parked(cfg, repo)
+        line = integrations_run.start_line(cfg, repo)
     except layers.LayerError as exc:
         return str(exc)
-    return found.line if found is not None else platform_run.sh_refusal()
+    return line if line is not None else platform_run.sh_refusal()
 
 
 def start(cfg: Config, repo: Path, pipeline: str, params: dict, opts: RunOptions) -> Run:

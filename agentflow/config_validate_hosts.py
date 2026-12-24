@@ -679,6 +679,8 @@ class _HostChecks:
             return
         if parked.line == integrations.NO_GHE_CONNECTION_LINE:
             self.error("github_enterprise.connections", parked.line)
+        elif parked.line == integrations.NO_GITLAB_CONNECTION_LINE.get(parked.host):
+            self.error(f"{parked.host}.connections", parked.line)
         elif parked.line != integrations.NO_CONNECTION_LINE:
             self.error(f"{parked.host}.enabled", parked.line)
         elif hosts.forge == "github" and not boards_project:

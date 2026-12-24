@@ -4135,8 +4135,8 @@ def test_host_badges():
     assert js(["repos.js"], badges, {"forge": "github", "tracker": "github"}) == ["GitHub"]
     assert js(["repos.js"], badges, {"forge": "github", "tracker": "azure_boards"}) == ["GitHub", "Azure Boards"]
     assert js(["repos.js"], badges, {"forge": "azure_repos", "tracker": "azure_boards"}) == ["Azure Repos", "Azure Boards"]
-    assert js(["repos.js"], badges, {"forge": "azure_repos", "tracker": "gitlab"}) == ["Azure Repos"]  # an unknown host draws nothing
-    for odd in ({"forge": "gitlab"}, None, "x", {}, ["github"]):
+    assert js(["repos.js"], badges, {"forge": "azure_repos", "tracker": "bitbucket"}) == ["Azure Repos"]  # an unknown host draws nothing
+    for odd in ({"forge": "bitbucket"}, None, "x", {}, ["github"]):
         assert js(["repos.js"], badges, odd) == []
 
 

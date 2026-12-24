@@ -111,7 +111,7 @@ def test_resolve_honours_explicit_keys(tmp_path):
     repo = git_repo(tmp_path / "r", "https://github.com/acme/app.git")
     assert integrations_run.resolve(repo, "github", "azure_boards") == Hosts("github", "azure_boards")
     with pytest.raises(ValueError):
-        integrations_run.resolve(repo, "gitlab", "auto")
+        integrations_run.resolve(repo, "bitbucket", "auto")
 
 
 def test_resolve_survives_a_missing_git(tmp_path, monkeypatch):
@@ -164,7 +164,7 @@ def test_load_config_resolves_the_pair_from_the_pack_and_origin(pack_repo_python
 
 
 def test_load_config_keeps_github_only_for_a_refused_pair(pack_repo_python):
-    path = configure(pack_repo_python, forge={"host": "gitlab"})
+    path = configure(pack_repo_python, forge={"host": "bitbucket"})
     assert load_config(path).hosts == GITHUB_ONLY  # validate reports the value; the load does not fail
 
 

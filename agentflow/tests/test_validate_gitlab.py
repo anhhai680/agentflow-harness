@@ -1,11 +1,12 @@
-"""GitLab L1, Design §5 rows 1-5 and 8: what `validate` says about the two GitLab blocks and the all-off rule."""
+"""GitLab L1, Design §5: what `validate` says about the two GitLab blocks, a parked GitLab repository, the pair
+and the all-off rule."""
 from __future__ import annotations
 
 import pytest
 import yaml
-from conftest import user_config_file
+from conftest import run_git, user_config_file
 
-from agentflow import integrations, token_store
+from agentflow import integrations, integrations_run, token_store
 from agentflow.config_validate import validate
 
 NEEDS_ONE = {
@@ -101,3 +102,65 @@ def test_all_five_off(flow_repo):
 def test_only_a_gitlab_switch_on_is_not_all_off(flow_repo, kind):
     user(github=False, **{kind: {"enabled": True, "connections": [GOOD[kind]]}})
     assert ("error", "github.enabled", integrations.BOTH_OFF) not in issues(flow_repo)
+
+
+# --------------------------------------------------------------------------- a GitLab repository
+
+PAIR_GITLAB = ("a GitLab forge and tracker go only with each other; for a repository on GitLab, leave forge.host and "
+               "tracker.kind at auto or set both to the same GitLab host")
+URLS = {"gitlab": "https://gitlab.com/fabrikam/app.git",
+        "gitlab_enterprise": "https://gitlab.contoso.com/fabrikam/app.git"}
+
+
+def on_gitlab(flow_repo, monkeypatch, kind: str) -> dict:
+    """`flow_repo` with a GitLab `origin`; the pack sits outside the repository, so it names the forge itself."""
+    monkeypatch.setattr(integrations_run, "_ORIGINS", {})  # the origin is read once per path per process
+    run_git(flow_repo.root, "remote", "set-url", "origin", URLS[kind])
+    return {"forge": {"host": kind}}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_parked_repository(flow_repo, monkeypatch, kind):
+    patch = on_gitlab(flow_repo, monkeypatch, kind)
+    user(**{kind: {"enabled": False, "connections": [GOOD[kind]]}})
+    assert at(issues(flow_repo, patch), f"{kind}.enabled") == [
+        ("error", f"{kind}.enabled", integrations.PARKED_LINE[kind])]
+    user(**{kind: {"enabled": True, "connections": [dict(GOOD[kind], path="elsewhere")]}})
+    assert at(issues(flow_repo, patch), f"{kind}.connections") == [
+        ("error", f"{kind}.connections", integrations.NO_GITLAB_CONNECTION_LINE[kind])]
+    user(**{kind: {"enabled": True, "connections": [GOOD[kind]]}})
+    found = issues(flow_repo, patch)
+    assert at(found, f"{kind}.enabled") == at(found, f"{kind}.connections") == []
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_wrong_pair_is_reported_once(flow_repo, monkeypatch, kind):
+    patch = {**on_gitlab(flow_repo, monkeypatch, kind), "tracker": {"kind": "github"}}
+    user(**{kind: {"enabled": True, "connections": [GOOD[kind]]}})
+    found = issues(flow_repo, patch)
+    assert at(found, "tracker.kind") == [("error", "tracker.kind", PAIR_GITLAB)]
+    assert [path for _, path, message in found if message == PAIR_GITLAB] == ["tracker.kind"]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_right_pair_is_no_error(flow_repo, monkeypatch, kind):
+    patch = {**on_gitlab(flow_repo, monkeypatch, kind), "tracker": {"kind": kind}}
+    user(**{kind: {"enabled": True, "connections": [GOOD[kind]]}})
+    found = issues(flow_repo, patch)
+    assert at(found, "forge.host") == at(found, "tracker.kind") == []
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_vuln_lane_is_refused(flow_repo, monkeypatch, kind):
+    patch = {**on_gitlab(flow_repo, monkeypatch, kind), "lanes": ["feature", "bug", "vuln"],
+             "vuln": {"sync": True, "dependency_review": True}}
+    user(**{kind: {"enabled": True, "connections": [GOOD[kind]]}})  # GitHub is on: the texts name the forge
+    found = issues(flow_repo, patch)
+    for path, message in (
+        ("lanes", "the vuln lane needs GitHub (Dependabot and its advisories); remove vuln from lanes on a GitLab "
+                  "forge."),
+        ("vuln.sync", "vuln.sync needs GitHub's Dependabot alerts; set it to false on a GitLab forge."),
+        ("vuln.dependency_review", "vuln.dependency_review needs GitHub's dependency review; set it to false on a "
+                                   "GitLab forge."),
+    ):
+        assert found.count(("error", path, message)) == 1, (path, at(found, path))

@@ -486,7 +486,7 @@ This is one task on purpose. As soon as a pair can be GitLab, `verdict`, `hub_on
 - Consumes: Task 1's `Remote.parse`, `host_of`, `GITLAB`, `GITLAB_ENTERPRISE`; Task 3's names and texts; Task 4's `parse_connections`, `match_path`.
 - Produces: `FORGES` and `TRACKERS` with both kinds; `integrations.GitLabPairError` with `.hosts`; `PAIR_GITLAB`; `NO_GITLAB_CONNECTION_LINE`; `verdict(hosts, switches, connection, ghe_connection=None, gitlab_connection: object | None = None)`; `integrations_run.gitlab_hosts()`, `gitlab_connection_for(repo, cfg)`, `start_line(cfg, repo)`.
 
-- [ ] **Step 1: Write the failing tests for the pure rules** in `test_integrations.py`
+- [x] **Step 1: Write the failing tests for the pure rules** in `test_integrations.py`
 
 ```python
 G, E = "gitlab", "gitlab_enterprise"
@@ -524,7 +524,7 @@ def test_gitlab_verdict(kind):
 
 Also compare `PAIR_GITLAB` and both `NO_GITLAB_CONNECTION_LINE` texts with literal copies of C4.
 
-- [ ] **Step 2: Write the failing tests for the repository** in `test_integrations_run_gitlab.py` (fixtures as in `test_integrations_run_ghe.py`; clear `_ORIGINS` before each test)
+- [x] **Step 2: Write the failing tests for the repository** in `test_integrations_run_gitlab.py` (fixtures as in `test_integrations_run_ghe.py`; clear `_ORIGINS` before each test)
 
 ```python
 @pytest.mark.parametrize("url", ["https://gitlab.com/fabrikam/platform/api.git", "https://GITLAB.com/Fabrikam/Platform/API/",
@@ -579,7 +579,7 @@ def test_no_gh_call(pair, ...):
 
 `git ls-remote` in `doctor` must read a local bare repository, never GitLab: replace `doctor.run_bounded` as `PROBE` in `test_switches.py:165` does. Reuse fixtures of other test files the way `test_switches.py` reuses `idash`.
 
-- [ ] **Step 3: Write the failing `validate` tests** in `test_validate_gitlab.py`
+- [x] **Step 3: Write the failing `validate` tests** in `test_validate_gitlab.py`
 
 ```python
 def test_a_parked_repository(flow_repo): ...     # off: error at gitlab.enabled; on without a match: at gitlab.connections; C4's lines
@@ -591,14 +591,14 @@ def test_the_vuln_lane_is_refused(flow_repo): ...        # GitHub on, forge gitl
     # vuln.dependency_review: "vuln.dependency_review needs GitHub's dependency review; set it to false on a GitLab forge."
 ```
 
-- [ ] **Step 4: Run them and see them fail**
+- [x] **Step 4: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_integrations.py agentflow/tests/test_integrations_run_gitlab.py agentflow/tests/test_validate_gitlab.py --import-mode=prepend -q`
 Expected: FAIL (`cannot import name 'GitLabPairError'`)
 
-- [ ] **Step 5: Implement the pure rules.** In `resolve_hosts`, the order is: unknown values, `auto`, the GitLab pair, then the GitHub Enterprise pair rules. `hub_on` returns `False` for a GitLab forge.
+- [x] **Step 5: Implement the pure rules.** In `resolve_hosts`, the order is: unknown values, `auto`, the GitLab pair, then the GitHub Enterprise pair rules. `hub_on` returns `False` for a GitLab forge.
 
-- [ ] **Step 6: Implement the actor side.** What the tests don't determine:
+- [x] **Step 6: Implement the actor side.** What the tests don't determine:
   - `resolve` reads the user file only when it is needed to tell the host. When `forge.host_of(url)` is already `gitlab`, or `forge_key` is a GitLab kind, it asks neither `enterprise_hosts()` nor `gitlab_hosts()`. Every other repository takes today's path, errors included.
   - `gitlab_connection_for` parses `origin` with both host sets and returns a connection only when `remote.host == cfg.hosts.forge`, matching `f"{remote.owner}/{remote.name}"`.
   - `config._loaded_hosts`: `except (ValueError, layers.LayerError) as exc: return getattr(exc, "hosts", GITHUB_ONLY)`. Reword the docstring in the same number of lines.
@@ -607,7 +607,7 @@ Expected: FAIL (`cannot import name 'GitLabPairError'`)
   - `config_validate_hosts.connection_for_repo`: a line of `NO_GITLAB_CONNECTION_LINE` is reported at `<host>.connections`. The vuln checks go in `_GitLabChecks`, because `config_validate.py:79` skips its own when `hub_on` is `False`.
   - Labels `GitLab` and `GitLab Enterprise` in both tables. Add the two values to the `forge.host` and `tracker.kind` comments and playbook lines, with the pair rule.
 
-- [ ] **Step 7: Run and see them pass**
+- [x] **Step 7: Run and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_integrations.py agentflow/tests/test_integrations_run.py agentflow/tests/test_integrations_run_ghe.py agentflow/tests/test_integrations_run_gitlab.py agentflow/tests/test_validate_gitlab.py agentflow/tests/test_validate_ghe.py agentflow/tests/test_switches.py agentflow/tests/test_repo_context.py agentflow/tests/test_claims_boards.py agentflow/tests/test_ci_evidence.py agentflow/tests/test_host_seams.py --import-mode=prepend -q`
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config.py agentflow/tests/test_dashboard_js.py -k "host or label or bad_host_keys" --import-mode=prepend -q`
