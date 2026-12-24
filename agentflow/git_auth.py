@@ -1,13 +1,16 @@
 """The scoped token header for the runner's own git calls to an HTTPS `origin` (Azure Repos: issue-157, slice A3,
-proposal section 8 and C4; github.com: issue-177, spec C2).
+proposal section 8 and C4; github.com: issue-177, spec C2; GitLab: issue-280, C7 and Design §4).
 
 An actor module. `env_for(repo)` is `{}` unless the host's switch is on and `origin` is that host's HTTPS remote: for
 Azure DevOps, a user connection matches it and that connection's `git_auth` is `pat`; for GitHub, `origin` is
 `https://github.com/...` and the user's `github.token` source gives a token; for GitHub Enterprise (github-enterprise-e2),
-`origin` is an `https` remote on a connection's host and organization and that connection's `git_auth` is `token`.
+`origin` is an `https` remote on a connection's host and organization and that connection's `git_auth` is `token`; for
+GitLab, on gitlab.com or a self-managed server, `origin` is an `https` remote that a connection's path holds and that
+connection's `git_auth` is `token`.
 Then it is the three `GIT_CONFIG_*` variables that give one `git` subprocess the token, never argv and never
-`.git/config`. `ado_auth`, `ado_http`, `github_auth` and `ghe_auth` are imported only after their switch and origin
-checks, so with a host off nothing of it loads and no token is read. It never writes `os.environ`: a caller merges the result into the env of the one subprocess it starts.
+`.git/config`. `ado_auth`, `ado_http`, `github_auth`, `ghe_auth` and `gitlab_auth` are imported only after their switch
+and origin checks, so with a host off nothing of it loads and no token is read. It never writes `os.environ`: a caller
+merges the result into the env of the one subprocess it starts.
 """
 
 from __future__ import annotations
@@ -20,7 +23,7 @@ import urllib.parse
 from collections.abc import Mapping
 from pathlib import Path
 
-from agentflow import forge, integrations, integrations_run, layers
+from agentflow import forge, integrations, integrations_gitlab, integrations_run, layers
 
 GIT_CONFIG_COUNT_LINE = "GIT_CONFIG_COUNT in agentflow's environment is not a number from 0 to 999; fix or unset it."
 
@@ -29,6 +32,7 @@ _VALUE = re.compile(r"GIT_CONFIG_VALUE_[0-9]+")
 _BASIC = "Authorization: Basic "
 _BEARER = "Authorization: Bearer "
 _GITHUB_USER = "x-access-token:"  # what `github_auth.git_env` puts before the token
+_GITLAB_USER = "oauth2:"  # the user name GitLab takes a token under
 SOURCE_UNKNOWN = "unknown"  # `github_source` for a `github.token` that cannot be read
 GITHUB_REJECTED_LINE = (
     "GitHub refused the token from {label} (github.token: {source}); replace it there or check that it may read "
@@ -41,6 +45,10 @@ GITHUB_NO_TOKEN_LINE = (
 GHE_REJECTED_LINE = (
     "GitHub Enterprise ({who}) refused the token the runner sent; replace it (github_enterprise.connections) or "
     "check that it may read this repository. No other source was tried."
+)
+GITLAB_REJECTED_LINE = (
+    "GitLab ({who}) refused the token the runner sent; see the `gitlab token` row of `agentflow doctor`. "
+    "No other source was tried."
 )
 _KEY = re.compile(r"GIT_CONFIG_KEY_[0-9]+")
 _SEAM = re.compile(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/")  # the test seams' one accepted form
@@ -84,14 +92,16 @@ def env_for(repo: Path) -> dict[str, str]:
     """The variables to add to the env of one runner-owned `git` subprocess that talks to `repo`'s `origin`: `{}`, or
     exactly `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`. An Azure Repos remote over HTTPS is
     answered by the Azure branch (when Azure DevOps is on), a `github.com` HTTPS remote by the GitHub branch (when
-    GitHub is on); any other `origin` is `{}`. Each branch runs its checks in order, each only if the earlier passed,
-    and loads nothing of its host before them. Raises `GitError` for a user file that cannot be read, a
-    `GIT_CONFIG_COUNT` git itself would refuse, or a token that cannot be read."""
+    GitHub is on), then the GitHub Enterprise and GitLab branches (when theirs is); any other `origin` is `{}`. Each
+    branch runs its checks in order, each only if the earlier passed, and loads nothing of its host before them. Raises
+    `GitError` for a user file that cannot be read, a `GIT_CONFIG_COUNT` git itself would refuse, or a token that cannot
+    be read."""
     try:
         switches = integrations_run.switches()
     except layers.LayerError as exc:
         raise _git_error(str(exc)) from exc
-    if not (switches.azure_devops or switches.github or switches.github_enterprise):
+    gitlab = switches.gitlab or switches.gitlab_enterprise
+    if not (switches.azure_devops or switches.github or switches.github_enterprise or gitlab):
         return {}
     url = integrations_run._origin_url(repo)
     if not isinstance(url, str):
@@ -103,7 +113,11 @@ def env_for(repo: Path) -> dict[str, str]:
     if switches.github and _github_https(url):
         return _github_env()
     if switches.github_enterprise:
-        return _ghe_env(url)
+        env = _ghe_env(url)
+        if env:
+            return env
+    if gitlab:
+        return _gitlab_env(url, switches)
     return {}
 
 
@@ -126,9 +140,10 @@ def _ghe_connection(url: str) -> integrations.GheConnection | None:
     return integrations.match_ghe(conns, remote.hostname, remote.owner)
 
 
-def _header_env(token: str, index: int, scope: str) -> dict[str, str]:
-    """The three variables that give one `git` subprocess `token` for `scope` (the same header GitHub's is)."""
-    header = base64.b64encode(f"{_GITHUB_USER}{token}".encode()).decode("ascii")
+def _header_env(token: str, index: int, scope: str, user: str = _GITHUB_USER) -> dict[str, str]:
+    """The three variables that give one `git` subprocess `token` for `scope`, as the password of `user` (by default
+    the same header GitHub's is)."""
+    header = base64.b64encode(f"{user}{token}".encode()).decode("ascii")
     return {
         "GIT_CONFIG_COUNT": str(index + 1),
         f"GIT_CONFIG_KEY_{index}": f"http.{scope}.extraheader",
@@ -191,6 +206,66 @@ def ghe_source(repo: Path) -> str | None:
     from agentflow import ghe_auth  # here: only a matching connection loads it
 
     return ghe_auth.source_name(conn.token)
+
+
+def _gitlab_connection(url: str, switches: integrations.Switches) -> integrations_gitlab.GitLabConnection | None:
+    """The user's GitLab connection that serves `url`: an `https` remote on gitlab.com or a connection's host, whose
+    switch is on, and whose project one connection's path holds. Each check runs only if the earlier passed; it reads no
+    token. Raises `layers.LayerError`."""
+    if not _scheme_https(url):
+        return None
+    remote = forge.Remote.parse(url, integrations_run.enterprise_hosts(), integrations_run.gitlab_hosts())
+    if remote is None or remote.host not in integrations.GITLAB_KINDS or not getattr(switches, remote.host):
+        return None
+    raw = getattr(layers.load_user_settings(), remote.host).get("connections")
+    conns, _ = integrations_gitlab.parse_connections(remote.host, raw)
+    return integrations_gitlab.match_path(conns, remote.hostname, f"{remote.owner}/{remote.name}")
+
+
+def _gitlab_seam_scope() -> str | None:
+    """The test seam of GitLab's header scope (`AGENTFLOW_GITLAB_GIT_BASE`)."""
+    return _seam("AGENTFLOW_GITLAB_GIT_BASE")
+
+
+def _gitlab_env(url: str, switches: integrations.Switches) -> dict[str, str]:
+    """The GitLab branch: a connection that serves `url`, its `git_auth` being `token`, the runner's
+    `GIT_CONFIG_COUNT`, then the token."""
+    try:
+        conn = _gitlab_connection(url, switches)
+    except layers.LayerError as exc:
+        raise _git_error(str(exc)) from exc
+    if conn is None or conn.git_auth != "token":
+        return {}
+    index = _next_index()
+    from agentflow import gitlab_auth  # here: with GitLab off, nothing of it loads and no token is read
+
+    try:
+        token = gitlab_auth.token(conn)
+    except gitlab_auth.GitLabAuthError as exc:
+        raise _git_error(f"{exc} {exc.fix}") from exc
+    return _header_env(token, index, _gitlab_seam_scope() or f"https://{conn.hostname}/", _GITLAB_USER)
+
+
+def gitlab_source(repo: Path) -> str | None:
+    """Which source would give `repo`'s `origin` its token: `credential_manager` for a connection that leaves git to
+    the credential manager, else `gitlab_auth.SOURCE_NAMES`; None when GitLab's header does not apply (it is off,
+    `origin` is not an `https` remote that matches a connection, or the user file cannot be read). Reads no token and
+    runs no program that could; never raises."""
+    try:
+        switches = integrations_run.switches()
+        if not (switches.gitlab or switches.gitlab_enterprise):
+            return None
+        url = integrations_run._origin_url(repo)
+        conn = _gitlab_connection(url, switches) if isinstance(url, str) else None
+    except layers.LayerError:
+        return None
+    if conn is None:
+        return None
+    if conn.git_auth != "token":
+        return "credential_manager"
+    from agentflow import gitlab_auth  # here: only a matching connection loads it
+
+    return gitlab_auth.source_name(conn.token)
 
 
 def _github_env() -> dict[str, str]:
@@ -284,8 +359,9 @@ def redact(text: str, env: Mapping[str, str]) -> str:
             secret = base64.b64decode(encoded, validate=True).decode("utf-8")
         except (binascii.Error, UnicodeDecodeError):
             secret = None
-        if secret is not None and secret.startswith(_GITHUB_USER):  # a GitHub entry: plain replacement, no import
-            for form in (encoded, encoded.rstrip("="), secret, secret[len(_GITHUB_USER):]):
+        user = next((u for u in (_GITHUB_USER, _GITLAB_USER) if secret is not None and secret.startswith(u)), None)
+        if user is not None:  # a GitHub or GitLab entry: plain replacement, no import
+            for form in (encoded, encoded.rstrip("="), secret, secret[len(user):]):
                 if form:
                     text = text.replace(form, "[redacted]")
             continue
@@ -298,14 +374,16 @@ def redact(text: str, env: Mapping[str, str]) -> str:
 
 
 def explain(text: str, env: Mapping[str, str]) -> str:
-    """`text` (git's output, already redacted) with one line in front when it is GitHub's authentication failing:
-    the token `env` carried was refused (the cache is emptied, so the next call reads the source again), or no token
-    was sent at all. Any other text, and every call with GitHub off, comes back unchanged. Reads the configured source's
-    name only: no token lookup and no program. Never raises."""
+    """`text` (git's output, already redacted) with one line in front when it is a host's authentication failing: the
+    GitHub Enterprise, GitLab or GitHub token `env` carried was refused (the cache is emptied, so the next call reads the
+    source again), or no GitHub token was sent at all. Any other text comes back unchanged. Reads the configured sources'
+    names only: no token lookup and no program. Never raises."""
     if _FAILED not in text and _NO_USER not in text:
         return text
     try:
         explained = _explain_ghe(text, env)
+        if explained is None:
+            explained = _explain_gitlab(text, env)
         return _explain(text, env) if explained is None else explained
     except Exception:  # a message helper must never turn one failure into another
         return text
@@ -351,6 +429,46 @@ def _ghe_line(text: str, scope: str, hostname: str | None) -> str:
     else:
         who = hostname or scope.removeprefix("http://").rstrip("/")
     return f"{GHE_REJECTED_LINE.format(who=who)}\n{text}"
+
+
+def _explain_gitlab(text: str, env: Mapping[str, str]) -> str | None:
+    """GitLab's line in front of `text` when `env` sent a GitLab header (its value is the only one with the `oauth2`
+    user) and git's words name that header's scope. None for anything else, and then nothing of GitLab has been
+    imported."""
+    for name, key in env.items():
+        found = _EXTRAHEADER.fullmatch(key) if _KEY.fullmatch(name) else None
+        if found is None:
+            continue
+        value = env.get(name.replace("_KEY_", "_VALUE_"), "")
+        if not value.startswith(_BASIC):
+            continue
+        sent = base64.b64decode(value[len(_BASIC):])  # a bad value raises into `explain`, which leaves the text alone
+        if sent.startswith(_GITLAB_USER.encode()) and _refused_scope(text, found[1]):
+            return _gitlab_line(text, found[1])
+    return None
+
+
+def _gitlab_line(text: str, scope: str) -> str:
+    """The line for a refused GitLab header; the cached tokens of the connections `scope` covers are dropped, so the
+    next call reads the source again. The test seam's scope is no host's, so it covers every connection."""
+    from agentflow import gitlab_auth  # here: only a GitLab header that git refused loads it
+
+    host_scope = _HOST_SCOPE.fullmatch(scope)
+    hostname = None if host_scope is None else host_scope[1]
+    settings = layers.load_user_settings()  # LayerError: nothing is explained
+    covered = [
+        conn
+        for kind in integrations.GITLAB_KINDS
+        for conn in integrations_gitlab.parse_connections(kind, getattr(settings, kind).get("connections"))[0]
+        if hostname is None or conn.hostname == hostname
+    ]
+    for conn in covered:
+        gitlab_auth.drop_cached(conn)
+    if len(covered) == 1:
+        who = gitlab_auth.account(covered[0])
+    else:
+        who = hostname or scope.removeprefix("http://").rstrip("/")
+    return f"{GITLAB_REJECTED_LINE.format(who=who)}\n{text}"
 
 
 def _explain(text: str, env: Mapping[str, str]) -> str:

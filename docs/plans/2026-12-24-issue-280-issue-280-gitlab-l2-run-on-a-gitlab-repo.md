@@ -168,7 +168,7 @@ Expected: FAIL (`gitlab_text` can't be imported)
 - Consumes: `integrations_run._origin_url`, `enterprise_hosts()`, `gitlab_hosts()`; `integrations_gitlab`'s parsing and matching.
 - Produces: `git_auth.gitlab_source(repo: Path) -> str | None`; `gitlab_auth.SOURCE_NAMES`, `gitlab_auth.source_name(source: str) -> str`; `git_auth.GITLAB_REJECTED_LINE`; the seam `AGENTFLOW_GITLAB_GIT_BASE`. For later tests: `test_git_auth_gitlab.write_gitlab_user(kind="gitlab", *, enabled=True, token="env:MY_GL", git_auth="token", path="fabrikam", hostname="gitlab.contoso.com", github=True)`, with `GL_SENTINEL` and `ORIGINS: dict[str, str]` (one HTTPS URL per kind).
 
-- [ ] **Step 1: Write the failing tests** in `test_git_auth_gitlab.py`, in the form of `test_git_auth_ghe.py`, each for both kinds where it applies
+- [x] **Step 1: Write the failing tests** in `test_git_auth_gitlab.py`, in the form of `test_git_auth_ghe.py`, each for both kinds where it applies
 
 ```python
 def test_env_for_gives_the_three_variables(kind, origin):
@@ -189,12 +189,12 @@ def test_env_for_gives_the_three_variables(kind, origin):
 
 In `test_gitlab_auth.py`: `test_source_name`. In `test_host_seams.py`: rename the test to `test_only_these_modules_import_the_gitlab_client`, expecting `{"doctor_gitlab.py", "git_auth.py"}`.
 
-- [ ] **Step 2: Run them**
+- [x] **Step 2: Run them**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_git_auth_gitlab.py agentflow/tests/test_gitlab_auth.py agentflow/tests/test_host_seams.py --import-mode=prepend -q`
 Expected: FAIL
 
-- [ ] **Step 3: Implement.** Follow the four GitHub Enterprise functions beside it. `_header_env` gets a last parameter `user: str = _GITHUB_USER`, and GitLab passes `"oauth2:"`. In `redact`, the plain branch at :285 accepts either user prefix. `explain` asks the GitHub Enterprise helper, then a GitLab one, then GitHub's; each returns None when the header isn't its own.
+- [x] **Step 3: Implement.** Follow the four GitHub Enterprise functions beside it. `_header_env` gets a last parameter `user: str = _GITHUB_USER`, and GitLab passes `"oauth2:"`. In `redact`, the plain branch at :285 accepts either user prefix. `explain` asks the GitHub Enterprise helper, then a GitLab one, then GitHub's; each returns None when the header isn't its own.
 
 ```python
 GITLAB_REJECTED_LINE = (
@@ -203,7 +203,7 @@ GITLAB_REJECTED_LINE = (
 )
 ```
 
-- [ ] **Step 4: Run them again**, with `agentflow/tests/test_git_auth.py agentflow/tests/test_git_auth_ghe.py` added. Expected: PASS
+- [x] **Step 4: Run them again**, with `agentflow/tests/test_git_auth.py agentflow/tests/test_git_auth_ghe.py` added. Expected: PASS
 
 ---
 
