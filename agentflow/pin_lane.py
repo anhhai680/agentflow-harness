@@ -44,6 +44,7 @@ WAYS_OUT = ('Approving this only runs the check again. Fix it by hand in the wor
             'vuln.transitive_pin: "off" in the pack and start a new run.')
 _GIT_ERRORS = (GitError, subprocess.CalledProcessError, OSError)
 _MAX_PATH_CHARS = 200  # of a path quoted in a reason
+_UNCHECKED = "not re-checked on the pushed head"  # the `Pin:` line's
 
 
 class _CannotRun(Exception):
@@ -122,13 +123,22 @@ def recheck(cfg: Config, run: Run, worktree: Path, key: str) -> bool:
 
 def pr_lines(cfg: Config | None, run: Run, pushed_tree: str) -> list[str]:
     """The `Pin:` line of the pull request, the last of its Security advisory section; [] for a run with no readable
-    alert. A pin, or "not required" for its bump, shows only when the last check on `pushed_tree` passed under the
-    rule's mode. With no `cfg` the line never says "switched off"."""
+    alert. A batch run has one for each kept npm target, naming it. A pin, or "not required" for its bump, shows only
+    when the last check on `pushed_tree` passed under the rule's mode. With no `cfg` the line never says "switched
+    off"."""
     try:
         alert = _alert(run)
     except _CannotRun:
         return []
-    return [_pin_line(cfg, run, alert, pushed_tree)]
+    if not vuln_batch.is_batch(alert):
+        return [_pin_line(cfg, run, alert, _triage_facts(run), pushed_tree)]
+    try:
+        targets = _targets(run, alert)
+    except _CannotRun:
+        return [f"Pin: {_UNCHECKED}"]
+    lines = [_pin_line(cfg, run, target, facts, pushed_tree, batch=True)
+             for target, facts in targets if target.get("ecosystem") == "npm"]
+    return lines or ["Pin: not checked (no npm target)"]
 
 
 class PinLane:
@@ -279,37 +289,45 @@ def _triage_facts(run: Run) -> Mapping | None:
     return facts if isinstance(facts, Mapping) else None
 
 
-def _pin_line(cfg: Config | None, run: Run, alert: Mapping, pushed_tree: str) -> str:
-    """The first line that holds. The parent is the triage's model text, so it and the pin are inline code: a bare
-    `@name` would mention a GitHub user. Each is cleaned on its own, because cleaning the whole line could cut off the
-    closing backtick of a long one."""
+def _pin_line(cfg: Config | None, run: Run, alert: Mapping, facts: Mapping | None, pushed_tree: str, *,
+              batch: bool = False) -> str:
+    """The first line that holds for one target; `batch` names it. The parent is the triage's model text, so it and the
+    pin are inline code: a bare `@name` would mention a GitHub user. Each is cleaned on its own, because cleaning the
+    whole line could cut off the closing backtick of a long one."""
+    who = "Pin: "
+    if batch:
+        package, path = (vuln_pr.code(clean_fact(str(alert.get(k) or ""))) for k in ("package", "manifest"))
+        who = f"Pin: {package} in {path}: "
     ecosystem = alert.get("ecosystem")
     if ecosystem != "npm":
-        return f"Pin: not checked ({ecosystem if ecosystem in vuln.ECOSYSTEMS else 'unknown'})"
+        return f"{who}not checked ({ecosystem if ecosystem in vuln.ECOSYSTEMS else 'unknown'})"
     if cfg is not None and cfg.vuln.transitive_pin == "off":
-        return "Pin: not checked (switched off)"
-    unchecked = "Pin: not re-checked on the pushed head"
+        return f"{who}not checked (switched off)"
     worktree = str(run.state.get("worktree") or "")
     if not worktree:
-        return unchecked
+        return who + _UNCHECKED
     try:
-        found = _rule(run, alert, _triage_facts(run), Path(worktree))
+        found = _rule(run, alert, facts, Path(worktree))
     except (_CannotRun, *_GIT_ERRORS):
-        return unchecked
+        return who + _UNCHECKED
     if found is None:
-        return "Pin: not required (direct dependency)"
+        return f"{who}not required (direct dependency)"
     mode = found[0].mode
     passed = last_passed(run.events.read(), pushed_tree)
+    if passed is not None and batch:  # the event holds a row per target
+        passed = next((row for row in passed.get("targets") or []
+                       if (row.get("package"), row.get("manifest")) == (alert.get("package"), alert.get("manifest"))),
+                      None)
     if passed is None or passed.get("mode") != mode:
-        return unchecked
+        return who + _UNCHECKED
     if mode != "required":
-        return f"Pin: not required ({'minor' if mode == 'optional' else 'major'} bump)"
+        return f"{who}not required ({'minor' if mode == 'optional' else 'major'} bump)"
     pin = vuln_pr.code(clean_fact(f"{passed['fields'][0]} = {passed['version']}"))
-    parent = clean_fact(str((_triage_facts(run) or {}).get("parent") or ""))[:vuln_pr.TARGET_MAX]
+    parent = clean_fact(str((facts or {}).get("parent") or ""))[:vuln_pr.TARGET_MAX]
     via = ""
     if parent.replace("`", "").strip() and parent != "none":
         via = f"; via {vuln_pr.code(parent)}, from the triage"
-    return f"Pin: {pin} (not listed in the root package.json{via})"
+    return f"{who}{pin} (not listed in the root package.json{via})"
 
 
 def _require_standalone(run: Run, repo: Path, folder: str) -> None:

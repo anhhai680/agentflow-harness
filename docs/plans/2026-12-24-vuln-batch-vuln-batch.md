@@ -425,7 +425,7 @@ Probe: present (GHSA-…, GHSA-…) → cleared
 
 then the pin lines and today's dependency-review and code-scope lines. `Left open:` is absent when nothing was left out, and the cap line when `capped` is false. A version is cut to `TARGET_MAX`; `unknown` when the triage has none.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_the_batch_section(flow_repo, gh_alerts): ...                  # the exact lines above for two targets and two left out
@@ -438,10 +438,10 @@ def test_supersedes_only_kept_targets_prs(flow_repo, gh_alerts): ...
 def test_a_single_alert_section_is_unchanged(flow_repo, gh_alerts): ... # test_vuln_lane's exact lines
 ```
 
-- [ ] **Step 2: Run** `T agentflow/tests/test_vuln_batch_pr.py` — Expected: FAIL
-- [ ] **Step 3: Implement.** Pass each field through `clean_fact`, then join: never the whole line, whose 300-character cut would drop alerts. Link alerts by URL; a bare `#42` would link to an issue.
-- [ ] **Step 4: Run** `T agentflow/tests/test_vuln_batch_pr.py agentflow/tests/test_vuln_lane.py agentflow/tests/test_vuln_pin_lane.py`, lint and the portability gate — Expected: PASS
-- [ ] **Step 5: Commit** — `List each target and each alert left open in the vuln PR`
+- [x] **Step 2: Run** `T agentflow/tests/test_vuln_batch_pr.py` — Expected: FAIL
+- [x] **Step 3: Implement.** Pass each field through `clean_fact`, then join: never the whole line, whose 300-character cut would drop alerts. Link alerts by URL; a bare `#42` would link to an issue.
+- [x] **Step 4: Run** `T agentflow/tests/test_vuln_batch_pr.py agentflow/tests/test_vuln_lane.py agentflow/tests/test_vuln_pin_lane.py`, lint and the portability gate — Expected: PASS
+- [x] **Step 5: Commit** — `List each target and each alert left open in the vuln PR`
 
 ### Task 10: One Backlog card for all alerts
 
