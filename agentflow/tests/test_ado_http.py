@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import base64
 import json
+import ssl
+import types
+import urllib.error
 
 import fake_az
 import pytest
 
-from agentflow import ado_auth, ado_http
+from agentflow import ado_auth, ado_http, host_http
 from agentflow.ado_http import AdoError
 from agentflow.integrations import Connection
 from agentflow.tests import fake_ado
@@ -103,6 +106,24 @@ def test_a_closed_port_is_network(monkeypatch):
     with pytest.raises(AdoError) as caught:
         ado_http.request(conn(), TOKEN, "GET", ["x"])
     assert (caught.value.kind, caught.value.status) == ("network", None)
+
+
+UNTRUSTED = ssl.SSLCertVerificationError(1, "certificate verify failed: secret")
+
+
+@pytest.mark.parametrize("raised", [UNTRUSTED, urllib.error.URLError(UNTRUSTED)])
+def test_an_untrusted_certificate_is_still_network(monkeypatch, raised):
+    def fails(request, timeout):
+        raise raised
+
+    monkeypatch.setattr(host_http, "_opener", lambda direct: types.SimpleNamespace(open=fails))
+    with pytest.raises(AdoError) as caught:
+        ado_http.request(conn(), TOKEN, "GET", ["x"])
+    assert (caught.value.kind, str(caught.value)) == ("network", ado_http.MESSAGES["network"])
+
+
+def test_the_azure_kinds_have_no_tls():
+    assert "tls" not in ado_http.KINDS and "tls" not in ado_http.MESSAGES
 
 
 @pytest.mark.parametrize(

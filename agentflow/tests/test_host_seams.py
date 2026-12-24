@@ -10,7 +10,10 @@ from __future__ import annotations
 import ast
 import importlib
 import inspect
+import ssl
 import sys
+import types
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -432,6 +435,29 @@ def test_exchange_returns_a_status_it_does_not_judge():
         first, second = _exchange(fake), _exchange(fake)
     assert first[0] == 302
     assert (second[0], second[2]) == (500, b"a" * 11)  # cap + 1 bytes
+
+
+UNTRUSTED = ssl.SSLCertVerificationError(1, "certificate verify failed: secret")
+
+
+@pytest.mark.parametrize("raised, kind", [
+    (UNTRUSTED, "tls"),
+    (urllib.error.URLError(UNTRUSTED), "tls"),
+    (urllib.error.URLError(ssl.SSLError(1, "handshake failure")), "network"),
+    (urllib.error.URLError("no route"), "network"),
+    (TimeoutError(), "network"),
+])
+def test_exchange_names_an_untrusted_certificate(monkeypatch, raised, kind):
+    from agentflow import host_http
+
+    def fails(request, timeout):
+        raise raised
+
+    monkeypatch.setattr(host_http, "_opener", lambda direct: types.SimpleNamespace(open=fails))
+    with pytest.raises(forge.HostError) as err:
+        host_http.exchange(urllib.request.Request("https://host.invalid/x"), 10, _fail)
+    assert err.value.kind == kind
+    assert err.value.__cause__ is None and err.value.__context__ is None
 
 
 def test_the_finding_lane_is_host_neutral():

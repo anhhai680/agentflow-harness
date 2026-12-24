@@ -154,7 +154,7 @@ Spec: C7, Design §7 (last paragraph), D17.
 **Interfaces:**
 - Produces: `host_http.exchange` calls `fail` with exactly one of `"refused"` (a followed redirect, and nothing else), `"network"` or `"tls"`.
 
-- [ ] **Step 1: Write the failing tests.** In both files, replace `host_http._opener` with a stand-in whose `open` raises the given exception.
+- [x] **Step 1: Write the failing tests.** In both files, replace `host_http._opener` with a stand-in whose `open` raises the given exception.
 
 ```python
 UNTRUSTED = ssl.SSLCertVerificationError(1, "certificate verify failed: secret")
@@ -180,14 +180,14 @@ def test_the_azure_kinds_have_no_tls():
     assert "tls" not in ado_http.KINDS and "tls" not in ado_http.MESSAGES
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_host_seams.py agentflow/tests/test_ado_http.py --import-mode=prepend -q`
 Expected: FAIL (`network` instead of `tls`)
 
-- [ ] **Step 3: Implement.** In `host_http`, `_untrusted(exc: BaseException) -> bool` is true for an `ssl.SSLCertVerificationError` or an exception whose `reason` is one. The `except` block stores only the kind's name, never the exception. In `ado_http`, `_fail(kind: str) -> AdoError` maps `tls` to `network` and is passed to `exchange` in place of `AdoError`. Update the comment on `Fail` and the docstring of `exchange`.
+- [x] **Step 3: Implement.** In `host_http`, `_untrusted(exc: BaseException) -> bool` is true for an `ssl.SSLCertVerificationError` or an exception whose `reason` is one. The `except` block stores only the kind's name, never the exception. In `ado_http`, `_fail(kind: str) -> AdoError` maps `tls` to `network` and is passed to `exchange` in place of `AdoError`. Update the comment on `Fail` and the docstring of `exchange`.
 
-- [ ] **Step 4: Run the command of Step 2.** Expected: PASS, with no existing assertion changed. Then lint and the `portability` gate.
+- [x] **Step 4: Run the command of Step 2.** Expected: PASS, with no existing assertion changed. Then lint and the `portability` gate.
 
 ---
 
