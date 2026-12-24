@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.108] - 2026-12-24
+
+### Added
+
+- A spec for batching all open Dependabot alerts into one `vuln` run and one pull request (`docs/specs/agentflow-vuln-batch.md`, backlog item `vuln-batch`; not built yet).
+
 ## [3.107] - 2026-12-23
 
 ### Changed
