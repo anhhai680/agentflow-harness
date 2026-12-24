@@ -634,3 +634,9 @@ items:
     spec: docs/specs/agentflow-vuln-batch.md
     depends_on: [vuln-fix]
     notes: "Delta to the vuln-fix spec: one Backlog card, one run, one PR (vuln.batch, default on). Security overlay (intake.py)."
+  - id: issue-279
+    plan: docs/plans/2026-12-24-issue-279-issue-279-gitlab-l1-add-the-two-switches.md
+    spec: docs/specs/agentflow-issue-279.md
+    title: "GitHub issue #279"
+    status: done
+    issue: 279

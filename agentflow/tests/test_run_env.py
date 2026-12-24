@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import time
@@ -296,3 +297,41 @@ def test_ghe_token_names_are_always_dropped(main, make, monkeypatch):
 def test_a_malformed_ghe_connections_list_drops_only_the_floor(main, make, connections):
     write_user(f"github_enterprise:\n  connections: {connections}\n")
     assert run_env.floor_names({"GH_ENTERPRISE_TOKEN": "x", "KEEP": "1"}) == {"GH_ENTERPRISE_TOKEN"}
+
+
+GITLAB_NAMES = ["GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "GITLAB_PRIVATE_TOKEN", "GL_TOKEN", "CI_JOB_TOKEN"]
+GITLAB_HOSTS = ["gitlab", "gitlab_enterprise"]
+
+
+@pytest.mark.parametrize("inherit", [None, {"drop": [], "drop_dotenv": []}, {"drop": GITLAB_NAMES, "drop_dotenv": []}])
+def test_gitlab_token_names_are_always_dropped(main, make, inherit):
+    cfg = make(inherit)  # default switches, no user file
+    environ = {**dict.fromkeys(GITLAB_NAMES, "x"), "KEEP": "1"}
+    assert run_env.floor_names(environ) == set(GITLAB_NAMES)
+    assert run_env.base(cfg, environ) == {"KEEP": "1"}
+    assert set(run_env.dropped(cfg, environ)) == {(name, "a host token (never inherited)") for name in GITLAB_NAMES}
+
+
+def write_gitlab(host: str, connections: object) -> None:
+    write_user(f"{host}:\n  enabled: false\n  connections: {json.dumps(connections)}\n")
+
+
+@pytest.mark.parametrize("host", GITLAB_HOSTS)
+def test_a_gitlab_connections_variable_is_dropped(main, host):
+    # the switch is off and the entry is otherwise invalid: its `env:NAME` is still dropped
+    write_gitlab(host, [{"token": "env:MY_GL_PAT", "path": "bad path"}])
+    assert run_env.floor_names({"MY_GL_PAT": "x", "KEEP": "1"}) == {"MY_GL_PAT"}
+
+
+@pytest.mark.parametrize("host", GITLAB_HOSTS)
+@pytest.mark.parametrize("connections", ["x", [7], [{"token": 7}], [{"token": "env:lower"}], {"token": "env:A"}])
+def test_a_malformed_gitlab_list_drops_only_the_floor(main, host, connections):
+    write_gitlab(host, connections)
+    environ = {"GITLAB_TOKEN": "x", "A": "x", "lower": "x", "KEEP": "1"}
+    assert run_env.floor_names(environ) == {"GITLAB_TOKEN"}
+
+
+@pytest.mark.parametrize("host", GITLAB_HOSTS)
+def test_a_gitlab_token_named_path_keeps_path(main, host):
+    write_gitlab(host, [{"token": "env:PATH"}])
+    assert run_env.floor_names({"PATH": "x"}) == set()

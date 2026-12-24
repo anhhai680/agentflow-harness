@@ -75,3 +75,14 @@ _USER_SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str | None, dic
     ]),
 ]
 USER_FIELD_KEYS: tuple[tuple[str, ...], ...] = tuple(key for _, _, rows in _USER_SECTIONS for key, _, _ in rows)
+
+_CONNECTION_PARSERS = {("azure_devops", "connections"): integrations.parse_connections,
+                       ("github_enterprise", "connections"): integrations.parse_ghe_connections}
+
+
+def connection_problem(key: tuple[str, ...], value: object) -> str | None:
+    """`"<path> <message>"` of the first problem in an Azure DevOps or GitHub Enterprise connections list (the dotted
+    path and the reason, never the value), else None (also for any other key)."""
+    parse = _CONNECTION_PARSERS.get(key)
+    errors = parse(value)[1] if parse else []
+    return f"{errors[0][0]} {errors[0][1]}" if errors else None
