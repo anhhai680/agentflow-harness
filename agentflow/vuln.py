@@ -647,6 +647,13 @@ def _alert_text(group: list[Alert], ids: list[str], severity: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _target_rows(facts: dict) -> list[dict]:
+    """The `targets` entry of a one-package run's facts."""
+    from agentflow import vuln_batch
+
+    return [target.row() for target in vuln_batch.targets_of(facts)]
+
+
 def gather_alert(policy: VulnPolicy, ref: object, repo: Path, *, fork: str,
                  cfg: Config | None = None) -> tuple[dict, dict[str, bytes], list[str]]:
     """`(params_update, files, warnings)` for `--alert <ref>`, read through `gh` before any run exists.
@@ -699,6 +706,7 @@ def gather_alert(policy: VulnPolicy, ref: object, repo: Path, *, fork: str,
                        for a in group],
         "dependabot_prs": prs,
     }
+    facts["targets"] = _target_rows(facts)
     files = {ALERT_JSON: (json.dumps(facts, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
              ALERT_FILE: _alert_text(group, ids, severity).encode("utf-8")}
     params = {"alert": number, "slug": slugify(f"{primary.package}-{primary.ids[0]}"), "advisory_ids": ids}
@@ -822,6 +830,7 @@ def gather_advisory(policy: VulnPolicy, ref: object, package: object, manifest: 
                        for a, hits in kept for v in hits],
         "dependabot_prs": prs,
     }
+    facts["targets"] = _target_rows(facts)
     files = {ALERT_JSON: (json.dumps(facts, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
              ALERT_FILE: _advisory_text(kept, ids, severity, package_name, ecosystem, path).encode("utf-8")}
     params = {"advisory": wanted, "slug": slugify(f"{package_name}-{ghsas[0]}"), "advisory_ids": ids}

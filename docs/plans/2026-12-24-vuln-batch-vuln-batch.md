@@ -198,7 +198,7 @@ Rules the signatures don't settle:
 - **`approved_skips`**: the skips of the last `triage_rendered`, only when the last `phase_approved` or `phase_rejected` of its phase after it is a `phase_approved` with a non-empty `by` other than `AUTO_BY`. Otherwise `{}`.
 - **`standing`**: `kept` is `unskipped`, then filtered by `reproduced` against `matched` of the **last** `expectation_checked` with `expect: advisory_present` and `ok: true` (no such event: no filter). `left_open` is the intake's, then skipped, then not reproduced.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_facts_without_targets_read_as_one_target(): ...
@@ -222,11 +222,11 @@ def test_standing_uses_the_last_ok_present_check(): ...    # an ok:false event a
 def test_a_new_run_writes_targets(flow_repo, gh_alerts): ...   # --alert 42 and --advisory: one entry equal to the top-level facts
 ```
 
-- [ ] **Step 2: Run** `T agentflow/tests/test_vuln_batch.py` — Expected: FAIL (no module)
-- [ ] **Step 3: Implement `vuln_batch.py`** and add `targets` to the two gather functions (import inside the function).
-- [ ] **Step 4: Security checks:** every value read from facts or events is type-checked before use; a reason is one line of at most 300 characters; nothing here returns a description, summary or reference.
-- [ ] **Step 5: Run** `T agentflow/tests/test_vuln_batch.py agentflow/tests/test_vuln.py agentflow/tests/test_vuln_lane.py`, lint and the portability gate — Expected: PASS. An existing test that compares the whole `alert.json` gains the `targets` key in place.
-- [ ] **Step 6: Commit** — `Read a vuln run's alerts as targets and derive the kept set from its events`
+- [x] **Step 2: Run** `T agentflow/tests/test_vuln_batch.py` — Expected: FAIL (no module)
+- [x] **Step 3: Implement `vuln_batch.py`** and add `targets` to the two gather functions (import inside the function).
+- [x] **Step 4: Security checks:** every value read from facts or events is type-checked before use; a reason is one line of at most 300 characters; nothing here returns a description, summary or reference.
+- [x] **Step 5: Run** `T agentflow/tests/test_vuln_batch.py agentflow/tests/test_vuln.py agentflow/tests/test_vuln_lane.py`, lint and the portability gate — Expected: PASS. An existing test that compares the whole `alert.json` gains the `targets` key in place.
+- [x] **Step 6: Commit** — `Read a vuln run's alerts as targets and derive the kept set from its events`
 
 ### Task 5: `agentflow run vuln --all-alerts`
 
