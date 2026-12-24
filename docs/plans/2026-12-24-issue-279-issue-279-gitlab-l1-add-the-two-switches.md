@@ -295,7 +295,7 @@ Spec: C3, Design §1, and Design §5 rows 1–5 and 8 (the pair, the parked line
 - Consumes: `integrations.HOSTS`, `GITLAB_KINDS`, `MAX_CONNECTIONS`, `GheConnection`, `parse_ghe_connections`; `UserSettings.gitlab` and `.gitlab_enterprise`; `config_validate_rules._keychain_problem(use: str) -> str`.
 - Produces: C3 exactly (`GITLAB_COM`, `GitLabConnection`, `parse_connections`, `match_path`, `shared_hostnames`), and `_GitLabChecks.gitlab(self) -> None`.
 
-- [ ] **Step 1: Write the failing tests for the pure rules**
+- [x] **Step 1: Write the failing tests for the pure rules**
 
 ```python
 SHAPED = "looks like a token; store it in the keychain, a file or a variable"
@@ -386,7 +386,7 @@ def test_the_module_is_pure():
     # an AST scan like test_integrations.py:144: of the engine it imports `integrations` only; no os, subprocess, urllib
 ```
 
-- [ ] **Step 2: Write the failing `validate` tests**, with `user`, `issues` and `at` as in `test_validate_ghe.py`
+- [x] **Step 2: Write the failing `validate` tests**, with `user`, `issues` and `at` as in `test_validate_ghe.py`
 
 ```python
 def test_a_pack_may_not_hold_a_personal_key(flow_repo): ...       # each of the four keys: one error at that key
@@ -403,16 +403,16 @@ def test_all_five_off(flow_repo): ...                             # one error at
 def test_only_a_gitlab_switch_on_is_not_all_off(flow_repo): ...   # no BOTH_OFF
 ```
 
-- [ ] **Step 3: Run them and see them fail**
+- [x] **Step 3: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_integrations_gitlab.py agentflow/tests/test_validate_gitlab.py --import-mode=prepend -q`
 Expected: FAIL (`No module named 'agentflow.integrations_gitlab'`)
 
-- [ ] **Step 4: Implement `integrations_gitlab.py`**, following `integrations.parse_ghe_connections` (:352) with Design §1's rules. Messages are fixed texts and never hold a value. Use `fullmatch`, so a trailing newline never passes. `match_path` is the function in `docs/specs/agentflow-gitlab.md` "Code style".
+- [x] **Step 4: Implement `integrations_gitlab.py`**, following `integrations.parse_ghe_connections` (:352) with Design §1's rules. Messages are fixed texts and never hold a value. Use `fullmatch`, so a trailing newline never passes. `match_path` is the function in `docs/specs/agentflow-gitlab.md` "Code style".
 
-- [ ] **Step 5: Implement `config_validate_gitlab.py`** like `config_validate_ghe.py`, looping over `GITLAB_KINDS`. The pack message is "is a personal setting a pack may never hold; put it in your user config", because the Settings page has no field for it yet. Call `self.gitlab()` after `self.ghe()`, and make the all-off check at `config_validate_hosts.py:479` count every name in `HOSTS`.
+- [x] **Step 5: Implement `config_validate_gitlab.py`** like `config_validate_ghe.py`, looping over `GITLAB_KINDS`. The pack message is "is a personal setting a pack may never hold; put it in your user config", because the Settings page has no field for it yet. Call `self.gitlab()` after `self.ghe()`, and make the all-off check at `config_validate_hosts.py:479` count every name in `HOSTS`.
 
-- [ ] **Step 6: Run and see them pass**
+- [x] **Step 6: Run and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_integrations_gitlab.py agentflow/tests/test_validate_gitlab.py agentflow/tests/test_validate_ghe.py --import-mode=prepend -q`
 Expected: PASS. Then lint and the `portability` gate.

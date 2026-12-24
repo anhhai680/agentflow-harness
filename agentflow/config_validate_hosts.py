@@ -476,7 +476,7 @@ class _HostChecks:
             layers.switch_values(cfg.merged)
         except layers.LayerError as exc:
             self.error(exc.path, exc.message)
-        if not (cfg.switches.github or cfg.switches.azure_devops or cfg.switches.github_enterprise):
+        if not any(getattr(cfg.switches, name) for name in integrations.HOSTS):
             self.error("github.enabled", integrations.BOTH_OFF)
         if not cfg.switches.github and not integrations.hub_on(cfg.hosts, cfg.switches):
             self.add("note", "github.enabled", "GitHub is off: the vuln lane, GitHub issue cards, the Dependabot sync "
@@ -490,6 +490,7 @@ class _HostChecks:
                 self.error(path, message)
         self.connection_for_repo()
         self.ghe()
+        self.gitlab()
         if cfg.switches.azure_devops:
             self.keychain_tool(user)
             self.az_tool(user)
