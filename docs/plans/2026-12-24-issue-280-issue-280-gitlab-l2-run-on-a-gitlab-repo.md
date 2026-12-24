@@ -84,7 +84,7 @@
 
 **Files:**
 - Create: `agentflow/gitlab_text.py`, `agentflow/tests/test_gitlab_text.py`
-- Modify: `agentflow/gitlab_http.py`, `agentflow/tests/fake_gitlab.py`, `agentflow/tests/test_gitlab_http.py`
+- Modify: `agentflow/gitlab_http.py`, `agentflow/tests/fake_gitlab.py`, `agentflow/tests/test_gitlab_http.py`, `agentflow/tests/test_doctor_gitlab.py:226,336`
 
 **Interfaces:**
 - Consumes: `gitlab_http._call`, `host_http.exchange`.
@@ -467,7 +467,6 @@ def test_a_feature_run_ends_with_a_ready_mr(flow_repo, monkeypatch, fake, kind):
 ### Task 8: When the host changes during a run
 
 **Depends on:** Task 6
-**Parallel group:** B
 
 **Spec:** Design §8, C7 (`gitlab_host_moved`, `gitlab_off`, owed writes and holds), D8, D20.
 
