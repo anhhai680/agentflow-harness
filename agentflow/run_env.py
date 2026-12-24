@@ -33,7 +33,10 @@ MAX_DOTENV_BYTES = 256 * 1024
 MAX_LINE_CHARS = 8192  # a longer line is no variable a shell would have loaded
 NEVER_DROPPED = frozenset({"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "TERM"})
 _NEVER_PREFIXES = ("LC_",)
-TOKEN_FLOOR = frozenset({"AZURE_DEVOPS_EXT_PAT", "SYSTEM_ACCESSTOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"})  # a host's own token names, always dropped
+TOKEN_FLOOR = frozenset({  # a host's own token names, always dropped
+    "AZURE_DEVOPS_EXT_PAT", "SYSTEM_ACCESSTOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
+    "GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "GITLAB_PRIVATE_TOKEN", "GL_TOKEN", "CI_JOB_TOKEN",
+})
 TOKEN_PREFIX = "AGENTFLOW_ADO_"
 FLOOR_REASON = "a host token (never inherited)"
 _KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
@@ -80,10 +83,10 @@ def _github_env_name(settings: layers.UserSettings) -> frozenset[str]:
     return frozenset()
 
 
-def _ghe_env_names(settings: layers.UserSettings) -> frozenset[str]:
-    """The `NAME` of each GitHub Enterprise connection's `token: env:NAME`, read from the raw list: whatever the
-    switch says and whether or not the entry is otherwise valid (reads no secret, and not `ghe_auth`)."""
-    entries = settings.github_enterprise.get("connections")
+def _listed_env_names(block: dict) -> frozenset[str]:
+    """The `NAME` of each `token: env:NAME` in a host block's raw `connections` list: whatever the switch says and
+    whether or not the entry is otherwise valid (reads no secret, and imports no host's auth module)."""
+    entries = block.get("connections")
     if not isinstance(entries, list):
         return frozenset()
     found = set()
@@ -99,7 +102,8 @@ def _load_connection_env_names() -> frozenset[str]:
         settings = layers.load_user_settings()
     except (layers.LayerError, OSError, ValueError, RecursionError):
         return frozenset()
-    return _azure_env_names(settings) | _github_env_name(settings) | _ghe_env_names(settings)
+    listed = (settings.github_enterprise, settings.gitlab, settings.gitlab_enterprise)
+    return _azure_env_names(settings) | _github_env_name(settings) | frozenset().union(*map(_listed_env_names, listed))
 
 
 def _connection_env_names() -> set[str]:

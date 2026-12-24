@@ -58,7 +58,7 @@ from agentflow.config import (
     CACHE_TTLS, CLAIM_REFS, CLAIM_STALE_H_MAX, KNOWN_EFFORT_LEVELS, PRICE_KEYS, QUESTION_KINDS, RESIDUAL_MODES, ROUTE_MODES, Config,
     ConfigError, Issue, load_config, _LITERAL_AT,
 )
-from agentflow.config_edit_user import _USER_SECTIONS, USER_FIELD_KEYS
+from agentflow.config_edit_user import _USER_SECTIONS, USER_FIELD_KEYS, connection_problem
 from agentflow.config_validate import validate
 from agentflow.layers import PHASE_FREE_KEYS
 from agentflow.vuln import SEVERITIES as VULN_SEVERITIES
@@ -78,7 +78,8 @@ _PROTECTED_KEYS = (  # top-level blocks and dotted keys: commands, fences, and p
     "route.lanes", "route.profiles", "autonomy.approvals", "autonomy.ramp_samples", "autonomy.precedent",
     "vuln.source", "vuln.probe", "vuln.forbid", "vuln.dependency_review", "vuln.transitive_pin", "workspace", "graph.share",
     "ci.auto_merge", "ci.keep_mergeable", "ci.max_revert_rate", "ci.auto_merge_exclude", "verify", "forge.host", "tracker.kind", "azure_boards.project",
-    "azure_boards.in_progress_tag", "github.token", "lanes",
+    "azure_boards.in_progress_tag", "github.token", "lanes", "gitlab.enabled", "gitlab.connections",
+    "gitlab_enterprise.enabled", "gitlab_enterprise.connections",
 )
 PROTECTED = (
     *_PROTECTED_KEYS,
@@ -1383,10 +1384,8 @@ def _propose_user(base_sha256: str, changes: list, packs: UserPacks, path: Path 
         problem = _check_value(index[key], value)
         if problem:
             raise (Refused if index[key]["kind"] == "records" else EditError)(problem)
-        if key == _CONNECTIONS_KEY and value is not None:
-            _refuse_bad_connections(value)
-        if key == _GHE_CONNECTIONS_KEY and value is not None:
-            _refuse_bad_ghe_connections(value)
+        if value is not None and (bad := connection_problem(key, value)):
+            raise Refused(bad)
         if key[0] != "workspace":
             continue
         try:
@@ -1417,10 +1416,8 @@ def _propose_user(base_sha256: str, changes: list, packs: UserPacks, path: Path 
     return Proposal(digest, new_text, diff, issues, repos=_repo_changes(data, _parse_user(new_text, path), changes, issues))
 
 
-_CONNECTIONS_KEY = ("azure_devops", "connections")
-_GHE_CONNECTIONS_KEY = ("github_enterprise", "connections")
 _GHE_ENABLED_KEY = ("github_enterprise", "enabled")
-_SWITCH_KEYS = frozenset({("github", "enabled"), ("azure_devops", "enabled"), _GHE_ENABLED_KEY})
+_SWITCH_KEYS = frozenset((host, "enabled") for host in integrations.HOSTS)
 # C11: the page turns GitHub Enterprise on only when a connection the candidate file lists has a token stored or a
 # passing test in the integrations log (the same rule that draws the switch).
 _GHE_ON_REFUSAL = "Add a connection and pass Test connection first"
@@ -1444,26 +1441,8 @@ def _refuse_pat(dotted: str, value: Any) -> None:
                       "or an environment variable and name that source instead")
 
 
-def _refuse_bad_connections(value: Any) -> None:
-    """`Refused` with the first problem `integrations.parse_connections` finds in a connections list: its dotted path
-    and the reason, never the value."""
-    _, errors = integrations.parse_connections(value)
-    if errors:
-        where, message = errors[0]
-        raise Refused(f"{where} {message}")
-
-
-def _refuse_bad_ghe_connections(value: Any) -> None:
-    """`_refuse_bad_connections` for `github_enterprise.connections`: the first problem
-    `integrations.parse_ghe_connections` finds, its dotted path and the reason, never the value."""
-    _, errors = integrations.parse_ghe_connections(value)
-    if errors:
-        where, message = errors[0]
-        raise Refused(f"{where} {message}")
-
-
 def _both_off(path: Path, new_text: str, candidate: dict) -> bool:
-    """Does the candidate user file leave both hosts off? A file that does not merge is not judged here: the load
+    """Does the candidate user file leave every host off? A file that does not merge is not judged here: the load
     check after it says why."""
     lay, problem = _user_layers(path, new_text, candidate)
     if problem:

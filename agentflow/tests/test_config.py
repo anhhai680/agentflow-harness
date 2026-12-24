@@ -4356,7 +4356,7 @@ def test_validate_a_pack_that_turns_both_off_is_ignored(tmp_cfg):
 
 
 def test_validate_bad_host_keys(tmp_cfg):
-    found = _validated(tmp_cfg, {"forge": {"host": "gitlab"}, "tracker": {"kind": "jira"},
+    found = _validated(tmp_cfg, {"forge": {"host": "bitbucket"}, "tracker": {"kind": "jira"},
                                  "azure_boards": {"project": "p" * 65}})
     forge_error = _integration_issues(found, "forge.host", "error")
     assert len(forge_error) == 1 and "auto, github, azure_repos" in forge_error[0].message

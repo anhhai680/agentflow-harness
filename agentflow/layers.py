@@ -30,7 +30,8 @@ USER_KEYS = (  # dotted patterns of the settings that are personal; `*` matches 
     "workspace.digest", "workspace.graph", "workspace.graph_refresh", "workspace.default", "workspace.calls",
     "dashboard.board_refresh_s", "dashboard.done_shown", "power.keep_awake_on_battery", "power.battery_floor_pct",
     "github.enabled", "github.token", "azure_devops.enabled", "azure_devops.connections",
-    "github_enterprise.enabled", "github_enterprise.connections",
+    "github_enterprise.enabled", "github_enterprise.connections", "gitlab.enabled", "gitlab.connections",
+    "gitlab_enterprise.enabled", "gitlab_enterprise.connections",
 )
 MAX_WORKSPACE_ENTRIES = 256  # per list of `workspace`: a hand-written file never nears it, a hostile one is cut off
 WORKSPACE_LISTS = ("roots", "repos", "exclude")  # the lists that say which repositories the workspace holds
@@ -453,15 +454,18 @@ class UserSettings(NamedTuple):
     github: dict = {}  # the merged `github` block (`enabled`); `{}` when it is not a mapping
     azure_devops: dict = {}  # the merged `azure_devops` block (`enabled`, `connections`); `{}` when it is not a mapping
     github_enterprise: dict = {}  # the merged `github_enterprise` block (`enabled`, `connections`); `{}` when it is not a mapping
+    gitlab: dict = {}  # the merged `gitlab` block, like `github_enterprise`
+    gitlab_enterprise: dict = {}  # the merged `gitlab_enterprise` block, like `github_enterprise`
 
 
-def switch_values(merged: dict) -> tuple[bool, bool, bool]:
-    """`(github, azure_devops, github_enterprise enabled)` from a merged config: an absent block or key is the
-    engine's default (GitHub on, Azure DevOps and GitHub Enterprise off). A block that is not a mapping, or an
-    `enabled` that is not a bool, is a `LayerError` at `github`, `azure_devops`, `github_enterprise` or
-    `<block>.enabled`."""
+def switch_values(merged: dict) -> tuple[bool, ...]:
+    """The `enabled` of each host switch in a merged config, in the order of `integrations.HOSTS`: `github`,
+    `azure_devops`, `github_enterprise`, `gitlab`, `gitlab_enterprise`. An absent block or key is the engine's default
+    (GitHub on, every other host off). A block that is not a mapping, or an `enabled` that is not a bool, is a
+    `LayerError` at `<block>` or `<block>.enabled`."""
     found: list[bool] = []
-    for name, default in (("github", True), ("azure_devops", False), ("github_enterprise", False)):
+    for name, default in (("github", True), ("azure_devops", False), ("github_enterprise", False), ("gitlab", False),
+                          ("gitlab_enterprise", False)):
         block = merged.get(name)
         if block is None:
             found.append(default)
@@ -472,7 +476,7 @@ def switch_values(merged: dict) -> tuple[bool, bool, bool]:
         if not isinstance(value, bool):
             raise LayerError(f"{name}.enabled", "must be true or false")
         found.append(value)
-    return found[0], found[1], found[2]
+    return tuple(found)
 
 
 def _path_shaped(entry: str) -> bool:
@@ -603,9 +607,6 @@ def load_user_settings(path: Path | None = None) -> UserSettings:
     except LayerError as exc:
         raise LayerError(f"{path}: {exc.path}" if path else exc.path, exc.message) from exc
     dashboard = merged.get("dashboard")
-    github, azure = merged.get("github"), merged.get("azure_devops")
-    enterprise = merged.get("github_enterprise")
-    return UserSettings(workspace, copy.deepcopy(dashboard) if isinstance(dashboard, dict) else {}, path,
-                        copy.deepcopy(github) if isinstance(github, dict) else {},
-                        copy.deepcopy(azure) if isinstance(azure, dict) else {},
-                        copy.deepcopy(enterprise) if isinstance(enterprise, dict) else {})
+    hosts = {name: copy.deepcopy(block) if isinstance(block := merged.get(name), dict) else {}
+             for name in ("github", "azure_devops", "github_enterprise", "gitlab", "gitlab_enterprise")}
+    return UserSettings(workspace, copy.deepcopy(dashboard) if isinstance(dashboard, dict) else {}, path, **hosts)

@@ -26,14 +26,17 @@ if TYPE_CHECKING:
 GITHUB = "github"
 AZURE_REPOS = "azure_repos"
 GITHUB_ENTERPRISE = "github_enterprise"
+GITLAB = "gitlab"
+GITLAB_ENTERPRISE = "gitlab_enterprise"
 
 _GITHUB_HOST = "github.com"
+_GITLAB_HOST = "gitlab.com"
 _AZURE_HTTPS_HOST = "dev.azure.com"
 _AZURE_SSH_HOST = "ssh.dev.azure.com"
 _VS_SSH_HOST = "vs-ssh.visualstudio.com"
 _VS_SUFFIX = ".visualstudio.com"
 
-# `user@host:path`, the scp form of an ssh remote; only the three known hosts are turned into an ssh:// URL.
+# `user@host:path`, the scp form of an ssh remote; only a built-in or a named host is turned into an ssh:// URL.
 _SCP = re.compile(r"^(?P<user>[^@/:]+)@(?P<host>[^@/:]+):(?P<path>.*)$")
 # The part of a netloc after the userinfo: a host and, for ssh only, a decimal port.
 _HOSTPORT = re.compile(r"^(?P<host>[^:]+)(?::(?P<port>[0-9]{1,5}))?$")
@@ -219,7 +222,8 @@ def for_repo(repo: Path | str, cfg: Config | None = None) -> Forge:
     (or a stand-in with no `hosts` or `switches`) means GitHub with the default switches. A host whose switch is off
     raises `integrations.HostOff`; Azure Repos with its switch on gets a new `forge_azure.AzureForge` per call (it holds
     the repository and the config, and runs nothing until a method is called). Every `HostOff` comes before any import
-    of a host module. The GitHub Enterprise branch (switch on, no `github` switch needed) reads `origin` and the user
+    of a host module. There is no GitLab forge yet: with its switch on, a GitLab repository gets a `HostError` that says
+    so. The GitHub Enterprise branch (switch on, no `github` switch needed) reads `origin` and the user
     file, never a token; it raises `HostError` when no connection serves the repository. The other branches run no
     process and read no file. `integrations` is imported here because it imports this module."""
     from agentflow import integrations
@@ -238,6 +242,10 @@ def for_repo(repo: Path | str, cfg: Config | None = None) -> Forge:
         from agentflow import forge_github
 
         return forge_github.forge_for_enterprise(forge_github.enterprise_connection(Path(repo), cfg))
+    if hosts.forge in integrations.GITLAB_KINDS:  # before the fall-through: `gh` never stands in for GitLab
+        if not getattr(switches, hosts.forge):
+            raise integrations.HostOff(hosts.forge)
+        raise HostError(integrations.GITLAB_NOT_AVAILABLE)
     if not switches.github:
         raise integrations.HostOff("github")
     from agentflow import forge_github
@@ -308,6 +316,17 @@ def _azure_ssh(segments: list[str]) -> "Remote | None":
     return Remote(host=AZURE_REPOS, org=segments[1], project=segments[2], repo=segments[3])
 
 
+def _gitlab(segments: list[str], kind: str, hostname: str) -> "Remote | None":
+    """A GitLab project path: `owner` is the group and every subgroup, `-` marks a page inside a project."""
+    if len(segments) < 2 or "-" in segments:
+        return None
+    *groups, name = segments
+    name = name.removesuffix(".git")
+    if not name:
+        return None
+    return Remote(host=kind, owner="/".join(groups), name=name, hostname=hostname)
+
+
 @dataclass(frozen=True)
 class Remote:
     """A parsed git remote URL. The fields a host does not use are `""`; userinfo is never kept."""
@@ -318,25 +337,31 @@ class Remote:
     repo: str = ""
     owner: str = ""
     name: str = ""
-    hostname: str = ""  # lower-cased; set only for a GitHub Enterprise host
+    hostname: str = ""  # lower-cased; set only for a GitHub Enterprise or a GitLab host
 
     @staticmethod
-    def parse(url: object, enterprise_hosts: frozenset[str] = frozenset()) -> "Remote | None":
+    def parse(
+        url: object, enterprise_hosts: frozenset[str] = frozenset(), gitlab_hosts: frozenset[str] = frozenset()
+    ) -> "Remote | None":
         """The remote `url` names, or None for anything that is not exactly a recognised form. A host named in
-        `enterprise_hosts` (compared lower-case, exactly) is read as a GitHub Enterprise remote; the built-in hosts
-        are never taken for one."""
+        `enterprise_hosts` (compared lower-case, exactly) is read as a GitHub Enterprise remote, and one named in
+        `gitlab_hosts` as a GitLab Enterprise remote (a host in both is GitHub Enterprise); the built-in hosts,
+        `gitlab.com` among them, are never taken for either."""
         if not isinstance(url, str) or not url or _has_control(url) or url != url.strip():
             return None
         if "\\" in url or "?" in url or "#" in url:
             return None
         enterprise = frozenset(h.lower() for h in enterprise_hosts)
+        self_managed = frozenset(h.lower() for h in gitlab_hosts)
         if "://" not in url:
             match = _SCP.match(url)
             if match is None or not match["host"].isascii() or match["host"].lower() not in (
                 _GITHUB_HOST,
                 _AZURE_SSH_HOST,
                 _VS_SSH_HOST,
+                _GITLAB_HOST,
                 *enterprise,
+                *self_managed,
             ):
                 return None
             url = f"ssh://{match['user']}@{match['host']}/{match['path']}"
@@ -368,8 +393,12 @@ class Remote:
             org = host.removesuffix(_VS_SUFFIX)
             if host.endswith(_VS_SUFFIX) and org != "vs-ssh" and _ORG_LABEL.match(org):
                 return _azure_visualstudio(org, segments)
+            if host == _GITLAB_HOST:
+                return _gitlab(segments, GITLAB, host)
             if host in enterprise:
                 return _enterprise(segments, host)
+            if host in self_managed:
+                return _gitlab(segments, GITLAB_ENTERPRISE, host)
             return None
         if host == _GITHUB_HOST and userinfo == "git" and at:
             return _github(segments)
@@ -377,8 +406,12 @@ class Remote:
             return _azure_ssh(segments)
         if host == _VS_SSH_HOST and userinfo and at:
             return _azure_ssh(segments)
+        if host == _GITLAB_HOST and userinfo == "git" and at:
+            return _gitlab(segments, GITLAB, host)
         if host in enterprise and userinfo == "git" and at:
             return _enterprise(segments, host)
+        if host in self_managed and userinfo == "git" and at:
+            return _gitlab(segments, GITLAB_ENTERPRISE, host)
         return None
 
 
@@ -387,8 +420,10 @@ def _enterprise(segments: list[str], hostname: str) -> "Remote | None":
     return replace(remote, host=GITHUB_ENTERPRISE, hostname=hostname) if remote else None
 
 
-def host_of(url: object, enterprise_hosts: frozenset[str] = frozenset()) -> str | None:
-    """The host kind (`"github"`, `"azure_repos"` or `"github_enterprise"`) of a remote URL, or None;
-    `Remote.parse(url, enterprise_hosts).host`."""
-    remote = Remote.parse(url, enterprise_hosts)
+def host_of(
+    url: object, enterprise_hosts: frozenset[str] = frozenset(), gitlab_hosts: frozenset[str] = frozenset()
+) -> str | None:
+    """The host kind (`"github"`, `"azure_repos"`, `"github_enterprise"`, `"gitlab"` or `"gitlab_enterprise"`) of a
+    remote URL, or None; `Remote.parse(url, enterprise_hosts, gitlab_hosts).host`."""
+    remote = Remote.parse(url, enterprise_hosts, gitlab_hosts)
     return remote.host if remote else None

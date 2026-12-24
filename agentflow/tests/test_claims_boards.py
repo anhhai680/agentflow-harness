@@ -241,7 +241,7 @@ def test_pr_ref():
     assert pr_ref("javascript:alert(1)", "github") is None
     assert pr_ref("https://dev.azure.com/o/p/_git/r/pullrequest/12x", "azure_repos") is None
     assert pr_ref("https://github.com/o/r/pull/9 evil", "github") is None
-    assert pr_ref("https://github.com/o/r/pull/9", "gitlab") is None
+    assert pr_ref("https://github.com/o/r/pull/9", "bitbucket") is None
     assert pr_ref(412, "azure_repos") is None
 
 

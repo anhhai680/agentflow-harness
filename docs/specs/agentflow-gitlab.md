@@ -337,8 +337,8 @@ doesn't have.
 ## Security
 
 This work touches token handling, `run_env.py`, `git_auth.py`, `layers.py`, `init.py`, `detect.py` and `intake.py`, so it
-triggers the security overlay. Add `forge_gitlab.py`, `tracker_gitlab.py`, `gitlab_*.py`, `git_auth.py` and `run_env.py`
-to `overlays.security.when_paths`. Plan and review every slice with `security-and-hardening` and the `security-auditor`
+triggers the security overlay. Add `forge_gitlab.py`, `tracker_gitlab.py`, `gitlab_*.py`, `integrations_gitlab.py`,
+`git_auth.py` and `run_env.py` to `overlays.security.when_paths`, together with L0's five files (D25). Plan and review every slice with `security-and-hardening` and the `security-auditor`
 agent.
 
 | Threat | Mitigation |
@@ -442,6 +442,9 @@ Each slice is one PR on the feature lane, with its own version bump.
 
 L6 can run in parallel with L2–L5 once L1 is merged.
 
+Until L2, the parked and no-connection lines also say that GitLab runs aren't available yet. L2 drops that sentence, and
+L6 points the lines at Your settings (D23).
+
 ### Checks by hand (before L3)
 
 GitLab's docs don't settle these. The developer provides a scratch project on a real server, and the results are recorded
@@ -531,9 +534,12 @@ here (D19). Check 1 needs GitLab Premium. Each check has a safe fallback, so non
 | D20 | Native Windows uses `file` or `env:NAME`, as Azure DevOps and GitHub Enterprise do. `keychain` is refused there, and Credential Manager is not needed (developer, 2026-12-23). |
 | D21 | Python and git each keep their own certificate trust. agentflow explains a failure per platform and never bypasses it. |
 | D22 | The shared token code, the GitLab client and one full GitLab run are tested in CI's `windows` job. |
+| D23 | Until the Settings toggles exist, the parked and no-connection lines name the config key and the user config, and say that GitLab runs aren't available yet (developer, 2026-12-24). |
+| D24 | Until the Settings panel exists, `doctor`'s `gitlab token` fix gives the exact file path or keychain names, and the playbook shows the keychain commands. No new command (developer, 2026-12-24). |
+| D25 | A person adds the security paths, `integrations_gitlab.py` and L0's five files included, in one separate change before L2 (developer, 2026-12-24). |
 
 D20–D22 come from the macOS and Windows review on 2026-12-23, after the first approval; the developer approved them the
-same day.
+same day. D23–D25 answer the idea questions of L1 (`agentflow-issue-279.md`).
 
 D3–D19 were put to the developer with a recommendation, and each was accepted (grilling, 2026-12-23).
 

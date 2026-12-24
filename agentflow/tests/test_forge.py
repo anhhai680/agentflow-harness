@@ -178,6 +178,57 @@ def test_host_of_agrees_with_parse():
     assert host_of("https://dev.azure.com/org/p/_git/r") == "azure_repos"
 
 
+GL = frozenset({"gitlab.contoso.com"})
+
+
+@pytest.mark.parametrize("url, kind, hostname, owner, name", [
+    ("https://gitlab.com/fabrikam/api.git", "gitlab", "gitlab.com", "fabrikam", "api"),
+    ("https://GitLab.com/Fabrikam/Platform/API/", "gitlab", "gitlab.com", "Fabrikam/Platform", "API"),
+    ("git@gitlab.com:fabrikam/platform/api.git", "gitlab", "gitlab.com", "fabrikam/platform", "api"),
+    ("ssh://git@gitlab.com/a/b.git", "gitlab", "gitlab.com", "a", "b"),
+    ("ssh://git@gitlab.contoso.com:2222/a/b/c/d.git", "gitlab_enterprise", "gitlab.contoso.com", "a/b/c", "d"),
+    ("git@gitlab.contoso.com:a/b.git", "gitlab_enterprise", "gitlab.contoso.com", "a", "b"),
+    ("https://user@gitlab.contoso.com/a/b", "gitlab_enterprise", "gitlab.contoso.com", "a", "b"),
+])
+def test_gitlab_remotes(url, kind, hostname, owner, name):
+    got = Remote.parse(url, gitlab_hosts=GL)
+    assert got is not None
+    assert (got.host, got.hostname, got.owner, got.name) == (kind, hostname, owner, name)
+    assert host_of(url, frozenset(), GL) == kind
+
+
+@pytest.mark.parametrize("url", [
+    "https://gitlab.com.evil.example/a/b", "https://evil-gitlab.com/a/b", "https://sub.gitlab.com/a/b",
+    "https://gitlab.com/onlyone", "https://gitlab.com/a/-/b", "https://gitlab.com/a/b/-/tree/main",
+    "https://gitlab.com/a/%2D/b", "git@gitlab.com:a/b/-", "git@gitlab.contoso.com:onlyone",
+    "https://gitlab.com/a/../b", "https://gitlab.com/a//b", "https://gitlab.com/a/%2e%2e/b",
+    "https://gitlab.com/a/b%2Fc", "http://gitlab.com/a/b", "https://gitlab.com:8443/a/b",
+    "https://gitlab.com/a/b?x=1", "https://gitlab.com/a/.git", "ssh://root@gitlab.com/a/b",
+    "ssh://root@gitlab.contoso.com/a/b", "https://gitlab.other.com/a/b", "git@gitlab.other.com:a/b",
+])
+def test_not_a_gitlab_remote(url):
+    assert Remote.parse(url, gitlab_hosts=GL) is None
+
+
+def test_a_self_managed_gitlab_host_needs_to_be_named():
+    assert forge.GITLAB == "gitlab" and forge.GITLAB_ENTERPRISE == "gitlab_enterprise"
+    assert Remote.parse("https://gitlab.contoso.com/a/b") is None
+    assert Remote.parse("git@gitlab.contoso.com:a/b") is None
+    assert host_of("https://gitlab.com/a/b") == "gitlab"  # built in
+    assert host_of("git@gitlab.contoso.com:a/b", frozenset(), frozenset({"GitLab.Contoso.com"})) == "gitlab_enterprise"
+
+
+def test_an_overlapping_host_is_github_enterprise():
+    assert host_of("https://gitlab.contoso.com/a/b", GL, GL) == "github_enterprise"
+
+
+def test_gitlab_com_is_never_an_enterprise_host():
+    both = frozenset({"gitlab.com"})
+    assert host_of("https://gitlab.com/a/b", both, both) == "gitlab"
+    assert host_of("ssh://git@gitlab.com/a/b", both, both) == "gitlab"
+    assert host_of("https://github.com/a/b", frozenset(), frozenset({"github.com"})) == "github"
+
+
 def test_forge_module_is_pure():
     tree = ast.parse(Path(forge.__file__).read_text(encoding="utf-8"))
     banned = {"subprocess", "os", "socket", "agentflow.forge_github", "agentflow.tracker_github"}

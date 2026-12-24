@@ -15,9 +15,10 @@ from urllib.parse import unquote, urlsplit
 
 from agentflow.forge import HostError
 
-HOSTS = ("github", "azure_devops", "github_enterprise")  # the switch names, in the order verdict() checks them
-FORGES = ("github", "azure_repos", "github_enterprise")
-TRACKERS = ("github", "azure_boards", "github_enterprise")
+HOSTS = ("github", "azure_devops", "github_enterprise", "gitlab", "gitlab_enterprise")  # switches, in verdict()'s order
+GITLAB_KINDS = ("gitlab", "gitlab_enterprise")
+FORGES = ("github", "azure_repos", "github_enterprise", *GITLAB_KINDS)
+TRACKERS = ("github", "azure_boards", "github_enterprise", *GITLAB_KINDS)
 GHE = "github_enterprise"
 
 
@@ -26,6 +27,8 @@ class Switches:
     github: bool
     azure_devops: bool
     github_enterprise: bool = False  # a default, so every existing Switches(a, b) stays valid
+    gitlab: bool = False
+    gitlab_enterprise: bool = False
 
 
 DEFAULT_SWITCHES = Switches(github=True, azure_devops=False)  # the engine defaults
@@ -42,7 +45,9 @@ GITHUB_ONLY = Hosts("github", "github")  # A1's answer, a cfg of None, a run wit
 
 def hub_on(hosts: Hosts, switches: Switches) -> bool:
     """The switch over a repository's `gh` calls (issues, Dependabot alerts, the vuln lane): GitHub Enterprise's on a
-    GitHub Enterprise forge, else GitHub's."""
+    GitHub Enterprise forge, else GitHub's. A GitLab forge makes no `gh` call, so it is always False there."""
+    if hosts.forge in GITLAB_KINDS:
+        return False
     return switches.github_enterprise if hosts.forge == "github_enterprise" else switches.github
 
 
@@ -73,14 +78,19 @@ class Usable:
 @dataclass(frozen=True)
 class Parked:
     host: str  # one of HOSTS
-    line: str  # PARKED_LINE[host] or NO_CONNECTION_LINE, verbatim
+    line: str  # PARKED_LINE[host], a NO_..._CONNECTION_LINE or NO_GITLAB_CONNECTION_LINE[host], verbatim
 
+
+GITLAB_NOT_AVAILABLE = "GitLab runs are not available in this version yet."  # in every GitLab line until L2
 
 # The only texts for these cases (C8), used by validate, doctor, run, queue, the dashboard and init.
 PARKED_LINE: dict[str, str] = {
     "github": "This repository uses GitHub (off). Turn it on in Your settings → Integrations.",
     "azure_devops": "This repository uses Azure DevOps (off). Turn it on in Your settings → Integrations.",
     "github_enterprise": "This repository uses GitHub Enterprise (off). Turn it on in Your settings → Integrations.",
+    "gitlab": f"This repository uses GitLab (off). Set gitlab.enabled: true in your user config. {GITLAB_NOT_AVAILABLE}",
+    "gitlab_enterprise": ("This repository uses GitLab Enterprise (off). Set gitlab_enterprise.enabled: true in your "
+                          f"user config. {GITLAB_NOT_AVAILABLE}"),
 }
 NO_CONNECTION_LINE = (
     "Azure DevOps is on, but no connection matches this repository. Add one in Your settings → Integrations."
@@ -89,12 +99,20 @@ NO_GHE_CONNECTION_LINE = (
     "GitHub Enterprise is on, but no connection matches this repository's host and organization. "
     "Add one in Your settings → Integrations."
 )
+NO_GITLAB_CONNECTION_LINE: dict[str, str] = {
+    "gitlab": ("GitLab is on, but no connection matches this repository. Add one under gitlab.connections in your "
+               f"user config. {GITLAB_NOT_AVAILABLE}"),
+    "gitlab_enterprise": ("GitLab Enterprise is on, but no connection matches this repository. Add one under "
+                          f"gitlab_enterprise.connections in your user config. {GITLAB_NOT_AVAILABLE}"),
+}
 BOTH_OFF = "At least one integration must stay on."
 AZURE_VULN_LANE = "the vuln lane needs GitHub (Dependabot and its advisories); remove vuln from lanes on Azure Repos."
 AZURE_VULN_SYNC = "vuln.sync needs GitHub's Dependabot alerts; set it to false on Azure Repos."
 AZURE_VULN_REVIEW = "vuln.dependency_review needs GitHub's dependency review; set it to false on Azure Repos."
 PAIR_NEEDS_GHE_FORGE = "GitHub Enterprise issues need a GitHub Enterprise forge"
 PAIR_GHE_FORGE_TRACKER = "a GitHub Enterprise forge takes a GitHub Enterprise or Azure Boards tracker"
+PAIR_GITLAB = ("a GitLab forge and tracker go only with each other; for a repository on GitLab, leave forge.host and "
+               "tracker.kind at auto or set both to the same GitLab host")
 NOTE_NO_CARDS = ("GitHub issue cards are not synced here: this repository's tracker is Azure Boards; set "
                  "azure_boards.sync_tag to sync work items.")
 
@@ -107,6 +125,15 @@ class HostOff(HostError):
         self.host = host
 
 
+class GitLabPairError(ValueError):
+    """A pair with a GitLab side that is not one GitLab kind on both (D14). `hosts` is the pair to load instead, so
+    that a GitLab repository is parked or refused and never read as a GitHub one."""
+
+    def __init__(self, kind: str) -> None:
+        super().__init__(PAIR_GITLAB)
+        self.hosts = Hosts(kind, kind)
+
+
 def resolve_hosts(forge_key: str, tracker_key: str, origin_host: str | None) -> Hosts:
     """The forge and tracker a repository uses. `origin_host` is `forge.host_of(<origin URL>)`, or None."""
     if forge_key != "auto" and forge_key not in FORGES:
@@ -115,10 +142,12 @@ def resolve_hosts(forge_key: str, tracker_key: str, origin_host: str | None) -> 
         raise ValueError(f"unknown tracker.kind: {tracker_key!r}")
     forge = forge_key
     if forge == "auto":
-        forge = origin_host if origin_host in ("azure_repos", GHE) else "github"
+        forge = origin_host if origin_host in ("azure_repos", GHE, *GITLAB_KINDS) else "github"
     tracker = tracker_key
     if tracker == "auto":
-        tracker = {"azure_repos": "azure_boards", GHE: GHE}.get(forge, "github")
+        tracker = {"azure_repos": "azure_boards", GHE: GHE, **{kind: kind for kind in GITLAB_KINDS}}.get(forge, "github")
+    if forge != tracker and (forge in GITLAB_KINDS or tracker in GITLAB_KINDS):  # before GitHub Enterprise's rules
+        raise GitLabPairError(forge if forge in GITLAB_KINDS else tracker)
     if tracker == GHE and forge != GHE:
         raise ValueError(PAIR_NEEDS_GHE_FORGE)
     if forge == GHE and tracker not in (GHE, "azure_boards"):
@@ -135,6 +164,7 @@ def needs(hosts: Hosts) -> frozenset[str]:
         found.add("azure_devops")
     if GHE in (hosts.forge, hosts.tracker):
         found.add(GHE)
+    found.update(kind for kind in GITLAB_KINDS if kind in (hosts.forge, hosts.tracker))
     return frozenset(found)
 
 
@@ -143,6 +173,7 @@ def verdict(
     switches: Switches,
     connection: Connection | None,
     ghe_connection: GheConnection | None = None,
+    gitlab_connection: object | None = None,  # only tested for None: this module does not import its type
 ) -> Usable | Parked:
     """Usable, or the parked line that says why not."""
     wanted = needs(hosts)
@@ -153,6 +184,9 @@ def verdict(
         return Parked("azure_devops", NO_CONNECTION_LINE)
     if GHE in wanted and ghe_connection is None:
         return Parked(GHE, NO_GHE_CONNECTION_LINE)
+    for kind in GITLAB_KINDS:
+        if kind in wanted and gitlab_connection is None:
+            return Parked(kind, NO_GITLAB_CONNECTION_LINE[kind])
     return Usable()
 
 

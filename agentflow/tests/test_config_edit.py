@@ -2539,15 +2539,14 @@ def _user_text(path: Path | None = None) -> str:
 def test_user_toggle_github_and_azure():
     from agentflow import layers
 
-    assert {("github", "enabled"), ("azure_devops", "enabled"), ("azure_devops", "connections")} <= set(
-        config_edit.USER_FIELD_KEYS)
+    assert {("github", "enabled"), ("azure_devops", "enabled"), ("azure_devops", "connections")} <= {*config_edit.USER_FIELD_KEYS}
     fields = _user_fields()
     assert fields[("github", "enabled")]["kind"] == "bool"
     assert fields[("azure_devops", "connections")]["kind"] == "records"
     _user_save((["azure_devops", "enabled"], True), (["github", "enabled"], False))
     assert yaml.safe_load(_user_text()) == {"azure_devops": {"enabled": True}, "github": {"enabled": False}}
     settings = layers.load_user_settings(layers.user_config_path())
-    assert layers.switch_values({"github": settings.github, "azure_devops": settings.azure_devops}) == (False, True, False)
+    assert layers.switch_values({"github": settings.github, "azure_devops": settings.azure_devops}) == (False, True, False, False, False)
     _user_save((["github", "enabled"], True), (["azure_devops", "enabled"], False))
     assert yaml.safe_load(_user_text()) == {"azure_devops": {"enabled": False}, "github": {"enabled": True}}
     with pytest.raises(EditError):
@@ -2743,7 +2742,8 @@ def test_pack_form_refuses_host_keys(shipped):
 
 
 def test_github_token_is_protected(shipped):
-    assert "github.token" in config_edit._PROTECTED_KEYS
+    assert {"github.token", "gitlab.enabled", "gitlab.connections", "gitlab_enterprise.enabled",
+            "gitlab_enterprise.connections"} <= set(config_edit._PROTECTED_KEYS)
     assert ("github", "token") not in config_edit.USER_FIELD_KEYS
     with pytest.raises(Refused):
         form(shipped, (["github", "token"], "gh"))

@@ -17,6 +17,9 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 ### Changed
 
 - With `vuln.sync`, the Backlog shows one card for all alerts (`vuln.batch: false` keeps one card per package and manifest).
+- Two new host switches, `gitlab.enabled` (gitlab.com) and `gitlab_enterprise.enabled` (self-managed), with their connections and token sources (`keychain`, `file`, `env:NAME`), `validate` checks and six `doctor` rows (`gitlab connection`, `token`, `token valid`, `scopes`, `project`, `version`). Runs on GitLab aren't available yet.
+- A repository on `gitlab.com` is parked instead of being taken for GitHub; `forge.host: github` in the pack keeps the old behaviour.
+- `GITLAB_TOKEN`, `GITLAB_ACCESS_TOKEN`, `GITLAB_PRIVATE_TOKEN`, `GL_TOKEN` and `CI_JOB_TOKEN` no longer reach agents and gates; a gate that needs one must use another variable name.
 
 ## [3.108] - 2026-12-24
 

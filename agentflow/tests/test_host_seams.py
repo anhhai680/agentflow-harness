@@ -10,7 +10,10 @@ from __future__ import annotations
 import ast
 import importlib
 import inspect
+import ssl
 import sys
+import types
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -331,17 +334,33 @@ AZURE_CLIENT_IMPORTERS = {
 AZURE_CLIENT_REQUIRED = {"doctor.py", "integrations_view.py", "forge_azure.py", "tracker_azure.py", "claims_boards.py"}
 
 
-def _imports_azure_client(tree: ast.Module) -> bool:
-    """Any `import`/`from ... import` of `ado_http` or `ado_auth`, at the top level or inside a function."""
+def _imports_azure_client(tree: ast.Module, client: set[str] = AZURE_CLIENT) -> bool:
+    """Any `import`/`from ... import` of a `client` module (`ado_http` or `ado_auth` unless another set is given), at
+    the top level or inside a function."""
     for node in ast.walk(tree):
-        if isinstance(node, ast.Import) and any(a.name.split(".")[-1] in AZURE_CLIENT for a in node.names):
+        if isinstance(node, ast.Import) and any(a.name.split(".")[-1] in client for a in node.names):
             return True
         if isinstance(node, ast.ImportFrom):
-            if (node.module or "").split(".")[-1] in AZURE_CLIENT:
+            if (node.module or "").split(".")[-1] in client:
                 return True
-            if (node.module or "") in ("agentflow", "") and any(a.name in AZURE_CLIENT for a in node.names):
+            if (node.module or "") in ("agentflow", "") and any(a.name in client for a in node.names):
                 return True
     return False
+
+
+# -- the GitLab client is imported only by its doctor rows until runs exist (issue-279) --------------------------------
+
+GITLAB_CLIENT = {"gitlab_http", "gitlab_auth"}
+
+
+def test_only_doctor_gitlab_imports_the_gitlab_client():
+    found = {
+        path.name
+        for path in _engine_modules()
+        if path.name not in {"gitlab_http.py", "gitlab_auth.py"}
+        and _imports_azure_client(ast.parse(path.read_text(encoding="utf-8")), GITLAB_CLIENT)
+    }
+    assert found == {"doctor_gitlab.py"}
 
 
 def test_only_these_modules_import_the_azure_client():
@@ -432,6 +451,29 @@ def test_exchange_returns_a_status_it_does_not_judge():
         first, second = _exchange(fake), _exchange(fake)
     assert first[0] == 302
     assert (second[0], second[2]) == (500, b"a" * 11)  # cap + 1 bytes
+
+
+UNTRUSTED = ssl.SSLCertVerificationError(1, "certificate verify failed: secret")
+
+
+@pytest.mark.parametrize("raised, kind", [
+    (UNTRUSTED, "tls"),
+    (urllib.error.URLError(UNTRUSTED), "tls"),
+    (urllib.error.URLError(ssl.SSLError(1, "handshake failure")), "network"),
+    (urllib.error.URLError("no route"), "network"),
+    (TimeoutError(), "network"),
+])
+def test_exchange_names_an_untrusted_certificate(monkeypatch, raised, kind):
+    from agentflow import host_http
+
+    def fails(request, timeout):
+        raise raised
+
+    monkeypatch.setattr(host_http, "_opener", lambda direct: types.SimpleNamespace(open=fails))
+    with pytest.raises(forge.HostError) as err:
+        host_http.exchange(urllib.request.Request("https://host.invalid/x"), 10, _fail)
+    assert err.value.kind == kind
+    assert err.value.__cause__ is None and err.value.__context__ is None
 
 
 def test_the_finding_lane_is_host_neutral():

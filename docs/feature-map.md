@@ -257,6 +257,13 @@ With GitHub Enterprise switched on and a connection for the repository's host an
 - **See it work:** `bin/agentflow doctor` in a repository with a GitHub Enterprise `origin` prints the `ghe connection`, `ghe token`, `ghe token valid`, `ghe organization`, `ghe scopes`, `ghe version` and `ghe git auth` rows (playbook §20); a run's `run_started` event carries `ghe_host` and `ghe_git_auth`, the token source's name.
 - **Code:** [ghe_auth.py](../agentflow/ghe_auth.py), [forge_github.py](../agentflow/forge_github.py), [tracker_github.py](../agentflow/tracker_github.py), [git_auth.py](../agentflow/git_auth.py), [doctor_ghe.py](../agentflow/doctor_ghe.py), [ghe_status.py](../agentflow/ghe_status.py), [ghe_settings.js](../agentflow/dashboard_ui/ghe_settings.js)
 
+### `gitlab`: Check a GitLab connection
+With GitLab switched on and a connection for the repository's host and group, `doctor` checks the connection, its token and the project. Runs on GitLab aren't available yet: `run`, `queue` and the dashboard's Start refuse a GitLab repository with one line and create nothing.
+- **Files:** the user config's `gitlab` (gitlab.com) and `gitlab_enterprise` (self-managed) switches and connections; a connection's `path` is a group or project path, its `token` is `keychain`, `file` or `env:NAME`, and its `git_auth` is `token` or `credential_manager`. A pack that sets either key is a `validate` error. Nothing is on the Settings page yet, so both are set by hand (playbook §14, "Storing a GitLab token by hand").
+- **GitHub:** none: nothing about a GitLab repository runs `gh`
+- **See it work:** `bin/agentflow doctor` in a repository with a GitLab `origin` prints the `gitlab connection`, `gitlab token`, `gitlab token valid`, `gitlab scopes`, `gitlab project` and `gitlab version` rows; with the switch off it prints one failing `gitlab connection` row that names the key to set.
+- **Code:** [integrations_gitlab.py](../agentflow/integrations_gitlab.py), [gitlab_auth.py](../agentflow/gitlab_auth.py), [gitlab_http.py](../agentflow/gitlab_http.py), [doctor_gitlab.py](../agentflow/doctor_gitlab.py), [config_validate_gitlab.py](../agentflow/config_validate_gitlab.py)
+
 ### `vuln-lane`: Fix a vulnerable dependency
 The `vuln` lane takes a Dependabot alert or an advisory, proves the dependency is affected with a probe, fixes it, and puts a Security advisory section in the PR.
 With `bin/agentflow run vuln --all-alerts` one run takes every open alert that has a patched version into one PR: the probe proves each package, the triage approval can skip one, and the PR lists every alert left open.

@@ -79,6 +79,11 @@ class AdoError(HostError):
         self.message = message
 
 
+def _fail(kind: str) -> AdoError:
+    """The `fail` of the shared exchange. Azure DevOps has no `tls` kind: an untrusted certificate is `network`."""
+    return AdoError("network" if kind == "tls" else kind)
+
+
 def _seam_port() -> str | None:
     """The port of `AGENTFLOW_ADO_BASE` when the test seam is on and the value is exactly `http://127.0.0.1:<port>/`."""
     if os.environ.get("AGENTFLOW_TESTING") != "1":
@@ -179,7 +184,7 @@ def _call(
         headers["Content-Type"] = "application/json-patch+json" if patch else "application/json"
     for attempt in range(2):
         request = urllib.request.Request(url, data=data, headers=headers, method=method)
-        status, reply_headers, raw = host_http.exchange(request, limit, AdoError, direct=_seam_port() is not None)
+        status, reply_headers, raw = host_http.exchange(request, limit, _fail, direct=_seam_port() is not None)
         if 200 <= status < 300:
             if len(raw) > limit:
                 raise AdoError("refused")

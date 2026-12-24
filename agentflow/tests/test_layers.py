@@ -941,6 +941,7 @@ def test_user_settings_blocks_default_to_the_engine_values(tmp_path):
     assert got.github == {"enabled": True}
     assert got.azure_devops == {"enabled": False, "connections": []}
     assert got.github_enterprise == {"enabled": False, "connections": []}
+    assert got.gitlab == {"enabled": False, "connections": []} == got.gitlab_enterprise
 
 
 def test_user_file_may_hold_a_github_enterprise_block(tmp_path):
@@ -954,12 +955,20 @@ def test_user_file_may_hold_a_github_enterprise_block(tmp_path):
 
 
 def test_switch_values_shape():
-    assert layers.switch_values({}) == (True, False, False)
-    assert layers.switch_values({"github": None, "azure_devops": None}) == (True, False, False)
-    assert layers.switch_values({"github": {"enabled": False}, "azure_devops": {"enabled": True}}) == (False, True, False)
-    assert layers.switch_values({"github": {}, "azure_devops": {"connections": []}}) == (True, False, False)
-    assert layers.switch_values({"github_enterprise": {"enabled": True}}) == (True, False, True)
-    assert layers.switch_values({"github_enterprise": {"connections": []}}) == (True, False, False)
+    assert layers.switch_values({}) == (True, False, False, False, False)
+    assert layers.switch_values({"github": None, "azure_devops": None}) == (True, False, False, False, False)
+    assert layers.switch_values({"github": {"enabled": False}, "azure_devops": {"enabled": True}}) == (False, True, False, False, False)
+    assert layers.switch_values({"github": {}, "azure_devops": {"connections": []}}) == (True, False, False, False, False)
+    assert layers.switch_values({"github_enterprise": {"enabled": True}}) == (True, False, True, False, False)
+    assert layers.switch_values({"github_enterprise": {"connections": []}}) == (True, False, False, False, False)
+    assert layers.switch_values({"gitlab": {"enabled": True}}) == (True, False, False, True, False)
+    assert layers.switch_values({"gitlab_enterprise": {"enabled": True}}) == (True, False, False, False, True)
+    with pytest.raises(LayerError) as err:
+        layers.switch_values({"gitlab": ["x"]})
+    assert err.value.path == "gitlab"
+    with pytest.raises(LayerError) as err:
+        layers.switch_values({"gitlab_enterprise": {"enabled": "yes"}})
+    assert err.value.path == "gitlab_enterprise.enabled"
     with pytest.raises(LayerError) as err:
         layers.switch_values({"github_enterprise": ["x"]})
     assert err.value.path == "github_enterprise"

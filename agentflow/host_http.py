@@ -22,7 +22,7 @@ TIMEOUT_S = 30
 DEPTH_MAX = 64
 RETRY_AFTER_MAX_S = 60
 
-Fail = Callable[[str], HostError]  # called with "refused" or "network"
+Fail = Callable[[str], HostError]  # called with "refused" (a followed redirect only), "network" or "tls"
 
 _RETRY_AFTER = re.compile(r"[0-9]{1,6}")
 _REDACTED = "[redacted]"
@@ -99,10 +99,16 @@ def retry_after(headers: http.client.HTTPMessage) -> int | None:
     return min(int(value), RETRY_AFTER_MAX_S)
 
 
+def _untrusted(exc: BaseException) -> bool:
+    """True when the server's certificate was not verified: `urlopen` raises that bare or as a `URLError`'s reason."""
+    return any(isinstance(item, ssl.SSLCertVerificationError) for item in (exc, getattr(exc, "reason", None)))
+
+
 def exchange(
     request: urllib.request.Request, cap: int, fail: Fail, *, direct: bool = False
 ) -> tuple[int, http.client.HTTPMessage, bytes]:
-    """One round trip: (status, headers, body up to `cap` bytes plus one). `direct` ignores the proxy settings. Every
+    """One round trip: (status, headers, body up to `cap` bytes plus one). `direct` ignores the proxy settings.
+    `fail` gets "refused" for a redirect, "tls" for an untrusted certificate and "network" for any other fault. Every
     fault is raised from outside the `except` that caught it, so no error carries a chained exception that holds a
     header or a body."""
     fault: str | None = None
@@ -113,8 +119,8 @@ def exchange(
         reply = exc
     except _Redirected:
         fault = "refused"
-    except (OSError, http.client.HTTPException, ValueError):  # URLError, TLS and timeouts are OSErrors
-        fault = "network"
+    except (OSError, http.client.HTTPException, ValueError) as exc:  # URLError, TLS and timeouts are OSErrors
+        fault = "tls" if _untrusted(exc) else "network"
     if reply is None:
         raise fail(fault or "network")
     status, headers, body = 0, None, b""
