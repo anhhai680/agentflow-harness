@@ -213,7 +213,7 @@ After this task a GitLab repository is still read as GitHub, as today. Task 6 ch
   - `layers.switch_values(merged: dict) -> tuple[bool, ...]`, five values in the order of `HOSTS`
   - `config_edit_user.connection_problem(key: tuple[str, ...], value: object) -> str | None`: `"<path> <message>"` of the first problem in an Azure or GitHub Enterprise connections list, else None (also for any other key)
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 # test_config_edit_user.py
@@ -264,18 +264,18 @@ assert PARKED_LINE["gitlab"] == ("This repository uses GitLab (off). Set gitlab.
 
 In `test_config_edit.py` change lines in place: `:2550` compares with `(False, True, False, False, False)`, and `test_github_token_is_protected` asserts that `github.token` and the four new keys are all protected.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit_user.py agentflow/tests/test_config_edit.py agentflow/tests/test_layers.py agentflow/tests/test_integrations.py agentflow/tests/test_integrations_ghe.py agentflow/tests/test_integrations_run.py --import-mode=prepend -q`
 Expected: FAIL (missing keys, three values instead of five)
 
-- [ ] **Step 3: Implement.** Points the tests don't fix:
+- [x] **Step 3: Implement.** Points the tests don't fix:
   - `config.py`: import `HOSTS` on line 24 and loop over it at :1667. Leave `FORGES`, `TRACKERS` and `_loaded_hosts` for Task 6.
   - `config_edit.py`: build `_SWITCH_KEYS` as `frozenset((host, "enabled") for host in integrations.HOSTS)`. Replace the two `_refuse_bad_…` calls and functions with one `connection_problem` call that raises `Refused`. The file must end shorter than 1636 lines.
   - `defaults/config.yaml`: both blocks with `enabled: false` and `connections: []`, commented like `github_enterprise`.
   - Playbook §14: one line for each of the four keys, in the form of the `github_enterprise` lines: values and default, user file only (a pack that sets it is a `validate` error), what off means, that runs aren't available yet, and "Protected. Not on the Settings page: write it in the user file." The `connections` lines name each field, the limit of 32, the longest-path rule, and that a `gitlab.com` repository is parked unless the pack says `forge.host: github`.
 
-- [ ] **Step 4: Run the command of Step 2.** Expected: PASS. Then lint, the `portability` gate, and `git diff --numstat 54e18775` (no file over 1,000 lines grew).
+- [x] **Step 4: Run the command of Step 2.** Expected: PASS. Then lint, the `portability` gate, and `git diff --numstat 54e18775` (no file over 1,000 lines grew).
 
 ---
 

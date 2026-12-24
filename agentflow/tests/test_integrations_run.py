@@ -65,6 +65,14 @@ def test_switches_defaults_with_no_user_file():
     assert integrations_run.switches() == DEFAULT_SWITCHES
 
 
+def test_the_gitlab_switches_come_from_the_user_file_only(pack_repo_python):
+    path = configure(pack_repo_python, gitlab={"enabled": True})
+    assert load_config(path).switches == DEFAULT_SWITCHES
+    write_user("gitlab:\n  enabled: true\n")
+    want = Switches(True, False, False, True, False)
+    assert load_config(path).switches == want == integrations_run.switches()
+
+
 def test_switches_raises_on_a_broken_file():
     write_user("github: [unclosed\n")
     with pytest.raises(layers.LayerError):

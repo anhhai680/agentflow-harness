@@ -21,7 +21,7 @@ import yaml
 
 from agentflow import boards_sync, layers, pack
 from agentflow.ci_evidence import CI_PATHS_FLOOR
-from agentflow.integrations import DEFAULT_SWITCHES, GITHUB_ONLY, Hosts, Switches
+from agentflow.integrations import DEFAULT_SWITCHES, GITHUB_ONLY, HOSTS, Hosts, Switches
 from agentflow.step_agent import step_agent
 from agentflow.vuln_policy import DEPENDENCY_FILES, VulnPolicy, pin_mode
 
@@ -1664,7 +1664,7 @@ def _loaded_switches(merged: dict, origins: dict) -> Switches:
     so a pack (or a starter) can never turn a host on or off. A value `switch_values` refuses is the default here
     (`validate` reports it; the live `integrations_run.switches()` refuses the user file)."""
     trusted: dict = {}
-    for name in ("github", "azure_devops", "github_enterprise"):
+    for name in HOSTS:
         block = merged.get(name)
         if isinstance(block, dict) and origins.get((name, "enabled")) in ("user", "engine"):
             trusted[name] = {"enabled": block.get("enabled")}

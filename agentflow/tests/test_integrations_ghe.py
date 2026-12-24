@@ -41,7 +41,7 @@ def _good(**over):
 
 
 def test_names_lines_and_defaults():
-    assert integrations.HOSTS == ("github", "azure_devops", "github_enterprise")
+    assert integrations.HOSTS[:3] == ("github", "azure_devops", "github_enterprise")
     assert integrations.FORGES == ("github", "azure_repos", "github_enterprise")
     assert integrations.TRACKERS == ("github", "azure_boards", "github_enterprise")
     assert Switches(True, False).github_enterprise is False

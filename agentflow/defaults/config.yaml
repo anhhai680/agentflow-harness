@@ -164,6 +164,12 @@ azure_devops:                  # the Azure DevOps switch and its connections (pe
 github_enterprise:             # the GitHub Enterprise switch and its connections (personal: set in the user file, never in a pack)
   enabled: false               # true: repositories on a GitHub Enterprise Server host are served, through a matching connection
   connections: []              # `{hostname, token, git_auth, ...}` per GHE host; never holds a PAT
+gitlab:                        # the GitLab (gitlab.com) switch and its connections (personal: set in the user file, never in a pack)
+  enabled: false               # true: repositories on gitlab.com are served, through a matching connection (no runs yet)
+  connections: []              # `{path, token, git_auth}` per group or project; never holds a PAT
+gitlab_enterprise:             # the self-managed GitLab switch and its connections (personal: set in the user file, never in a pack)
+  enabled: false               # true: repositories on a self-managed GitLab host are served, through a matching connection (no runs yet)
+  connections: []              # `{hostname, path, token, git_auth}` per host and group or project; never holds a PAT
 forge:
   host: auto                   # auto (from `origin`) | github | azure_repos | github_enterprise: the code host of this repository
 tracker:

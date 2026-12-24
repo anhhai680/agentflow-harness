@@ -15,7 +15,8 @@ from urllib.parse import unquote, urlsplit
 
 from agentflow.forge import HostError
 
-HOSTS = ("github", "azure_devops", "github_enterprise")  # the switch names, in the order verdict() checks them
+HOSTS = ("github", "azure_devops", "github_enterprise", "gitlab", "gitlab_enterprise")  # switches, in verdict()'s order
+GITLAB_KINDS = ("gitlab", "gitlab_enterprise")
 FORGES = ("github", "azure_repos", "github_enterprise")
 TRACKERS = ("github", "azure_boards", "github_enterprise")
 GHE = "github_enterprise"
@@ -26,6 +27,8 @@ class Switches:
     github: bool
     azure_devops: bool
     github_enterprise: bool = False  # a default, so every existing Switches(a, b) stays valid
+    gitlab: bool = False
+    gitlab_enterprise: bool = False
 
 
 DEFAULT_SWITCHES = Switches(github=True, azure_devops=False)  # the engine defaults
@@ -76,11 +79,16 @@ class Parked:
     line: str  # PARKED_LINE[host] or NO_CONNECTION_LINE, verbatim
 
 
+GITLAB_NOT_AVAILABLE = "GitLab runs are not available in this version yet."  # in every GitLab line until L2
+
 # The only texts for these cases (C8), used by validate, doctor, run, queue, the dashboard and init.
 PARKED_LINE: dict[str, str] = {
     "github": "This repository uses GitHub (off). Turn it on in Your settings → Integrations.",
     "azure_devops": "This repository uses Azure DevOps (off). Turn it on in Your settings → Integrations.",
     "github_enterprise": "This repository uses GitHub Enterprise (off). Turn it on in Your settings → Integrations.",
+    "gitlab": f"This repository uses GitLab (off). Set gitlab.enabled: true in your user config. {GITLAB_NOT_AVAILABLE}",
+    "gitlab_enterprise": ("This repository uses GitLab Enterprise (off). Set gitlab_enterprise.enabled: true in your "
+                          f"user config. {GITLAB_NOT_AVAILABLE}"),
 }
 NO_CONNECTION_LINE = (
     "Azure DevOps is on, but no connection matches this repository. Add one in Your settings → Integrations."
