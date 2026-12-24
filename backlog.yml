@@ -628,6 +628,7 @@ items:
     status: done
     issue: 278
   - id: vuln-batch
+    plan: docs/plans/2026-12-24-vuln-batch-vuln-batch.md
     title: "Spec Delta: batch all open alerts into one `vuln` run and one PR"
     lane: feature
     status: ready
