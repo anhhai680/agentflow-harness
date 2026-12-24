@@ -8,7 +8,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import integrations, integrations_run, layers, token_store
+from agentflow import forge, integrations, integrations_run, layers, token_store
 from agentflow.config import Config
 from agentflow.doctor import Check
 from agentflow.doctor_integrations import gitlab_fix
@@ -20,6 +20,10 @@ if TYPE_CHECKING:
 EXPIRY_WARN_DAYS = 7
 _DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _SELF = ["personal_access_tokens", "self"]
+DEVELOPER = 30
+OLDEST_VERSION = (15, 6)
+_OLDEST = ".".join(map(str, OLDEST_VERSION))
+_VERSION = re.compile(r"([0-9]{1,4})\.([0-9]{1,4})(?:\.[0-9]{1,4})?(?:-[A-Za-z0-9.]{1,32})?")
 
 
 def _today() -> date:
@@ -52,7 +56,7 @@ def _error_fix(kind: str, conn: GitLabConnection) -> str:
         "auth": f"replace the token of {who} with one that {conn.hostname} accepts",
         "scope": f"give the token of {who} the `api` scope",
         "forbidden": f"check the role of the token of {who} in GitLab",
-        "not_found": f"check the path of {who} and that the token can see it",
+        "not_found": f"check the repository's `origin` and that the token of {who} can see it",
         "network": f"check that {conn.hostname} can be reached from this machine, and the proxy settings",
         "moved": "update the repository's `origin`",
         "refused": f"check that {conn.hostname} is a GitLab server",
@@ -98,6 +102,94 @@ def _valid_row(conn: GitLabConnection, token: str) -> tuple[Check, dict | None, 
     return Check(name, "warn", detail, f"replace the token of {conn.hostname}/{conn.path} before it expires"), reply, None
 
 
+def _scopes_row(conn: GitLabConnection, description: dict | None, kind: str | None) -> Check:
+    name = "gitlab scopes"
+    fix = f"give the token of {conn.hostname}/{conn.path} the `api` scope"
+    if kind == "scope":
+        return Check(name, "fail", "the token is missing the `api` scope", fix)
+    scopes = None if description is None else description.get("scopes")
+    if not isinstance(scopes, list):
+        return Check(name, "warn", "couldn't read the token's scopes", fix)
+    if "api" in scopes:
+        return Check(name, "ok", "`api`")
+    return Check(name, "fail", "the token is missing the `api` scope", fix)
+
+
+def _level(access: object) -> int | None:
+    """The `access_level` of one reply object, when it is an integer."""
+    level = access.get("access_level") if isinstance(access, dict) else None
+    return level if type(level) is int else None
+
+
+def _disabled(project: dict, feature: str) -> bool:
+    """The newer `<feature>_access_level` decides; a server that doesn't send it is read by `<feature>_enabled`."""
+    newer = f"{feature}_access_level"
+    if newer in project:
+        return project[newer] == "disabled"
+    return project.get(f"{feature}_enabled") is False
+
+
+def _project_row(conn: GitLabConnection, token: str, path: str, description: dict | None) -> Check:
+    """Is the project visible, are merge requests and issues enabled, and is the role high enough, in that order."""
+    from agentflow import gitlab_http
+
+    name = "gitlab project"
+    try:
+        project = gitlab_http.get(conn, token, ["projects", path])
+        if not isinstance(project, dict):
+            raise gitlab_http.GitLabError("refused")
+    except gitlab_http.GitLabError as exc:
+        return _problem_row(name, exc, conn, frozenset({"throttled", "server"}))
+    for feature, label in (("merge_requests", "merge requests"), ("issues", "issues")):
+        if _disabled(project, feature):
+            return Check(name, "fail", f"{label} are disabled", f"enable {label} in the project's settings")
+    ok = Check(name, "ok", "the project is visible; the role is Developer or higher")
+    low = Check(name, "fail", "the role is lower than Developer", "give the token the Developer role in the project")
+    unread = Check(name, "warn", "couldn't read the role", "check that the token has the Developer role in the project")
+    permissions = project.get("permissions")
+    if isinstance(permissions, dict):
+        levels = (_level(permissions.get(key)) for key in ("project_access", "group_access"))
+        if any(level is not None and level >= DEVELOPER for level in levels):
+            return ok
+    user = None if description is None else description.get("user_id")
+    if type(user) is not int or user <= 0:
+        return unread
+    try:
+        member = gitlab_http.get(conn, token, ["projects", path, "members", "all", str(user)])
+    except gitlab_http.GitLabError as exc:
+        if exc.kind == "not_found":
+            return Check(name, "fail", "the token's user is not a member of the project", low.fix)
+        return _problem_row(name, exc, conn, frozenset(gitlab_http.KINDS))
+    level = _level(member)
+    if level is None:
+        return unread
+    return ok if level >= DEVELOPER else low
+
+
+def _version_row(conn: GitLabConnection, token: str) -> Check:
+    from agentflow import gitlab_http
+
+    name = "gitlab version"
+    try:
+        reply = gitlab_http.get(conn, token, ["version"])
+    except gitlab_http.GitLabError as exc:
+        return _problem_row(name, exc, conn, frozenset(gitlab_http.KINDS))
+    version = reply.get("version") if isinstance(reply, dict) else None
+    found = _VERSION.fullmatch(version) if isinstance(version, str) else None
+    if found is None:
+        return Check(name, "warn", "couldn't read the version", f"check that GitLab is {_OLDEST} or newer")
+    if (int(found.group(1)), int(found.group(2))) < OLDEST_VERSION:
+        return Check(name, "warn", f"{version} is older than {_OLDEST}", f"upgrade GitLab to {_OLDEST} or newer")
+    return Check(name, "ok", version)
+
+
+def _project_path(repo: Path) -> str:
+    """`<owner>/<name>` of `origin`, which `gitlab_connection_for` has already read as a GitLab remote."""
+    remote = forge.Remote.parse(
+        integrations_run._origin_url(repo), integrations_run.enterprise_hosts(), integrations_run.gitlab_hosts())
+    return "" if remote is None else f"{remote.owner}/{remote.name}"
+
+
 def gitlab_checks(cfg: Config, repo: Path, on: integrations.Switches) -> list[Check]:
     """The `gitlab` rows. A row that cannot go on ends the list."""
     name = "gitlab connection"
@@ -120,5 +212,9 @@ def gitlab_checks(cfg: Config, repo: Path, on: integrations.Switches) -> list[Ch
     except gitlab_auth.GitLabAuthError as exc:
         return [*rows, Check("gitlab token", "fail", str(exc), exc.fix)]
     rows.append(Check("gitlab token", "ok", gitlab_auth.source_label(conn.token)))
-    row, _description, _kind = _valid_row(conn, token)
-    return [*rows, row]
+    row, description, kind = _valid_row(conn, token)
+    rows.append(row)
+    if row.status == "fail":
+        return rows
+    return [*rows, _scopes_row(conn, description, kind),
+            _project_row(conn, token, _project_path(repo), description), _version_row(conn, token)]

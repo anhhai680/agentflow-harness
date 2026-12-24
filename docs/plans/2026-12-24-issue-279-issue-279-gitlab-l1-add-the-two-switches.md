@@ -869,7 +869,7 @@ Spec: Design §8 rows 4–6 and the bullets below the table, D9, D25.
 - Consumes: `gitlab_http.get`, `_problem_row`, `_valid_row`, `fake_gitlab.FakeGitLab`.
 - Produces: all six rows, in C10's order.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 NAMES = ["gitlab connection", "gitlab token", "gitlab token valid", "gitlab scopes", "gitlab project", "gitlab version"]
@@ -914,14 +914,14 @@ def test_every_version_error_warns(code): ...
 def test_nothing_from_a_reply_is_shown(...): ...  # a marker in every string field of all replies is in no row
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_doctor_gitlab.py --import-mode=prepend -q`
 Expected: FAIL (three rows instead of six)
 
-- [ ] **Step 3: Implement.** `project` is `<owner>/<name>` of `origin`, not the connection's path. A level counts only when it is an `int` and not a `bool`. Judge in this order: the project is visible, merge requests and issues are enabled, then the role. The highest level under `permissions` decides when it is 30 or more; otherwise `members/all/<user id>` does: 404 means "not a member" and fails, and any other error or an odd reply means the role couldn't be read. The version pattern is ASCII, `fullmatch` and bounded in length. Each fix says what to change: a token with the `api` scope, the Developer role, the project's merge request or issue setting, or `origin`.
+- [x] **Step 3: Implement.** `project` is `<owner>/<name>` of `origin`, not the connection's path. A level counts only when it is an `int` and not a `bool`. Judge in this order: the project is visible, merge requests and issues are enabled, then the role. The highest level under `permissions` decides when it is 30 or more; otherwise `members/all/<user id>` does: 404 means "not a member" and fails, and any other error or an odd reply means the role couldn't be read. The version pattern is ASCII, `fullmatch` and bounded in length. Each fix says what to change: a token with the `api` scope, the Developer role, the project's merge request or issue setting, or `origin`.
 
-- [ ] **Step 4: Run the command of Step 2.** Expected: PASS. Then lint and the `portability` gate.
+- [x] **Step 4: Run the command of Step 2.** Expected: PASS. Then lint and the `portability` gate.
 
 ---
 

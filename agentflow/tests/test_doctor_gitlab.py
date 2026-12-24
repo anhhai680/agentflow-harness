@@ -198,7 +198,7 @@ def valid_row(tmp_cfg, repo: Path, monkeypatch: pytest.MonkeyPatch) -> Check:
     origin(repo, URLS["gitlab"])
     gitlab_user("gitlab")
     _, rows = rows_of(tmp_cfg, repo)
-    assert [c.name for c in rows] == ["gitlab connection", "gitlab token", "gitlab token valid"]
+    assert [c.name for c in rows][:3] == NAMES[:3]
     return rows[2]
 
 
@@ -214,7 +214,8 @@ def test_token_valid(change, status, part, tmp_cfg, repo, fake, monkeypatch):
     assert row.status == status and part in row.detail
     if not part and status == "ok":
         assert row.detail == "the token is accepted"  # a date that is no date is never shown
-    assert fake.requests == [{"method": "GET", "path": SELF, "query": "", "token": True}]
+    assert fake.requests[0] == {"method": "GET", "path": SELF, "query": "", "token": True}
+    assert status != "fail" or len(fake.requests) == 1
 
 
 @pytest.mark.parametrize("code, status", [(401, "fail"), (404, "warn"), (429, "warn"), (503, "warn"), (418, "fail")])
@@ -282,3 +283,157 @@ def test_a_failing_row_ends_the_list(tmp_cfg, repo, fake, monkeypatch):
     _, rows = rows_of(tmp_cfg, repo)
     assert (rows[-1].name, rows[-1].status) == ("gitlab token valid", "fail")
     assert [r["path"] for r in fake.requests] == [SELF]
+
+
+NAMES = ["gitlab connection", "gitlab token", "gitlab token valid", "gitlab scopes", "gitlab project",
+         "gitlab version"]
+PROJECT = "/api/v4/projects/fabrikam%2Fapi"
+MEMBER = f"{PROJECT}/members/all/7"
+VERSION = "/api/v4/version"
+
+
+def access(project=None, group=None) -> dict:
+    return {"permissions": {"project_access": None if project is None else {"access_level": project},
+                            "group_access": None if group is None else {"access_level": group}}}
+
+
+def green(fake, project: str = PROJECT) -> None:
+    fake.reply("GET", SELF, 200, DESCRIPTION)
+    fake.reply("GET", project, 200, access(30))
+    fake.reply("GET", VERSION, 200, {"version": "17.5.1"})
+
+
+def all_rows(tmp_cfg, repo: Path, host: str = "gitlab", project: str = "fabrikam/api") -> list[Check]:
+    """Every `gitlab` row of a connected repository whose `origin` is `project`."""
+    origin(repo, f"https://{HOSTNAMES[host]}/{project}.git")
+    gitlab_user(host)
+    return rows_of(tmp_cfg, repo)[1]
+
+
+def row_of(rows: list[Check], name: str) -> Check:
+    assert [r.name for r in rows] == NAMES
+    return rows[NAMES.index(name)]
+
+
+@pytest.mark.parametrize("host, project, quoted", [
+    ("gitlab", "fabrikam/api", "fabrikam%2Fapi"),
+    ("gitlab_enterprise", "fabrikam/platform/tools/api", "fabrikam%2Fplatform%2Ftools%2Fapi"),
+])
+def test_all_green(host, project, quoted, tmp_cfg, repo, fake):
+    green(fake, f"/api/v4/projects/{quoted}")
+    rows = all_rows(tmp_cfg, repo, host, project)
+    assert [(r.name, r.status) for r in rows] == [(name, "ok") for name in NAMES]
+    assert rows[5].detail == "17.5.1"
+    assert fake.requests == [{"method": "GET", "path": path, "query": "", "token": True}
+                             for path in (SELF, f"/api/v4/projects/{quoted}", VERSION)]
+
+
+@pytest.mark.parametrize("scopes, status", [
+    (["api"], "ok"), (["read_api"], "fail"), ([], "fail"), (None, "warn"), ("api", "warn"),
+])
+def test_scopes(scopes, status, tmp_cfg, repo, fake):
+    fake.reply("GET", SELF, 200, {**DESCRIPTION, "scopes": scopes})
+    row = row_of(all_rows(tmp_cfg, repo), "gitlab scopes")
+    assert row.status == status
+    assert status == "ok" or "`api`" in row.fix
+
+
+def test_scopes_after_a_scope_error_fail(tmp_cfg, repo, fake):
+    fake.reply("GET", SELF, 403, {"error": "insufficient_scope"})
+    row = row_of(all_rows(tmp_cfg, repo), "gitlab scopes")
+    assert row.status == "fail" and "`api`" in row.fix
+
+
+@pytest.mark.parametrize("code", [404, 429, 503])
+def test_scopes_when_the_token_could_not_be_described(code, tmp_cfg, repo, fake):
+    fake.reply("GET", SELF, code, {})
+    fake.reply("GET", PROJECT, 200, access(40))
+    rows = all_rows(tmp_cfg, repo)
+    assert row_of(rows, "gitlab scopes").status == "warn"
+    assert rows[4].status == "ok"
+
+
+@pytest.mark.parametrize("body, member, status", [
+    (access(30), None, "ok"), (access(10, 40), None, "ok"),
+    (access(20), (200, {"access_level": 30}), "ok"), (access(20), (200, {"access_level": 20}), "fail"),
+    (access(), (404, {}), "fail"), ({"permissions": None}, (200, {"access_level": 50}), "ok"),
+    ({}, (500, {}), "warn"), (access(), (200, {"access_level": True}), "warn"), (access(), (200, []), "warn"),
+    ({**access(40), "merge_requests_access_level": "disabled"}, None, "fail"),
+    ({**access(40), "issues_access_level": "disabled"}, None, "fail"),
+    ({**access(40), "merge_requests_enabled": False}, None, "fail"),
+    ({**access(40), "issues_enabled": False}, None, "fail"),
+    ({**access(40), "issues_access_level": "enabled", "issues_enabled": False}, None, "ok"),  # the newer field decides
+])
+def test_project(body, member, status, tmp_cfg, repo, fake):
+    green(fake)
+    fake._replies.pop(("GET", PROJECT))
+    fake.reply("GET", PROJECT, 200, body)
+    if member:
+        fake.reply("GET", MEMBER, *member)
+    row = row_of(all_rows(tmp_cfg, repo), "gitlab project")
+    assert row.status == status
+    assert status == "ok" or row.fix
+    assert [r["path"] for r in fake.requests] == [SELF, PROJECT, *([MEMBER] if member else []), VERSION]
+
+
+@pytest.mark.parametrize("user_id", [None, "7", True, 0])
+def test_project_with_no_user_id(user_id, tmp_cfg, repo, fake):
+    description = {key: value for key, value in DESCRIPTION.items() if key != "user_id"}
+    fake.reply("GET", SELF, 200, description if user_id is None else {**description, "user_id": user_id})
+    fake.reply("GET", PROJECT, 200, access(20))
+    assert row_of(all_rows(tmp_cfg, repo), "gitlab project").status == "warn"
+    assert [r["path"] for r in fake.requests] == [SELF, PROJECT, VERSION]
+
+
+@pytest.mark.parametrize("code, status, kind", [
+    (404, "fail", "not_found"), (301, "fail", "moved"), (401, "fail", "auth"), (403, "fail", "forbidden"),
+    (429, "warn", "throttled"), (502, "warn", "server"),
+])
+def test_project_errors(code, status, kind, tmp_cfg, repo, fake):
+    fake.reply("GET", SELF, 200, DESCRIPTION)
+    fake.reply("GET", PROJECT, code, {})
+    row = row_of(all_rows(tmp_cfg, repo), "gitlab project")
+    assert (row.status, row.detail) == (status, gitlab_http.MESSAGES[kind])
+    assert row.fix and (kind not in ("not_found", "moved") or "`origin`" in row.fix)
+
+
+def test_a_project_reply_that_is_not_an_object(tmp_cfg, repo, fake):
+    fake.reply("GET", SELF, 200, DESCRIPTION)
+    fake.reply("GET", PROJECT, 200, [])
+    row = row_of(all_rows(tmp_cfg, repo), "gitlab project")
+    assert (row.status, row.detail) == ("fail", gitlab_http.MESSAGES["refused"])
+
+
+@pytest.mark.parametrize("version, status, shown", [
+    ("15.6.0", "ok", True), ("17.5.1-ee", "ok", True), ("15.5.9", "warn", True), ("9.0", "warn", True),
+    ("x-marker", "warn", False), (None, "warn", False), ("17.5\nevil", "warn", False),
+    ("17.5 <b>", "warn", False), ("1" * 500, "warn", False),
+])
+def test_version(version, status, shown, tmp_cfg, repo, fake):
+    fake.reply("GET", VERSION, 200, {"version": version})
+    row = row_of(all_rows(tmp_cfg, repo), "gitlab version")
+    assert row.status == status
+    if shown:
+        assert version in row.detail
+    else:
+        assert row.detail == "couldn't read the version"
+
+
+@pytest.mark.parametrize("code", [401, 403, 404, 429, 500])
+def test_every_version_error_warns(code, tmp_cfg, repo, fake):
+    fake.reply("GET", SELF, 200, DESCRIPTION)
+    fake.reply("GET", VERSION, code, {})
+    row = row_of(all_rows(tmp_cfg, repo), "gitlab version")
+    assert row.status == "warn" and row.detail.startswith("GitLab") and row.fix
+
+
+def test_nothing_from_a_reply_is_shown(tmp_cfg, repo, fake):
+    marker = "MARKER-9f3a"
+    fake.reply("GET", SELF, 200, {**DESCRIPTION, "name": marker, "scopes": ["api", marker], "expires_at": marker})
+    fake.reply("GET", PROJECT, 200, {**access(10), "name": marker, "path_with_namespace": marker,
+                                     "merge_requests_access_level": marker, "web_url": marker})
+    fake.reply("GET", MEMBER, 200, {"access_level": marker, "username": marker})
+    fake.reply("GET", VERSION, 200, {"version": marker, "revision": marker})
+    rows = all_rows(tmp_cfg, repo)
+    assert [r.name for r in rows] == NAMES
+    assert marker not in repr(rows)
