@@ -520,7 +520,7 @@ In `test_host_lane.py`: a GitLab run is held with `host_disabled` and its own ki
 - Consumes: C6's `GITLAB_NO_MERGE` and `GITLAB_NO_SYNC` (Task 4); `forge.host_of(url, enterprise_hosts, gitlab_hosts)`.
 - Produces: nothing other tasks use.
 
-- [ ] **Step 1: Write the failing tests** in `test_gitlab_commands.py`
+- [x] **Step 1: Write the failing tests** in `test_gitlab_commands.py`
 
 - `test_a_claim_push_skips_ci`: create, advance and release on a GitLab `origin` each push with `--push-option=ci.skip` before `origin`, for both kinds and with `forge.host: github` in the pack. Set `receive.advertisePushOptions` to `true` on the bare repository.
 - `test_no_other_host_gets_the_option`: GitHub, GitHub Enterprise and Azure origins push the argv of today.
@@ -531,11 +531,11 @@ In `test_host_lane.py`: a GitLab run is held with `host_disabled` and its own ki
 - `test_cleanup_leaves_the_worktree`: a `done` GitLab run whose MR is merged keeps its folder, with no request and no `worktree_*` event, whether the pair comes from the run or from the pack.
 - `test_dry_run_names_a_merge_request`: the output says `open a draft merge request into <base>` at `finish` and `open a draft merge request` for an early one, and never `gh pr create`. On GitHub both lines are the same bytes as before.
 
-- [ ] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gitlab_commands.py --import-mode=prepend -q`. Expected: FAIL
+- [x] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gitlab_commands.py --import-mode=prepend -q`. Expected: FAIL
 
-- [ ] **Step 3: Implement.** `claims._push` asks a private helper, after `_origin_env`, whether `origin` itself is a GitLab remote. If the user file can't be read by then, the helper raises the same error as `_origin_env`, so nothing is pushed without the option. In `conditions.py` one helper builds the reason for both conditions. In `run_pass` the check comes after the empty-list check and before `_pass_lock`. `pipeline.py` changes line 1345 in place.
+- [x] **Step 3: Implement.** `claims._push` asks a private helper, after `_origin_env`, whether `origin` itself is a GitLab remote. If the user file can't be read by then, the helper raises the same error as `_origin_env`, so nothing is pushed without the option. In `conditions.py` one helper builds the reason for both conditions. In `run_pass` the check comes after the empty-list check and before `_pass_lock`. `pipeline.py` changes line 1345 in place.
 
-- [ ] **Step 4: Run them again**, with `agentflow/tests/test_claims.py agentflow/tests/test_conditions.py agentflow/tests/test_pr_sync.py agentflow/tests/test_worktree_cleanup.py agentflow/tests/test_plug_and_play.py` and `agentflow/tests/test_ci.py` added. Expected: PASS, and `git diff --stat 97aa470f -- agentflow/tests/fixtures` is empty.
+- [x] **Step 4: Run them again**, with `agentflow/tests/test_claims.py agentflow/tests/test_conditions.py agentflow/tests/test_pr_sync.py agentflow/tests/test_worktree_cleanup.py agentflow/tests/test_plug_and_play.py` and `agentflow/tests/test_ci.py` added. Expected: PASS, and `git diff --stat 97aa470f -- agentflow/tests/fixtures` is empty.
 
 ---
 

@@ -331,11 +331,26 @@ def _net(repo: Path, env: Mapping[str, str]) -> tuple[str, ...]:
     return git_network.network_args(repo, env)[len(gitops.HARDENED):]
 
 
+def _on_gitlab(repo: Path) -> bool:
+    """Whether `origin` itself is a GitLab remote, whatever the pack and the switches say; the `Unreachable` of
+    `_origin_env` when the user file, which names the self-managed hosts, cannot be read."""
+    from agentflow import forge, integrations, integrations_run, layers  # here, as `git_auth` in `_origin_env`
+
+    url = integrations_run._origin_url(repo)
+    try:
+        host = forge.host_of(url, integrations_run.enterprise_hosts(), integrations_run.gitlab_hosts())
+    except layers.LayerError as exc:
+        raise Unreachable(f"could not reach origin: {exc}") from exc
+    return host in integrations.GITLAB_KINDS
+
+
 def _push(repo: Path, name: str, expected: str, source: str) -> subprocess.CompletedProcess:
-    """Push `source` (a sha, or "" to delete) to `name` on `origin`, leased on `expected` ("": must not exist)."""
+    """Push `source` (a sha, or "" to delete) to `name` on `origin`, leased on `expected` ("": must not exist). A push
+    to GitLab starts no pipeline."""
     env = _origin_env(repo)
+    options = ("--push-option=ci.skip",) if _on_gitlab(repo) else ()
     return _run(repo, *_net(repo, env), "push", "--no-verify", "--no-signed", "--recurse-submodules=no",
-                f"--force-with-lease={name}:{expected}", "origin", f"{source}:{name}", env=env)
+                f"--force-with-lease={name}:{expected}", *options, "origin", f"{source}:{name}", env=env)
 
 
 def _ls_remote(repo: Path, *patterns: str) -> dict[str, str]:

@@ -63,7 +63,7 @@ from agentflow.autonomy import (
     runner_settles,
 )
 from agentflow import (
-    auto_merge, backlog_writes, claim_sync, claims_boards, constraint, doubt, finding_issues, git_auth, governor, graph_pin, integrations_run, layers, overlays, pack, platform_run, preflight, route_lane, run_env, safeio, slots, speculation,
+    auto_merge, backlog_writes, claim_sync, claims_boards, constraint, doubt, finding_issues, git_auth, governor, graph_pin, integrations, integrations_run, layers, overlays, pack, platform_run, preflight, route_lane, run_env, safeio, slots, speculation,
     work_source, worktree_cleanup_run, cross_review,
 )
 from agentflow.commit_checks import runner_head
@@ -1337,6 +1337,6 @@ def dry_run(cfg: Config, repo: Path, pipeline: str, params: dict, opts: RunOptio
         elif needs_approval(phase):
             print(f"⏸ {name}_approved", file=out)
         if ran and early_pr_phase(cfg) == name:
-            print("  ⇪ early draft PR: git push origin <branch>; gh pr create --draft", file=out)
+            print("  ⇪ early draft PR: git push origin <branch>; " + ("open a draft merge request" if cfg.hosts.forge in integrations.GITLAB_KINDS else "gh pr create --draft"), file=out)
         if name == opts.to_phase:
             break
