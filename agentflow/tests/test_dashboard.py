@@ -2728,7 +2728,7 @@ def test_the_usage_header_is_set_without_innerhtml():
 @pytest.fixture
 def adash(bdash, gh_alerts):
     """`bdash` with the vuln lane, `vuln.sync: true` and two alert groups listed: 42 (fixable) and 40 (no fix)."""
-    bdash.flow.configure(patch={"vuln": {"probe": "ok", "sync": True}}, edit=add_vuln_lane)
+    bdash.flow.configure(patch={"vuln": {"probe": "ok", "sync": True, "batch": False}}, edit=add_vuln_lane)
     bdash.server.cfg = bdash.flow.cfg
     gh_alerts.write([_alert(42), _alert(40, **{"dependency.package.name": "flask",
                                                "security_vulnerability.first_patched_version": None})])

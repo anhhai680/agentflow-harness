@@ -21,6 +21,7 @@ class VulnPolicy:
     min_severity: str = "low"  # alerts below it are refused at intake and not synced
     probe: str = ""  # the gate whose output must name the advisory before the patch and not after; "" refuses the lane
     sync: bool = False  # true: open alerts become Backlog cards
+    batch: bool = True  # true: one Backlog card and one run for every open alert
     # Globs counted as dependency files; the PR names changes outside them. A patch may make such changes, but they,
     # and any MSBuild project, props or targets file (`MERGE_CODE_GLOBS`), keep `ci.auto_merge` from merging.
     dependency_files: tuple[str, ...] = DEPENDENCY_FILES

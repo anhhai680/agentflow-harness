@@ -1635,7 +1635,7 @@ def test_the_backlog_starts_in_observe_and_when_the_governor_fails(bk, monkeypat
 
 
 def _vuln(board, **keys) -> None:
-    board.fr.configure(patch={"vuln": {"probe": "ok", "sync": True, **keys}}, edit=add_vuln_lane)
+    board.fr.configure(patch={"vuln": {"probe": "ok", "sync": True, "batch": False, **keys}}, edit=add_vuln_lane)
 
 
 @pytest.fixture

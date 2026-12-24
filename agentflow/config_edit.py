@@ -237,9 +237,9 @@ _SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str, dict]]]] = [
     ]),
     # `Azure Boards` (`_BOARDS_SECTION`) follows "Issues" on a Boards repository only
     ("Vulnerabilities", "How the vuln lane takes alerts and which files count as dependency files.", [
-        (("vuln", "min_severity"), "Lowest severity taken (lower alerts are refused)",
-         {"kind": "enum", "options": list(VULN_SEVERITIES)}),
+        (("vuln", "min_severity"), "Lowest severity taken (lower alerts are refused)", {"kind": "enum", "options": list(VULN_SEVERITIES)}),
         (("vuln", "sync"), "Open alerts become Backlog cards", {"kind": "bool"}),
+        (("vuln", "batch"), "All open alerts in one run and one PR", {"kind": "bool"}),
         (("vuln", "dependency_files"), "Dependency files (globs; changes outside them are named in the PR)", {"kind": "list"}),
     ]),
     ("Autonomy", "What the runner settles by itself before a human hears of it.", [

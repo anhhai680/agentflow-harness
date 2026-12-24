@@ -117,7 +117,7 @@ Order: 1–3 together, then 4, then 5 and 6 together, then 7 and 10 together, th
 **Interfaces:**
 - Produces: `VulnPolicy.batch: bool = True`. Spec §1.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_batch_is_on_by_default(sparse_repo):
@@ -129,11 +129,11 @@ def test_batch_must_be_a_bool(tmp_cfg, value): ...   # refused the way `vuln.syn
 
 In the existing vuln form test, add `("vuln", "batch")` to the asserted fields, saving `false` and reading it back. In the four fixtures, add `"batch": False` to the existing `vuln` dict.
 
-- [ ] **Step 2: Run** `T agentflow/tests/test_vuln_batch_config.py agentflow/tests/test_config_edit.py -k "batch or vuln"` — Expected: FAIL (no `batch`)
-- [ ] **Step 3: Add the key**, line-neutral in the two big files: in `config.py`, put `batch=_optional(vuln, "batch", "vuln", bool, True)` on the `sync=` line; in `config_edit.py`, join the two `min_severity` lines and add `(("vuln", "batch"), "All open alerts in one run and one PR", {"kind": "bool"})`. Defaults line: `batch: true                  # true: one Backlog card and one run for every open alert; false: one per package and manifest`.
-- [ ] **Step 4: Add the §14 line:** `vuln.batch`: `true` (the default) makes the alert cards one card whose Start runs `--all-alerts`; `false` gives one card and run per package and manifest. `validate` wants a bool. It does not change `--alert N` or `--all-alerts` on the command line.
-- [ ] **Step 5: Run** `T agentflow/tests/test_vuln_batch_config.py agentflow/tests/test_config_edit.py agentflow/tests/test_config.py agentflow/tests/test_backlog.py agentflow/tests/test_vuln_ghe.py`, then `bin/agentflow validate`, lint and the portability gate. Expected: PASS, `0 warnings`.
-- [ ] **Step 6: Commit** — `Add the vuln.batch setting`
+- [x] **Step 2: Run** `T agentflow/tests/test_vuln_batch_config.py agentflow/tests/test_config_edit.py -k "batch or vuln"` — Expected: FAIL (no `batch`)
+- [x] **Step 3: Add the key**, line-neutral in the two big files: in `config.py`, put `batch=_optional(vuln, "batch", "vuln", bool, True)` on the `sync=` line; in `config_edit.py`, join the two `min_severity` lines and add `(("vuln", "batch"), "All open alerts in one run and one PR", {"kind": "bool"})`. Defaults line: `batch: true                  # true: one Backlog card and one run for every open alert; false: one per package and manifest`.
+- [x] **Step 4: Add the §14 line:** `vuln.batch`: `true` (the default) makes the alert cards one card whose Start runs `--all-alerts`; `false` gives one card and run per package and manifest. `validate` wants a bool. It does not change `--alert N` or `--all-alerts` on the command line.
+- [x] **Step 5: Run** `T agentflow/tests/test_vuln_batch_config.py agentflow/tests/test_config_edit.py agentflow/tests/test_config.py agentflow/tests/test_backlog.py agentflow/tests/test_vuln_ghe.py`, then `bin/agentflow validate`, lint and the portability gate. Expected: PASS, `0 warnings`.
+- [x] **Step 6: Commit** — `Add the vuln.batch setting`
 
 ### Task 4: Targets and the kept set
 
