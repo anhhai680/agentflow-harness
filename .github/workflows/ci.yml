@@ -89,6 +89,7 @@ jobs:
           agentflow/tests/test_platform_windows_api.py agentflow/tests/test_platform_windows_files.py
           agentflow/tests/test_platform_windows_procs.py agentflow/tests/test_platform_windows_acl.py agentflow/tests/test_platform_report.py
           agentflow/tests/test_events.py
+          agentflow/tests/test_token_store.py
           agentflow/tests/test_state.py::test_stalled_lock
           agentflow/tests/test_state.py::test_dead_pid_lock_is_reclaimed
           agentflow/tests/test_state.py::test_release_leaves_a_lock_it_does_not_own

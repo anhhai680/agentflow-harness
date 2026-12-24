@@ -5025,14 +5025,14 @@ SCOPE_PATHS = (("GET", "/contoso/Fabrikam/_apis/git/repositories"), ("GET", "/co
 @pytest.fixture
 def ado(tmp_path, monkeypatch):
     """A scripted Azure DevOps (the seam points at it), the fake `security` tool first on PATH, a temp HOME."""
-    from agentflow import ado_auth
+    from agentflow import token_store
     from fake_ado import FakeAdo, env
 
     home = tmp_path / "ado-home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("PATH", os.pathsep.join([str(AGENTFLOW / "tests" / "bin"), os.environ["PATH"]]))
-    monkeypatch.setattr(ado_auth, "_platform", lambda: "darwin")
+    monkeypatch.setattr(token_store, "platform_name", lambda: "darwin")
     with FakeAdo() as fake:
         for key, value in env(fake).items():
             monkeypatch.setenv(key, value)
@@ -5229,7 +5229,7 @@ def test_a_connection_no_repository_matches_needs_only_connection_data(dash, ado
 
 
 def test_token_route_tool_errors(dash, ado, monkeypatch):
-    from agentflow import ado_auth
+    from agentflow import token_store
     from fake_ado import SENTINEL, leaks
 
     ado_replies(ado)
@@ -5239,12 +5239,12 @@ def test_token_route_tool_errors(dash, ado, monkeypatch):
     assert status == 409 and "ADO_PAT" in body["error"] and "never stored" in body["error"]
     assert ado.requests == [] and not leaks(json.dumps(body))  # refused before any request
     azure_user()
-    real = ado_auth._tool_name
-    monkeypatch.setattr(ado_auth, "_tool_name", lambda: None)
+    real = token_store.keychain_tool
+    monkeypatch.setattr(token_store, "keychain_tool", lambda: None)
     status, body = azure_post(dash, "token", {"url": AZURE_URL, "pat": SENTINEL})
     assert status == 409 and "no supported keychain" in body["error"] and not leaks(json.dumps(body))
     assert not ado.keychain.exists() and integrations_log() == []
-    monkeypatch.setattr(ado_auth, "_tool_name", real)
+    monkeypatch.setattr(token_store, "keychain_tool", real)
     assert azure_post(dash, "token", {"url": AZURE_URL, "pat": "short"})[0] == 400  # a PAT's shape, no echo
     assert azure_post(dash, "token", {"url": "https://dev.azure.com/other", "pat": SENTINEL})[0] == 400  # no connection
 

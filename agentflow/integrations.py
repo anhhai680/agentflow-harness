@@ -21,14 +21,6 @@ TRACKERS = ("github", "azure_boards", "github_enterprise")
 GHE = "github_enterprise"
 
 
-def keychain_tool(platform: str) -> str | None:
-    """The keychain tool agentflow uses on `platform` (a `sys.platform` value), or None where it has no keychain: native
-    Windows. The same answer as `_tool_name` of the token modules (`test_validate_keychain.py` keeps them equal)."""
-    if platform == "darwin":
-        return "security"
-    return "secret-tool" if platform.startswith("linux") else None
-
-
 @dataclass(frozen=True)
 class Switches:
     github: bool

@@ -9,6 +9,8 @@ an error: `AdoAuthError` names the source and the organization only.
 `az_cli` (issue-163, slice A9) asks the Azure CLI for a Microsoft Entra access token (`az account get-access-token`,
 run with an allow-listed environment, `stderr` never read) and keeps it in this process's memory only, until five
 minutes before its `expires_on`. Nothing is stored, and no PAT is involved.
+
+`token_store` does the reading and storing of a PAT in the keychain or the token file (issue-278).
 """
 
 from __future__ import annotations
@@ -18,22 +20,18 @@ import json
 import os
 import re
 import shutil
-import stat
 import subprocess
-import sys
 import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Sequence
 
-from agentflow import pack, platform_compat, safeio
+from agentflow import pack, token_store
 from agentflow.forge import HostError
 from agentflow.integrations import AZ_CLI, Connection
 
 KEYCHAIN_SERVICE = "agentflow-ado"
-TOOL_TIMEOUT_S = 10
-FILE_MAX_BYTES = 4096
 AZ_RESOURCE = "499b84ac-1321-427f-aa17-267ca6975798"  # Azure DevOps' own Entra application id
 AZ_TIMEOUT_S = 30
 AZ_STDOUT_MAX = 65536
@@ -61,8 +59,6 @@ _ORG = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,49}")
 _ENV_NAME = re.compile(r"[A-Z_][A-Z0-9_]{0,63}")
 _READ = re.compile(r"[A-Za-z0-9]{1,4096}")  # ASCII letters and digits only (`[0-9]`, never `\d`)
 _STORE = re.compile(r"[A-Za-z0-9]{20,256}")
-_MAC_MISSING = 44  # `security`'s exit status for an item that is not there
-_BUS = ("DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR")  # what `secret-tool` needs to reach the session's keyring
 _REASONS = {
     "missing": "no token was found",
     "empty": "the token is empty",
@@ -94,10 +90,6 @@ def token_file(org: str) -> Path:
     return pack.user_state_root() / "secrets" / f"ado-{org}.token"
 
 
-def _platform() -> str:
-    return sys.platform
-
-
 def _source(conn: Connection) -> tuple[str, str]:
     """(source, label): `keychain`, `file` or `env`, and how messages name it. An unknown source is named by no
     value at all (a connection built by hand could hold anything, even a PAT, in `token`)."""
@@ -111,15 +103,6 @@ def _source(conn: Connection) -> tuple[str, str]:
     if name and _ENV_NAME.fullmatch(name):
         return "env", f"the environment variable {name}"
     return "unknown", "an unknown token source"
-
-
-def _tool_name() -> str | None:
-    platform = _platform()
-    if platform == "darwin":
-        return "security"
-    if platform.startswith("linux"):
-        return "secret-tool"
-    return None
 
 
 def _fix(kind: str, conn: Connection) -> str:
@@ -145,7 +128,7 @@ def _fix(kind: str, conn: Connection) -> str:
             "Change its token source to save a PAT."
         )
     if kind == "no_tool":
-        tool = _tool_name()
+        tool = token_store.keychain_tool()
         if tool is None:
             return f"This platform has no supported keychain; set the connection for {org} to file or env:NAME."
         return f"Install `{tool}` so it is on PATH, or set the connection for {org} to file or env:NAME."
@@ -153,8 +136,8 @@ def _fix(kind: str, conn: Connection) -> str:
         return f"The keychain tool failed for organization {org}; check that the keychain is unlocked, then try again."
     if kind == "refused_file":
         return (
-            f"Make {label} a regular file (not a symlink) that you own, mode 0600, at most {FILE_MAX_BYTES} bytes, "
-            f"for organization {org}."
+            f"Make {label} a regular file (not a symlink) that you own, mode 0600, "
+            f"at most {token_store.FILE_MAX_BYTES} bytes, for organization {org}."
         )
     if kind == "malformed" and source == "file":
         return f"{label.capitalize()} must hold the token on one line, ASCII letters and digits only, and nothing else."
@@ -186,90 +169,19 @@ def _checked(text: str, conn: Connection) -> str:
     return text
 
 
-def _find(name: str, conn: Connection) -> str:
-    """The tool on `PATH` as an absolute path: a relative entry (a `.`, an empty one) never finds one."""
-    found = shutil.which(name)
-    if not found or not os.path.isabs(found):
-        raise _error("no_tool", conn)
-    return found
+def _fail(conn: Connection) -> token_store.Fail:
+    """How `token_store` turns one of its kinds into this module's error."""
+    return lambda kind: _error(kind, conn)
 
 
-def _run(conn: Connection, args: Sequence[str], stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
-    """The platform's keychain tool with `args`: bounded, a minimal environment, stdin closed unless given."""
-    name = _tool_name()
-    if name is None:
-        raise _error("no_tool", conn)
-    exe = _find(name, conn)
-    env = {"PATH": os.environ.get("PATH", "")}
-    if "HOME" in os.environ:
-        env["HOME"] = os.environ["HOME"]
-    if name == "secret-tool":
-        env.update({key: os.environ[key] for key in _BUS if key in os.environ})
-    try:
-        feed = {"stdin": subprocess.DEVNULL} if stdin is None else {"input": stdin}
-        return subprocess.run([exe, *args], capture_output=True, timeout=TOOL_TIMEOUT_S, env=env, **feed)
-    except (subprocess.SubprocessError, OSError) as exc:
-        raise _error("tool_failed", conn) from exc
-
-
-def _keychain_get(conn: Connection) -> bytes | None:
-    """The stored value's bytes, or None when the keychain has none for this organization."""
-    if _tool_name() == "security":
-        done = _run(conn, ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", conn.org, "-w"])
-        if done.returncode == _MAC_MISSING:
-            return None
-    else:
-        done = _run(conn, ["lookup", "service", KEYCHAIN_SERVICE, "org", conn.org])
-        if done.returncode == 1 and not done.stdout:
-            return None
-    if done.returncode != 0:
-        raise _error("tool_failed", conn)
-    return done.stdout
-
-
-def _read_keychain(conn: Connection) -> str:
-    raw = _keychain_get(conn)
-    if raw is None:
-        raise _error("missing", conn)
-    try:
-        text = raw.decode("ascii")
-    except UnicodeDecodeError:
-        raise _error("malformed", conn) from None
-    return _checked(text[:-1] if text.endswith("\n") else text, conn)
-
-
-def _read_file(conn: Connection) -> str:
-    path = token_file(conn.org)
-    try:
-        before = os.lstat(path)
-    except FileNotFoundError:
-        raise _error("missing", conn) from None
-    except OSError:
-        raise _error("refused_file", conn) from None
-    if (
-        not stat.S_ISREG(before.st_mode)
-        or not platform_compat.owner_only(before, path)
-        or before.st_size > FILE_MAX_BYTES
-    ):
-        raise _error("refused_file", conn)
-    try:
-        data = safeio.read_bytes(path, FILE_MAX_BYTES)
-        after = os.lstat(path)
-    except FileNotFoundError:
-        raise _error("missing", conn) from None
-    except (OSError, ValueError):
-        raise _error("refused_file", conn) from None
-    if data is None:
-        raise _error("missing", conn)
-    identity = ("st_ino", "st_dev", "st_mode", "st_uid")
-    if [getattr(after, name) for name in identity] != [getattr(before, name) for name in identity]:
-        raise _error("refused_file", conn)  # swapped between the checks and the read
-    try:
-        text = data.decode("ascii")
-    except UnicodeDecodeError:
-        raise _error("malformed", conn) from None
-    # exactly one trailing newline is dropped; a CR, a blank line or a second line stays and fails `_checked`
-    return _checked(text[:-1] if text.endswith("\n") else text, conn)
+def _item(conn: Connection) -> token_store.KeychainItem:
+    return token_store.KeychainItem(
+        service=KEYCHAIN_SERVICE,
+        account=conn.org,
+        attributes=(("org", conn.org),),
+        label=f"agentflow Azure DevOps {conn.org}",
+        lookup_before_clear=True,
+    )
 
 
 @dataclass(frozen=True)
@@ -337,12 +249,16 @@ def _az_env() -> dict[str, str]:
 def _az(conn: Connection, args: Sequence[str]) -> subprocess.CompletedProcess[bytes]:
     """`az` with `args`: bounded, the allow-listed environment, stdin closed. Its `stderr` is never read."""
     exe = _az_exe(conn)
+    done = None
     try:
-        return subprocess.run(
+        done = subprocess.run(
             [exe, *args], stdin=subprocess.DEVNULL, capture_output=True, timeout=AZ_TIMEOUT_S, env=_az_env()
         )
-    except (subprocess.SubprocessError, OSError) as exc:
-        raise _error("az_failed", conn) from exc
+    except (subprocess.SubprocessError, OSError):
+        pass  # raised below: the exception can hold `az`'s output, and so a token
+    if done is None:
+        raise _error("az_failed", conn)
+    return done
 
 
 def _az_token(conn: Connection) -> str:
@@ -399,9 +315,9 @@ def token(conn: Connection) -> str:
     if source == "az_cli":
         return _az_token(conn)
     if source == "keychain":
-        return _read_keychain(conn)
+        return _checked(token_store.read_keychain(_item(conn), _fail(conn)), conn)
     if source == "file":
-        return _read_file(conn)
+        return _checked(token_store.read_file(token_file(conn.org), _fail(conn)), conn)
     if source == "env":
         value = os.environ.get(conn.token[4:])
         if value is None:
@@ -421,33 +337,11 @@ def store(conn: Connection, pat: str) -> None:
     if source == "az_cli":
         raise _error("az_source", conn)
     if source == "file":
-        _store_file(conn, pat)
+        token_store.write_file(token_file(conn.org), pat, _fail(conn))
         return
     if source != "keychain" or _ORG.fullmatch(conn.org) is None:
         raise _error("malformed", conn)
-    if _tool_name() == "security":
-        line = f"add-generic-password -U -s {KEYCHAIN_SERVICE} -a {conn.org} -w {pat}\n"
-        done = _run(conn, ["-i"], line.encode("ascii"))
-    else:
-        label = f"agentflow Azure DevOps {conn.org}"
-        args = ["store", "--label", label, "service", KEYCHAIN_SERVICE, "org", conn.org]
-        done = _run(conn, args, pat.encode("ascii"))
-    if done.returncode != 0:
-        raise _error("tool_failed", conn)
-
-
-def _store_file(conn: Connection, pat: str) -> None:
-    path = token_file(conn.org)
-    try:
-        safeio.ensure_dir(path.parent)
-        platform_compat.make_owner_only(path.parent, directory=True)
-        try:
-            safeio.write_new(path, pat + "\n", 0o600)
-        except FileExistsError:
-            safeio.replace_file(path, (pat + "\n").encode("ascii"))
-        platform_compat.make_owner_only(path, directory=False)
-    except (OSError, ValueError):
-        raise _error("refused_file", conn) from None
+    token_store.save_keychain(_item(conn), pat, _fail(conn))
 
 
 def forget(conn: Connection, remaining: Sequence[Connection]) -> bool:
@@ -465,25 +359,8 @@ def forget(conn: Connection, remaining: Sequence[Connection]) -> bool:
     if any(other.org == conn.org and other.token == conn.token for other in remaining):
         return False
     if source == "file":
-        path = token_file(conn.org)
-        try:
-            if not os.path.lexists(path):
-                return False
-            safeio.remove(path)
-        except OSError:
-            raise _error("tool_failed", conn) from None
-        return True
-    if _tool_name() == "security":
-        done = _run(conn, ["delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", conn.org])
-        if done.returncode == _MAC_MISSING:
-            return False
-    else:
-        if _keychain_get(conn) is None:
-            return False
-        done = _run(conn, ["clear", "service", KEYCHAIN_SERVICE, "org", conn.org])
-    if done.returncode != 0:
-        raise _error("tool_failed", conn)
-    return True
+        return token_store.remove_file(token_file(conn.org), _fail(conn))
+    return token_store.clear_keychain(_item(conn), _fail(conn))
 
 
 def git_env(conn: Connection, token: str, index: int = 0) -> dict[str, str]:

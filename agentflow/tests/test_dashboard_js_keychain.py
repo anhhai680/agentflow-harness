@@ -7,7 +7,7 @@ from conftest import NODE, js
 from test_dashboard_js import AZ_CONN, AZ_EL, AZ_URL, CONN_FIELD, USER_UI, _user_data
 from test_dashboard_js_ghe import EL, EMPTY_FIELD, GHE_FIELD, UI, ghe_data, tags, texts
 
-from agentflow import integrations, integrations_view
+from agentflow import integrations, integrations_view, token_store
 
 pytestmark = pytest.mark.skipif(NODE is None, reason="node is not installed")
 
@@ -38,7 +38,7 @@ def by_label(node, tag, label):
 
 @pytest.mark.parametrize(("platform", "tool"), [("darwin", "security"), ("linux", "secret-tool"), ("win32", None)])
 def test_the_server_says_whether_there_is_a_keychain(platform, tool):
-    assert integrations.keychain_tool(platform) == tool
+    assert token_store.keychain_tool(platform) == tool
     switches = integrations.Switches(github=True, azure_devops=False)
     assert integrations_view.user_status(switches, None, [], None, keychain=tool is not None)["keychain"] is (tool is not None)
 
