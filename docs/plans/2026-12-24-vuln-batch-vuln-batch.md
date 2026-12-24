@@ -112,7 +112,7 @@ Order: 1–3 together, then 4, then 5 and 6 together, then 7 and 10 together, th
 
 **Files:**
 - Modify: `agentflow/vuln_policy.py`, `agentflow/config.py:1974-1982`, `agentflow/config_edit.py:239-243`, `agentflow/config_validate_lanes.py` (`vuln()`), `agentflow/defaults/config.yaml:145-149`, `docs/agentflow-playbook.md` §14 (beside `vuln.sync`)
-- Test: `test_vuln_batch_config.py` (new); in place, with no added line: `test_config_edit.py:1775`, `test_backlog.py:1637` (`_vuln`), `test_dashboard.py:2731` (`adash`), `test_vuln_ghe.py:43,144`
+- Test: `agentflow/tests/test_vuln_batch_config.py` (new); in place, with no added line: `agentflow/tests/test_config_edit.py:1775`, `agentflow/tests/test_backlog.py:1637` (`_vuln`), `agentflow/tests/test_dashboard.py:2731` (`adash`), `agentflow/tests/test_vuln_ghe.py:43,144`
 
 **Interfaces:**
 - Produces: `VulnPolicy.batch: bool = True`. Spec §1.
@@ -230,8 +230,7 @@ def test_a_new_run_writes_targets(flow_repo, gh_alerts): ...   # --alert 42 and 
 
 ### Task 5: `agentflow run vuln --all-alerts`
 
-**Depends on:** Task 1, Task 4
-**Parallel group:** B
+**Depends on:** Task 1, Task 3, Task 4
 
 **Files:**
 - Create: `agentflow/vuln_holds.py`
@@ -293,7 +292,7 @@ def test_cli_flag_explain_and_spawn(...): ...
 
 **Files:**
 - Modify: `agentflow/flow_control.py:87,636-656`, `agentflow/vuln_bump.py` (`from_events`), `agentflow/approval_ramp.py` (`verdict`), `agentflow/speculation.py` (`due`), `agentflow/pipeline.py` (`settle`)
-- Test: `test_vuln_batch_triage.py` (runs built with `Run.create` and a written `alert.json`, as `test_vuln_lane._triage_phase` does)
+- Test: `agentflow/tests/test_vuln_batch_triage.py` (runs built with `Run.create` and a written `alert.json`, as `test_vuln_lane._triage_phase` does)
 
 **Interfaces:**
 - Consumes: Task 4's `match_triage`, `proposed_skips`, `unskipped`, `targets_of`, `is_batch`.
@@ -332,7 +331,6 @@ def test_a_single_run_with_a_skip(flow_repo): ...                      # today's
 ### Task 7: The probe proves each target
 
 **Depends on:** Task 5, Task 6
-**Parallel group:** C
 
 **Files:**
 - Modify: `agentflow/vuln_batch.py` (`targets_page`), `agentflow/vuln.py` (`run_probe`), `agentflow/bug_eval.py:255-315`, `agentflow/conformance.py:258-271`, `agentflow/workspace.py:26`
@@ -370,11 +368,11 @@ def test_an_old_run_without_targets_probes_as_today(flow_repo, gh_alerts): ...  
 ### Task 8: The pin check and the dependency review cover every kept target
 
 **Depends on:** Task 7
-**Parallel group:** D
+**Parallel group:** C
 
 **Files:**
 - Modify: `agentflow/transitive_pin.py:252-298`, `agentflow/pin_lane.py`, `agentflow/vuln.py` (`review_dependencies`)
-- Test: `test_vuln_batch_pins.py`
+- Test: `agentflow/tests/test_vuln_batch_pins.py`
 
 **Interfaces:**
 - Consumes: `standing(...).kept`; the last `triage_rendered.targets` rows.
@@ -448,11 +446,11 @@ def test_a_single_alert_section_is_unchanged(flow_repo, gh_alerts): ... # test_v
 ### Task 10: One Backlog card for all alerts
 
 **Depends on:** Task 2, Task 3, Task 5
-**Parallel group:** C
+**Parallel group:** B
 
 **Files:**
 - Modify: `agentflow/alert_cards.py`, `agentflow/backlog.py` (`_label_of_run` 280, `_picture` 1180, `_label_of` 1238, cards 1376, `parse_key` 2014, `begin_start` 2083, `item_added` 2141, `_live_clash` 2153, `sync_alerts`), `agentflow/dashboard.py:1427` (its message only), `agentflow/dashboard_ui/board.js:282`
-- Test: `test_alert_cards.py`; for the board, cases in the same file through conftest's `js` helper, as `test_dashboard_js.py` does
+- Test: `agentflow/tests/test_alert_cards.py`; for the board, cases in the same file through conftest's `js` helper, as `test_dashboard_js.py` does
 
 **Interfaces:**
 - Consumes: `vuln_holds.holds`, `Hold`, `Pr`, `read_pr`; `cfg.vuln.batch`; the `all_alerts` run parameter.
@@ -502,11 +500,11 @@ def test_board_lines_of_the_batch_card(): ...
 ### Task 11: Prompts and the patch skill for more than one target
 
 **Depends on:** Task 7
-**Parallel group:** D
+**Parallel group:** C
 
 **Files:**
-- Modify: `agentflow/prompts/vuln_triage.md`, `vuln_patch.md`, `vuln_plan.md`, `vuln_plan_review.md`, `vuln_review.md`, `agentflow/skills/agentflow-patch/SKILL.md`, `agentflow/pack_fix.py`
-- Test: `test_vuln_batch_prompts.py`
+- Modify: `agentflow/prompts/vuln_triage.md`, `agentflow/prompts/vuln_patch.md`, `agentflow/prompts/vuln_plan.md`, `agentflow/prompts/vuln_plan_review.md`, `agentflow/prompts/vuln_review.md`, `agentflow/skills/agentflow-patch/SKILL.md`, `agentflow/pack_fix.py`
+- Test: `agentflow/tests/test_vuln_batch_prompts.py`
 
 **Interfaces:**
 - Consumes: `signals.triage` as a list (Task 6), `{run_dir}/targets.md` (Task 7).
