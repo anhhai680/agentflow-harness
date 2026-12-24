@@ -60,7 +60,8 @@ MR that is ready for review. On native Windows it does the same.
 Nothing changes for a repository on GitHub, GitHub Enterprise or Azure. Every `explain` golden file stays as it is.
 
 **Every GitLab pack needs one extra line until L5:** `autonomy.residual_findings: human` or `carry`. The engine's default,
-`issue`, files leftover findings as issues, which L5 builds (D2).
+`issue`, files leftover findings as issues, which L5 builds (D2). A pack with a `backlog.yml` and claims on, which is the
+default, also needs `backlog.claim_ref: branch` (D3).
 
 ## Contracts
 
@@ -71,16 +72,23 @@ Nothing changes for a repository on GitHub, GitHub Enterprise or Azure. Every `e
 ```python
 class Safe(str): ...                    # text that may be sent to GitLab; only this module creates one
 TITLE_MAX = 255
+DRAFT_PREFIX = "Draft: "
 
 def safe(text: str) -> Safe: ...        # a description or a note
 def title(text: str, *, draft: bool) -> Safe: ...
 def strip_draft(text: str) -> str: ...  # without any leading draft prefix
 ```
 
+None of the three raises for any `str`.
+
 - `safe` puts a `\` before the `/` of every line that starts with optional whitespace, `/` and a letter, inside code
   blocks too. Design §2 has the exact rule. `safe(safe(x)) == safe(x)`.
-- `title` returns one line of at most `TITLE_MAX` characters. It removes every leading draft prefix, applies the rule of
-  `safe`, then adds `Draft: ` when `draft` is true.
+- `title` returns one line of at most `TITLE_MAX` characters, prefix included. In this order it: turns every run of
+  whitespace and line separators into one space, removes the other control characters, removes every leading draft prefix,
+  applies the rule of `safe`, adds `DRAFT_PREFIX` when `draft` is true, and cuts the end.
+- `strip_draft` removes `Draft:`, `[Draft]` and `(Draft)` from the start, in any letter case, with the whitespace around
+  them, until none is left. It returns a plain `str`: a caller that sends the result passes it through `title`.
+- Slicing, joining or formatting a `Safe` gives a plain `str`, which `send` refuses. The escape is always the last step.
 
 **C2: `gitlab_http.send`**, the only function that writes:
 
@@ -91,27 +99,68 @@ def send(conn: GitLabConnection, token: str, method: Literal["POST", "PUT"], pat
          body: Mapping[str, object]) -> object: ...
 ```
 
-- It sends JSON and returns the parsed reply. Path rules, limits, redirects, redaction and errors are those of `get`.
-- **It fails closed on text.** A string value that isn't a `gitlab_text.Safe` is a `ValueError`, raised before any
-  request, unless its key is in `PLAIN_FIELDS`. A nested mapping or list is refused the same way.
+- It sends JSON and returns the parsed reply, or None for an empty 2xx. Path rules, limits, redirects, redaction and
+  errors (`GitLabError`, the same `KINDS` and `MESSAGES`) are those of `get`.
+- **It fails closed on text.** A value is a `gitlab_text.Safe`, a `bool`, an `int`, or a plain `str` whose key is in
+  `PLAIN_FIELDS`. Anything else (another string, None, a float, a nested mapping or list) is a `ValueError` that names the
+  key and never the value, raised before any request. So is a method other than the two.
 - It retries once after a 429 with `Retry-After`, as `get` does, and never after any other error.
+- **A write is not safe to repeat by itself.** After `network` or `server` nobody knows whether GitLab did it. A repeated
+  create answers `conflict`, which Design §1 handles; a repeated `PUT` writes the same values; a repeated note would be a
+  second note, so no caller retries `comment`.
 
 **C3: `gitlab_checks.py`** (pure): `merge_state(mr: Mapping[str, object]) -> tuple[str, str]`, the `mergeable` and
-`merge_state` words for one MR reply (Design §3). L3 adds the job rules here.
+`merge_state` words of `forge.MergeState` for one MR reply (Design §3). It reads only `has_conflicts`,
+`detailed_merge_status` and `head_pipeline.status`, and never raises: a missing field or one of the wrong type counts as an
+unknown value. L3 adds the job rules here.
 
 **C4: `forge_gitlab.GitLabForge`**, a `forge.Forge` for both switches. `forge.for_repo` returns it for a GitLab pair, and
-imports it only when that pair's switch is on. `name` is `gitlab` or `gitlab_enterprise`.
+imports it only when that pair's switch is on; with the switch off it raises `HostOff(<pair>)`. `name` is `gitlab` or
+`gitlab_enterprise`.
+
+```python
+NOT_GITLAB_ORIGIN = "origin is not a GitLab remote of this repository's host, so agentflow will not call GitLab for it."
+OTHER_PROJECT_URL = "That merge request URL is not one of this repository's, so agentflow will not use it."
+NOT_ON_GITLAB = "That call is for Azure Repos only, so agentflow does not make it on GitLab."
+
+def forge_for(repo: Path, cfg: Config) -> GitLabForge: ...   # reads nothing: no file, no `origin`, no token
+```
 
 | Method | In L2 |
 |---|---|
 | `create_draft_pr`, `update_pr_body`, `comment`, `mark_ready`, `pr_head`, `pr_merge_state`, `pr_mergeable`, `pr_url_pattern`, `pr_ref` | work (Design §1) |
 | `body_thread` | `""`: a description is never cut, so there is no second copy |
 | `policies` | `None`, as on GitHub |
-| `requeue`, `publish_wip` | `HostError`, as on GitHub |
+| `requeue`, `publish_wip`, and `mark_ready` with a `title` | `HostError(NOT_ON_GITLAB)`, as on GitHub |
 | `checks`, `failed_log`, `rerun` | `HostError(GITLAB_NO_CI)` |
 | `checks_at` | never raises, by its protocol: both sides `None`, which means "couldn't be read" |
 | `job_of` | `None` |
 | `merge`, `merged_branches`, `branch_merged` | `HostError(GITLAB_NO_MERGE)` |
+
+`create_draft_pr` ignores `work_item`, and `pr_merge_state` ignores `policies`, as GitHub's do. Every failure is a
+`HostError`. In this order, the first that applies, and all before a token is read: `NOT_GITLAB_ORIGIN`, the pair's
+`NO_GITLAB_CONNECTION_LINE`, `OTHER_PROJECT_URL`. Then a `GitLabAuthError` or a `GitLabError`, unchanged. A user file that
+can't be read gives its own text.
+
+The requests, all under `/api/v4/`. `<project>` is `origin`'s whole path as one quoted segment:
+
+| For | Request | Body or query | Read from the reply |
+|---|---|---|---|
+| open the draft | `POST projects/<project>/merge_requests` | `source_branch`, `target_branch`, `title`, `description`, `remove_source_branch: false` | `iid`, `draft` |
+| find an earlier draft | `GET projects/<project>/merge_requests` (`pages`) | `state=opened`, `source_branch`, `target_branch` | `iid`, `draft`, `author.id`, `source_project_id`, `target_project_id` |
+| whose token it is | `GET user` | | `id` |
+| description | `PUT projects/<project>/merge_requests/<iid>` | `description` | nothing |
+| mark ready | `GET`, then `PUT`, on the same path | `title` | `draft`, `title`; then `draft` |
+| head and merge state | `GET projects/<project>/merge_requests/<iid>` | | `iid`, `sha`, `title`, `state`, `draft`, `source_branch`, and C3's fields |
+| `comment` | `POST projects/<project>/merge_requests/<iid>/notes` | `body` | nothing |
+
+- A reply is untrusted: a field in the last column that is missing or has the wrong type is `GitLabError("refused")`,
+  except C3's fields, which become `UNKNOWN`, and `pr_head`, which answers `""` for a missing `sha`. `iid` and the ids are
+  positive integers, never booleans, and a read's `iid` must be the one asked for.
+- While looking for an earlier draft, any error or unusable reply leaves the original `conflict` standing.
+- `pr_ref` gives `PrRef(<iid>, url)`, with `url` as `""` when it doesn't match `pr_url_pattern`. It is None for text that
+  doesn't end in `/-/merge_requests/<iid>`.
+- `pr_url_pattern` and `pr_ref` never raise and read no token.
 
 **C5: `tracker_gitlab.UnbuiltGitLabTracker`**, returned by `tracker.for_repo` for a GitLab pair whose switch is on. It
 makes no request and imports neither the client nor `gh`. Its `name` is the pair's, its `finding_format` is `markdown` and
@@ -125,10 +174,21 @@ its `ref_prefix` is `#`. L5 replaces it.
 | `link_pr`, `closing_line` | `""` |
 | `file_finding` | `HostError(GITLAB_NO_FINDINGS)`, which leads to the existing `finding_untracked` stop |
 
-A caller that would write asks `integrations_run.tracker_unbuilt(run, host, what) -> bool` first. For this tracker it is
-true, and records `tracker_unsupported` (`tracker`, `what`) once per run.
+A caller that would write asks this first, and skips the call when it is true:
 
-**C6: fixed texts**, constants in `integrations.py`:
+```python
+# integrations_run.py
+def tracker_unbuilt(run: Run, host: Tracker, what: str) -> bool: ...
+```
+
+- It is true for a tracker whose class sets `unbuilt = True`, as only `UnbuiltGitLabTracker` does. It reads that attribute
+  with a default of False, so `integrations_run` imports no host module and the `Tracker` protocol doesn't change.
+- When true it records `tracker_unsupported` once per run, whatever is skipped later: `tracker` is the tracker's `name`,
+  and `what` the first skipped method (`add_label`, `remove_label`, `create_label`, `comment` or `link_pr`), as
+  `agentflow-issue-156-proposal.md` C6 defines the event.
+- Its callers are `issue_status.py` and the labels step of `finding_issue_lane.py`. `file_finding` is called and raises.
+
+**C6: fixed texts**, constants in `integrations.py`, shown whole and never matched by a part of the text:
 
 | Name | Text |
 |---|---|
@@ -140,19 +200,58 @@ true, and records `tracker_unsupported` (`tracker`, `what`) once per run.
 | `GITLAB_HOST_MOVED` | {run} started on GitLab host {host}, and origin is not on that host now; a run never changes host. Put origin back, or cancel the run and start a new one. |
 | `GITLAB_NO_CONFIG` | This run's config could not be loaded, so its GitLab connection is unknown; nothing was sent. |
 
-`GITLAB_NOT_AVAILABLE` is deleted, from the parked and no-connection lines too.
+`GITLAB_HOST_MOVED` is a template with the two fields shown. `GITLAB_NOT_AVAILABLE` is deleted. The four parked and
+no-connection lines keep their other sentences word for word, and `doctor`'s `integrations` row is `ok` where it warned.
+
+| Where a line appears | How |
+|---|---|
+| `run`, `run --dry-run` and `explain` with `--issue` | `GITLAB_NO_ISSUES` on stderr, exit 2 |
+| `POST /api/backlog/start` with an issue | 409 `{"error": GITLAB_NO_ISSUES}`, the body every refused start has |
+| `sync-prs` with `ci.keep_mergeable` set, `--dry-run` and `--json` too | `GITLAB_NO_SYNC` on stderr, exit 2, as for its other refusal |
+| the two "is it merged?" conditions | the answer is unknown and its reason is `GITLAB_NO_MERGE` alone, with no `gh failed:` before it |
 
 **C7: git and run state:**
 
-- `git_auth.env_for` answers a GitLab HTTPS `origin` (Design §4), and `git_auth.gitlab_source(repo) -> str | None` names
-  the token's source, as `ghe_source` does.
-- `run_started` may carry `gitlab_host` (the hostname) and `gitlab_git_auth` (that name). They are absent on every other
-  host, and never hold a token.
-- `config_trust.gitlab_host_moved(run) -> str | None`, the twin of `ghe_host_moved`, is checked in `pin_hosts`.
-- `integrations_run.gitlab_off(cfg, repo, run=None) -> bool`, the twin of `ghe_off`.
-- `integrations_run.start_line(cfg, repo, params)` returns the parked line, else `GITLAB_NO_ISSUES` for a GitLab pair with
-  `params.issue`, else None.
-- `ci_not_watched` keeps its fields. Its `reason` is now the forge's name.
+```python
+# git_auth.py
+def gitlab_source(repo: Path) -> str | None: ...           # never raises, reads no token
+# gitlab_auth.py, as in ghe_auth.py
+SOURCE_NAMES = ("keychain", "file", "env")
+def source_name(source: str) -> str: ...
+# config_trust.py
+def gitlab_host_moved(run: Run) -> str | None: ...
+# integrations_run.py
+def gitlab_off(cfg: Config, repo: Path, run: Run | None = None) -> bool: ...
+def start_line(cfg: Config, repo: Path, params: Mapping[str, object] | None = None) -> str | None: ...
+# state.py: `host_facts` replaces github_git_auth, ghe_host and ghe_git_auth
+Run.create(cfg, repo, pipeline, params, *, engine_pipeline=False, run_id=None,
+           host_facts: Mapping[str, str] | None = None) -> Run
+# pr_ci_lines.py (pure), moved out of feature_lane.py
+def ci_lines(events: Sequence[dict]) -> list[str]: ...
+# doctor_gitlab.py
+def gitlab_git_row(repo: Path, conn: GitLabConnection) -> Check: ...    # the row `gitlab git auth`
+```
+
+- **Git.** `env_for` keeps its signature and answers a GitLab HTTPS `origin` (Design §4). `gitlab_source` returns
+  `credential_manager`, one of `SOURCE_NAMES`, or None when no header applies, as `ghe_source` does. `env:NAME` is
+  reported as `env`.
+- **`run_started`** may carry `gitlab_host` (the connection's lower-case hostname) and `gitlab_git_auth` (what
+  `gitlab_source` returned). They are absent on every other host, and never hold a token. `state.py` keeps `gitlab_host` in
+  the run's state, as it keeps `ghe_host`.
+- **`host_facts`** may hold only `github_git_auth`, `ghe_host`, `ghe_git_auth`, `gitlab_host` and `gitlab_git_auth`. Another
+  key is a `ValueError`, so nothing can overwrite an event field. The event's existing fields don't change.
+- **`gitlab_host_moved`** is the twin of `ghe_host_moved`, checked in `pin_hosts`. It returns `GITLAB_HOST_MOVED`, the text
+  of a user file that can't be read, or None. It counts the recorded hostname itself as a GitLab host, so removing the
+  connection holds the run (Design §8) and is not reported as a moved `origin`.
+- **`gitlab_off`** is the twin of `ghe_off`: true when the run's (else `cfg`'s) GitLab switch is off, when no connection
+  serves `origin`, or when the user file can't be read. False for any other forge.
+- **Owed writes and holds.** The `host` of `host_write_pending`, `host_write_done`, `host_write_failed` and `run_held` is
+  the run's own kind, `gitlab` or `gitlab_enterprise`. A claim's release is owed as `claim_release`, as today.
+- **`start_line`** returns the parked line, else `GITLAB_NO_ISSUES` for a GitLab pair whose `params` name an `issue`, else
+  None. `params` has a default, so `doctor`'s call stays valid.
+- **`ci_not_watched`** keeps its fields (`key`, `sha`, `reason`). Its `reason` is now the forge's name.
+- **`ci_lines`** returns the `ci_round` lines of today, then the line of Design §5 for the last `ci_not_watched` event, and
+  only when its `reason` is a GitLab kind. An old Azure Repos run's description doesn't change.
 
 **C8: `validate` errors on a GitLab forge**, all in `config_validate_gitlab.py`:
 
@@ -164,15 +263,25 @@ true, and records `tracker_unsupported` (`tracker`, `what`) once per run.
 | `ci.keep_mergeable` | it lists a lane | L4 |
 | `backlog.claim_ref` | claims are on for a `backlog.yml` pack and it isn't `branch` | custom refs pass their check by hand |
 
-Each message says what to write instead. No config key is added.
+The errors don't depend on the switch, as the vuln errors there don't. No config key is added. The messages:
+
+| Key | Message |
+|---|---|
+| `autonomy.residual_findings` | must be human or carry on a GitLab forge: filing findings as GitLab issues is not available in this version yet |
+| `verify.evidence` | must be local on a GitLab forge: reading GitLab pipelines is not available in this version yet |
+| `ci.auto_merge` | must be empty on a GitLab forge: merging a GitLab merge request is not available in this version yet |
+| `ci.keep_mergeable` | must be empty on a GitLab forge: keeping GitLab merge requests mergeable is not available in this version yet |
+| `backlog.claim_ref` | must be branch on a GitLab forge: GitLab does not document that it keeps refs/agentflow/claims over git |
 
 ### Contracts this module needs
 
 `agentflow-issue-279.md` C1–C10 as they are, except that C4's sentence and C8's refusal go, as planned there. Also
-`forge.Forge` and `forge.MergeState`, `tracker.Tracker`, `git_network.network_args`, `integrations_run.owe`,
-`doctor.run_bounded` and the `ci_not_watched` and `tracker_unsupported` events, none of them changed.
+`forge.Forge`, `forge.MergeState`, `forge.PrRef` and `forge.CommitChecks`, `tracker.Tracker`, `git_network.network_args`,
+`integrations_run.owe`, `doctor.run_bounded` and the fields of the `ci_not_watched`, `tracker_unsupported`,
+`host_write_*` and `run_held` events, none of them changed.
 
-L3–L7 have no spec of their own yet. What they need from this one is in the GitLab spec, §4–§6 and §8.
+L3–L7 have no spec of their own yet. What they need from this one is in the GitLab spec, §4–§6 and §8. No other spec's
+"Contracts this module needs" names `issue-280` (checked 2026-12-24).
 
 ## Design
 
@@ -208,11 +317,11 @@ else `HostError`.
 
 Rule for `safe`, in this order:
 
-1. Remove control characters other than tab, line feed and carriage return.
+1. Remove control characters (Unicode category `Cc`) other than tab, line feed and carriage return.
 2. Treat every separator that Python's `str.splitlines` knows as the start of a new line. CRLF, a lone CR and U+2028 all
    count.
-3. On each line, skip whitespace and invisible format characters such as U+200B and U+FEFF. If a `/` and an ASCII letter
-   follow, put a `\` before the `/`.
+3. On each line, skip whitespace (`str.isspace`) and invisible format characters (category `Cf`) such as U+200B and
+   U+FEFF. If a `/` and an ASCII letter follow, put a `\` before the `/`.
 
 Nothing else in the text changes, line endings included. Markdown shows `\/` as `/`. In a code block the `\` stays
 visible, which D16 accepts.
@@ -275,7 +384,8 @@ The step does this whether or not the project has pipelines, so **an MR can be m
 failing**. It never merges, whatever `ci.auto_merge` says. If `verify.evidence` is `ci` because nobody ran `validate`, the
 step stops with today's "no CI evidence" text and the MR stays a draft.
 
-When marking ready fails, the stop's text no longer starts with "CI passed" for a run whose CI wasn't watched.
+When marking ready fails for a run whose CI wasn't watched, the stop reads "<url> could not be marked ready: <error>",
+without today's "CI passed, but".
 
 ### 6. Issues and findings until L5
 
@@ -311,7 +421,7 @@ today, and gain a GitLab one beside it.
 
 | Command or feature | In L2 |
 |---|---|
-| `sync-prs` | does nothing, as for any pack with an empty `ci.keep_mergeable`. If the key is set anyway, it prints `GITLAB_NO_SYNC` and stops before any request |
+| `sync-prs` | does nothing, as for any pack with an empty `ci.keep_mergeable`. If the key is set anyway, it refuses with `GITLAB_NO_SYNC` (exit 2) before any request |
 | Worktree cleanup after a merge | **off until L4**: the worktree stays, and `git worktree remove` works by hand. The sweep would otherwise delete folders on facts this slice hasn't tested |
 | Conditions and the queue asking "is this branch merged?" | "unknown", with `GITLAB_NO_MERGE` as the reason and no mention of `gh`. A dependency that `backlog.yml` marks `done` still counts |
 | Retro | opens its draft MR through the same forge |
@@ -540,9 +650,19 @@ the four checks listed there:
 
 ## Open Questions
 
-None. The missing security paths are a task for a person, not an open decision (D4).
+The missing security paths are a task for a person, not an open decision (D4).
+
+1. **What does "mark ready" do when a person has closed or merged the MR during the run?** Design §1 says only that an MR
+   that is already not a draft is left as it is. On GitHub, `gh pr ready` refuses a closed or merged pull request, and the
+   run stops as `blocked`. GitLab lets a closed MR's title be edited, so without a rule the run would end as "ready for
+   review" on a closed MR.
+   - **A (recommended):** `mark_ready` writes only to an MR whose `state` is `opened`. For any other state it raises a
+     `HostError` with a fixed text, and the run stops as `blocked`, as on GitHub. This includes an MR that a person has
+     already merged.
+   - **B:** the same for a closed MR, but a merged one counts as done: the step finishes and nothing is written.
+   - **C:** no check: the title is changed whatever the state is.
 
 ## Next step
 
-After a person approves this spec: `api-and-interface-design` on C1–C8, then `writing-plans` with
-`security-and-hardening` (lane: feature).
+The API review of C1–C8 was done on 2026-12-24 and left question 1. After its answer and a person's approval of this
+spec: `writing-plans` with `security-and-hardening` (lane: feature).
