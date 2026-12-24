@@ -593,7 +593,7 @@ The certificate part is added when git's text has "certificate" or `SEC_E_`, in 
 - Consumes: everything above.
 - Produces: `gitlab_fixture.file_token_run(flow, monkeypatch, fake) -> tuple[Run, str]`: a feature run with `token: file`, used by the POSIX and the Windows test.
 
-- [ ] **Step 1: Write the end-to-end tests** in `test_gitlab_run.py`
+- [x] **Step 1: Write the end-to-end tests** in `test_gitlab_run.py`
 
 - `test_a_run_leaks_no_token`, for `env`, `file` and `git_auth: token` over the seam of Task 2, as `test_ghe_run.test_feature_run_on_ghe_leaks_no_token`. The sentinel and its base64 form are in no file under the state directory or the repository but the token's own, and in no argv, event, request path, query or body. The fake agent and the `env` gate see neither the token's variable nor a `GIT_CONFIG_*` one.
 - `test_a_run_calls_no_gh`: with a `gh` that records and fails, the log is empty at the end.
@@ -607,14 +607,14 @@ The certificate part is added when git's text has "certificate" or `SEC_E_`, in 
 
 In `test_integrations_run_gitlab.py`, `test_absent_when_off` also expects `gitlab_text`, `gitlab_checks`, `forge_gitlab` and `tracker_gitlab` not to be loaded.
 
-- [ ] **Step 2: Add the Windows run.** `test_a_gitlab_run_with_a_file_token_finishes(flow_repo, monkeypatch)` in `test_windows_e2e.py` calls `file_token_run` and asserts `done` and one ready MR. Write the token file the way `test_gitlab_auth.py` does, so its access rules are right on Windows. `gitlab_fixture.py` and what it imports must not need POSIX at import time. The workflow file doesn't change (D27). It is skipped here, so only CI's `windows` job proves it; say so in the step's result.
+- [x] **Step 2: Add the Windows run.** `test_a_gitlab_run_with_a_file_token_finishes(flow_repo, monkeypatch)` in `test_windows_e2e.py` calls `file_token_run` and asserts `done` and one ready MR. Write the token file the way `test_gitlab_auth.py` does, so its access rules are right on Windows. `gitlab_fixture.py` and what it imports must not need POSIX at import time. The workflow file doesn't change (D27). It is skipped here, so only CI's `windows` job proves it; say so in the step's result.
 
-- [ ] **Step 3: Run them**
+- [x] **Step 3: Run them**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gitlab_run.py agentflow/tests/test_windows_e2e.py agentflow/tests/test_integrations_run_gitlab.py --import-mode=prepend -q`
 Expected: PASS, the Windows tests skipped. A failure here is a bug in an earlier task: fix it there and add the missing test beside that task's tests.
 
-- [ ] **Step 4: Update the docs**
+- [x] **Step 4: Update the docs**
   - **`docs/feature-map.md`**, entry `gitlab` (the id stays; the title becomes "Run on a GitLab repository"): what a run does, the two pack lines it needs, the seventh row, that an MR can be ready while its pipeline fails, and that CI, merging and issues come later.
   - **Playbook §14**: remove "GitLab runs are not available in this version yet" from the GitLab lines, and say what `git_auth` does now. On the lines of the five keys of C8, name the GitLab limit. **§12**: the parked and no-connection lines, `GITLAB_HOST_MOVED`, the "did not watch CI" line and the refusal of `--issue`. Add the pack lines as an example:
 
@@ -627,13 +627,13 @@ Expected: PASS, the Windows tests skipped. A failure here is a bug in an earlier
   - **`docs/large-files.md`**: the counts of the files this change made shorter.
   - `docs/plans/` and `docs/specs/agentflow-issue-279.md` are records: leave them.
 
-- [ ] **Step 5: Changelog and version.** Under `## [Unreleased]`:
+- [x] **Step 5: Changelog and version.** Under `## [Unreleased]`:
   - Added: runs on GitLab, from start to a merge request that is ready for review; the pack needs `autonomy.residual_findings: human` or `carry`, and `backlog.claim_ref: branch` with claims on. CI isn't watched yet, so check the pipeline before you merge. `doctor`'s `gitlab git auth` row. Five `validate` errors for settings GitLab doesn't support yet.
   - Changed: a parked GitLab repository's line no longer says that runs aren't available.
 
   Then follow `CLAUDE.md` "Changelog and versions": the next free number, at least **3.110**, in `pyproject.toml` and `pack.py`. Check `git show origin/main:pyproject.toml` first.
 
-- [ ] **Step 6: Run the final checks**
+- [x] **Step 6: Run the final checks**
 
 ```bash
 uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gitlab_text.py agentflow/tests/test_gitlab_checks.py agentflow/tests/test_forge_gitlab.py agentflow/tests/test_tracker_gitlab.py agentflow/tests/test_git_auth_gitlab.py agentflow/tests/test_gitlab_run.py agentflow/tests/test_gitlab_changes.py agentflow/tests/test_gitlab_commands.py --import-mode=prepend -q   # PASS
@@ -645,4 +645,4 @@ git diff --stat 97aa470f -- agentflow/tests/fixtures  # empty
 git diff --numstat 97aa470f                           # no file over 1,000 lines grew, none crossed it
 ```
 
-- [ ] **Step 7: Name what is left for a person** in the step's result summary, for the PR's description: the security paths for `overlays.security.when_paths`, and the checks by hand before L3 (both in the spec's "For a person to do").
+- [x] **Step 7: Name what is left for a person** in the step's result summary, for the PR's description: the security paths for `overlays.security.when_paths`, and the checks by hand before L3 (both in the spec's "For a person to do").
