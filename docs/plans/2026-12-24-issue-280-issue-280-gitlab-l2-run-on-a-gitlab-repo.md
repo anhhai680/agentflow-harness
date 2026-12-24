@@ -338,7 +338,7 @@ Expected: FAIL
 - Consumes: C6's `GITLAB_NO_ISSUES`, `GITLAB_NO_FINDINGS`, `GITLAB_NO_CONFIG` (Task 4).
 - Produces: `tracker_gitlab.UnbuiltGitLabTracker(name: str)` with `unbuilt = True`; `integrations_run.tracker_unbuilt(run: Run, host: Tracker, what: str) -> bool`.
 
-- [ ] **Step 1: Write the failing tests** in `test_tracker_gitlab.py`
+- [x] **Step 1: Write the failing tests** in `test_tracker_gitlab.py`
 
 - `test_every_method`: C5's table, for both kinds, with `name`, `finding_format` and `ref_prefix`.
 - `test_no_client_and_no_gh`: in a subprocess, `tracker.for_repo` on a GitLab pair loads neither `gitlab_http`, `gitlab_auth` nor `tracker_github`.
@@ -350,11 +350,11 @@ Expected: FAIL
 
 In `test_integrations_run_gitlab.py`, the `tracker` case of `test_for_repo_refuses_before_any_import` returns the tracker when on.
 
-- [ ] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_tracker_gitlab.py agentflow/tests/test_integrations_run_gitlab.py --import-mode=prepend -q`. Expected: FAIL
+- [x] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_tracker_gitlab.py agentflow/tests/test_integrations_run_gitlab.py --import-mode=prepend -q`. Expected: FAIL
 
-- [ ] **Step 3: Implement.** `tracker_unbuilt` reads `getattr(host, "unbuilt", False)` and looks for an earlier `tracker_unsupported` in the run's events. In `issue_status.py`, ask it before each write, the direct `tracker.for_repo(...).comment` at :158 included. `_host` raises `HostError(GITLAB_NO_CONFIG)` beside its GitHub Enterprise case, before any fallback to GitHub.
+- [x] **Step 3: Implement.** `tracker_unbuilt` reads `getattr(host, "unbuilt", False)` and looks for an earlier `tracker_unsupported` in the run's events. In `issue_status.py`, ask it before each write, the direct `tracker.for_repo(...).comment` at :158 included. `_host` raises `HostError(GITLAB_NO_CONFIG)` beside its GitHub Enterprise case, before any fallback to GitHub.
 
-- [ ] **Step 4: Run them again**, with `agentflow/tests/test_issue_status.py agentflow/tests/test_ghe_issue_status.py agentflow/tests/test_finding_issue_lane.py agentflow/tests/test_host_seams.py` added. Expected: PASS
+- [x] **Step 4: Run them again**, with `agentflow/tests/test_issue_status.py agentflow/tests/test_ghe_issue_status.py agentflow/tests/test_finding_issue_lane.py agentflow/tests/test_host_seams.py` added. Expected: PASS
 
 ---
 

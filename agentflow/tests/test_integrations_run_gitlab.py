@@ -241,7 +241,7 @@ print(json.dumps({"off": off, "loaded": loaded, "on": [ask(kind, True) for kind 
 
 @pytest.mark.parametrize("module, on", [
     ("forge", [["returned", "gitlab"], ["returned", "gitlab_enterprise"]]),
-    ("tracker", [["error", GITLAB_NOT_AVAILABLE], ["error", GITLAB_NOT_AVAILABLE]]),
+    ("tracker", [["returned", "gitlab"], ["returned", "gitlab_enterprise"]]),
 ])
 def test_for_repo_refuses_before_any_import(module, on):
     done = subprocess.run([sys.executable, "-I", "-c", FOR_REPO, str(ROOT), module], cwd=ROOT, capture_output=True,

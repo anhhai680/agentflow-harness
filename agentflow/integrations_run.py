@@ -23,6 +23,7 @@ from agentflow.integrations_gitlab import GitLabConnection
 if TYPE_CHECKING:
     from agentflow.config import Config
     from agentflow.state import Run
+    from agentflow.tracker import Tracker
 
 _ORIGINS: dict[Path, str | None] = {}  # the `origin` URL of each repository path asked about, None for no origin
 _GIT_TIMEOUT_S = 10
@@ -241,6 +242,16 @@ def owe(run: Run, host: str, what: str, target: str, **extra: str) -> None:
         return
     run.emit("host_write_pending", host=host, what=what, target=target, **extra)
     _touch_mark(Path(run.repo))
+
+
+def tracker_unbuilt(run: Run, host: Tracker, what: str) -> bool:
+    """True when `host` writes nothing yet (its class sets `unbuilt`), so the caller skips the write named `what`. The
+    first skip of a run is recorded as `tracker_unsupported`; later ones are not."""
+    if not getattr(host, "unbuilt", False):
+        return False
+    if not any(e.get("type") == "tracker_unsupported" for e in run.events.read()):
+        run.emit("tracker_unsupported", tracker=host.name, what=what)
+    return True
 
 
 def _mark_path(repo: Path) -> Path:
