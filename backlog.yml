@@ -645,5 +645,5 @@ items:
     plan: docs/plans/2026-12-24-issue-280-issue-280-gitlab-l2-run-on-a-gitlab-repo.md
     spec: docs/specs/agentflow-issue-280.md
     title: "GitHub issue #280"
-    status: ready
+    status: done
     issue: 280
