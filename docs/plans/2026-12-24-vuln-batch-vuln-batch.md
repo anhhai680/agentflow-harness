@@ -251,7 +251,7 @@ def test_a_new_run_writes_targets(flow_repo, gh_alerts): ...   # --alert 42 and 
 
 **Hold rules:** a run that is archived, failed or cancelled holds nothing. A live run holds its targets; one whose facts can't be read holds the alert it was started with (`started_alert`). A `done` run holds only with a `pr_url` whose state is `OPEN` or `""`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_two_packages_make_one_run(flow_repo, gh_alerts): ...
@@ -277,13 +277,13 @@ def test_cli_flag_explain_and_spawn(...): ...
     # `run vuln --all-alerts --dry-run` creates no run; `explain vuln --all-alerts` calls no gh; spawn_run argv holds "--all-alerts" with no "="
 ```
 
-- [ ] **Step 2: Run** `T agentflow/tests/test_vuln_batch_start.py` — Expected: FAIL (`--all-alerts` is unknown)
-- [ ] **Step 3: Implement `vuln_holds.py`.** Import `module_queue` inside the function: `intake` reaches this module, and an import at the top could close a cycle.
-- [ ] **Step 4: Implement `gather_all`** in this order: refuse when `vuln.source` is off; refuse when a batch hold exists (fresh `read_pr`); list once; `select`, with each manifest read once at the fork commit; refuse an empty selection; then the Dependabot PRs in one call (a failure is a warning, not a refusal). Slug: `slugify(f"batch-{targets[0].ids[0]}")`. A listing refused with 403 or 404 keeps `PERMISSION_HINT`. `alert.md`: `DATA_NOTE`, a list of the targets, then one `##` block per target with today's facts per alert.
-- [ ] **Step 5: Wire it.** `vuln_start.check` gains the `all_alerts` rules and names `--all-alerts` in its "starts from" message. `intake.gather` calls `gather_all`; `intake.save` calls `refuse_second_batch(run)` before it writes. That function refuses when another live run with `all_alerts` started earlier (`started_at`, then id). `--all-alerts` is `store_true` in `run` and `explain`. In `spawn_run`, change only the `argv.append` line: `"--all-alerts" if name == "all_alerts" else f"--{name}={text}"`.
-- [ ] **Step 6: Security checks:** manifests are read with `gitops.read_blob` at the fork commit, never from the work tree; package, manifest and ids come only from `parse_alert`; no alert text reaches argv or the branch but the validated GHSA id; a PR reply is used only through `MergeState`'s fields.
-- [ ] **Step 7: Run** `T agentflow/tests/test_vuln_batch_start.py agentflow/tests/test_vuln.py agentflow/tests/test_vuln_ghe.py agentflow/tests/test_module_queue.py agentflow/tests/test_host_seams.py`, lint and the portability gate — Expected: PASS
-- [ ] **Step 8: Commit** — `Add run vuln --all-alerts: one run for every open alert`
+- [x] **Step 2: Run** `T agentflow/tests/test_vuln_batch_start.py` — Expected: FAIL (`--all-alerts` is unknown)
+- [x] **Step 3: Implement `vuln_holds.py`.** Import `module_queue` inside the function: `intake` reaches this module, and an import at the top could close a cycle.
+- [x] **Step 4: Implement `gather_all`** in this order: refuse when `vuln.source` is off; refuse when a batch hold exists (fresh `read_pr`); list once; `select`, with each manifest read once at the fork commit; refuse an empty selection; then the Dependabot PRs in one call (a failure is a warning, not a refusal). Slug: `slugify(f"batch-{targets[0].ids[0]}")`. A listing refused with 403 or 404 keeps `PERMISSION_HINT`. `alert.md`: `DATA_NOTE`, a list of the targets, then one `##` block per target with today's facts per alert.
+- [x] **Step 5: Wire it.** `vuln_start.check` gains the `all_alerts` rules and names `--all-alerts` in its "starts from" message. `intake.gather` calls `gather_all`; `intake.save` calls `refuse_second_batch(run)` before it writes. That function refuses when another live run with `all_alerts` started earlier (`started_at`, then id). `--all-alerts` is `store_true` in `run` and `explain`. In `spawn_run`, change only the `argv.append` line: `"--all-alerts" if name == "all_alerts" else f"--{name}={text}"`.
+- [x] **Step 6: Security checks:** manifests are read with `gitops.read_blob` at the fork commit, never from the work tree; package, manifest and ids come only from `parse_alert`; no alert text reaches argv or the branch but the validated GHSA id; a PR reply is used only through `MergeState`'s fields.
+- [x] **Step 7: Run** `T agentflow/tests/test_vuln_batch_start.py agentflow/tests/test_vuln.py agentflow/tests/test_vuln_ghe.py agentflow/tests/test_module_queue.py agentflow/tests/test_host_seams.py`, lint and the portability gate — Expected: PASS
+- [x] **Step 8: Commit** — `Add run vuln --all-alerts: one run for every open alert`
 
 ### Task 6: Triage per target, and skips only a person can approve
 

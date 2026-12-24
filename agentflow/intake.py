@@ -7,6 +7,7 @@ is an alias), `--log PATH` reads the file, `--task` takes the text. `save` write
 as `issue.md`, `bug.log` (byte for byte) and `task.md` once the run directory exists. `--alert N` (the vuln
 lane) reads a Dependabot alert and its open siblings (`vuln.gather_alert`) into `alert.json` and `alert.md`, and
 `--advisory ID --package NAME --manifest PATH` reads a global advisory (`vuln.gather_advisory`) into the same two files.
+`--all-alerts` reads every open alert into them (`vuln_start.gather_all`).
 
 The text comes from people outside the run (an issue tracker, a log, the CLI): the files say it is data,
 the prompts only point at the files, and nothing here ever puts it in a shell command (`gh` gets an
@@ -21,7 +22,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import tracker, vuln
+from agentflow import tracker, vuln, vuln_start
 from agentflow.events import nfc
 from agentflow.state import slugify
 
@@ -97,7 +98,7 @@ def is_epic(data: dict, epic_labels: Iterable[str]) -> bool:
 def gather(params: dict, repo: Path, epic_labels: Iterable[str] = (), vuln_policy: VulnPolicy | None = None,
            fork_from: str = "", cfg: Config | None = None) -> tuple[dict, dict[str, bytes], list[str]]:
     """`(params, files, warnings)`: the run's parameters (an issue adds `slug`, and `issue_epic` when one of its
-    labels is in `epic_labels`; an alert or an advisory adds `slug` and `advisory_ids`), the input files to save, and
+    labels is in `epic_labels`; an alert, every open alert or an advisory adds `slug` and `advisory_ids`), the input files to save, and
     lines for the CLI to show. An alert is checked against `vuln_policy`, its manifest at the branch `fork_from`, and
     so is an advisory's `--manifest`. `cfg` picks the issue tracker (None: GitHub); a tracker whose host is off raises
     `HostOff`."""
@@ -117,6 +118,13 @@ def gather(params: dict, repo: Path, epic_labels: Iterable[str] = (), vuln_polic
         update, found, notes = vuln.gather_advisory(vuln_policy, params["advisory"], params.get("package"),
                                                     params.get("manifest"), Path(repo), fork=fork_from,
                                                     cfg=cfg)
+        params.update(update)
+        files.update(found)
+        warnings += notes
+    if params.get("all_alerts"):
+        if cfg is None:
+            raise ValueError("--all-alerts needs the pack's vuln settings")
+        update, found, notes = vuln_start.gather_all(cfg, Path(repo), fork_from)
         params.update(update)
         files.update(found)
         warnings += notes
@@ -152,7 +160,9 @@ def gather(params: dict, repo: Path, epic_labels: Iterable[str] = (), vuln_polic
 
 def save(run: Run, files: dict[str, bytes], warnings: Iterable[str] = ()) -> None:
     """Write the input files into the run directory and record each one (`intake_saved`), an alert's facts
-    (`vuln_alert_read`) and each warning (`intake_warning`, which the CLI prints)."""
+    (`vuln_alert_read`) and each warning (`intake_warning`, which the CLI prints). A batch run that lost the race to
+    another one is refused before anything is written."""
+    vuln_start.refuse_second_batch(run)
     for name, content in files.items():
         path = run.dir / name
         path.write_bytes(content)
@@ -161,6 +171,6 @@ def save(run: Run, files: dict[str, bytes], warnings: Iterable[str] = ()) -> Non
         facts = json.loads(files[vuln.ALERT_JSON])
         run.emit("vuln_alert_read", alerts=facts["alerts"], ids=facts["ids"], package=facts["package"],
                  ecosystem=facts["ecosystem"], manifest=facts["manifest"], severity=facts["severity"],
-                 dependabot_prs=facts["dependabot_prs"])
+                 dependabot_prs=facts["dependabot_prs"], targets=facts["targets"])
     for text in warnings:
         run.emit("intake_warning", text=text)

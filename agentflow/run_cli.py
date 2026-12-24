@@ -377,10 +377,12 @@ def cmd_run(args: argparse.Namespace) -> int:
     from agentflow.pipeline import RunOptions, StartRefused, advance, dry_run, start, start_refusal
 
     params = {flag: getattr(args, flag) for flag in PARAM_FLAGS if getattr(args, flag)}
+    if args.all_alerts:
+        params["all_alerts"] = True
     try:
         new_module = _parse_new_module(args.new_module)
         if not params:
-            raise ValueError("run needs one of --module, --topic, --issue, --log, --task, --alert or --advisory")
+            raise ValueError("run needs one of --module, --topic, --issue, --log, --task, --alert, --all-alerts or --advisory")
         cfg = _load_cfg(args)
         opts = RunOptions(from_phase=args.from_phase, to_phase=args.to_phase,
                           model_overrides=_parse_models(args.model, cfg.phases), dry_run=args.dry_run,
@@ -430,6 +432,7 @@ def add_run(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
             issue_flags.add_argument("--work-item", dest="issue", help="an Azure Boards work item number: an alias of --issue")
             continue
         run.add_argument(f"--{flag}", help=flag_help.get(flag, f"the run's {flag}"))
+    run.add_argument("--all-alerts", action="store_true", help="one vuln run for every open Dependabot alert")
     run.add_argument("--from", dest="from_phase", help="start at this phase instead of the first")
     run.add_argument("--to", dest="to_phase", help="end the run once this phase is approved")
     run.add_argument("--model", action="append", default=[], metavar="PHASE=MODEL", help="override one phase's model")
