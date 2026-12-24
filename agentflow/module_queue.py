@@ -1238,7 +1238,7 @@ def run_queue(
 
 
 _LANE = re.compile(r"^[a-z][a-z0-9_-]*$")
-SPAWN_PARAMS = ("module", "topic", "issue", "task", "slice", "alert")  # never `log`: it reads any local path into the agent
+SPAWN_PARAMS = ("module", "topic", "issue", "task", "slice", "alert", "all_alerts")  # never `log`: it reads any local path into the agent
 
 
 def spawn_run(
@@ -1266,7 +1266,7 @@ def spawn_run(
             raise StartFailed("alert must be a Dependabot alert number (digits only)")
         if "\0" in text or not text.strip():
             raise StartFailed(f"{name} must be non-empty text without NUL bytes")
-        argv.append(f"--{name}={text}")
+        argv.append("--all-alerts" if name == "all_alerts" else f"--{name}={text}")
     if to_phase is not None:
         argv.append(f"--to={to_phase}")
     if new_module is not None:

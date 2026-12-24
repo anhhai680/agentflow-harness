@@ -64,7 +64,7 @@ from agentflow.autonomy import (
 )
 from agentflow import (
     auto_merge, backlog_writes, claim_sync, claims_boards, constraint, doubt, finding_issues, git_auth, governor, graph_pin, integrations, integrations_run, layers, overlays, pack, platform_run, preflight, route_lane, run_env, safeio, slots, speculation,
-    work_source, worktree_cleanup_run, cross_review,
+    work_source, worktree_cleanup_run, cross_review, vuln_start, vuln_batch,
 )
 from agentflow.commit_checks import runner_head
 from agentflow.conditions import Ctx, evaluate, fmt, make_ctx
@@ -95,7 +95,7 @@ from agentflow.issue_status import mark, release
 from agentflow.lanes import Executor, Outcome, footer_next
 from agentflow.state import MARKED_DONE_SKIP, TERMINAL, Run, engine_refusal, speculating
 
-TRIAGE_PAGE_LIMIT = 20_000  # bytes of `triage.md` the approval page carries
+TRIAGE_PAGE_LIMIT = 2_000_000  # bytes of `triage.md` the approval page carries: 100 targets, so no skip is cut off
 DEFAULT_SHOW = ["handoff", "diff", "step_results", "skipped_steps", "gates", "review_findings"]
 DONE_STEPS = ("done", "unchanged")
 
@@ -130,7 +130,7 @@ def _governor_key(phase: str) -> str:
 
 
 def needs_approval(phase: Phase) -> bool:
-    """Whether a human approves `phase` once it ran: its own `needs_approval` in `config.yaml`, nothing else."""
+    """Whether `config.yaml` has a human approve `phase` once it ran. `_Loop.settle` also asks when its triage skips."""
     return phase.needs_approval
 
 
@@ -146,14 +146,6 @@ def _check_range(cfg: Config, lane: str, opts: RunOptions) -> list[str]:
     if opts.from_phase and opts.to_phase and names.index(opts.to_phase) < names.index(opts.from_phase):
         raise ValueError(f"--to {opts.to_phase} must be at or after --from {opts.from_phase}")
     return names
-
-
-def _past_triage(cfg: Config, phase: str) -> bool:
-    """Whether `phase` comes after `define`, the phase of the vuln lane's triage and its approval (a pack with no
-    `define` phase: after the first)."""
-    names = list(cfg.phases)
-    gate = names.index("define") if "define" in names else 0
-    return phase in names and names.index(phase) > gate
 
 
 def _free_branch(repo: Path, name: str) -> str:
@@ -207,28 +199,7 @@ def start(cfg: Config, repo: Path, pipeline: str, params: dict, opts: RunOptions
         raise GitError(f"project.fork_from {fork!r} is not a local branch of {repo}")
     first = backlog_writes.plan_start(cfg, repo, pipeline, params, opts.new_module)  # refuses before the run exists
 
-    if pipeline == "vuln" and opts.from_phase and _past_triage(cfg, opts.from_phase):
-        raise ValueError(f"a vuln run can't start --from {opts.from_phase}: it would skip the triage and its approval in "
-                         "`define`, where a human approves the upgrade path (a major bump among them). Start it from "
-                         "the first phase")
-    if pipeline == "vuln" and not cfg.vuln.probe:
-        raise ValueError("the vuln lane needs `vuln.probe`, the audit gate that must name the advisory before the patch "
-                         "and not after: set it in the pack's config (the starters set `audit`)")
-    has_alert = params.get("alert") not in (None, "")
-    has_advisory = params.get("advisory") not in (None, "")
-    has_package, has_manifest = params.get("package") not in (None, ""), params.get("manifest") not in (None, "")
-    if has_alert and has_advisory:
-        raise ValueError("--alert and --advisory start a run each: give one")
-    if (has_package or has_manifest) and not has_advisory:
-        raise ValueError("--package and --manifest go with --advisory")
-    if has_advisory and not (has_package and has_manifest):
-        raise ValueError("--advisory needs --package NAME and --manifest PATH")
-    if pipeline == "vuln" and not (has_alert or has_advisory):
-        raise ValueError("the vuln lane starts from a Dependabot alert or an advisory: agentflow run vuln --alert N, "
-                         "or --advisory ID --package NAME --manifest PATH")
-    if (has_alert or has_advisory) and pipeline != "vuln":
-        raise ValueError(f"--alert and --advisory start a vuln run, not a {pipeline} run: agentflow run vuln --alert N, "
-                         "or --advisory ID --package NAME --manifest PATH")
+    vuln_start.check(cfg, pipeline, params, opts.from_phase)
     slots.check_free(cfg, repo)  # the common refusal, before the inputs are read
     params, inputs, warnings = gather(params, repo, cfg.issues.epic_labels, cfg.vuln, fork, cfg)
     # `{date}` (in `plan_target`) is the day the run started, every day it runs: a step resumed tomorrow still names
@@ -651,7 +622,7 @@ class _Loop:
                 return outcome, ran
 
     def settle(self, names: list[str], index: int, executor: Executor) -> str | None:
-        """The phase's steps are finished: wait for its human, or go on by itself once nothing blocks it.
+        """The phase's steps are finished: wait for its human (always, on a triage skip), or go on once nothing blocks.
 
         Blocking findings get a refine round the runner opens itself, up to `autonomy.finding_rounds`.
         After those, the findings go to a human on the phase's approval page. A phase with a `reconciles` step gets
@@ -665,7 +636,7 @@ class _Loop:
             walked, outcome = self.settle_doubt(names, index, executor, lane)
             if walked:
                 return outcome
-        if needs_approval(phase):
+        if needs_approval(phase) or vuln_batch.proposed_skips(self.run.events.read(), name):
             if self.held_back(name):
                 return "awaiting_approval"
             # imported here: approval_ramp reads the scorecard, which reads `retro`, which imports this module

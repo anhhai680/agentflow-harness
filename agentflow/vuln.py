@@ -389,7 +389,9 @@ PROBE_LOG_DIR = "probe"  # under the step's gate log dir, so the probe's log nev
 def run_probe(cfg: Config, run: Run, worktree: Path, key: str, expect: str, *,
               guard: Callable[[str], list[str]] | None = None) -> tuple[str, list[str], GateResult]:
     """Run the pack's probe gate (`vuln.probe`) in `worktree` for the step `key` and judge its output against the run's
-    advisory ids (`alert.json`): `(verdict, matched ids, the gate's result)`. Its log is `<gate log dir>/probe/`.
+    advisory ids: `(verdict, matched ids, the gate's result)`. Its log is `<gate log dir>/probe/`. The ids are those of
+    the run's targets (`vuln_batch`, from `alert.json` and the run's events): for `advisory_present` every target a
+    person did not approve to skip, for `advisory_cleared` every target still kept.
 
     Emits `expectation_checked` with `ok` (`present` for `advisory_present`, `absent` for `advisory_cleared`), the
     `verdict`, the `tree` the probe ran on, and for a "failed" verdict the `reason` (also the result's `reason`).
@@ -397,8 +399,9 @@ def run_probe(cfg: Config, run: Run, worktree: Path, key: str, expect: str, *,
     paths it finds (left in the tree, or written by the probe): any makes `ok` false and goes in `forbidden`, so no
     evidence is ever recorded for a tree the guards refuse. The caller acts on them; the verdict stays the probe's.
 
-    The verdict is "failed", and nothing is run, when the run's ids cannot be read or `vuln.probe` names no gate: a
-    probe that cannot run is never a clean scan."""
+    The verdict is "failed", and nothing is run, when the run's facts cannot be read, no target (so no id) is left to
+    look for, or `vuln.probe` names no gate: a probe that cannot run is never a clean scan."""
+    from agentflow import vuln_batch  # it imports this module
     from agentflow.config import ADVISORY_CLEARED, ADVISORY_PRESENT
     from agentflow.gates import GateResult, run_gates
     from agentflow.guards import snapshot
@@ -409,7 +412,12 @@ def run_probe(cfg: Config, run: Run, worktree: Path, key: str, expect: str, *,
     tree = snapshot(worktree)
     why = ""
     try:
-        ids = [str(i) for i in read_alert(run.dir)["ids"]]
+        facts, events = read_alert(run.dir), run.events.read()
+        targets = (vuln_batch.unskipped(facts, events) if expect == ADVISORY_PRESENT
+                   else vuln_batch.standing(facts, events).kept)
+        ids = vuln_batch.union(targets)["ids"]
+        if not ids:  # `judge` would read no id in the output as "absent"
+            why = "no target of the run is left to probe for"
     except AlertError as exc:
         ids, why = [], str(exc)
     if not why and name not in cfg.gates:
@@ -647,6 +655,13 @@ def _alert_text(group: list[Alert], ids: list[str], severity: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _target_rows(facts: dict) -> list[dict]:
+    """The `targets` entry of a one-package run's facts."""
+    from agentflow import vuln_batch
+
+    return [target.row() for target in vuln_batch.targets_of(facts)]
+
+
 def gather_alert(policy: VulnPolicy, ref: object, repo: Path, *, fork: str,
                  cfg: Config | None = None) -> tuple[dict, dict[str, bytes], list[str]]:
     """`(params_update, files, warnings)` for `--alert <ref>`, read through `gh` before any run exists.
@@ -699,6 +714,7 @@ def gather_alert(policy: VulnPolicy, ref: object, repo: Path, *, fork: str,
                        for a in group],
         "dependabot_prs": prs,
     }
+    facts["targets"] = _target_rows(facts)
     files = {ALERT_JSON: (json.dumps(facts, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
              ALERT_FILE: _alert_text(group, ids, severity).encode("utf-8")}
     params = {"alert": number, "slug": slugify(f"{primary.package}-{primary.ids[0]}"), "advisory_ids": ids}
@@ -822,6 +838,7 @@ def gather_advisory(policy: VulnPolicy, ref: object, package: object, manifest: 
                        for a, hits in kept for v in hits],
         "dependabot_prs": prs,
     }
+    facts["targets"] = _target_rows(facts)
     files = {ALERT_JSON: (json.dumps(facts, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
              ALERT_FILE: _advisory_text(kept, ids, severity, package_name, ecosystem, path).encode("utf-8")}
     params = {"advisory": wanted, "slug": slugify(f"{package_name}-{ghsas[0]}"), "advisory_ids": ids}
@@ -885,12 +902,14 @@ def review_dependencies(cfg: Config, run: Run, worktree: Path, key: str, head: s
     `off` when `vuln.dependency_review` is false or `run` is not a vuln run (nothing is asked or recorded); `accepted`
     when a person approved the stop a failing review of this same `head` raised on `key` (nothing is asked again);
     otherwise one `gh api <REVIEW_API>/<base>...<head>` (a GET on the repository's host; both full 40-hex shas, checked
-    first), read by `review_changes` against the run's package (`alert.json`) and `vuln.min_severity`: `ok`,
-    `new_advisory` when the head adds an advisory at or above it, or `dependency_review_failed` for a host error, a
-    reply that is not the documented shape or shows no change to the package yet, or a sha that cannot be read. It
+    first), read by `review_changes` against `vuln.min_severity` and the run's package (`alert.json`; in a batch run
+    each kept target's): `ok`, `new_advisory` when the head adds an advisory at or above it, or
+    `dependency_review_failed` for a host error, a reply that is not the documented shape or shows no change to one of
+    those packages yet, or a sha that cannot be read. It
     fails closed: only `ok` and `accepted` let the pull request be marked ready. Each verdict but `off` and `accepted`
     is a `dependency_reviewed` event. Host text reaches the summary and the event only as `review_changes`' validated
     fields or an error, and each passes `hitl.clean_fact`."""
+    from agentflow import vuln_batch  # it imports this module
     from agentflow.forge_github import HostError, gh_json, host_kw
     from agentflow.gitops import commit_at
     from agentflow.hitl import clean_fact
@@ -916,7 +935,13 @@ def review_dependencies(cfg: Config, run: Run, worktree: Path, key: str, head: s
         try:
             alert = read_alert(run.dir)
             reply = gh_json(["api", f"{REVIEW_API}/{base}...{head}"], cwd=worktree, **host_kw(worktree, cfg))
-            hits = review_changes(reply, floor, str(alert.get("package") or ""), str(alert.get("ecosystem") or ""))
+            packages = [(str(alert.get("package") or ""), str(alert.get("ecosystem") or ""))]
+            if vuln_batch.is_batch(alert):
+                packages = [(t.package, t.ecosystem) for t in vuln_batch.standing(alert, events).kept]
+            if not packages:
+                raise AlertError("the run keeps no target to review")
+            # every call returns the reply's hits, whichever package it looks for, so one of them is kept
+            hits = [review_changes(reply, floor, package, ecosystem) for package, ecosystem in packages][0]
         except (HostError, AlertError) as exc:
             error = clean_fact(str(exc))
     hits = [{field: clean_fact(str(hit[field])) for field in ("ghsa", "severity", "package", "version", "manifest")}
@@ -946,7 +971,6 @@ def review_dependencies(cfg: Config, run: Run, worktree: Path, key: str, head: s
 # --------------------------------------------------------------------------- the pull request: `finish`
 
 TARGET_MAX = 64  # characters of each of the triage's versions (current, target) the pull request shows
-SCOPE_SHOWN = 10  # paths the code-change line names before `and <n> more`
 
 
 def code_change_paths(cfg: Config, changed: Sequence[str]) -> list[str]:
@@ -957,129 +981,8 @@ def code_change_paths(cfg: Config, changed: Sequence[str]) -> list[str]:
     return [p for p in changed if not any(path_matches(p, glob) for glob in cfg.vuln.dependency_files)]
 
 
-def _code(text: object) -> str:
-    """`text` as inline code, with no backtick of its own that could close the span early."""
-    return "`" + str(text).replace("`", "") + "`"
-
-
-def _last_ok(events: list[dict], expect: str, before: int | None = None) -> dict | None:
-    found = [e for e in events if e.get("type") == "expectation_checked" and e.get("expect") == expect
-             and e.get("ok") is True and not e.get("forbidden") and (before is None or e["seq"] < before)]
-    return found[-1] if found else None
-
-
-def _probe_line(events: list[dict], pushed_tree: str) -> str:
-    """`Probe: present (<ids>) → cleared` from the last passing cleared check on `pushed_tree` (the tree of the head
-    the pull request shows) and the last passing present check before it. A passing pair on another tree only (a CI
-    fix or a re-sync changed the head since) is `Probe: not re-checked on the pushed head`; no passing pair at all is
-    `Probe: not cleared`. Only an id of the advisory patterns is shown."""
-    from agentflow.config import ADVISORY_CLEARED, ADVISORY_PRESENT
-
-    def pair(tree: str | None) -> tuple[dict, dict] | None:
-        for cleared in reversed([e for e in events if e.get("type") == "expectation_checked"
-                                 and e.get("expect") == ADVISORY_CLEARED and e.get("ok") is True
-                                 and not e.get("forbidden") and (tree is None or e.get("tree") == tree)]):
-            present = _last_ok(events, ADVISORY_PRESENT, cleared["seq"])
-            if present is not None:
-                return present, cleared
-        return None
-
-    found = pair(pushed_tree) if pushed_tree else None
-    if found is None:
-        return "Probe: not re-checked on the pushed head" if pair(None) else "Probe: not cleared"
-    ids = [str(i) for i in found[0].get("matched") or [] if GHSA_ID.fullmatch(str(i)) or CVE_ID.fullmatch(str(i))]
-    return f"Probe: present ({', '.join(ids)}) → cleared"
-
-
-def _versions(facts: object) -> str:
-    """`Target: <from> → <to>` from the triage's cleaned facts, each as inline code cut to `TARGET_MAX`, or `unknown`;
-    `Target: unknown` when neither is known."""
-    from agentflow.hitl import clean_fact
-
-    def one(field: str) -> str:
-        text = clean_fact(str(facts.get(field) or "") if isinstance(facts, dict) else "")[:TARGET_MAX]
-        return _code(text) if text.replace("`", "").strip() else "unknown"
-
-    old, new = one("current_version"), one("target_version")
-    return "Target: unknown" if old == new == "unknown" else f"Target: {old} → {new}"
-
-
-def _review_line(events: list[dict], pushed_sha: str) -> str:
-    """The `Dependency review:` line, from the `dependency_reviewed` events alone ("" when there is none: the check is
-    off, or has not run yet). The last review of `pushed_sha` (the head the body goes out with) says `no new advisory
-    at or above <floor>`, or `accepted by <by> (<ids>)` when a person approved its stop; reviews of other heads only
-    say `not checked on the pushed head`. Only GHSA ids and a known severity name are shown."""
-    from agentflow.hitl import clean_fact
-
-    if not any(e.get("type") == "dependency_reviewed" for e in events):
-        return ""
-    mine = _reviews(events, pushed_sha)
-    if not mine:
-        return "Dependency review: not checked on the pushed head"
-    last = mine[-1]
-    if last.get("ok") is True:
-        floor = str(last.get("floor") or "")
-        return f"Dependency review: no new advisory at or above {floor if floor in SEVERITIES else 'unknown'}"
-    ids = list(dict.fromkeys(str(a.get("ghsa")) for a in last.get("advisories") or []
-                             if isinstance(a, dict) and GHSA_ID.fullmatch(str(a.get("ghsa")))))
-    named = ", ".join(ids) or "unchecked"
-    by = _accepted_by(events, last)
-    if by is not None:
-        return f"Dependency review: accepted by {clean_fact(by)[:100]} ({named})"
-    if last.get("verdict") == "new_advisory":
-        return f"Dependency review: new advisory on the pushed head ({named})"
-    return "Dependency review: could not be read on the pushed head"
-
-
 def pr_lines(run: Run, pushed_tree: str = "", pushed_sha: str = "") -> list[str]:
-    """The lines of the pull request's `Security advisory` section; [] for a run with no readable `alert.json`.
+    """`vuln_pr.pr_lines`: the pull request's `Security advisory` section."""
+    from agentflow import vuln_pr  # it imports this module
 
-    They come from the facts intake validated (`alert.json`), the probe's `expectation_checked` events (`cleared`
-    only for a check on `pushed_tree`, the tree of the head the body goes out with; "" never shows it), the triage's
-    cleaned facts (`triage_rendered`, the current and target versions as inline code, each cut to `TARGET_MAX`) and
-    the last `vuln_scope`, and the `dependency_reviewed` events (`_review_line`, for `pushed_sha`, the head's commit).
-    The advisory's summary and description never go in, and each line passes `hitl.clean_fact`, so no
-    text from outside the run or from a model can start a heading, a list item or a line of its own."""
-    from agentflow.hitl import clean_fact
-
-    try:
-        alert = read_alert(run.dir)
-    except AlertError:
-        return []
-    events = run.events.read()
-    advisories = [a for a in alert.get("advisories") or [] if isinstance(a, dict)]
-    lines = [f"Advisories: {', '.join(i for i in alert['ids'])}"]
-    severity = str(alert.get("severity") or "")
-    lines.append(f"Severity: {severity if severity in SEVERITIES else 'unknown'}")
-    ecosystem = str(alert.get("ecosystem") or "")
-    lines.append(f"Package: {_code(alert.get('package') or '')} ({ecosystem if ecosystem in ECOSYSTEMS else 'unknown'}) in "
-                 f"{_code(alert.get('manifest') or '')}")
-    ranges = dict.fromkeys((str(a.get("vulnerable_range") or "?"), str(a.get("patched") or "?")) for a in advisories)
-    lines += [f"Vulnerable: {vulnerable} · patched in {patched}" for vulnerable, patched in ranges]
-    triage = [e for e in events if e.get("type") == "triage_rendered"]
-    lines.append(_versions((triage[-1].get("facts") if triage else None) or {}))
-    label = "Advisory" if alert.get("source") == "advisory" else "Alert"  # an advisory run has no alert number
-    shown: set[str] = set()
-    for advisory in advisories:
-        url, number = _url(str(advisory.get("url") or "")), advisory.get("number")
-        if url:
-            text = f"{label}: {url}"
-        elif isinstance(number, int) and not isinstance(number, bool) and number > 0:
-            text = f"{label}: #{number}"
-        else:
-            continue
-        if text not in shown:  # one advisory can name the package twice
-            shown.add(text)
-            lines.append(text)
-    lines += [f"Supersedes #{n} (Dependabot)" for n in alert.get("dependabot_prs") or []
-              if isinstance(n, int) and not isinstance(n, bool) and n > 0]
-    lines.append(_probe_line(events, pushed_tree))
-    review = _review_line(events, pushed_sha)
-    if review:
-        lines.append(review)
-    scopes = [e for e in events if e.get("type") == "vuln_scope"]
-    paths = [str(p) for p in (scopes[-1].get("code_paths") or [] if scopes else [])]
-    if paths:
-        more = f" and {len(paths) - SCOPE_SHOWN} more" if len(paths) > SCOPE_SHOWN else ""
-        lines.append(f"Code changed outside dependency files: {', '.join(_code(p) for p in paths[:SCOPE_SHOWN])}{more}")
-    return [clean_fact(line) for line in lines]
+    return vuln_pr.pr_lines(run, pushed_tree, pushed_sha)

@@ -1,27 +1,26 @@
 # Large files in agentflow (LOC > 1000)
 
-Tracked engine files under `agentflow/` (excluding `agentflow/tests/`) with more than 1,000 lines, largest first. Counted with `wc -l` on 2026-12-14 at commit `2c6196d8`. `flow.py` recounted on 2026-12-17 at commit `59064cc3`, after issue 224 moved its shared helpers into `cli_context.py`, and again on 2026-12-18, after issue 225 moved its graph commands into `graph_cli.py`, and again on 2026-12-19, after issue 226 moved its run lifecycle commands into `run_cli.py` (1299 lines), and again on 2026-12-19, after issue 227 moved its read-only commands into `views_cli.py` (`flow.py` 930 lines, under 1,000, so it has no row; the commit is this change's own), and again on 2026-12-20, after issue 228 moved the flags of the commands it no longer handles into their command modules (`flow.py` 723 lines). `lanes.py` recounted on 2026-12-21, after issue 256 moved the step's state types and event readers into `step_state.py` (2227 lines). `lanes.py` recounted again on 2026-12-22, after issue 262 moved the cap decisions into `cap_rules.py` (2166 lines). `lanes.py` recounted again on 2026-12-22, after issue 257 moved the prompt and brief builders into `prompt_build.py` (1733 lines). `lanes.py` recounted again on 2026-12-22, after issue 258 moved the step's prompt methods into `prompt_lane.py` (1515 lines). `lanes.py` recounted again on 2026-12-23, after issue 259 moved the step's brief and read-only session methods into `brief_lane.py` (1290 lines). `lanes.py` recounted again on 2026-12-23, after issue 260 moved the in-step gate methods into `step_gates_lane.py` (1076 lines). `lanes.py` recounted again on 2026-12-23, after issue 261 moved the step's start-baseline and finish methods into `step_output_lane.py` (`lanes.py` 874 lines, under 1,000, so it has no row; the commit is this change's own). `config.py`, `config_edit.py` and `feature_lane.py` recounted on 2026-12-22 for issue 266, which moved the `vuln` block of `config.py` into `vuln_policy.py`.
+Tracked engine files under `agentflow/` (excluding `agentflow/tests/`) with more than 1,000 lines, largest first. Counted with `wc -l` on 2026-12-14 at commit `2c6196d8`. `flow.py` recounted on 2026-12-17 at commit `59064cc3`, after issue 224 moved its shared helpers into `cli_context.py`, and again on 2026-12-18, after issue 225 moved its graph commands into `graph_cli.py`, and again on 2026-12-19, after issue 226 moved its run lifecycle commands into `run_cli.py` (1299 lines), and again on 2026-12-19, after issue 227 moved its read-only commands into `views_cli.py` (`flow.py` 930 lines, under 1,000, so it has no row; the commit is this change's own), and again on 2026-12-20, after issue 228 moved the flags of the commands it no longer handles into their command modules (`flow.py` 723 lines). `lanes.py` recounted on 2026-12-21, after issue 256 moved the step's state types and event readers into `step_state.py` (2227 lines). `lanes.py` recounted again on 2026-12-22, after issue 262 moved the cap decisions into `cap_rules.py` (2166 lines). `lanes.py` recounted again on 2026-12-22, after issue 257 moved the prompt and brief builders into `prompt_build.py` (1733 lines). `lanes.py` recounted again on 2026-12-22, after issue 258 moved the step's prompt methods into `prompt_lane.py` (1515 lines). `lanes.py` recounted again on 2026-12-23, after issue 259 moved the step's brief and read-only session methods into `brief_lane.py` (1290 lines). `lanes.py` recounted again on 2026-12-23, after issue 260 moved the in-step gate methods into `step_gates_lane.py` (1076 lines). `lanes.py` recounted again on 2026-12-23, after issue 261 moved the step's start-baseline and finish methods into `step_output_lane.py` (`lanes.py` 874 lines, under 1,000, so it has no row; the commit is this change's own). `config.py`, `config_edit.py` and `feature_lane.py` recounted on 2026-12-22 for issue 266, which moved the `vuln` block of `config.py` into `vuln_policy.py`. Recounted on 2026-12-24 for the vuln batch (`docs/specs/agentflow-vuln-batch.md`), which moved lines out of `vuln.py` (988 lines, under 1,000, so it has no row) and `backlog.py`; the counts that had fallen were updated in the same pass.
 
 | # | File name | LOC | Path |
 |---:|---|---:|---|
-| 1 | `backlog.py` | 2289 | `agentflow/backlog.py` |
+| 1 | `backlog.py` | 2170 | `agentflow/backlog.py` |
 | 2 | `config.py` | 2061 | `agentflow/config.py` |
 | 3 | `feature_lane.py` | 1971 | `agentflow/feature_lane.py` |
 | 4 | `graph_walk.py` | 1949 | `agentflow/graph_walk.py` |
-| 5 | `dashboard.py` | 1891 | `agentflow/dashboard.py` |
+| 5 | `dashboard.py` | 1887 | `agentflow/dashboard.py` |
 | 6 | `gitops.py` | 1801 | `agentflow/gitops.py` |
 | 7 | `config_edit.py` | 1636 | `agentflow/config_edit.py` |
 | 8 | `graph_store.py` | 1626 | `agentflow/graph_store.py` |
 | 9 | `state.py` | 1571 | `agentflow/state.py` |
-| 10 | `retro.py` | 1424 | `agentflow/retro.py` |
+| 10 | `retro.py` | 1423 | `agentflow/retro.py` |
 | 11 | `hitl.py` | 1368 | `agentflow/hitl.py` |
-| 12 | `views.py` | 1367 | `agentflow/views.py` |
-| 13 | `pipeline.py` | 1347 | `agentflow/pipeline.py` |
-| 14 | `doctor.py` | 1340 | `agentflow/doctor.py` |
-| 15 | `graph.js` | 1334 | `agentflow/dashboard_ui/graph.js` |
-| 16 | `module_queue.py` | 1311 | `agentflow/module_queue.py` |
-| 17 | `agents.py` | 1273 | `agentflow/agents.py` |
+| 12 | `views.py` | 1361 | `agentflow/views.py` |
+| 13 | `doctor.py` | 1340 | `agentflow/doctor.py` |
+| 14 | `graph.js` | 1334 | `agentflow/dashboard_ui/graph.js` |
+| 15 | `pipeline.py` | 1318 | `agentflow/pipeline.py` |
+| 16 | `module_queue.py` | 1310 | `agentflow/module_queue.py` |
+| 17 | `agents.py` | 1188 | `agentflow/agents.py` |
 | 18 | `graph_map.js` | 1150 | `agentflow/dashboard_ui/graph_map.js` |
 | 19 | `graph_http_script.py` | 1136 | `agentflow/graph_http_script.py` |
-| 20 | `vuln.py` | 1087 | `agentflow/vuln.py` |
-| 21 | `gates.py` | 1066 | `agentflow/gates.py` |
+| 20 | `gates.py` | 1066 | `agentflow/gates.py` |

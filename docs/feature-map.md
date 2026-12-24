@@ -266,14 +266,15 @@ With GitLab switched on and a connection for the repository's host and group, `d
 
 ### `vuln-lane`: Fix a vulnerable dependency
 The `vuln` lane takes a Dependabot alert or an advisory, proves the dependency is affected with a probe, fixes it, and puts a Security advisory section in the PR.
+With `bin/agentflow run vuln --all-alerts` one run takes every open alert that has a patched version into one PR: the probe proves each package, the triage approval can skip one, and the PR lists every alert left open.
 A major-bump upgrade takes the plan, per-task build and branch review path and is never auto-merged (`vuln_bump.py`).
 A patch bump of a transitive npm package must carry its exact version in the root `package.json` `resolutions`: the runner checks the pin (`vuln.transitive_pin`), and the PR's `Pin:` line shows the result.
 - **GitHub:** the Dependabot alert or advisory the run started from, and the PR's Security advisory section
-- **Dashboard:** open alert groups appear as Backlog cards when `vuln.sync` is on
+- **Dashboard:** with `vuln.sync` on, the open alerts appear on the Backlog as one card whose Start runs `--all-alerts` (`vuln.batch`, on by default), or with `vuln.batch: false` as one card per package and manifest
 - **GitHub Enterprise:** the same lane, alert cards and dependency review, with every call made on the connection's host with its token; `bin/agentflow doctor` there prints the `dependabot alerts` and `dependency review` rows. Azure Repos has no vuln lane.
 - **Setup:** `bin/agentflow init` writes `vuln.probe` and `vuln.source: dependabot` when CI runs an audit scanner (and, on GitHub Enterprise with readable alerts, `vuln.sync: true`); without a scanner it prints the settings to add
-- **See it work:** `bin/agentflow config show --effective vuln` prints the lane's source, probe and review settings, and a finished run's PR shows the Security advisory section with the probe's verdict (`vuln.py` writes it).
-- **Code:** [vuln.py](../agentflow/vuln.py), [vuln_setup.py](../agentflow/vuln_setup.py), [transitive_pin.py](../agentflow/transitive_pin.py), [pin_lane.py](../agentflow/pin_lane.py)
+- **See it work:** `bin/agentflow config show --effective vuln` prints the lane's source, probe and review settings, and a finished run's PR shows the Security advisory section with the probe's verdict (`vuln_pr.py` writes it).
+- **Code:** [vuln.py](../agentflow/vuln.py), [vuln_setup.py](../agentflow/vuln_setup.py), [transitive_pin.py](../agentflow/transitive_pin.py), [pin_lane.py](../agentflow/pin_lane.py), [vuln_batch.py](../agentflow/vuln_batch.py), [vuln_start.py](../agentflow/vuln_start.py), [vuln_holds.py](../agentflow/vuln_holds.py), [vuln_pr.py](../agentflow/vuln_pr.py), [alert_cards.py](../agentflow/alert_cards.py)
 
 ## Learning
 

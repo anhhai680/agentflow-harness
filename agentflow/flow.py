@@ -193,10 +193,11 @@ def cmd_explain(args: argparse.Namespace) -> int:
     from agentflow.pipeline import start_refusal
 
     params = {k: v for k, v in (("module", args.module), ("topic", args.topic), ("issue", args.issue),
-                                ("alert", args.alert), ("advisory", args.advisory)) if v}  # only named: explain calls no `gh`
+                                ("alert", args.alert), ("all_alerts", args.all_alerts),
+                                ("advisory", args.advisory)) if v}  # only named: explain calls no `gh`
     try:
         if not params:
-            raise ValueError("explain needs --module <id>, --topic <text>, --issue <ref>, --alert <n> or --advisory <id>")
+            raise ValueError("explain needs --module <id>, --topic <text>, --issue <ref>, --alert <n>, --all-alerts or --advisory <id>")
         cfg = _load_cfg(args)
         overrides = _parse_models(args.model, cfg.phases)
         repo = _find_repo()
@@ -541,6 +542,7 @@ def build_parser() -> argparse.ArgumentParser:
     exp.add_argument("--topic", help="a design topic")
     exp.add_argument("--issue", help="a bug or issue reference")
     exp.add_argument("--alert", help="a Dependabot alert number (the vuln lane); explain does not read it")
+    exp.add_argument("--all-alerts", action="store_true", help="every open Dependabot alert (the vuln lane); explain reads none")
     exp.add_argument("--advisory", help="a GHSA or CVE id (the vuln lane); explain does not read it")
     exp.add_argument("--model", action="append", default=[], metavar="PHASE=MODEL", help="override one phase's model")
     exp.add_argument("--profile", choices=ROUTE_PROFILES,

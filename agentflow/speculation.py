@@ -24,7 +24,7 @@ import shlex
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import doubt, gitops
+from agentflow import doubt, gitops, vuln_batch
 from agentflow.autonomy import blocking_of, phase_findings
 from agentflow.conditions import Ctx, fmt
 from agentflow.config import Config, Phase, for_lane
@@ -48,8 +48,8 @@ def next_phase(cfg: Config, names: list[str], index: int, lane: str) -> str | No
 
 def due(cfg: Config, run: Run, names: list[str], index: int, to_phase: str | None) -> str | None:
     """The phase to walk while `names[index]`'s approval waits (`next_phase`), or None: the run ends at that phase
-    (`to_phase`), it was marked done, that phase still holds a blocking finding, the phase to walk was approved, or a
-    phase after it started (the approval came back to a phase the run had already left, by a person's retry): an
+    (`to_phase`), it was marked done, that phase still holds a blocking finding or its triage asks to skip a target
+    (nothing is planned on a skip no person has approved), the phase to walk was approved, or a phase after it started (the approval came back to a phase the run had already left, by a person's retry): an
     approved phase is never sent back (`pipeline._Loop.replan_after_approval`), and the walk never goes past the run."""
     nxt = next_phase(cfg, names, index, run.state["pipeline"])
     if nxt is None or to_phase == names[index] or run.state.get("marked_done"):
@@ -58,6 +58,8 @@ def due(cfg: Config, run: Run, names: list[str], index: int, to_phase: str | Non
     if (rows.get(nxt) or {}).get("status") == "approved":
         return None
     if any((rows.get(name) or {}).get("status") not in UNSTARTED for name in names[names.index(nxt) + 1:]):
+        return None
+    if vuln_batch.proposed_skips(run.events.read(), names[index]):
         return None
     if blocking_of(cfg, phase_findings(cfg, run, names[index])):
         return None

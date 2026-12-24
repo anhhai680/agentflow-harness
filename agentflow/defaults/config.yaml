@@ -147,6 +147,7 @@ vuln:                          # the vuln lane (patching Dependabot alerts): whe
   min_severity: low            # low | medium | high | critical: lower alerts are refused at intake and not synced
   probe: ""                    # the gate whose output must name the advisory before the patch and not after; "" makes `run vuln` refuse to start (the starters set `audit`)
   sync: false                  # true: open alerts become Backlog cards
+  batch: true                  # true: one Backlog card and one run for every open alert; false: one per package and manifest
   dependency_files: ["**/pyproject.toml", "**/uv.lock", "**/requirements*.txt", "**/package.json",
                      "**/pnpm-lock.yaml", "**/package-lock.json", "**/npm-shrinkwrap.json", "**/yarn.lock",
                      "**/go.mod", "**/go.sum", "**/Cargo.toml", "**/Cargo.lock", "**/Gemfile", "**/Gemfile.lock",

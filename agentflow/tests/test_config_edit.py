@@ -1777,15 +1777,15 @@ def test_the_vuln_fields_round_trip(sparse_repo):
     with path.open("a", encoding="utf-8") as handle:  # `vuln.sync` needs a probe, and `vuln.probe` is protected
         handle.write("vuln:\n  probe: unit\n")
     fields = _fields(path)
-    for key in ("min_severity", "sync", "dependency_files"):
+    for key in ("min_severity", "sync", "batch", "dependency_files"):
         assert fields[("vuln", key)]["source"] == "engine"
-    assert fields[("vuln", "min_severity")]["value"] == "low" and fields[("vuln", "sync")]["value"] is False
-    proposal = _sparse_form(path, (["vuln", "min_severity"], "high"), (["vuln", "sync"], True),
+    assert [fields[("vuln", k)]["value"] for k in ("min_severity", "sync", "batch")] == ["low", False, True]
+    proposal = _sparse_form(path, (["vuln", "min_severity"], "high"), (["vuln", "sync"], True), (["vuln", "batch"], False),
                             (["vuln", "dependency_files"], ["**/go.mod", "**/go.sum"]))
     assert not proposal.errors, proposal.errors
     config_edit.save(path, proposal)
-    cfg = load_config(path)
-    assert (cfg.vuln.min_severity, cfg.vuln.sync, cfg.vuln.dependency_files) == ("high", True, ("**/go.mod", "**/go.sum"))
+    v = load_config(path).vuln
+    assert (v.min_severity, v.sync, v.batch, v.dependency_files) == ("high", True, False, ("**/go.mod", "**/go.sum"))
     assert _fields(path)[("vuln", "min_severity")]["source"] == "project"
     again = _sparse_form(path, (["vuln", "min_severity"], "critical"))
     assert not again.errors, again.errors

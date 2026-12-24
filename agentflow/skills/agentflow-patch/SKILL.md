@@ -17,6 +17,15 @@ The audit tool is the judge. A patch is done when the audit no longer names any 
 6. **Read the lockfile after the change.** The resolved version must be at or above the first patched version. Note new transitive dependencies and any maintainer or source change.
 7. **Fix what breaks.** Update the code, the types and the tests that the upgrade breaks, from the package's changelog. Do not skip, weaken or delete a test.
 
+## More than one target
+
+When the alert file lists more than one target, the method above applies to each one:
+
+- **Triage** each target and report a list with one object per target: the same facts plus `package` and `manifest`, copied exactly from the alert file. A target with no safe upgrade path gets a one-line `skip` reason instead of a stop. A skip is a proposal: only a person's approval removes the target. Never skip to save work.
+- **Patch** every target under `## Patch` in the run's `targets.md`, each in its own manifest and with its own package manager, and nothing under `## Left out`. Record `signals.release_date` as `<package> <date>` pairs separated by `, `.
+- **Plan** a major bump as one upgrade task per target that is not skipped. A task whose target `targets.md` lists under `## Left out` changes nothing and is done.
+- **Review** every target under `## Patch`. An upgrade no target needs, or a change for a target under `## Left out`, is a finding.
+
 ## Commands, by ecosystem
 
 | Ecosystem | Upgrade a direct dependency | A transitive dependency |

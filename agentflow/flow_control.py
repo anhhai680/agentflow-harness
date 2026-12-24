@@ -32,7 +32,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Literal, TextIO
 
-from agentflow import doubt, route, safeio, sources, vuln
+from agentflow import doubt, route, safeio, sources, vuln, vuln_batch
 from agentflow.conditions import Ctx, evaluate, fmt, paths_read
 from agentflow.commit_checks import runner_head
 from agentflow.config import RECONCILE_CHANGED, Config, Phase, Step, for_lane, resolve_turn_cap
@@ -120,6 +120,51 @@ def _yes_no(text: str) -> bool | None:
     words = re.split(r"\W+", text.strip().lower())
     word = words[0] if words else ""
     return True if word in YES else False if word in NO else None
+
+
+def _fact_rows(cleaned: dict[str, str]) -> list[str]:
+    """The labelled rows of one triage entry; `Notes:` only when there are any."""
+    return [f"{label}: {cleaned[field] or '(not given)'}" for field, label in TRIAGE_FIELDS
+            if cleaned[field] or field != "notes"]
+
+
+def _triage_of(run_dir: Path, reported: object) -> tuple[list[str], dict[str, str], list[dict]]:
+    """`(lines, facts, targets)` of what a triage step `reported`: `triage.md` below its summary, and the
+    `facts` and `targets` of `triage_rendered`. A target's identity comes from `alert.json`, never from the model. With
+    no readable `alert.json` there are no targets and the one entry is shown as it is."""
+    try:
+        data = vuln.read_alert(run_dir)
+        targets = vuln_batch.targets_of(data)
+    except vuln.AlertError:
+        data, targets = {}, []
+    batch = bool(targets) and vuln_batch.is_batch(data)
+    entries, unknown = vuln_batch.match_triage(targets, reported) if targets else ([], 0)
+    if not batch:  # one block: the run's only entry
+        entries = entries or [reported if isinstance(reported, dict) else None]
+    found = [{field: clean_fact(str((e or {}).get(field) or "")) for field, _ in TRIAGE_FIELDS} for e in entries]
+    skips = [clean_fact(str((e or {}).get("skip") or "")) for e in entries]
+    rows = [{"ecosystem": t.ecosystem, "package": t.package, "manifest": t.manifest, "matched": entry is not None,
+             "skip": skip, "facts": facts} for t, entry, skip, facts in zip(targets, entries, skips, found)]
+    lines: list[str] = []
+    for index, facts in enumerate(found):
+        if batch:
+            t = targets[index]
+            lines += ["", f"### {clean_fact(t.package)} ({t.ecosystem}) in {clean_fact(t.manifest)}"]
+        lines += _fact_rows(facts)
+        skip = skips[index] if rows else ""  # with no target a skip could not be applied
+        if skip:
+            lines.append(f"Skip: {skip} (approving removes this target from the run)")
+        if batch and entries[index] is None:
+            lines.append("Triage: no entry for this target, so it counts as a major bump")
+        for other, their_skip in zip(targets, skips) if batch and skip else ():
+            shared = [i for i in targets[index].ids if i in other.ids]
+            if shared and not their_skip:
+                lines.append(f"Shared id: {', '.join(shared)} also belong to {clean_fact(other.package)} in "
+                             f"{clean_fact(other.manifest)}; the run cannot clear while the skipped one is still "
+                             "reported")
+    if batch and unknown:
+        lines += ["", f"Entries that match no target: {unknown}"]
+    return lines, {} if batch else found[0], rows
 
 
 def current_refine(run: Run, phase: str) -> dict | None:
@@ -635,24 +680,21 @@ class StepControl:
 
     def _render_triage(self, key: str, refine: bool) -> None:
         """The facts a triage step put in `signals.triage` become `runs/<run>/triage.md`, which the phase's approval
-        page shows and the later steps read (`workspace.INPUT_FILES`). The runner writes the file, and every value
-        in it, the summary included, is model text passed through `hitl.clean_fact` onto one labelled line: no
-        heading, no list item and no `Label:` row of its own can start in it, so the agent cannot forge the page."""
+        page shows and the later steps read (`workspace.INPUT_FILES`). The runner writes the file, and every model
+        value in it, the summary included, is passed through `hitl.clean_fact` onto one labelled line: no heading,
+        no list item and no `Label:` row of its own can start in it, so the agent cannot forge the page. A run over
+        several targets gets one block for each (`_triage_of`)."""
         try:
             result = read_result(self.run.result_path(key), refine=refine)
         except ResultError:
             return
-        facts = result.signals.get("triage") if isinstance(result.signals, dict) else None
-        facts = facts if isinstance(facts, dict) else {}
-        cleaned = {field: clean_fact(str(facts.get(field) or "")) for field, _ in TRIAGE_FIELDS}
-        rows = [f"Summary: {clean_fact(result.summary) or '(none)'}"]
-        for field, label in TRIAGE_FIELDS:
-            if cleaned[field] or field != "notes":
-                rows.append(f"{label}: {cleaned[field] or '(not given)'}")
+        reported = result.signals.get("triage") if isinstance(result.signals, dict) else None
+        lines, facts, targets = _triage_of(self.run.dir, reported)
+        rows = [f"Summary: {clean_fact(result.summary) or '(none)'}", *lines]
         path = self.run.dir / TRIAGE_SUFFIX
         text = f"# {self.run.id}: triage from {key}\n\n" + "\n".join(rows) + "\n"
         safeio.replace_file(path, text.encode("utf-8"))
-        self.run.emit("triage_rendered", key=key, path=str(path), facts=cleaned)
+        self.run.emit("triage_rendered", key=key, path=str(path), facts=facts, **({"targets": targets} if targets else {}))
 
     # ------------------------------------------------------------------ groups
 

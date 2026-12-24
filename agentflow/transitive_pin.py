@@ -61,6 +61,7 @@ class _Entry:
     names: tuple[str, ...]  # the packages its key can be read to name
     value: str | None  # None: not a string
     raw: str  # the value as one line of canonical JSON, what head and base are compared by
+    sole: str = ""  # the one package the key names, "" when it may name two (a parent counts)
 
 
 @dataclass(frozen=True)
@@ -79,11 +80,15 @@ def _no_duplicates(pairs: list[tuple[str, object]]) -> dict:
     return found
 
 
+def _parent_end(key: str) -> int:
+    """The index of the `>` that ends a key's parents, or -1."""
+    # a `>` after a space, `|` or `@` is part of a range (`b@>=1`), not the end of a parent
+    return next((i for i in range(len(key) - 1, -1, -1) if key[i] == ">" and (i == 0 or key[i - 1] not in " |@")), -1)
+
+
 def _name_in(key: str) -> str:
     """The package an override key ends in, without parents (`a>b`, `a/b`) or a range (`b@^1`)."""
-    # a `>` after a space, `|` or `@` is part of a range (`b@>=1`), not the end of a parent
-    cut = next((i for i in range(len(key) - 1, -1, -1) if key[i] == ">" and (i == 0 or key[i - 1] not in " |@")), -1)
-    parts = key[cut + 1:].split("/")
+    parts = key[_parent_end(key) + 1:].split("/")
     name = "/".join(parts[-2:]) if len(parts) > 1 and parts[-2].startswith("@") else parts[-1]
     at = name.find("@", 1)
     return name[:at] if at > 0 else name
@@ -95,31 +100,45 @@ def _names(key: str) -> tuple[str, ...]:
     return (_name_in(key), _name_in(key[:protocol.start()])) if protocol else (_name_in(key),)
 
 
+def _sole(key: str) -> str:
+    """The one package a key names with no parent (`b`, `**/b`, `b@^1`); "" for `a/b`, `a>b` and any other key."""
+    names = set(_names(key))
+    if len(names) != 1:
+        return ""
+    name = names.pop()
+    rest = key.removeprefix("**/")
+    tail = rest[len(name):]
+    alone = not tail or (tail[0] == "@" and "/" not in tail and _parent_end(tail) == -1)
+    return name if rest.startswith(name) and alone else ""
+
+
 def _label(field: str, key: str) -> str:
     return f"{field}[{json.dumps(key)}]"
 
 
-def _entry(key: str | None, value: object) -> _Entry:
+def _entry(key: str | None, value: object, *, nested: bool = False) -> _Entry:
     return _Entry(_names(key) if key is not None else (), value if isinstance(value, str) else None,
-                  json.dumps(value, sort_keys=True))
+                  json.dumps(value, sort_keys=True), "" if nested or key is None else _sole(key))
 
 
 def _entries(resolutions: dict, pnpm_overrides: dict, overrides: dict) -> dict[str, _Entry]:
     found = {_label(field, key): _entry(key, value)
              for field, pins in (("resolutions", resolutions), ("pnpm.overrides", pnpm_overrides))
              for key, value in pins.items()}
-    stack: list[tuple[str, str | None, dict]] = [("overrides", None, overrides)]  # label, enclosing key, object
+    # label, enclosing key, whether that key is itself under another, object
+    stack: list[tuple[str, str | None, bool, dict]] = [("overrides", None, False, overrides)]
     while stack:
-        label, enclosing, node = stack.pop()
+        label, enclosing, under, node = stack.pop()
         for key, value in node.items():
             child = _label(label, key)
             if len(child) > _MAX_NESTED_LABEL_CHARS:
                 raise ValueError("overrides nested too deeply")
             named = enclosing if key == "." else key  # "." pins the package its object belongs to
+            nested = under if key == "." else enclosing is not None
             if isinstance(value, dict):
-                stack.append((child, named, value))
+                stack.append((child, named, nested, value))
             else:
-                found[child] = _entry(named, value)
+                found[child] = _entry(named, value, nested=nested)
     return found
 
 
@@ -249,8 +268,8 @@ def _compare(rule: PinRule, label: str, entry: _Entry, before: _Entry | None) ->
     return None
 
 
-def _judge(rule: PinRule, head: dict[str, _Entry], base: dict[str, _Entry],
-           wanted: tuple[str, ...]) -> tuple[str, str] | None:
+def _judge(rule: PinRule, head: dict[str, _Entry], base: dict[str, _Entry], wanted: tuple[str, ...],
+           also: Collection[str]) -> tuple[str, str] | None:
     """The first failure as (status, reason), or None."""
     mine = {label: entry for label, entry in head.items() if rule.package in entry.names}
     for label, entry in mine.items():
@@ -267,7 +286,8 @@ def _judge(rule: PinRule, head: dict[str, _Entry], base: dict[str, _Entry],
             return REFUSED, f"{label[:_MAX_LABEL_CHARS]} was removed"
     for label in {**head, **base}:
         now, before = head.get(label), base.get(label)
-        if set((now or before).names) == {rule.package} or (now and before and now.raw == before.raw):
+        entry = now or before
+        if set(entry.names) == {rule.package} or entry.sole in also or (now and before and now.raw == before.raw):
             continue
         change = "added" if before is None else "removed" if now is None else "changed"
         return REFUSED, f"{label[:_MAX_LABEL_CHARS]} was {change}: its key names, or may name, another package"
@@ -276,8 +296,11 @@ def _judge(rule: PinRule, head: dict[str, _Entry], base: dict[str, _Entry],
     return None
 
 
-def check(rule: PinRule, head_manifest_text: str | None, base_manifest_text: str | None) -> Verdict:
-    """Whether the manifest to be pushed (`head`) holds the pin `rule` asks for, compared with the merge base's."""
+def check(rule: PinRule, head_manifest_text: str | None, base_manifest_text: str | None,
+          also: Collection[str] = ()) -> Verdict:
+    """Whether the manifest to be pushed (`head`) holds the pin `rule` asks for, compared with the merge base's.
+    `also` names the other targets of the same manifest: an entry whose key names only one of them is not another
+    package's. It is not judged here, so each of them needs its own `check` of this manifest."""
     base = _load(base_manifest_text)
     if base is None:
         return Verdict(CANNOT_RUN, "package.json at the merge base is missing or cannot be read")
@@ -291,7 +314,7 @@ def check(rule: PinRule, head_manifest_text: str | None, base_manifest_text: str
     mine = sorted((label for label, entry in head.entries.items() if rule.package in entry.names),
                   key=lambda label: label not in wanted)
     first = head.entries[mine[0]].value if mine else None
-    status, reason = _judge(rule, head.entries, base.entries, wanted) or (OK, "")
+    status, reason = _judge(rule, head.entries, base.entries, wanted, also) or (OK, "")
     return Verdict(status, reason, tuple(label[:_MAX_LABEL_CHARS] for label in mine[:_MAX_FIELDS]),
                    first if _is_exact(first) else "")
 

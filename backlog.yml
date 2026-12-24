@@ -628,9 +628,10 @@ items:
     status: done
     issue: 278
   - id: vuln-batch
+    plan: docs/plans/2026-12-24-vuln-batch-vuln-batch.md
     title: "Spec Delta: batch all open alerts into one `vuln` run and one PR"
     lane: feature
-    status: ready
+    status: done
     spec: docs/specs/agentflow-vuln-batch.md
     depends_on: [vuln-fix]
     notes: "Delta to the vuln-fix spec: one Backlog card, one run, one PR (vuln.batch, default on). Security overlay (intake.py)."
