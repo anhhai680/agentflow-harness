@@ -14,9 +14,10 @@ from test_ci import AT_FINISH, EARLY
 from test_claims import remote_refs
 from test_worktree_cleanup import done_run, gh_views, tree_of
 
-from agentflow import claims, config_trust, gitops, graph_pin, integrations_run, worktree_cleanup_run
+from agentflow import claims, config_trust, gitops, graph_pin, integrations_run, vuln, vuln_start, worktree_cleanup_run
 from agentflow.conditions import evaluate, make_ctx
 from agentflow.flow import main
+from agentflow.forge import HostError
 from agentflow.integrations import GITLAB_KINDS, GITLAB_NO_MERGE, GITLAB_NO_SYNC, Hosts
 from agentflow.state import list_runs, runs_root
 from agentflow.tests import fake_gitlab
@@ -298,3 +299,21 @@ def test_dry_run_on_github_is_as_before(flow_repo, capsys):
     assert early.count("  ⇪ early draft PR: git push origin <branch>; gh pr create --draft\n") == 1
     assert ("  ship/finish: git pull --no-commit origin next; check the result; git push -u origin <branch>; "
             "gh pr create --draft --base next --head <branch>\n") in early
+
+
+# --------------------------------------------------------------------------- the vuln lane's alerts
+
+
+@pytest.mark.parametrize("kind", GITLAB_KINDS)
+def test_the_alerts_are_refused_before_any_gh_call(kind, flow_repo, gh, monkeypatch):
+    """Dependabot is GitHub's: `--all-alerts`, `--alert` and the Dependabot PR list refuse in one line."""
+    connect(kind)
+    fake_origin(monkeypatch, URLS[kind])
+    cfg = flow_repo.configure({"vuln": {"source": "dependabot"}})
+    assert cfg.hosts.forge == kind
+    for call in (lambda: vuln_start.gather_all(cfg, flow_repo.root, "main"),
+                 lambda: vuln.gather_alert(cfg.vuln, "5", flow_repo.root, fork="main", cfg=cfg),
+                 lambda: vuln.open_dependabot_prs(flow_repo.root, cfg)):
+        with pytest.raises(HostError, match="the vuln lane needs GitHub .* on a GitLab forge"):
+            call()
+    assert not gh.exists() or gh.read_text(encoding="utf-8") == ""

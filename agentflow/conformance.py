@@ -257,17 +257,18 @@ def _probe_ok(event: dict, expect: str) -> bool:
 
 def _advisory_cleared(events: list[dict], final_tree: str) -> _Item:
     """The vuln lane's floor evidence: the latest `advisory_cleared` check that passed on exactly `final_tree`, the
-    tree to be pushed (as a gate result counts), with an `advisory_present` check that passed before it.
+    tree to be pushed (as a gate result counts), after the last `advisory_present` check that passed. That last one
+    says which targets the run keeps (`vuln_batch.standing`), so an earlier clearance judged another set.
 
-    The tree binding is its only staleness rule, and the strictest: any change of the tree since the check (a commit,
+    The tree binding is its other staleness rule, and the strictest: any change of the tree since the check (a commit,
     a fix that ran the verify gates, a merge of the base, clean or conflicted, even one under the check's own key)
     leaves it missing, and the audit probes the final tree again (`_reprobe`). The item has no phase, so a mark-done
     never waives it, as it never waives the gates floor."""
-    for cleared in sorted((e for e in events if _probe_ok(e, ADVISORY_CLEARED) and final_tree
-                           and e.get("tree") == final_tree), key=lambda e: e["seq"], reverse=True):
-        present = _last([e for e in events if _probe_ok(e, ADVISORY_PRESENT) and e["seq"] < cleared["seq"]])
-        if present is not None:
-            return _Item(True, [present["seq"], cleared["seq"]])
+    present = _last([e for e in events if _probe_ok(e, ADVISORY_PRESENT)])
+    cleared = _last([e for e in events if _probe_ok(e, ADVISORY_CLEARED) and final_tree
+                     and e.get("tree") == final_tree])
+    if present is not None and cleared is not None and present["seq"] < cleared["seq"]:
+        return _Item(True, [present["seq"], cleared["seq"]])
     return _Item(False, note=f"no {ADVISORY_CLEARED} check on the final tree after a passing {ADVISORY_PRESENT} one")
 
 

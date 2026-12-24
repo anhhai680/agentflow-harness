@@ -1975,7 +1975,7 @@ def _build(merged: dict, layer_origins: dict, path: Path, disabled: tuple[str, .
             source=_optional(vuln, "source", "vuln", str, "dependabot"),
             min_severity=_optional(vuln, "min_severity", "vuln", str, "low"),
             probe=_optional(vuln, "probe", "vuln", str, ""),
-            sync=_optional(vuln, "sync", "vuln", bool, False),
+            sync=_optional(vuln, "sync", "vuln", bool, False), batch=_optional(vuln, "batch", "vuln", bool, True),
             dependency_files=tuple(_string_list(vuln.get("dependency_files", list(DEPENDENCY_FILES)), "vuln.dependency_files")),
             forbid=tuple(_string_list(vuln.get("forbid", []), "vuln.forbid")),
             dependency_review=_optional(vuln, "dependency_review", "vuln", bool, False),

@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from agentflow import overlays, scorecard
+from agentflow import overlays, scorecard, vuln_batch
 from agentflow.autonomy import AUTO_BY, blocking_of, phase_findings
 from agentflow.conditions import Ctx
 from agentflow.config import CONFORMANCE_FAILED, NEVER_AUTO, RAMP_SAMPLES_MAX, RAMP_SAMPLES_MIN, ROUTE_PROFILES, Config
@@ -31,6 +31,7 @@ from agentflow.state import Run
 
 CHECKS = ("no_open_findings", "small_route", "no_security_overlay", "first_raise")
 PRECEDENT_CHECK = "no_precedent_applied"  # only under `autonomy.precedent: auto`: a runner-answered phase needs a person
+SKIP_CHECK = "no_triage_skip"  # only ever missing: a triage that asks to skip a target needs a person
 RAMP_PROFILES = ROUTE_PROFILES[:2]  # XS and S
 MODES = ("observe", "auto")  # the modes that do something; anything else is `off`
 EVENT = "would_auto_approve"
@@ -87,7 +88,8 @@ def checks(cfg: Config) -> tuple[str, ...]:
 
 def verdict(cfg: Config, run: Run, phase: str) -> tuple[list[str], list[str]]:
     """`(held, missing)`: the `CHECKS` that hold for the phase now and those that don't, each in `CHECKS` order. The
-    context is built here (`fresh_ctx`), so no caller can hand in one older than the tree."""
+    context is built here (`fresh_ctx`), so no caller can hand in one older than the tree. `SKIP_CHECK` is missing,
+    last, when the phase's triage asks to skip a target."""
     ctx = fresh_ctx(cfg, run)
     held = {
         "no_open_findings": not blocking_of(cfg, phase_findings(cfg, run, phase)),
@@ -100,7 +102,10 @@ def verdict(cfg: Config, run: Run, phase: str) -> tuple[list[str], list[str]]:
         held[PRECEDENT_CHECK] = not any(
             e["type"] == "precedent_applied" and str(e.get("key") or "").split("/")[0] == phase
             for e in run.events.read())
-    return [c for c in checks(cfg) if held[c]], [c for c in checks(cfg) if not held[c]]
+    missing = [c for c in checks(cfg) if not held[c]]
+    if vuln_batch.proposed_skips(run.events.read(), phase):
+        missing.append(SKIP_CHECK)
+    return [c for c in checks(cfg) if held[c]], missing
 
 
 def _sample(events: list[dict], run_id: str, profile: str, phase: str, ended: datetime | None) -> Sample | None:

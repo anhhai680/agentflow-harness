@@ -40,7 +40,7 @@ def ghe(flow_repo, gh_alerts, tmp_path: Path, monkeypatch):
         user = {"github": {"enabled": github},
                 "github_enterprise": {"enabled": enabled, "connections": list(connections)}}
         user_config_file().write_text(yaml.safe_dump(user), encoding="utf-8")
-        vuln_patch = {"probe": "ok", "sync": True, **(patch or {})}
+        vuln_patch = {"probe": "ok", "sync": True, "batch": False, **(patch or {})}
         flow_repo.configure(patch={"vuln": vuln_patch}, edit=add_vuln_lane)
         return flow_repo.cfg
 
@@ -141,7 +141,7 @@ def test_the_dashboard_syncs_and_shows_ghe_alerts_with_github_off(ghe, monkeypat
 def test_github_off_keeps_a_github_com_repository_quiet_with_ghe_on(flow_repo, gh_alerts, monkeypatch):
     user = {"github": {"enabled": False}, "github_enterprise": {"enabled": True, "connections": [CONNECTION]}}
     user_config_file().write_text(yaml.safe_dump(user), encoding="utf-8")
-    flow_repo.configure(patch={"vuln": {"probe": "ok", "sync": True}}, edit=add_vuln_lane)
+    flow_repo.configure(patch={"vuln": {"probe": "ok", "sync": True, "batch": False}}, edit=add_vuln_lane)
     ctx = SimpleNamespace(cfg=flow_repo.cfg, repo=flow_repo.root)
     monkeypatch.setattr(dashboard.repo_context, "parked_line", lambda cfg, repo: None)
     monkeypatch.setattr(dashboard.worktree_cleanup_run, "sweep", lambda cfg, repo: None)

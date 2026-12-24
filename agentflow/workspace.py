@@ -23,7 +23,8 @@ from pathlib import Path
 from agentflow import safeio
 from agentflow.state import Run, workspaces_root
 
-INPUT_FILES = ("issue.md", "bug.log", "task.md", "alert.md", "questions.md", "triage.md", "handoff.md")
+INPUT_FILES = ("issue.md", "bug.log", "task.md", "alert.md", "questions.md", "triage.md", "targets.md",
+               "handoff.md")
 INPUT_DIRS = {"handoffs": "*.md", "results": "*.json"}
 OUT_DIR = "out"
 RESULT_LIMIT = 1_000_000  # bytes; a result file is a few lines of JSON

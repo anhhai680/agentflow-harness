@@ -278,11 +278,18 @@ function severityClass(sev) {
   return ["low", "medium", "high", "critical"].includes(sev) ? "sev-" + sev : null;
 }
 
-// The lines under an alert card's title: how many alerts it groups, where, and each open Dependabot PR.
+// The lines under an alert card's title: how many alerts it groups, where, and each open Dependabot PR. The one card of
+// every alert (`vuln.batch`) carries `manifests` and a count of packages; it names at most five manifests.
 function alertLines(item) {
-  const n = item.alerts.length;
-  return [`${n} alert${n === 1 ? "" : "s"} · ${item.manifest}`,
-    ...item.dependabot_prs.map((k) => "Dependabot PR #" + k + " open")];
+  const count = (n, noun) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+  const alerts = count(item.alerts.length, "alert");
+  let lines = [`${alerts} · ${item.manifest}`];
+  if (Array.isArray(item.manifests)) {
+    const more = item.manifests.length - 5;
+    lines = [`${alerts} in ${count(item.packages, "package")}`,
+      item.manifests.slice(0, 5).join(", ") + (more > 0 ? ` and ${more} more` : "")];
+  }
+  return [...lines, ...item.dependabot_prs.map((k) => "Dependabot PR #" + k + " open")];
 }
 
 // The line that says why this repository cannot start a run (a host it needs is off, or Azure DevOps has no connection

@@ -295,6 +295,22 @@ RETIRED: tuple[Retired, ...] = (
              '"locked_versions": "<every version of the package in the lockfile, separated by \', \'>", '
              '"release_date"'),
     ),
+    Retired(
+        id="vuln_patch-one-package-pin",
+        file="vuln_patch.md",
+        retired_in="3.109",
+        detect="Add no entry for another package",
+        old="Add no entry for another package, and do not lower or remove one.",
+        new="Add no entry for a package that is not a target of this run, and do not lower or remove one.",
+    ),
+    Retired(
+        id="vuln_review-one-package-pin",
+        file="vuln_review.md",
+        retired_in="3.109",
+        detect="names the alert's package at the triage's target version",
+        old="A pin in `resolutions` names the alert's package at the triage's target version.",
+        new="A pin in `resolutions` names a package the alert file lists, at its target version in the triage.",
+    ),
 )
 
 

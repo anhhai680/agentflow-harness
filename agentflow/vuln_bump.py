@@ -1,8 +1,8 @@
 """Whether a vuln run's fix is a major version bump, and the plan key of a vuln run.
 
-Pure: it reads no file, clock, git or `gh`. The only input is the `facts` of the run's `triage_rendered` events (the
-cleaned `signals.triage` strings `flow_control._render_triage` emits) and the lane, module and slug a run already has.
-A model's triage can add scrutiny (`bump: major`) but never remove it: missing or unreadable facts fail toward the long
+Pure: it reads no file, clock, git or `gh`. The only inputs are the run's events (the `facts` and `targets` of
+`triage_rendered`, the cleaned `signals.triage` strings `flow_control._render_triage` emits, and the approvals that
+apply its skips) and the lane, module and slug a run already has. A model's triage can add scrutiny (`bump: major`) but never remove it: missing or unreadable facts fail toward the long
 path.
 """
 
@@ -11,6 +11,8 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+
+from agentflow import vuln_batch
 
 _VERSION = re.compile(r"[0-9]+(?:\.[0-9]+)*", re.ASCII)
 _LABELS = ("patch", "minor", "major")
@@ -73,12 +75,29 @@ def assess(facts: Mapping[str, object]) -> Assessment:
     return Assessment(True, _NOTHING_USABLE)
 
 
+def _of_targets(rows: list, events: list[dict]) -> Assessment:
+    """Major when any target a person has not approved to skip is; a row that can't be read is major."""
+    skips = vuln_batch.approved_skips(events)
+    found = []
+    for row in rows:
+        row = row if isinstance(row, dict) else {}
+        key = tuple(str(row.get(part)) for part in ("ecosystem", "package", "manifest"))
+        if key not in skips:
+            facts = row.get("facts")
+            found.append(assess(facts if isinstance(facts, dict) else {}))
+    if not found:
+        return Assessment(False, "every target is skipped")
+    return next((a for a in found if a.major), found[0])
+
+
 def from_events(events: list[dict]) -> Assessment | None:
-    """The assessment of the last `triage_rendered` event's `facts`, or None when there is no such event or its
-    `facts` is not a dict (an earlier event is not used instead)."""
+    """The assessment of the last `triage_rendered` event: of its `targets` when it has them, else of its `facts`. None
+    when there is no such event, or it has neither targets nor a `facts` dict (an earlier event is not used instead)."""
     for event in reversed(events):
         if isinstance(event, dict) and event.get("type") == "triage_rendered":
-            facts = event.get("facts")
+            rows, facts = event.get("targets"), event.get("facts")
+            if isinstance(rows, list) and rows:
+                return _of_targets(rows, events)
             return assess(facts) if isinstance(facts, dict) else None
     return None
 
