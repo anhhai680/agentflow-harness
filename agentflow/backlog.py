@@ -22,12 +22,10 @@ On an Azure Boards tracker the same cards are work items: `azure_boards.sync_tag
 reads them through `tracker_azure.sync`, a card is labelled `AB#<N> · <title>`, and the in-progress tag is the claim
 (`_taken_card`: its owner, phase and age, from the cached progress comment).
 
-Open Dependabot alerts are a fourth kind, when `vuln.sync` is on: `refresh` reads them with one `gh api` call (and
-one `gh pr list`) into `backlog_state.json`, grouped by package and manifest. Only `vuln.py`'s validators let an
-alert's package, manifest or advisory ids into the cache; its titles and summaries never reach the board.
-
-A group's card is `alert:<N>` (N: its lowest alert number). Start runs the vuln lane on the lowest alert in the
-group that has a patched version, and the card reads "in progress" while a run of that package and manifest holds it.
+Open Dependabot alerts are a fourth kind, when `vuln.sync` is on: `refresh` saves what `alert_cards` reads into
+`backlog_state.json`. A group's card is `alert:<N>` (N: its lowest alert number). Start runs the vuln lane on the
+lowest alert in the group that has a patched version, and the card reads "in progress" while a run of that package
+and manifest holds it.
 
 Item keys are typed so they cannot clash: `module:<id>`, `card:<id>`, `issue:<number>`, `alert:<number>` and `run:<id>`.
 """
@@ -45,6 +43,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal
 
 from agentflow import (
+    alert_cards,
     backlog_file,
     boards_sync,
     claim_sync,
@@ -59,6 +58,7 @@ from agentflow import (
     vuln,
     work_source,
 )
+from agentflow.alert_cards import alerts_on as _alerts_on, reason_of as _reason, synced as _synced_alerts
 from agentflow.backlog_file import BacklogItem
 from agentflow.conditions import first_phase_with_work, make_ctx
 from agentflow.config import check_lane
@@ -762,102 +762,17 @@ def _synced(cfg: Config, state: dict) -> list[dict]:
 # --------------------------------------------------------------------------- synced Dependabot alerts
 
 
-def _alerts_on(cfg: Config) -> bool:
-    return bool(cfg.vuln.sync and cfg.vuln.source == "dependabot" and "vuln" in cfg.lanes)
-
-
 def sync_alerts(cfg: Config, repo: Path) -> str:
-    """Read the open Dependabot alerts at or above `vuln.min_severity` into `backlog_state.json`, grouped by package
-    and manifest; returns the note the board shows ("" when all is well). It never raises: when `gh` fails, the last
-    list stays and the note says why. One call reads the alerts and one the open Dependabot PRs."""
+    """Save what `alert_cards.read` returns into `backlog_state.json`; returns the note the board shows ("" when all is
+    well). With the sync off it clears the cached groups instead. It never raises when `gh` fails."""
     repo = Path(repo)
     if not _alerts_on(cfg):
         if _load_state(repo).get("alerts"):
             _save_state(repo, alerts=[], alerts_note="")
         return ""
-    floor = cfg.vuln.min_severity
-    try:
-        listing = vuln.list_open_alerts(repo, floor, cfg)
-        groups, skipped = vuln.group_alerts(listing, floor)
-    except (HostError, OSError, ValueError, TypeError, RecursionError) as exc:  # AlertError is a ValueError
-        note = f"Dependabot alerts not updated: {_reason(exc)}"
-        _save_state(repo, alerts_note=note)
-        return note
-    notes = []
-    try:
-        prs = vuln.open_dependabot_prs(repo, cfg)
-    except (HostError, OSError, ValueError, TypeError, RecursionError):
-        prs = []
-        notes.append("Dependabot pull requests not read")
-    for group in groups:
-        group["dependabot_prs"] = vuln.prs_naming(group["package"], prs)
-    if skipped:
-        notes.append(f"{skipped} alert(s) could not be read and are not shown")
-    if len(listing) >= vuln.ALERTS_MAX:
-        notes.append(f"only the first {vuln.ALERTS_MAX} open alerts are shown")
-    note = "; ".join(notes)
-    _save_state(repo, alerts=groups, alerts_note=note, alerts_at=datetime.now(UTC).isoformat(timespec="seconds"))
-    return note
-
-
-def _synced_alerts(cfg: Config, state: dict) -> list[dict]:
-    """The cached alert groups that pass `vuln.check_group` and sit at or above the current `vuln.min_severity`."""
-    if not _alerts_on(cfg) or not isinstance(state.get("alerts"), list):
-        return []
-    # A group is filtered by its highest severity only, so after `vuln.min_severity` is raised a below-floor fixable
-    # member can stay as Start's target until the next refresh; intake then refuses it with a visible reason.
-    groups = (vuln.check_group(entry) for entry in state["alerts"])
-    kept: list[dict] = []
-    taken: set[int] = set()
-    for g in groups:
-        if not g or not vuln.severity_at_least(g["severity"], cfg.vuln.min_severity):
-            continue
-        if taken & set(g["alerts"]):  # a tampered cache: no two cards may share an `alert:N` key
-            continue
-        taken.update(g["alerts"])
-        kept.append(g)
-    return kept
-
-
-def _vuln_runs(runs: list[Run]) -> list[tuple[Run, dict | None]]:
-    """Each vuln run here that may hold an alert group, with its `alert.json` facts read once (None when they can't
-    be: a run whose facts are unreadable holds a group only by the alert number it was started with)."""
-    found: list[tuple[Run, dict | None]] = []
-    for run in runs:
-        if run.state.get("pipeline") != "vuln" or not module_queue.issue_run_holds(run):
-            continue
-        try:
-            found.append((run, vuln.read_alert(run.dir)))
-        except vuln.AlertError:
-            found.append((run, None))
-    return found
-
-
-def _int_set(value: Any) -> set[int]:
-    return {n for n in value if isinstance(n, int) and not isinstance(n, bool)} if isinstance(value, list) else set()
-
-
-def _alert_holder(group: dict, vuln_runs: list[tuple[Run, dict | None]]) -> Run | None:
-    """The vuln run that holds `group`, preferring a live one and then the newest (`vuln_runs` is oldest first).
-    A run that is not finished (live, or stopped on an error, since it can be resumed) holds the group's package in
-    its manifest whatever its alerts: its `alert.json` names the group's ecosystem, package and manifest, or the
-    alert it was started with (`params.alert`) is in the group, even before `alert.json` exists. A `done` run with
-    its pull request open holds it only while one of its alerts is still in the group: once none is open, its fix
-    landed and the run is history. A failed, cancelled or archived run does not hold it."""
-    want = (group["ecosystem"], group["package"], group["manifest"])
-    alerts = set(group["alerts"])
-    live: list[Run] = []
-    finished_: list[Run] = []
-    for run, facts in vuln_runs:
-        named = facts is not None and (facts.get("ecosystem"), facts.get("package"), facts.get("manifest")) == want
-        if run.state["status"] not in TERMINAL:
-            started = str((run.state.get("params") or {}).get("alert") or "")
-            if named or (started.isascii() and started.isdigit() and int(started) in alerts):
-                live.append(run)
-        elif named and facts is not None and _int_set(facts.get("alerts")) & alerts:
-            finished_.append(run)
-    held = live or finished_
-    return held[-1] if held else None
+    changes = alert_cards.read(cfg, repo)
+    _save_state(repo, **changes)
+    return changes["alerts_note"]
 
 
 def _issue_item(number: str, pic: dict) -> BacklogItem | None:
@@ -1179,9 +1094,9 @@ def _picture(cfg: Config, repo: Path) -> dict:
            "file_note": _file_note(problems), "backlog_sha256": digest}
     pic["alerts"] = _synced_alerts(cfg, state)
     pic["alert_runs"] = {}  # the lowest alert number of each held group -> the run that holds it
-    vuln_runs = _vuln_runs(runs) if pic["alerts"] else []
+    vuln_runs = alert_cards.vuln_runs(runs) if pic["alerts"] else []
     for group in pic["alerts"]:
-        holder = _alert_holder(group, vuln_runs)
+        holder = alert_cards.holder(group, vuln_runs)
         if holder is not None:
             pic["alert_runs"][group["alerts"][0]] = holder
     issues = []
@@ -2157,11 +2072,6 @@ def _live_clash(params: dict, lane: str, runs: list[Run]) -> str | None:
             if name in params and str(have.get(name)) == str(params[name]) and (name != "module" or run.state.get("pipeline") == lane):
                 return f"{name} {params[name]} already has a live run ({run.id})"
     return None
-
-
-def _reason(exc: BaseException) -> str:
-    text = next((ln.strip() for ln in str(exc).splitlines() if ln.strip()), "") or type(exc).__name__
-    return text[:300]
 
 
 def run_start(

@@ -100,10 +100,10 @@ Order: 1–3 together, then 4, then 5 and 6 together, then 7 and 10 together, th
   - `reason_of(exc: BaseException) -> str` (today's `backlog._reason`)
 - `alert_cards` never imports `backlog`. `backlog` keeps the names its tests and `dashboard.py` use: `_alerts_on`, `_synced_alerts` and `_reason` as imported aliases, and `sync_alerts(cfg, repo) -> str` as the wrapper that clears the cache when sync is off, saves what `read` returned and returns the note.
 
-- [ ] **Step 1: Record the baseline.** Run: `T agentflow/tests/test_backlog.py agentflow/tests/test_vuln_ghe.py` — Expected: PASS
-- [ ] **Step 2: Move the block** with the names above.
-- [ ] **Step 3: Run Step 1's command, `T agentflow/tests/test_dashboard.py -k alert`, lint and the portability gate.** Expected: PASS, with no test file changed. `backlog.py` is at least 70 lines shorter (Task 10 needs the room).
-- [ ] **Step 4: Commit** — `Move the Backlog's alert cards into alert_cards.py`
+- [x] **Step 1: Record the baseline.** Run: `T agentflow/tests/test_backlog.py agentflow/tests/test_vuln_ghe.py` — Expected: PASS
+- [x] **Step 2: Move the block** with the names above.
+- [x] **Step 3: Run Step 1's command, `T agentflow/tests/test_dashboard.py -k alert`, lint and the portability gate.** Expected: PASS, with no test file changed. `backlog.py` is at least 70 lines shorter (Task 10 needs the room).
+- [x] **Step 4: Commit** — `Move the Backlog's alert cards into alert_cards.py`
 
 ### Task 3: The `vuln.batch` key
 
