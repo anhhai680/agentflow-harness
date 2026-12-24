@@ -223,7 +223,7 @@ def test_token_valid(change, status, part, tmp_cfg, repo, fake, monkeypatch):
     assert row.status == status and part in row.detail
     if not part and status == "ok":
         assert row.detail == "the token is accepted"  # a date that is no date is never shown
-    assert fake.requests[0] == {"method": "GET", "path": SELF, "query": "", "token": True}
+    assert fake.requests[0] == {"method": "GET", "path": SELF, "query": "", "token": True, "body": None}
     assert status != "fail" or len(fake.requests) == 1
 
 
@@ -333,7 +333,7 @@ def test_all_green(host, project, quoted, tmp_cfg, repo, fake):
     rows = all_rows(tmp_cfg, repo, host, project)
     assert [(r.name, r.status) for r in rows] == [(name, "ok") for name in NAMES]
     assert rows[5].detail == "17.5.1"
-    assert fake.requests == [{"method": "GET", "path": path, "query": "", "token": True}
+    assert fake.requests == [{"method": "GET", "path": path, "query": "", "token": True, "body": None}
                              for path in (SELF, f"/api/v4/projects/{quoted}", VERSION)]
 
 

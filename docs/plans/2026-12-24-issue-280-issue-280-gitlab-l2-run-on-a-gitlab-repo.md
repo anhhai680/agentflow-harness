@@ -90,7 +90,7 @@
 - Consumes: `gitlab_http._call`, `host_http.exchange`.
 - Produces: C1 (`Safe`, `TITLE_MAX`, `DRAFT_PREFIX`, `safe`, `title`, `strip_draft`) and C2 (`PLAIN_FIELDS`, `send`). In the fake, each entry of `FakeGitLab.requests` gains `body`: the parsed JSON, or None.
 
-- [ ] **Step 1: Write the failing text tests** in `test_gitlab_text.py`
+- [x] **Step 1: Write the failing text tests** in `test_gitlab_text.py`
 
 ```python
 @pytest.mark.parametrize("text, wanted", [
@@ -121,7 +121,7 @@ Also:
 - `test_a_slice_or_join_is_a_plain_str`: `type(safe("ab")[:1]) is str`, and the same for `"".join`, `+` and an f-string.
 - `test_only_the_text_module_creates_safe_text`: an `ast` scan of the engine's modules. Only `gitlab_text.py` calls `Safe(...)` or subclasses it, and the modules that use `gitlab_http.send` are a subset of `{"forge_gitlab.py"}`. The scan must also see `from agentflow.gitlab_http import send` and `from agentflow.gitlab_text import Safe`; prove that on two source strings.
 
-- [ ] **Step 2: Write the failing client tests** in `test_gitlab_http.py`. Replace `test_there_is_no_way_to_write` with `test_send_is_the_only_way_to_write` (the same names stay absent, `send` exists).
+- [x] **Step 2: Write the failing client tests** in `test_gitlab_http.py`. Replace `test_there_is_no_way_to_write` with `test_send_is_the_only_way_to_write` (the same names stay absent, `send` exists).
 
 ```python
 MRS = ["projects", "fabrikam/platform", "merge_requests"]
@@ -139,16 +139,16 @@ def test_send_refuses_other_values_before_any_request(fake, value):
 
 Also: a plain `source_branch` and `target_branch` are accepted, `bool` and `int` are accepted; `GET`, `DELETE` and `post` are a `ValueError` with no request; a 429 with `Retry-After` is sent again once with the same body; a 500 and a network fault are sent once only; a 409 is `conflict`; a redirect is never followed.
 
-- [ ] **Step 3: Run them**
+- [x] **Step 3: Run them**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gitlab_text.py agentflow/tests/test_gitlab_http.py --import-mode=prepend -q`
 Expected: FAIL (`gitlab_text` can't be imported)
 
-- [ ] **Step 4: Implement `gitlab_text.py`** as in C1. `safe` removes `Cc` characters other than tab, LF and CR, then walks `str.splitlines(keepends=True)`. Look the characters up with `unicodedata.category`; don't write a list of them.
+- [x] **Step 4: Implement `gitlab_text.py`** as in C1. `safe` removes `Cc` characters other than tab, LF and CR, then walks `str.splitlines(keepends=True)`. Look the characters up with `unicodedata.category`; don't write a list of them.
 
-- [ ] **Step 5: Implement `send`** with C2's signature. Give `_call` two keyword parameters, `method: str = "GET"` and `data: bytes | None = None`, and set `Content-Type: application/json` only with `data`. All checks run before `_call`. Update the docstring that says nothing here writes. The fake reads the request's body by its `Content-Length`.
+- [x] **Step 5: Implement `send`** with C2's signature. Give `_call` two keyword parameters, `method: str = "GET"` and `data: bytes | None = None`, and set `Content-Type: application/json` only with `data`. All checks run before `_call`. Update the docstring that says nothing here writes. The fake reads the request's body by its `Content-Length`.
 
-- [ ] **Step 6: Run them again.** The command of Step 3, then the constraint checks. Expected: PASS
+- [x] **Step 6: Run them again.** The command of Step 3, then the constraint checks. Expected: PASS
 
 ---
 

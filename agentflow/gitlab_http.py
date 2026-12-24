@@ -1,23 +1,24 @@
-"""The one HTTPS client for GitLab's REST API, read-only (issue-279, C6 and Design §7).
+"""The one HTTPS client for GitLab's REST API (issue-279, C6 and Design §7; issue-280, C2).
 
 An actor module, imported only when a GitLab switch is on. It is `ado_http.py`'s counterpart: the origin is built from a
 hostname that is checked again here, each path segment is one quoted segment, a redirect is never followed (so the
 `PRIVATE-TOKEN` header goes nowhere else), TLS is verified, a reply is capped and depth-limited, and no `GitLabError`
-holds a token, a header or any part of a reply: its text is one fixed message per kind. Nothing here writes: the writes
-come with the escaping of the text they post.
+holds a token, a header or any part of a reply: its text is one fixed message per kind. `send` is the only function that
+writes, and the only free text it takes is `gitlab_text.Safe`.
 """
 
 from __future__ import annotations
 
 import http.client
+import json
 import os
 import re
 import time
 import urllib.request
-from typing import TYPE_CHECKING, Mapping, Sequence
+from typing import TYPE_CHECKING, Literal, Mapping, Sequence
 from urllib.parse import quote, urlencode
 
-from agentflow import host_http, integrations_gitlab
+from agentflow import gitlab_text, host_http, integrations_gitlab
 from agentflow.forge import HostError
 
 if TYPE_CHECKING:
@@ -41,6 +42,7 @@ MESSAGES: dict[str, str] = {
 REPLY_MAX = 8 * 1024 * 1024
 PAGES_MAX = 10
 PER_PAGE = 100
+PLAIN_FIELDS = ("source_branch", "target_branch")  # the only fields `send` takes a plain `str` for: they name branches
 ERROR_BODY_MAX = 64 * 1024  # an error reply is read only to look for a missing scope, never returned
 
 _SEAM = re.compile(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/")
@@ -111,7 +113,14 @@ def _status_error(status: int, body: bytes, token: str, project: bool) -> GitLab
 
 
 def _call(
-    conn: GitLabConnection, token: str, path: Sequence[str], query: Mapping[str, str] | None, limit: int
+    conn: GitLabConnection,
+    token: str,
+    path: Sequence[str],
+    query: Mapping[str, str] | None,
+    limit: int,
+    *,
+    method: str = "GET",
+    data: bytes | None = None,
 ) -> tuple[object, http.client.HTTPMessage]:
     parts = _segments(path)
     if not _host_ok(conn):
@@ -127,8 +136,10 @@ def _call(
         return GitLabError("moved" if kind == "refused" and project else kind)  # "refused" is a followed redirect
 
     headers = {"PRIVATE-TOKEN": token, "Accept": "application/json", "User-Agent": "agentflow"}
+    if data is not None:
+        headers["Content-Type"] = "application/json"
     for attempt in range(2):
-        request = urllib.request.Request(url, headers=headers, method="GET")
+        request = urllib.request.Request(url, data=data, headers=headers, method=method)
         status, reply_headers, raw = host_http.exchange(request, limit, fail, direct=port is not None)
         if 200 <= status < 300:
             if len(raw) > limit:
@@ -157,6 +168,26 @@ def get(
     """One `GET /api/v4/<path>`: the parsed JSON reply, or None for an empty 2xx. Each segment of `path` is quoted
     whole. Raises `GitLabError`; a bare string or an empty segment is a `ValueError`, raised before any request."""
     return _call(conn, token, path, query, limit)[0]
+
+
+def send(
+    conn: GitLabConnection,
+    token: str,
+    method: Literal["POST", "PUT"],
+    path: Sequence[str],
+    body: Mapping[str, object],
+) -> object:
+    """One `POST` or `PUT` of `body` as JSON: the parsed reply, or None for an empty 2xx, with `get`'s rules. It fails
+    closed on text: a value that isn't a `gitlab_text.Safe`, a `bool`, an `int`, or a plain `str` of a key in
+    `PLAIN_FIELDS` is a `ValueError` that names the key and never the value, raised before any request; so is another
+    method. A write is not safe to repeat: after `network` or `server` nobody knows whether GitLab did it."""
+    if method not in ("POST", "PUT"):
+        raise ValueError("`send` takes POST or PUT")
+    fields = dict(body)
+    for key, value in fields.items():
+        if type(value) not in (gitlab_text.Safe, bool, int) and not (type(value) is str and key in PLAIN_FIELDS):
+            raise ValueError(f"the value of {key!r} is not one that may be sent to GitLab")
+    return _call(conn, token, path, None, REPLY_MAX, method=method, data=json.dumps(fields).encode("utf-8"))[0]
 
 
 def pages(

@@ -40,7 +40,8 @@ class FakeGitLab:
 
     @property
     def requests(self) -> list[dict[str, Any]]:
-        """Each request that arrived: method, path (raw), query (raw) and token (a `PRIVATE-TOKEN` header came)."""
+        """Each request that arrived: method, path (raw), query (raw), token (a `PRIVATE-TOKEN` header came) and body
+        (the parsed JSON, or None)."""
         with self._lock:
             return list(self._requests)
 
@@ -68,9 +69,11 @@ class FakeGitLab:
 
             def _serve(self) -> None:
                 path, _, query = self.path.partition("?")
+                sent = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 with fake._lock:
                     fake._requests.append({"method": self.command, "path": path, "query": query,
-                                           "token": "PRIVATE-TOKEN" in self.headers})
+                                           "token": "PRIVATE-TOKEN" in self.headers,
+                                           "body": json.loads(sent) if sent else None})
                 scripted = fake._take(self.command, path)
                 body = scripted.body
                 if body is None:
