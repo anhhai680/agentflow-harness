@@ -44,7 +44,7 @@ Routes:
   (`resume`) or marks it done (`done`, which ends in the draft pull request) (D16).
   An approve body may carry `viewed: [{path, sha}]`, the revisions the page showed, recorded on `phase_approved` with `produced`, the newest revision of each artifact the phase made.
   An approve body may carry `constraint: true` (a boolean, else 400): the person lifts a constraint gate (`hitl.approve(constraint=True)`), judged against the run's own trusted config, not the dashboard's.
-  An action the run is not in a state for (a second approve, a live runner) answers 409 with the reason.
+  An action the run is not in a state for (a second approve, a live runner; all but pause and cancel on unaccepted commits, `accept.py`) answers 409 with the reason.
 - `GET /api/runs/<id>/sessions` (every agent session of the run) and `/sessions/<s…>/transcript?after=<byte>` (its
   transcript as turns, in whole-line pages of at most `dashboard.artifact_max_kb`).
 - `POST /api/backlog` (add a card: `lane`, `fields`, `after`, `to_phase`), `POST /api/backlog/start` (`module` or
@@ -162,7 +162,7 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from agentflow import (
-    activity,
+    accept, activity,
     backlog,
     backlog_file,
     config_edit,
@@ -1373,10 +1373,9 @@ class _Handler(BaseHTTPRequestHandler):
             return
         try:
             action = match.group(2)
-            if action == "approve":
-                result, go_on = _approve(run, body, self._ctx.cfg, self._ctx.repo)
-            else:
-                result, go_on = ACTIONS[action](run, body)
+            accept.refuse_unaccepted(run, self._ctx.cfg, action)
+            result, go_on = (_approve(run, body, self._ctx.cfg, self._ctx.repo) if action == "approve" else
+                             ACTIONS[action](run, body))
         except CONFLICTS as exc:
             self._error(409, str(exc))
             return

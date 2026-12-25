@@ -4,12 +4,14 @@ Pure: it reads no file, clock or `gh`, only what its callers hand it."""
 
 from __future__ import annotations
 
+import shlex
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from agentflow.hitl import clean_fact
 
-__all__ = ["Commit", "Found", "content_problem", "open_wave", "person_name", "person_problem"]
+__all__ = ["Commit", "Found", "command", "content_problem", "escaped", "listing", "open_wave", "person_name",
+           "person_problem"]
 
 
 @dataclass(frozen=True)
@@ -30,6 +32,44 @@ class Found:
     target: str | None  # target-branch tip a merge or fast-forward brought in
     forbidden: tuple[str, ...]  # forbidden paths among the commits' own paths
     unasked: tuple[str, ...]  # those no open plan task names
+    branch: str = ""  # the target branch
+    back: str = ""  # the last head the runner recorded that holds none of the commits
+    buried: bool = False  # a commit of the runner's sits on top of one of them
+
+
+def escaped(text: str) -> str:
+    """`text` with every unprintable character as a backslash escape, so git data cannot drive the terminal."""
+    return "".join(ch if ch.isprintable() else ch.encode("unicode_escape").decode("ascii") for ch in text)
+
+
+def _quoted(text: str) -> str:
+    """`text` as one shell word on one line; an unprintable character needs the `$'...'` of bash and zsh."""
+    if text.isprintable():
+        return shlex.quote(text)
+    inner = text.replace("\\", "\\\\").replace("'", "\\'")
+    return f"$'{escaped(inner)}'"
+
+
+def listing(found: Found) -> list[str]:
+    """What a person reads before they accept: each commit with its files, the target's part, the forbidden files."""
+    lines = ["Commits in the work tree that the runner did not make:"] if found.commits else []
+    for commit in found.commits:
+        mark = " (an agent may have made this)" if commit.in_session else ""
+        lines.append(f"  {commit.sha[:12]} {escaped(commit.author)}: {escaped(commit.subject)}{mark}")
+        lines += [f"    {escaped(path)}" for path in commit.paths]
+    if found.target:
+        lines.append(f"From origin/{escaped(found.branch)}: up to {found.target[:12]}")
+    if found.forbidden:
+        lines.append(f"Forbidden files, which agents may not touch: {', '.join(map(escaped, found.forbidden))}")
+    return lines
+
+
+def command(run_id: str, action: str, found: Found, rest: Sequence[str] = ()) -> str:
+    """The command that does `action` and accepts what `found` lists; `rest` is what goes after the run id."""
+    words = ["agentflow", action, run_id, *map(_quoted, rest), "--accept-commits", found.head]
+    for path in found.unasked:
+        words += ["--accept-forbidden", _quoted(path)]
+    return " ".join(words)
 
 
 def person_name(by: str) -> str:

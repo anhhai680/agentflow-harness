@@ -28,7 +28,7 @@ from agentflow.run_control import live_agents
 from agentflow.sources import parse_plan_text
 from agentflow.state import ENGINE_PIPELINES, Run
 
-__all__ = ["Refused", "accept", "find", "holds_any"]
+__all__ = ["Refused", "accept", "find", "holds_any", "offer", "refuse_unaccepted"]
 
 
 class Refused(hitl.NotWaiting):
@@ -81,16 +81,35 @@ def _matching(commits: tuple[Commit, ...], patterns: list[str]) -> tuple[str, ..
     return tuple(p for p in paths if any(path_matches(p, pattern) for pattern in patterns))
 
 
-def _asked(run: Run, cfg: Config, worktree: Path, base: str, listed: set[str]) -> set[str]:
-    """The forbidden files an open plan task names, from the plan at the last head the runner recorded that has none of
-    the `listed` commits in its history (a commit cannot ask for its own files, and a runner commit on top of it holds
-    its plan edit too). Empty when there is no such head or the plan cannot be read."""
-    repo = Path(run.repo)
+def _head_without(run: Run, worktree: Path, base: str, listed: set[str]) -> str | None:
+    """The last head the runner recorded that has none of the `listed` commits in its history, or None."""
     recorded = [str(e[HEAD_FIELDS[e["type"]]]) for e in run.events.read()
                 if e["type"] in HEAD_FIELDS and e.get(HEAD_FIELDS[e["type"]])]
     try:
-        sha = next((s for s in reversed(recorded)
-                    if listed.isdisjoint(_read(worktree, "rev-list", s, f"^{base}").split())), None)
+        return next((s for s in reversed(recorded)
+                     if listed.isdisjoint(_read(worktree, "rev-list", s, f"^{base}").split())), None)
+    except GitError:
+        return None
+
+
+def _buried(worktree: Path, base: str, every: Collection[str], listed: set[str]) -> bool:
+    """Whether a commit of the runner's (not among `every` unrecorded one) sits on top of one of the `listed` ones."""
+    above = set(listed)
+    for line in _read(worktree, "rev-list", "--topo-order", "--reverse", "--parents", "HEAD", f"^{base}").splitlines():
+        sha, *parents = line.split()
+        if not above.isdisjoint(parents):
+            if sha not in every:
+                return True
+            above.add(sha)
+    return False
+
+
+def _asked(run: Run, cfg: Config, sha: str | None) -> set[str]:
+    """The forbidden files an open plan task names, from the plan at `sha`, which `_head_without` chose (a commit cannot
+    ask for its own files, and a runner commit on top of it holds its plan edit too). Empty when there is no such head
+    or the plan cannot be read."""
+    repo = Path(run.repo)
+    try:
         path = run_plan(run, repo, cfg)["path"]
     except (NotFound, GitError, OSError, ValueError):
         return set()
@@ -116,9 +135,42 @@ def find(run: Run, cfg: Config) -> Found | None:
     sessions = _sessions(run)
     commits = tuple(_commit(worktree, sha, sessions) for sha in reversed(own))
     forbidden = _matching(commits, cfg.guardrails.forbidden_paths)
-    asked = _asked(run, cfg, worktree, base, {c.sha for c in commits}) if forbidden else set()
+    listed = {c.sha for c in commits}
+    clean = _head_without(run, worktree, base, listed)
+    asked = _asked(run, cfg, clean) if forbidden else set()
     return Found(head(worktree), runner_head(run) or base, commits, target, forbidden,
-                 tuple(p for p in forbidden if p not in asked))
+                 tuple(p for p in forbidden if p not in asked), branch=cfg.project.fork_from, back=clean or base,
+                 buried=_buried(worktree, base, set(every), listed))
+
+
+def offer(run: Run, cfg: Config) -> Found | None:
+    """`find` after a fetch of the target branch, so what a person is shown is what `accept` takes. A failed fetch
+    still lists; `accept` refuses then."""
+    spot = _spot(run)
+    if spot:
+        fetch_remote_branch(spot[0], cfg.project.fork_from)
+    return find(run, cfg)
+
+
+def refuse_unaccepted(run: Run, cfg: Config, action: str) -> None:
+    """Raise `Refused` with the command to run when `run` holds commits no one has accepted, for a surface that cannot
+    ask (the dashboard). `action` is the dashboard's name for it; `pause` and `cancel` continue nothing."""
+    if action in ("pause", "cancel") or not holds_any(run) or lock_state(run.dir) != "idle":
+        return
+    found = find(run, cfg)
+    if found is None:
+        return
+    verb, rest = action, []
+    if action in ("approve", "reject"):
+        waiting = run.state.get("waiting") or {}
+        target = waiting.get("phase") if waiting.get("kind") == "phase_approval" else waiting.get("key")
+        rest = [str(target or "<phase>")]
+        if action == "reject":
+            rest += ["--note", "<what to change>"]
+    elif action == "done":
+        verb, rest = "resume", ["--mark-done"]
+    raise Refused(f"{run.id} holds commits that are not accepted, which the dashboard cannot do. Run this in a "
+                  f"terminal: {accept_rules.command(run.id, verb, found, rest)}")
 
 
 def holds_any(run: Run) -> bool:

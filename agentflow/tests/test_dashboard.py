@@ -116,10 +116,9 @@ def ready(flow_repo, module: str = "crm", phase: str = "plan", lane: str = "feat
 def with_work(flow_repo, run: Run) -> Run:
     """Give `run` a checkout with one commit since its base, as `mark_done` needs."""
     base = flow_repo.head()
-    (flow_repo.root / "work.txt").write_text("work\n", encoding="utf-8")
-    run_git(flow_repo.root, "add", "-A")
-    run_git(flow_repo.root, "commit", "-q", "-m", "work")
+    run_git(flow_repo.root, "commit", "-q", "--allow-empty", "-m", "work")
     run.emit("run_updated", worktree=str(flow_repo.root), base_sha=base, branch="flow/feature/crm")
+    run.emit("step_committed", key="build/impl", sha=flow_repo.head(), summary="")  # the runner's own, not a person's
     return run
 
 

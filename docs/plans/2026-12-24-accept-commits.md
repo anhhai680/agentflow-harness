@@ -186,7 +186,7 @@ Texts, exact:
 - Target line: `From origin/<fork_from>: up to <12 characters of the sha>`
 - Decline: `Nothing was changed. To accept them: <command>` then `To take them out instead, put the branch back to <recorded sha> yourself, then run the command again.` For a buried commit the second line is `They sit under the runner's own commits, so taking them out means reverting them yourself.`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 | Test | Asserts |
 |---|---|
@@ -201,13 +201,13 @@ Texts, exact:
 | `test_a_run_with_nothing_to_accept_loads_no_config` | an unreadable pack config: `approve --no-continue` works as today |
 | `test_the_dashboard_refuses_with_the_command`, for approve, reject, answer, resume, done, retry | 409, the error holds `agentflow <action> <run>` and `--accept-commits <sha>`, no event; `pause` and `cancel` still work |
 
-- [ ] **Step 2: Run them.** `PYTEST agentflow/tests/test_accept_cli.py`. Expected: FAIL.
+- [x] **Step 2: Run them.** `PYTEST agentflow/tests/test_accept_cli.py`. Expected: FAIL.
 
-- [ ] **Step 3: Implement.** Each `cmd_*` calls `settle(run, args, cfg)` once `find_run` has returned and before it reads answers or acts; False returns 1. `settle` returns True at once when `holds_any` is False or the lock is not `idle` and no flag was given, and loads the config only after that. `cmd_resume` calls it before `mark_done`. An acceptance stands when the action after it is refused, and the error is printed as today. In `dashboard.py` call `refuse_unaccepted` inside the existing `try`, skipping `pause` and `cancel`, and pay for the lines from the module docstring.
+- [x] **Step 3: Implement.** Each `cmd_*` calls `settle(run, args, cfg)` once `find_run` has returned and before it reads answers or acts; False returns 1. `settle` returns True at once when `holds_any` is False or the lock is not `idle` and no flag was given, and loads the config only after that. `cmd_resume` calls it before `mark_done`. An acceptance stands when the action after it is refused, and the error is printed as today. In `dashboard.py` call `refuse_unaccepted` inside the existing `try`, skipping `pause` and `cancel`, and pay for the lines from the module docstring.
 
-- [ ] **Step 4: Run** the new file, `test_accept.py`, `test_constraint.py`, and in parallel `test_dashboard.py`. Expected: PASS. Then ruff, the gate, and `git diff --numstat main -- agentflow/dashboard.py` (added ≤ removed).
+- [x] **Step 4: Run** the new file, `test_accept.py`, `test_constraint.py`, and in parallel `test_dashboard.py`. Expected: PASS. Then ruff, the gate, and `git diff --numstat main -- agentflow/dashboard.py` (added ≤ removed).
 
-- [ ] **Step 5: Commit** "Offer a person's commits for acceptance on every command that continues a run".
+- [x] **Step 5: Commit** "Offer a person's commits for acceptance on every command that continues a run".
 
 ---
 
