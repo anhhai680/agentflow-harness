@@ -44,6 +44,9 @@ first queues the draft's builds (`queue_builds`), a rerun requeues the failed bu
 the non-check policies are recorded as `ci_policies` once per change, `checks_at` takes the pull request's url, and a
 pull request published with a `[WIP]` title (`ci_wip_published`) is marked ready with its own title back. There is no
 dependency review there.
+
+On GitLab nothing is watched until L3 reads its pipelines: the step marks the merge request ready at once and never
+merges it (`ci_unwatched_lane`, issue-280 Design section 5).
 """
 
 from __future__ import annotations
@@ -56,10 +59,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from agentflow import auto_merge, azure_checks, claim_sync, forge, overlays
+from agentflow import auto_merge, azure_checks, claim_sync, forge, integrations, overlays
 from agentflow.autonomy import AUTO_BY
 from agentflow.ci_evidence import EVIDENCE_GATE_SET, Judgement, ci_paths_changed, effective_ci_paths, judge, left_to_ci
 from agentflow.ci_target import target_red_note
+from agentflow.ci_unwatched_lane import CIUnwatchedLane
 from agentflow.config import PR_SYNC_PIPELINE, Config, Phase, Step
 from agentflow.conformance import probe_before_push, recheck, satisfied_by_ci
 from agentflow.flow_control import halted
@@ -102,7 +106,7 @@ def _failed_names(checks: list[Check]) -> list[str]:
     return sorted({c.name for c in failed_checks(checks)})
 
 
-class CILane:
+class CILane(CIUnwatchedLane):
     """`run_ci` for `lanes.Executor`; relies on its `cfg`, `run`, `worktree`, `run_agent_step` and
     `runner_commits_only` and `write_pr_body`."""
 
@@ -124,12 +128,15 @@ class CILane:
         link(self.run, self.cfg)  # a link that failed at `finish` gets another try; a no-op once `issue_linked` is logged
         ready = [i for i, e in enumerate(events) if e["type"] == "pr_marked_ready"]
         lane = str(self.run.state.get("pipeline") or "")
-        if ready and not (
+        unwatched = self.cfg.hosts.forge in integrations.GITLAB_KINDS
+        if ready and (unwatched or not (
             auto_merge.listed(self.cfg, lane)
             and not any(e["type"] in ("pr_merged", "auto_merge_skipped") for e in events[ready[-1] :])
-        ):
+        )):
             self.run.emit("step_finished", key=key, status="done", summary=f"ready for review: {url}")
             return "done"
+        if unwatched:
+            return self._ci_unwatched(key, url)
         first = True
 
         def again() -> None:
@@ -155,18 +162,6 @@ class CILane:
             outcome = self._auto_merge(phase, key, url)
             if outcome != "wait":
                 return outcome
-
-    def _ci_unwatched(self, key: str, url: str) -> Outcome:
-        """What the step did on Azure Repos before its CI was read: record once per pushed sha that no checks were
-        watched, then refresh the body and mark the pull request ready. No run takes it now (`run_ci` watches there
-        too); it stays, with the `ci_not_watched` event, for the log of a run that already recorded one."""
-        sha = self._pushed_sha()
-        if not any(e["type"] == "ci_not_watched" and e.get("sha") == sha for e in self.run.events.read()):
-            self.run.emit("ci_not_watched", key=key, sha=sha, reason=forge.AZURE_REPOS)
-        if self._ready(key, url) != "done":
-            return "stopped"
-        self.run.emit("step_finished", key=key, status="done", summary=f"ready for review: {url}")
-        return "done"
 
     def watch_ci(self, phase: Phase, step: Step, key: str, url: str, *,
                  each_round: Callable[[], None] | None = None) -> Literal["pass", "stopped"]:
@@ -637,7 +632,10 @@ class CILane:
             else:
                 host.mark_ready(self.worktree, url)
         except HostError as exc:
-            self._ci_raise("blocked", key, f"CI passed, but {url} could not be marked ready: {exc}")
+            sha = self._pushed_sha()
+            watched = not any(e["type"] == "ci_not_watched" and e.get("sha") == sha for e in self.run.events.read())
+            passed = "CI passed, but " if watched else ""
+            self._ci_raise("blocked", key, f"{passed}{url} could not be marked ready: {exc}")
             return "stopped"
         if not any(e["type"] == "pr_marked_ready" for e in self.run.events.read()):
             self.run.emit("pr_marked_ready", by=AUTO_BY, url=url, key=key)

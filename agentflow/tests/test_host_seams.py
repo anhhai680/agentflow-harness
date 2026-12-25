@@ -348,19 +348,19 @@ def _imports_azure_client(tree: ast.Module, client: set[str] = AZURE_CLIENT) -> 
     return False
 
 
-# -- the GitLab client is imported only by its doctor rows until runs exist (issue-279) --------------------------------
+# -- the GitLab client is imported only where a host needs it (issue-279, issue-280) -----------------------------------
 
 GITLAB_CLIENT = {"gitlab_http", "gitlab_auth"}
 
 
-def test_only_doctor_gitlab_imports_the_gitlab_client():
+def test_only_these_modules_import_the_gitlab_client():
     found = {
         path.name
         for path in _engine_modules()
         if path.name not in {"gitlab_http.py", "gitlab_auth.py"}
         and _imports_azure_client(ast.parse(path.read_text(encoding="utf-8")), GITLAB_CLIENT)
     }
-    assert found == {"doctor_gitlab.py"}
+    assert found == {"doctor_gitlab.py", "forge_gitlab.py", "git_auth.py"}
 
 
 def test_only_these_modules_import_the_azure_client():

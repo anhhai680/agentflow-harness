@@ -1,19 +1,22 @@
 """Native Windows, end to end (issue #237): the `windows` CI job's own tests. Every test here runs only on Windows.
 
 `init` on a pack-less toy repository, `validate`, `explain` and a dry run on the fixture pack, one full run of the
-fake agent that finishes, and the `sh` that gates run under. The rest of the suite runs on POSIX only."""
+fake agent that finishes, one on a GitLab repository with a token file, and the `sh` that gates run under. The rest of
+the suite runs on POSIX only."""
 
 from __future__ import annotations
 
 import sys
 from pathlib import Path
 
+import gitlab_fixture
 import pytest
 
 from agentflow import gates, lanes, platform_compat, platform_report, platform_run
 from agentflow.flow import main
 from agentflow.hitl import approve
 from conftest import run_git
+from fake_gitlab import FakeGitLab
 from test_pipeline import PIPE, PLAN, PLAN_PATH, begin, go
 from test_plug_and_play import toy
 
@@ -89,6 +92,14 @@ def test_a_full_fake_agent_run_finishes(pipe):
     assert ran and all(g["passed"] for g in ran if not g["skipped"])
     (degraded,) = pipe.events(run, "platform_degraded")
     assert degraded["guarantees"]
+
+
+def test_a_gitlab_run_with_a_file_token_finishes(flow_repo, monkeypatch):
+    with FakeGitLab() as served:
+        run, status = gitlab_fixture.file_token_run(flow_repo, monkeypatch, served)
+        assert status == "done", run.state["waiting"]
+        [mr] = served.mrs
+        assert mr["draft"] is False and mr["state"] == "opened"
 
 
 def test_shell_command_uses_git_for_windows_sh(tmp_path):

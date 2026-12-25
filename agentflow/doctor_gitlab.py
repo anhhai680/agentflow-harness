@@ -1,16 +1,18 @@
-"""The doctor's GitLab rows (issue-279, C10). `doctor.run_checks` imports this module only for a repository whose pair
+"""The doctor's GitLab rows (issue-279, C10), and last `gitlab git auth` (issue-280, C7): whether git, given the header
+the runner would give it, can read `origin`. `doctor.run_checks` imports this module only for a repository whose pair
 needs a GitLab switch."""
 
 from __future__ import annotations
 
+import os
 import re
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import forge, integrations, integrations_run, layers, token_store
+from agentflow import forge, git_auth, git_network, gitops, integrations, integrations_run, layers, token_store
 from agentflow.config import Config
-from agentflow.doctor import Check
+from agentflow.doctor import Check, _last_line, run_bounded
 from agentflow.doctor_integrations import gitlab_fix
 
 if TYPE_CHECKING:
@@ -24,6 +26,11 @@ DEVELOPER = 30
 OLDEST_VERSION = (15, 6)
 _OLDEST = ".".join(map(str, OLDEST_VERSION))
 _VERSION = re.compile(r"([0-9]{1,4})\.([0-9]{1,4})(?:\.[0-9]{1,4})?(?:-[A-Za-z0-9.]{1,32})?")
+GITLAB_GIT_FIX = ("check `token` and `git_auth` of {kind}.connections[{index}] in your user config, "
+                  "and that git can reach {hostname}")
+GIT_CA_FIX = "; for the certificate, point git's http.sslCAInfo at a file that holds the public CAs and your company's CA"
+GIT_CA_FIX_WINDOWS = ("; for the certificate, set git's http.sslBackend to schannel, "
+                      "or point http.sslCAInfo at your company's CA")
 
 
 def _today() -> date:
@@ -190,6 +197,40 @@ def _project_path(repo: Path) -> str:
     return "" if remote is None else f"{remote.owner}/{remote.name}"
 
 
+def _git_source(repo: Path) -> str:
+    """What the ok row names: the token's source, `credential manager`, or `ssh` when no header applies."""
+    source = git_auth.gitlab_source(repo)
+    if source is None:
+        return "ssh"
+    return "credential manager" if source == "credential_manager" else source
+
+
+def gitlab_git_row(repo: Path, conn: GitLabConnection) -> Check:
+    """`gitlab git auth`: `git ls-remote origin HEAD` with prompts off, given the header the runner would give it
+    (`gitops._origin_env`). It only reads, and the output is redacted before any of it is shown."""
+    from agentflow import gitlab_auth
+
+    name = "gitlab git auth"
+    fix = GITLAB_GIT_FIX.format(kind=conn.kind, index=conn.index, hostname=conn.hostname)
+    try:
+        env = gitops._origin_env(repo, {**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    except gitops.GitError as exc:
+        cause = exc.__cause__
+        if isinstance(cause, gitlab_auth.GitLabAuthError):
+            return Check(name, "fail", str(cause), cause.fix)
+        return Check(name, "fail", str(exc), fix)
+    code, output = run_bounded(["git", *git_network.network_args(repo, env), "ls-remote", "origin", "HEAD"], repo, env)
+    if code == 0:
+        return Check(name, "ok", f"git reads origin ({_git_source(repo)})")
+    redacted = git_auth.redact(output, env)
+    if "certificate" in redacted.lower() or "sec_e_" in redacted.lower():
+        fix += GIT_CA_FIX_WINDOWS if token_store.platform_name() == "win32" else GIT_CA_FIX
+    explained = git_auth.explain(redacted, env)
+    if explained != redacted:  # a refused token: the line in front says it all
+        return Check(name, "fail", explained.splitlines()[0], fix)
+    return Check(name, "fail", f"git could not read origin: {_last_line(redacted) or f'exit {code}'}", fix)
+
+
 def gitlab_checks(cfg: Config, repo: Path, on: integrations.Switches) -> list[Check]:
     """The `gitlab` rows. A row that cannot go on ends the list."""
     name = "gitlab connection"
@@ -217,4 +258,5 @@ def gitlab_checks(cfg: Config, repo: Path, on: integrations.Switches) -> list[Ch
     if row.status == "fail":
         return rows
     return [*rows, _scopes_row(conn, description, kind),
-            _project_row(conn, token, _project_path(repo), description), _version_row(conn, token)]
+            _project_row(conn, token, _project_path(repo), description), _version_row(conn, token),
+            gitlab_git_row(repo, conn)]

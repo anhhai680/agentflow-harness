@@ -1,7 +1,9 @@
-"""The doctor's GitLab rows (issue-279, L1, C10) and the `integrations` row for a GitLab repository (D19)."""
+"""The doctor's GitLab rows (issue-279, L1, C10; `gitlab git auth`, issue-280, C7) and the `integrations` row for a
+GitLab repository (D19)."""
 
 from __future__ import annotations
 
+import base64
 import os
 import ssl
 import stat
@@ -12,8 +14,10 @@ from datetime import date
 from pathlib import Path
 
 import pytest
+import test_git_auth_gitlab
 import yaml
 from conftest import ROOT, run_git, user_config_file
+from test_git_auth_gitlab import GL_SENTINEL
 
 from agentflow import (
     doctor_gitlab,
@@ -26,9 +30,9 @@ from agentflow import (
     token_store,
 )
 from agentflow.config import Config, load_config
-from agentflow.doctor import Check, render, run_checks
+from agentflow.doctor import Check, render, run_bounded, run_checks
+from agentflow.git_auth import GITLAB_REJECTED_LINE
 from agentflow.integrations import (
-    GITLAB_NOT_AVAILABLE,
     NO_GITLAB_CONNECTION_LINE,
     PARKED_LINE,
     Switches,
@@ -51,7 +55,9 @@ CONNECTIONS = {
     "gitlab_enterprise": {"hostname": "gitlab.contoso.com", "path": "fabrikam", "token": "env:GL_PAT"},
 }
 HOSTNAMES = {"gitlab": "gitlab.com", "gitlab_enterprise": "gitlab.contoso.com"}
-NOT_YET_FIX = "you can set up and check the connection now; runs come in a later version"
+
+# the real-git remote of the GitLab git tests, registered here under its own name
+gitlab_served = test_git_auth_gitlab.gitlab_served
 
 
 @pytest.fixture(autouse=True)
@@ -61,6 +67,21 @@ def fake(monkeypatch: pytest.MonkeyPatch):
         for name, value in fake_gitlab.env(served).items():
             monkeypatch.setenv(name, value)
         yield served
+
+
+@pytest.fixture(autouse=True)
+def git_call(monkeypatch: pytest.MonkeyPatch) -> types.SimpleNamespace:
+    """Autouse: the `git ls-remote` of `gitlab git auth` never leaves this machine. Records each call; `result` is what
+    git answers, and None runs the real git."""
+    call = types.SimpleNamespace(argvs=[], envs=[], result=(0, ""))
+
+    def run(argv, cwd, env=None):
+        call.argvs.append(argv)
+        call.envs.append(env)
+        return run_bounded(argv, cwd, env) if call.result is None else call.result
+
+    monkeypatch.setattr(doctor_gitlab, "run_bounded", run)
+    return call
 
 
 @pytest.fixture
@@ -142,7 +163,7 @@ def test_connected(host, tmp_cfg, repo):
     gitlab_user(host)
     integrations_row, rows = rows_of(tmp_cfg, repo)
     assert rows[0] == Check("gitlab connection", "ok", f"{HOSTNAMES[host]}/fabrikam ({host}.connections[0])")
-    assert integrations_row == Check("integrations", "warn", GITLAB_NOT_AVAILABLE, NOT_YET_FIX)
+    assert integrations_row == Check("integrations", "ok", f"forge {host}, tracker {host}")
 
 
 def test_the_token_row(tmp_cfg, repo):
@@ -223,7 +244,7 @@ def test_token_valid(change, status, part, tmp_cfg, repo, fake, monkeypatch):
     assert row.status == status and part in row.detail
     if not part and status == "ok":
         assert row.detail == "the token is accepted"  # a date that is no date is never shown
-    assert fake.requests[0] == {"method": "GET", "path": SELF, "query": "", "token": True}
+    assert fake.requests[0] == {"method": "GET", "path": SELF, "query": "", "token": True, "body": None}
     assert status != "fail" or len(fake.requests) == 1
 
 
@@ -280,7 +301,7 @@ def test_the_tls_fix(platform, parts, absent, tmp_cfg, repo, monkeypatch):
     assert all(part in row.fix for part in parts) and not any(part in row.fix for part in absent)
 
 
-def test_a_failing_row_ends_the_list(tmp_cfg, repo, fake, monkeypatch):
+def test_a_failing_row_ends_the_list(tmp_cfg, repo, fake, git_call, monkeypatch):
     origin(repo, URLS["gitlab"])
     gitlab_user("gitlab")
     monkeypatch.delenv("GL_PAT")
@@ -292,10 +313,11 @@ def test_a_failing_row_ends_the_list(tmp_cfg, repo, fake, monkeypatch):
     _, rows = rows_of(tmp_cfg, repo)
     assert (rows[-1].name, rows[-1].status) == ("gitlab token valid", "fail")
     assert [r["path"] for r in fake.requests] == [SELF]
+    assert git_call.argvs == []  # no `gitlab git auth` row either
 
 
 NAMES = ["gitlab connection", "gitlab token", "gitlab token valid", "gitlab scopes", "gitlab project",
-         "gitlab version"]
+         "gitlab version", "gitlab git auth"]
 PROJECT = "/api/v4/projects/fabrikam%2Fapi"
 MEMBER = f"{PROJECT}/members/all/7"
 VERSION = "/api/v4/version"
@@ -333,7 +355,8 @@ def test_all_green(host, project, quoted, tmp_cfg, repo, fake):
     rows = all_rows(tmp_cfg, repo, host, project)
     assert [(r.name, r.status) for r in rows] == [(name, "ok") for name in NAMES]
     assert rows[5].detail == "17.5.1"
-    assert fake.requests == [{"method": "GET", "path": path, "query": "", "token": True}
+    assert rows[6].detail == "git reads origin (env)"
+    assert fake.requests == [{"method": "GET", "path": path, "query": "", "token": True, "body": None}
                              for path in (SELF, f"/api/v4/projects/{quoted}", VERSION)]
 
 
@@ -438,7 +461,7 @@ def test_every_version_error_warns(code, tmp_cfg, repo, fake):
 
 @pytest.mark.parametrize("source", ["keychain", "file", "env:MY_GL_PAT"])
 def test_a_sentinel_stays_in_its_source(source, tmp_cfg, repo, fake, monkeypatch, capsys):
-    """With all six rows green, and again with a 401 whose body echoes the token: the token is in no row, output, argv of
+    """With all seven rows green, and again with a 401 whose body echoes the token: the token is in no row, output, argv of
     the keychain tool, or file under the state and config roots other than the token file."""
     sentinel = "GL-SENTINEL-SOURCE-8d2c"
     token_file = gitlab_auth.token_file(GitLabConnection(0, "gitlab", "gitlab.com", "fabrikam", source, "token"))
@@ -489,3 +512,114 @@ def test_nothing_from_a_reply_is_shown(tmp_cfg, repo, fake):
     rows = all_rows(tmp_cfg, repo)
     assert [r.name for r in rows] == NAMES
     assert marker not in repr(rows)
+
+
+ROW = "gitlab git auth"
+FIX = ("check `token` and `git_auth` of gitlab.connections[0] in your user config, "
+       "and that git can reach gitlab.com")
+CA_FIX = "; for the certificate, point git's http.sslCAInfo at a file that holds the public CAs and your company's CA"
+CA_FIX_WINDOWS = ("; for the certificate, set git's http.sslBackend to schannel, "
+                  "or point http.sslCAInfo at your company's CA")
+CERTIFICATE = ("fatal: unable to access 'https://gitlab.com/fabrikam/app.git/': "
+               "SSL certificate problem: unable to get local issuer certificate")
+
+
+def connection(token: str = "env:MY_GL", git_auth: str = "token") -> GitLabConnection:
+    return GitLabConnection(0, "gitlab", "gitlab.com", "fabrikam", token, git_auth)
+
+
+@pytest.fixture
+def served(gitlab_served, git_call, monkeypatch):
+    """A work repository whose real `origin` answers 401 without the header, read by the real git."""
+    monkeypatch.delenv("GIT_CONFIG_COUNT", raising=False)
+    monkeypatch.setenv("MY_GL", GL_SENTINEL)
+    git_call.result = None
+    return gitlab_served
+
+
+def faked_row(repo: Path) -> Check:
+    """The row of a connected `gitlab.com` repository whose git answers as `git_call` says."""
+    origin(repo, URLS["gitlab"])
+    gitlab_user("gitlab")
+    return doctor_gitlab.gitlab_git_row(repo, connection("env:GL_PAT"))
+
+
+def test_git_auth_ok_is_the_last_row(tmp_cfg, repo, served, fake, git_call):
+    green(fake, "/api/v4/projects/fabrikam%2Fapp")
+    rows = rows_of(tmp_cfg, served.work)[1]
+    assert [r.name for r in rows] == NAMES
+    assert rows[-1] == Check(ROW, "ok", "git reads origin (env)")  # the remote refuses a call without the header
+    assert git_call.argvs[-1][-3:] == ["ls-remote", "origin", "HEAD"]
+
+
+@pytest.mark.parametrize("git_auth, url, label", [
+    ("credential_manager", "https://gitlab.com/fabrikam/app.git", "credential manager"),
+    ("token", "git@gitlab.com:fabrikam/app.git", "ssh"),
+])
+def test_git_auth_without_the_header(git_auth, url, label, served, git_call, monkeypatch):
+    test_git_auth_gitlab.write_gitlab_user(git_auth=git_auth)
+    monkeypatch.setattr(integrations_run, "_origin_url", lambda repo: url)
+    run_git(served.work, "remote", "set-url", "origin", str(served.bare))  # what git itself reads, with no login
+    row = doctor_gitlab.gitlab_git_row(served.work, connection(git_auth=git_auth))
+    assert row == Check(ROW, "ok", f"git reads origin ({label})")
+    assert not [name for name in git_call.envs[-1] if name.startswith("GIT_CONFIG_")]
+
+
+def test_git_auth_fails_on_a_rejected_token(served, monkeypatch):
+    monkeypatch.setenv("MY_GL", "wrongtoken0123")
+    row = doctor_gitlab.gitlab_git_row(served.work, connection())
+    assert row == Check(ROW, "fail", GITLAB_REJECTED_LINE.format(who="gitlab.com/fabrikam"), FIX)
+
+
+def test_git_auth_fails_on_a_host_that_cannot_be_reached(served):
+    run_git(served.work, "remote", "set-url", "origin", "http://127.0.0.1:1/repo.git")  # a closed port
+    row = doctor_gitlab.gitlab_git_row(served.work, connection())
+    assert (row.name, row.status, row.fix) == (ROW, "fail", FIX)
+    assert row.detail.startswith("git could not read origin: fatal: unable to access 'http://127.0.0.1:1/repo.git/'")
+
+
+def test_git_auth_fails_on_an_untrusted_certificate(repo, git_call, monkeypatch):
+    monkeypatch.setattr(token_store, "platform_name", lambda: "linux")
+    git_call.result = (128, CERTIFICATE)
+    assert faked_row(repo) == Check(ROW, "fail", f"git could not read origin: {CERTIFICATE}", FIX + CA_FIX)
+
+
+@pytest.mark.parametrize("platform, part", [("darwin", CA_FIX), ("linux", CA_FIX), ("win32", CA_FIX_WINDOWS)])
+@pytest.mark.parametrize("output", [
+    CERTIFICATE, "fatal: CERTIFICATE verify failed", "fatal: schannel: sec_e_untrusted_root (0x80090325)",
+])
+def test_the_certificate_fix(output, platform, part, repo, git_call, monkeypatch):
+    monkeypatch.setattr(token_store, "platform_name", lambda: platform)
+    git_call.result = (128, output)
+    fix = faked_row(repo).fix
+    assert fix == FIX + part
+    assert "sslverify" not in fix.lower() and "no_verify" not in fix.lower()
+
+
+def test_git_auth_that_cannot_make_the_header_runs_no_git(repo, git_call, monkeypatch):
+    monkeypatch.delenv("GL_PAT")
+    row = faked_row(repo)
+    assert (row.name, row.status) == (ROW, "fail")
+    assert "GL_PAT" in row.detail and "GL_PAT" in row.fix
+    assert git_call.argvs == []
+
+
+def test_git_auth_never_shows_the_token(tmp_cfg, repo, fake, git_call):
+    token = "GL-SENTINEL-TOKEN-4b1e"  # the `repo` fixture's GL_PAT
+    basic = base64.b64encode(f"oauth2:{token}".encode()).decode("ascii")
+    forms = [token, f"oauth2:{token}", basic, basic.rstrip("=")]
+    git_call.result = (128, f"fatal: unable to access: {' '.join(forms)}")
+    green(fake)
+    origin(repo, "https://gitlab.com/fabrikam/api.git")
+    gitlab_user("gitlab")
+    checks = run_checks(load(tmp_cfg), repo)
+    row = [c for c in checks if c.name == ROW][0]
+    assert row.status == "fail" and "[redacted]" in row.detail
+    shown = repr(checks) + render(checks)
+    assert not [form for form in forms if form in shown]
+
+
+def test_git_auth_never_prompts(repo, git_call, monkeypatch):
+    monkeypatch.setenv("GIT_TERMINAL_PROMPT", "1")
+    faked_row(repo)
+    assert git_call.envs[-1]["GIT_TERMINAL_PROMPT"] == "0"

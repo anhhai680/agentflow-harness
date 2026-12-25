@@ -1,0 +1,355 @@
+"""The GitLab forge, for gitlab.com and self-managed GitLab (issue-280, C4 and Design §1 and §3).
+
+An actor module, imported only inside `forge.for_repo` when the pair's switch is on. Every request goes through
+`gitlab_http`, and all text that is written through `gitlab_text`, at the last moment. This module runs no process. A
+merge request URL is untrusted input: it is checked against the repository's own `origin` before any token read or
+request, and the URL handed back is built from `origin` and the integer `iid` of a reply, never taken from a reply.
+
+`GitLabForge` does nothing at construction. `origin` and the connection are resolved once, on first use, and the token is
+a local of each call. What pipelines (L3) and merging (L4) need raises a fixed text and never returns a made-up result.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import re
+import urllib.parse
+from collections.abc import Iterator, Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from agentflow import gitlab_auth, gitlab_checks, gitlab_http, gitlab_text, integrations, integrations_run, layers
+from agentflow.forge import GITLAB, Check, CommitChecks, HostError, MergeState, Policy, PrRef, Remote, Requeue
+
+if TYPE_CHECKING:
+    from agentflow.config import Config
+    from agentflow.integrations_gitlab import GitLabConnection
+
+NOT_GITLAB_ORIGIN = "origin is not a GitLab remote of this repository's host, so agentflow will not call GitLab for it."
+OTHER_PROJECT_URL = "That merge request URL is not one of this repository's, so agentflow will not use it."
+NOT_ON_GITLAB = "That call is for Azure Repos only, so agentflow does not make it on GitLab."
+MR_NOT_OPEN = "That merge request is not open, so agentflow will not mark it ready."
+BODY_UNREADABLE = "The merge request description file could not be read."
+
+_IID = r"[1-9][0-9]{0,18}"
+_ID_MAX = 10**19
+_TAIL = re.compile(rf"/-/merge_requests/(?P<id>{_IID})\Z")
+_NOTHING = re.compile(r"(?!)")  # the URL pattern of a repository whose `origin` is not on this GitLab
+_SHA = re.compile(r"[0-9a-fA-F]{40}")
+_STATE = {"opened": "OPEN", "locked": "OPEN", "closed": "CLOSED", "merged": "MERGED"}
+
+
+def _refused() -> gitlab_http.GitLabError:
+    return gitlab_http.GitLabError("refused")
+
+
+def _positive(value: object) -> int | None:
+    """`value` when it is a positive integer and no boolean, else None."""
+    if not isinstance(value, int) or isinstance(value, bool) or not 0 < value < _ID_MAX:
+        return None
+    return value
+
+
+def _sha(value: object) -> str:
+    """A 40-hex sha, lower-cased; anything else is `GitLabError("refused")`."""
+    if not isinstance(value, str) or _SHA.fullmatch(value) is None:
+        raise _refused()
+    return value.lower()
+
+
+def _read_body(body_file: Path) -> str:
+    try:
+        return Path(body_file).read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        raise HostError(BODY_UNREADABLE) from None
+
+
+class GitLabForge:
+    def __init__(self, repo: Path, cfg: Config) -> None:
+        self.name: str = cfg.hosts.forge  # `gitlab` or `gitlab_enterprise`
+        self._repo = repo
+        self._cfg = cfg
+        self._resolved: tuple[Remote, GitLabConnection] | None = None
+
+    # ------------------------------------------------------------------ resolution
+
+    def _remote(self) -> Remote:
+        """`origin`'s remote on this pair's kind of host, else `NOT_GITLAB_ORIGIN`. It reads no token, and the user file
+        only to know the self-managed hosts, so a `gitlab.com` origin needs no user file. Once `_where` has resolved it,
+        it is that one."""
+        if self._resolved is not None:
+            return self._resolved[0]
+        url = integrations_run._origin_url(self._repo)
+        remote = Remote.parse(url)
+        if remote is None or remote.host != GITLAB:
+            try:
+                remote = Remote.parse(url, integrations_run.enterprise_hosts(), integrations_run.gitlab_hosts())
+            except layers.LayerError as exc:
+                raise HostError(str(exc)) from None
+        if remote is None or remote.host != self.name:
+            raise HostError(NOT_GITLAB_ORIGIN)
+        return remote
+
+    def _where(self) -> tuple[Remote, GitLabConnection]:
+        """`origin`'s remote and the user's connection for it, resolved once per object."""
+        if self._resolved is None:
+            remote = self._remote()
+            try:
+                conn = integrations_run.gitlab_connection_for(self._repo, self._cfg)
+            except layers.LayerError as exc:
+                raise HostError(str(exc)) from None
+            if conn is None:
+                raise HostError(integrations.NO_GITLAB_CONNECTION_LINE[self.name])
+            self._resolved = (remote, conn)
+        return self._resolved
+
+    @contextlib.contextmanager
+    def _session(self) -> Iterator[tuple[GitLabConnection, str]]:
+        """The connection and its token, for one method. A refused token leaves the cache, so the next call reads it."""
+        conn = self._where()[1]
+        token = gitlab_auth.token(conn)
+        try:
+            yield conn, token
+        except gitlab_http.GitLabError as exc:
+            if exc.kind == "auth":
+                gitlab_auth.drop_cached(conn)
+            raise
+
+    def _project(self) -> str:
+        """`origin`'s whole project path, which the client quotes as one segment."""
+        remote = self._where()[0]
+        return f"{remote.owner}/{remote.name}"
+
+    def _mrs(self, *more: str) -> list[str]:
+        return ["projects", self._project(), "merge_requests", *more]
+
+    @staticmethod
+    def _web_path(remote: Remote) -> str:
+        parts = [*remote.owner.split("/"), remote.name]
+        return f"https://{remote.hostname}/{'/'.join(urllib.parse.quote(part, safe='') for part in parts)}"
+
+    def _url(self, iid: int) -> str:
+        return f"{self._web_path(self._where()[0])}/-/merge_requests/{iid}"
+
+    def _iid(self, url: str) -> int:
+        """The `iid` of `url`, which must be one of this repository's merge requests (else `OTHER_PROJECT_URL`)."""
+        self._where()
+        match = self.pr_url_pattern().fullmatch(url) if isinstance(url, str) else None
+        if match is None:
+            raise HostError(OTHER_PROJECT_URL)
+        return int(match["iid"])
+
+    # ------------------------------------------------------------------ reads
+
+    def _read(self, conn: GitLabConnection, token: str, iid: int) -> dict:
+        reply = gitlab_http.get(conn, token, self._mrs(str(iid)))
+        if not isinstance(reply, dict) or _positive(reply.get("iid")) != iid:
+            raise _refused()
+        return reply
+
+    def _get(self, url: str) -> tuple[int, dict]:
+        iid = self._iid(url)
+        with self._session() as (conn, token):
+            return iid, self._read(conn, token, iid)
+
+    def pr_head(self, wt: Path, url: str) -> str:
+        sha = self._get(url)[1].get("sha")
+        return "" if sha is None else _sha(sha)
+
+    def pr_merge_state(self, wt: Path, url: str, *, policies: bool = False) -> MergeState:
+        iid, mr = self._get(url)
+        title, state, draft, source = (mr.get(key) for key in ("title", "state", "draft", "source_branch"))
+        if (
+            not isinstance(title, str)
+            or not isinstance(state, str)
+            or state not in _STATE
+            or not isinstance(draft, bool)
+            or not isinstance(source, str)
+        ):
+            raise _refused()
+        mergeable, merge_state = gitlab_checks.merge_state(mr)
+        return MergeState(
+            mergeable=mergeable,
+            merge_state=merge_state,
+            head=_sha(mr.get("sha")),
+            title=gitlab_text.strip_draft(title),
+            number=iid,
+            state=_STATE[state],
+            draft=draft,
+            branch=source,
+        )
+
+    def pr_mergeable(self, wt: Path, url: str) -> str:
+        try:
+            return self.pr_merge_state(wt, url).mergeable
+        except HostError:
+            return "UNKNOWN"
+
+    # ------------------------------------------------------------------ the draft and its description
+
+    def create_draft_pr(
+        self, wt: Path, base: str, branch: str, title: str, body_file: Path, *, work_item: str | None = None
+    ) -> str:
+        """Open the draft, or take over the runner's own earlier one. `work_item` is ignored, as on GitHub."""
+        body = _read_body(body_file)
+        with self._session() as (conn, token):
+            sent = {
+                "source_branch": branch,
+                "target_branch": base,
+                "title": gitlab_text.title(title, draft=True),
+                "description": gitlab_text.safe(body),
+                "remove_source_branch": False,
+            }
+            try:
+                reply = gitlab_http.send(conn, token, "POST", self._mrs(), sent)
+            except gitlab_http.GitLabError as exc:
+                if exc.kind != "conflict":
+                    raise
+                return self._adopt(conn, token, base, branch, body, exc)
+            iid = _positive(reply.get("iid")) if isinstance(reply, dict) else None
+            if iid is None or reply.get("draft") is not True:
+                raise _refused()
+            return self._url(iid)
+
+    def _adopt(
+        self,
+        conn: GitLabConnection,
+        token: str,
+        base: str,
+        branch: str,
+        body: str,
+        conflict: gitlab_http.GitLabError,
+    ) -> str:
+        """A refused create is answered by the runner's own earlier draft: the only open merge request of the two
+        branches, from the project itself, still a draft and opened by the token's user. It gets the current
+        description. Anything else is the conflict."""
+        try:
+            query = {"state": "opened", "source_branch": branch, "target_branch": base}
+            found = gitlab_http.pages(conn, token, self._mrs(), query=query)
+            user = gitlab_http.get(conn, token, ["user"])
+        except gitlab_http.GitLabError as exc:
+            if exc.kind == "auth":
+                gitlab_auth.drop_cached(conn)
+            raise conflict from None
+        mine = _positive(user.get("id")) if isinstance(user, dict) else None
+        entry = found[0] if len(found) == 1 else None
+        if mine is None or not isinstance(entry, dict) or entry.get("draft") is not True:
+            raise conflict
+        author = entry.get("author")
+        source = _positive(entry.get("source_project_id"))
+        iid = _positive(entry.get("iid"))
+        if (
+            iid is None
+            or source is None
+            or source != _positive(entry.get("target_project_id"))
+            or not isinstance(author, dict)
+            or _positive(author.get("id")) != mine
+        ):
+            raise conflict
+        self._put_description(conn, token, iid, body)
+        return self._url(iid)
+
+    def _put_description(self, conn: GitLabConnection, token: str, iid: int, body: str) -> None:
+        gitlab_http.send(conn, token, "PUT", self._mrs(str(iid)), {"description": gitlab_text.safe(body)})
+
+    def update_pr_body(self, wt: Path, url: str, body_file: Path) -> None:
+        iid = self._iid(url)  # refuses another repository's URL before any token is read
+        body = _read_body(body_file)
+        with self._session() as (conn, token):
+            self._put_description(conn, token, iid, body)
+
+    def body_thread(self, wt: Path, url: str) -> str:
+        """`""`: a description is never cut, so there is no second copy of it."""
+        return ""
+
+    # ------------------------------------------------------------------ writes
+
+    def comment(self, wt: Path, url: str, body: str) -> None:
+        """One note. It is never retried: a repeat would be a second note."""
+        iid = self._iid(url)
+        with self._session() as (conn, token):
+            path = self._mrs(str(iid), "notes")
+            gitlab_http.send(conn, token, "POST", path, {"body": gitlab_text.safe(body)})
+
+    def mark_ready(self, wt: Path, url: str, *, title: str | None = None) -> None:
+        """Drop the draft prefix of an open merge request, keeping the title it has now."""
+        if title is not None:
+            raise HostError(NOT_ON_GITLAB)
+        iid = self._iid(url)
+        with self._session() as (conn, token):
+            mr = self._read(conn, token, iid)
+            state, draft, current = mr.get("state"), mr.get("draft"), mr.get("title")
+            if not isinstance(state, str):
+                raise _refused()
+            if state != "opened":
+                raise HostError(MR_NOT_OPEN)
+            if draft is False:
+                return
+            if draft is not True or not isinstance(current, str):
+                raise _refused()
+            sent = {"title": gitlab_text.title(current, draft=False)}
+            reply = gitlab_http.send(conn, token, "PUT", self._mrs(str(iid)), sent)
+            if not isinstance(reply, dict) or reply.get("draft") is not False:
+                raise _refused()
+
+    # ------------------------------------------------------------------ links
+
+    def pr_url_pattern(self) -> re.Pattern[str]:
+        """This repository's own merge request URLs, letter case ignored; it matches nothing when `origin` is not on this
+        GitLab. Never raises and reads no token."""
+        try:
+            remote = self._remote()
+        except HostError:
+            return _NOTHING
+        prefix = re.escape(f"{self._web_path(remote)}/-/merge_requests/")
+        return re.compile(f"{prefix}(?P<iid>{_IID})", re.IGNORECASE | re.ASCII)  # ASCII: no look-alike letters
+
+    def pr_ref(self, url: str) -> PrRef | None:
+        match = _TAIL.search(url) if isinstance(url, str) else None
+        if match is None:
+            return None
+        return PrRef(match["id"], url if self.pr_url_pattern().fullmatch(url) else "")
+
+    # ------------------------------------------------------------------ Azure Repos only
+
+    def policies(self, wt: Path, url: str) -> list[Policy] | None:
+        return None
+
+    def requeue(self, wt: Path, url: str, evaluation: str) -> Requeue:
+        raise HostError(NOT_ON_GITLAB)
+
+    def publish_wip(self, wt: Path, url: str, title: str) -> None:
+        raise HostError(NOT_ON_GITLAB)
+
+    # ------------------------------------------------------------------ pipelines (L3) and merging (L4): not built
+
+    def checks(self, wt: Path, url: str) -> list[Check] | None:
+        raise HostError(integrations.GITLAB_NO_CI)
+
+    def checks_at(self, wt: Path, sha: str, *, url: str = "") -> CommitChecks:
+        return CommitChecks(None, None)  # "couldn't be read": this method never raises
+
+    def job_of(self, check: Check) -> str | None:
+        return None
+
+    def failed_log(self, wt: Path, check: Check) -> str:
+        raise HostError(integrations.GITLAB_NO_CI)
+
+    def rerun(self, wt: Path, checks: Sequence[Check]) -> None:
+        raise HostError(integrations.GITLAB_NO_CI)
+
+    def merge(
+        self, wt: Path, url: str, sha: str, method: str, title: str, number: int, trailer: str, *, transition: bool = False
+    ) -> None:
+        raise HostError(integrations.GITLAB_NO_MERGE)
+
+    def merged_branches(self, wt: Path, limit: int) -> set[str]:
+        raise HostError(integrations.GITLAB_NO_MERGE)
+
+    def branch_merged(self, wt: Path, branch: str) -> bool:
+        raise HostError(integrations.GITLAB_NO_MERGE)
+
+
+def forge_for(repo: Path, cfg: Config) -> GitLabForge:
+    """A new `GitLabForge`: no process, file, `origin`, token or request."""
+    return GitLabForge(repo, cfg)

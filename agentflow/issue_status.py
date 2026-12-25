@@ -44,14 +44,16 @@ def _ghe_owed(run: Run, cfg: Config | None) -> bool:
 
 def _host(run: Run, cfg: Config | None) -> tracker.Tracker:
     """The run's tracker. A tracker whose switch is off raises `integrations.HostOff`, as `tracker.for_repo` does. A
-    GitHub Enterprise run with no `cfg` sends nothing: without a config its connection is unknown, so it raises
-    `HostError(GHE_NO_CONFIG_LINE)` and never falls back to GitHub."""
+    GitHub Enterprise or GitLab run with no `cfg` sends nothing: without a config its connection is unknown, so it
+    raises `HostError` (`GHE_NO_CONFIG_LINE`, `integrations.GITLAB_NO_CONFIG`) and never falls back to GitHub."""
     if cfg is None:
         from agentflow import config_trust  # here: it imports config, which imports `integrations_run`
 
         hosts = config_trust.run_hosts(run)
         if integrations.GHE in (hosts.forge, hosts.tracker):
             raise HostError(GHE_NO_CONFIG_LINE)
+        if hosts.forge in integrations.GITLAB_KINDS:  # a GitLab forge and tracker always go together
+            raise HostError(integrations.GITLAB_NO_CONFIG)
         # no config could be loaded: the live switches decide, and an unreadable user file fails closed
         try:
             if not integrations_run.switches().github:
@@ -78,6 +80,8 @@ def _add_label(run: Run, number: str, label: str, cfg: Config | None = None) -> 
         host = _host(run, cfg)  # a host whose switch is off raises `HostOff`: a recorded failure
     except HostError as exc:
         _failed(run, "mark", exc)
+        return False
+    if integrations_run.tracker_unbuilt(run, host, "add_label"):
         return False
     try:
         host.add_label(run.repo, number, label)
@@ -155,8 +159,10 @@ def mark(cfg: Config, run: Run) -> None:
         try:
             path = run.dir / COMMENT_FILE
             safeio.write_text(path, body)
-            tracker.for_repo(run.repo, cfg).comment(run.repo, number, path)
-            commented = True
+            host = tracker.for_repo(run.repo, cfg)
+            if not integrations_run.tracker_unbuilt(run, host, "comment"):
+                host.comment(run.repo, number, path)
+                commented = True
         except (HostError, OSError, ValueError) as exc:
             _failed(run, "comment", exc)
     run.emit("issue_marked", issue=number, label=label, commented=commented)
@@ -181,6 +187,8 @@ def release(run: Run, cfg: Config | None = None) -> None:
         return
     try:
         host = _host(run, cfg)
+        if integrations_run.tracker_unbuilt(run, host, "remove_label"):
+            return
         host.remove_label(run.repo, number, label)
     except integrations.HostOff as exc:
         if exc.host in ("github", integrations.GHE):  # the host is off: the label stays until the sweep is let in
@@ -223,6 +231,8 @@ def link(run: Run, cfg: Config | None = None) -> None:
     epic = bool(params.get("issue_epic")) and not _boards(cfg)  # a relation never completes a work item
     try:
         host = _host(run, cfg)
+        if integrations_run.tracker_unbuilt(run, host, "comment" if epic else "link_pr"):
+            return
         how = _comment_link(run, number, url, host) if epic else host.link_pr(run.repo, number, url)
     except (HostError, OSError, ValueError, RecursionError) as exc:  # RecursionError: absurdly nested JSON
         _failed(run, "link", exc)

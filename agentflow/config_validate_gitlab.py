@@ -1,9 +1,9 @@
 """Part of `config_validate`: the GitLab checks (issue-279, Design §5): the personal keys, the connections' shape, a
-hostname GitHub Enterprise also has, the switch that needs a connection, the keychain tool and the vuln keys a GitLab
-forge cannot have. Nothing here reads a token."""
+hostname GitHub Enterprise also has, the switch that needs a connection, the keychain tool, the vuln keys a GitLab
+forge cannot have and the settings a later slice builds (issue-280, C8). Nothing here reads a token."""
 from __future__ import annotations
 
-from agentflow import integrations, integrations_gitlab, layers
+from agentflow import integrations, integrations_gitlab, layers, work_source
 from agentflow.config_validate_rules import _keychain_problem
 
 NEEDS_ONE = {
@@ -12,6 +12,14 @@ NEEDS_ONE = {
 }
 IN_PACK = "is a personal setting a pack may never hold; put it in your user config"
 SHARED_HOSTNAME = "is also a GitHub Enterprise connection's hostname; remove it from one of the two lists"
+LATER_RESIDUAL = ("must be human or carry on a GitLab forge: filing findings as GitLab issues is not available in this "
+                  "version yet")
+LATER_EVIDENCE = "must be local on a GitLab forge: reading GitLab pipelines is not available in this version yet"
+LATER_AUTO_MERGE = "must be empty on a GitLab forge: merging a GitLab merge request is not available in this version yet"
+LATER_KEEP_MERGEABLE = ("must be empty on a GitLab forge: keeping GitLab merge requests mergeable is not available in "
+                        "this version yet")
+LATER_CLAIM_REF = ("must be branch on a GitLab forge: GitLab does not document that it keeps refs/agentflow/claims over "
+                   "git")
 
 
 class _GitLabChecks:
@@ -19,6 +27,7 @@ class _GitLabChecks:
         """`gitlab.*` and `gitlab_enterprise.*`, whichever the switches say: the shape is always checked, the token
         source and the need for one connection only while the switch is on."""
         self.gitlab_vuln()
+        self.gitlab_later()
         for kind in integrations.GITLAB_KINDS:
             for key in ("enabled", "connections"):
                 origin = layers.origin_of(self.cfg.layer_origins, f"{kind}.{key}")
@@ -58,3 +67,19 @@ class _GitLabChecks:
         ):
             if wanted:
                 self.error(path, azure_text.replace("Azure Repos", "a GitLab forge"))
+
+    def gitlab_later(self) -> None:
+        """C8: the settings on a GitLab forge that a later slice builds, whichever the switches say."""
+        cfg = self.cfg
+        if cfg.hosts.forge not in integrations.GITLAB_KINDS:
+            return
+        for path, wanted, message in (
+            ("autonomy.residual_findings", cfg.autonomy.get("residual_findings") == "issue", LATER_RESIDUAL),
+            ("verify.evidence", cfg.verify.evidence == "ci", LATER_EVIDENCE),
+            ("ci.auto_merge", cfg.ci.get("auto_merge"), LATER_AUTO_MERGE),
+            ("ci.keep_mergeable", cfg.ci.get("keep_mergeable"), LATER_KEEP_MERGEABLE),
+            ("backlog.claim_ref", cfg.backlog.claims and work_source.kind(cfg) == "backlog"
+             and cfg.backlog.claim_ref != "branch", LATER_CLAIM_REF),
+        ):
+            if wanted:
+                self.error(path, message)

@@ -16,7 +16,7 @@ from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from agentflow import finished, forge, pack, platform_compat, route, sources, vuln_bump, work_source
+from agentflow import finished, forge, integrations, pack, platform_compat, route, sources, vuln_bump, work_source
 from agentflow.config import ON_UNKNOWN_VALUES, Config, Phase, Step, check_lane, for_lane, resolve_model
 from agentflow.doubt import RECONCILE_ONLY
 from agentflow.forge import HostError
@@ -290,6 +290,11 @@ def _merged_heads(ctx: Ctx) -> set[str]:
     return forge.for_repo(ctx.repo, ctx.cfg).merged_branches(ctx.repo, 200)
 
 
+def _merge_unknown(ctx: Ctx, exc: HostError) -> str:
+    """Why "is it merged?" is unknown. A GitLab repository never runs `gh`, so its reason does not name it."""
+    return str(exc) if ctx.cfg.hosts.forge in integrations.GITLAB_KINDS else f"gh failed: {exc}"
+
+
 def _modules_done(spec: dict, ctx: Ctx) -> tuple[bool | None, str]:
     """Whether every module the run's module depends on (in the pack's work source) is done: recorded done by the
     last assessment or by hand (`finished.recorded`, whatever the reason), else with a merged pull request. `gh` is
@@ -321,7 +326,7 @@ def _modules_done(spec: dict, ctx: Ctx) -> tuple[bool | None, str]:
     try:
         heads = _merged_heads(ctx)
     except HostError as exc:
-        return None, f"gh failed: {exc}"
+        return None, _merge_unknown(ctx, exc)
     template = ctx.cfg.project.branch.replace("{lane}", "feature")
     unmerged = [
         dep
@@ -354,7 +359,7 @@ def _branch_merged(spec: dict, ctx: Ctx) -> tuple[bool | None, str]:
     try:
         merged = forge.for_repo(ctx.repo, ctx.cfg).branch_merged(ctx.repo, branch)
     except HostError as exc:
-        return None, f"gh failed: {exc}"
+        return None, _merge_unknown(ctx, exc)
     return merged, f"{branch} {'is merged' if merged else 'has no merged pull request'}"
 
 

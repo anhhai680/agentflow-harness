@@ -32,7 +32,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Literal, TextIO
 
-from agentflow import doubt, route, safeio, sources, vuln, vuln_batch
+from agentflow import doubt, integrations, route, safeio, sources, vuln, vuln_batch
 from agentflow.conditions import Ctx, evaluate, fmt, paths_read
 from agentflow.commit_checks import runner_head
 from agentflow.config import RECONCILE_CHANGED, Config, Phase, Step, for_lane, resolve_turn_cap
@@ -926,8 +926,10 @@ class StepControl:
             self._say(f"{indent}{key}: git commit -m {shlex.quote(fmt(step.message or 'Step ' + key, self.ctx))}")
         elif step.type == "finish":
             base = self.cfg.project.fork_from
+            opens = (f"open a draft merge request into {base}" if self.cfg.hosts.forge in integrations.GITLAB_KINDS
+                     else f"gh pr create --draft --base {base} --head <branch>")
             self._say(f"{indent}{key}: git pull --no-commit origin {base}; check the result; git push -u origin <branch>; "
-                      f"gh pr create --draft --base {base} --head <branch>")
+                      f"{opens}")
             if step.sync is not None:
                 self._say(f"{indent}  (conflicts, or a failing check on the merged tree, go to {key}/{step.sync.id}-N)")
                 self._dry_agent(phase, step.sync, f"{key}/{step.sync.id}-1", indent + "  ", {"sync_report": "(the conflicted files)"})

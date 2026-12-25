@@ -433,10 +433,10 @@ Each slice is one PR on the feature lane, with its own version bump.
 |---|---|---|
 | **L0** shared code | `host_http.py` and `token_store.py`; Azure and GitHub Enterprise use them; no GitLab code; `github_auth.py` is untouched | no behaviour change; the existing tests pass, and `test_token_store.py` passes in CI's `windows` job |
 | **L1** switches and settings | both switches, connections, `validate`, tokens, the client, token floor, parking, the first six doctor rows; runs are refused until L2 | defaults change nothing but the token floor (section 7) and `gitlab.com` parking (section 2); doctor is green on the fake server; `keychain` is refused on native Windows; the client and token tests pass in CI's `windows` job |
-| **L2** forge: open the MR | git auth, draft MR, description, notes, ready, merge state, links, the quick-action guard | a run without CI ends with a ready MR, on native Windows too (CI's `windows` job) |
+| **L2** forge: open the MR | git auth, draft MR, description, notes, ready, merge state, links, the quick-action guard, the two claim rules (D28); the `ci` step doesn't watch CI yet (D26) | a run without CI ends with a ready MR, on native Windows too (CI's `windows` job) |
 | **L3** forge: CI | checks, evidence, logs, child pipelines, `ci_manual_job`, retry, the `ci_paths` floor | the fix loop and `verify.evidence: ci` pass |
 | **L4** forge: merge | `ci.auto_merge`, `sync-prs`, worktree cleanup, the merge-settings row | auto-merge works, and is skipped with a reason for a mismatch or a merge train |
-| **L5** tracker | intake, cards, blockers, labels, links, findings, claims | an issue card starts a run and is released at its end |
+| **L5** tracker | intake, cards, blockers, labels, links, findings, custom claim refs | an issue card starts a run and is released at its end |
 | **L6** dashboard | panels, routes, badges | a switch turns on only after Test connection passes |
 | **L7** setup and docs | `init`, `detect.py`, playbook §21, feature map, `ARCHITECTURES.md` | `test_feature_map.py` passes |
 
@@ -444,6 +444,9 @@ L6 can run in parallel with L2–L5 once L1 is merged.
 
 Until L2, the parked and no-connection lines also say that GitLab runs aren't available yet. L2 drops that sentence, and
 L6 points the lines at Your settings (D23).
+
+Until L3 a GitLab MR can be marked ready while its pipeline is failing, and its description says so (D26). Until L5 every
+GitLab pack must set `autonomy.residual_findings` to `human` or `carry` (D27).
 
 ### Checks by hand (before L3)
 
@@ -537,9 +540,13 @@ here (D19). Check 1 needs GitLab Premium. Each check has a safe fallback, so non
 | D23 | Until the Settings toggles exist, the parked and no-connection lines name the config key and the user config, and say that GitLab runs aren't available yet (developer, 2026-12-24). |
 | D24 | Until the Settings panel exists, `doctor`'s `gitlab token` fix gives the exact file path or keychain names, and the playbook shows the keychain commands. No new command (developer, 2026-12-24). |
 | D25 | A person adds the security paths, `integrations_gitlab.py` and L0's five files included, in one separate change before L2 (developer, 2026-12-24). |
+| D26 | Until L3 the `ci` step doesn't watch CI on GitLab: it marks the MR ready, records `ci_not_watched`, and the MR description tells the reviewer to check the pipeline (developer, 2026-12-24). |
+| D27 | Until L5 `autonomy.residual_findings: issue` is a `validate` error on a GitLab forge; use `human` or `carry` (developer, 2026-12-24). |
+| D28 | The claim rules of section 5 (`backlog.claim_ref: branch`, and `ci.skip` on claim pushes) come with L2, not L5 (developer, 2026-12-24). |
 
 D20–D22 come from the macOS and Windows review on 2026-12-23, after the first approval; the developer approved them the
-same day. D23–D25 answer the idea questions of L1 (`agentflow-issue-279.md`).
+same day. D23–D25 answer the idea questions of L1 (`agentflow-issue-279.md`), and
+D26–D28 those of L2 (`agentflow-issue-280.md`).
 
 D3–D19 were put to the developer with a recommendation, and each was accepted (grilling, 2026-12-23).
 

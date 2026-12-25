@@ -14,7 +14,7 @@ import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
-from agentflow import auto_merge, forge, platform_compat
+from agentflow import auto_merge, config_trust, forge, integrations, platform_compat
 from agentflow import worktree_cleanup as wc
 from agentflow.claims import one_line
 from agentflow.forge import HostError
@@ -50,10 +50,14 @@ def clean(cfg: Config, repo: Path, run: Run, trigger: str, read_gh: bool) -> str
         return wc.ERROR
 
 
-def _candidate(cfg: Config, state: dict) -> bool:
-    """Whether the run is one whose worktree this cleanup may look at."""
+def _candidate(cfg: Config, run: Run) -> bool:
+    """Whether the run is one whose worktree this cleanup may look at. A GitLab run, or any run under a GitLab pack,
+    keeps its worktree."""
+    state = run.state
     return bool(
         cfg.project.cleanup_worktree_on_merge
+        and cfg.hosts.forge not in integrations.GITLAB_KINDS
+        and config_trust.run_hosts(run).forge not in integrations.GITLAB_KINDS
         and state.get("pipeline") not in ENGINE_PIPELINES
         and state.get("status") == "done"
         and state.get("pr_url")
@@ -63,14 +67,14 @@ def _candidate(cfg: Config, state: dict) -> bool:
 
 
 def _clean(cfg: Config, repo: Path, run: Run, trigger: str, read_gh: bool) -> str:
-    if not _candidate(cfg, run.state):
+    if not _candidate(cfg, run):
         return ""
     lock = run.lock()
     try:
         if not lock.acquire():
             return _runner_live(run, trigger)
         run.refresh()  # another trigger may have removed the tree while this one waited
-        if not _candidate(cfg, run.state):
+        if not _candidate(cfg, run):
             return ""
         return _check(cfg, repo, run, trigger, read_gh)
     finally:
@@ -235,7 +239,7 @@ def _sweep(cfg: Config, repo: Path, now: datetime) -> list[str]:
     never = datetime.min.replace(tzinfo=UTC)
     due: list[tuple[tuple[int, datetime, str], Run, list[dict]]] = []
     for run in list_runs(repo):
-        if not _candidate(cfg, run.state):
+        if not _candidate(cfg, run):
             continue
         events = run.events.read()
         if not wc.due(events, now):

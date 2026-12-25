@@ -15,7 +15,7 @@ import os
 import re
 import tempfile
 import unicodedata
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -28,6 +28,7 @@ from .events import EventError, EventLog, RunLock, lock_state, nfc, now_iso
 TERMINAL = ("done", "failed", "cancelled")
 OPEN_HOLDS = ("run cap",)  # hold reasons with no end time: readers show no "until"
 MARKED_DONE_SKIP = "marked done after"  # the `reason` prefix of a `phase_skipped` that a mark-done caused
+HOST_FACTS = frozenset({"github_git_auth", "ghe_host", "ghe_git_auth", "gitlab_host", "gitlab_git_auth"})
 SLUG_PARAMS = ("slug", "module", "issue", "topic", "task", "log")  # an explicit slug (an issue's) wins
 SLUG_MAX = 40
 ENGINE_PIPELINES = (RETRO_PIPELINE, ASK_PIPELINE, PR_SYNC_PIPELINE)  # pipelines the engine runs itself (`Run.create(..., engine_pipeline=True)`)
@@ -217,11 +218,10 @@ def _on_run_started(state: dict, ev: dict) -> None:
     for field in ("budget_usd", "soft_budget_usd"):
         if ev.get(field) is not None:
             state[field] = ev[field]
-    for field in ("forge", "tracker"):  # the host pair the run began with; a log from before it counts as GitHub
+    # the host pair the run began with (a log from before it counts as GitHub) and the server of its own it began on
+    for field in ("forge", "tracker", "ghe_host", "gitlab_host"):
         if isinstance(ev.get(field), str) and ev[field]:
             state[field] = ev[field]
-    if isinstance(ev.get("ghe_host"), str) and ev["ghe_host"]:  # the GitHub Enterprise host the run began on
-        state["ghe_host"] = ev["ghe_host"]
     state["status"] = "running"
 
 
@@ -1362,15 +1362,15 @@ class Run:
 
     @classmethod
     def create(cls, cfg: Config, repo: Path, pipeline: str, params: dict, *, engine_pipeline: bool = False,
-               run_id: str | None = None, github_git_auth: str | None = None, ghe_host: str | None = None,
-               ghe_git_auth: str | None = None) -> Run:
+               run_id: str | None = None, host_facts: Mapping[str, str] | None = None) -> Run:
         """A new run of `pipeline`: a lane of the pack's, or with `engine_pipeline` one of `ENGINE_PIPELINES` (the
         retro), which no `lanes:` lists, so `agentflow run <it>` still says it is no lane. With `run_id` (from
-        `next_id`) the run is exactly that directory, and `FileExistsError` is raised when it exists. With
-        `github_git_auth` (the name of the source of the GitHub token for git, never a token: `git_auth.github_source`),
-        `run_started` records it; with None the event has no such key. `ghe_host` (the GitHub Enterprise host the run
-        began on, `config_trust.ghe_host_moved` refuses a resume once `origin` leaves it) and `ghe_git_auth` (the source
-        of its git token, `git_auth.ghe_source`) are recorded the same way."""
+        `next_id`) the run is exactly that directory, and `FileExistsError` is raised when it exists. `run_started`
+        records `host_facts` (`git_auth.host_facts`: the self-hosted server the run began on and where each git token
+        comes from, never a token); a key outside `HOST_FACTS` is a `ValueError`, so no event field is overwritten."""
+        facts = dict(host_facts or {})
+        if facts.keys() - HOST_FACTS:
+            raise ValueError(f"not a host fact: {', '.join(sorted(facts.keys() - HOST_FACTS))}")
         if engine_pipeline:
             if pipeline not in ENGINE_PIPELINES:
                 raise ValueError(f"{pipeline!r} is not an engine pipeline; known: {', '.join(ENGINE_PIPELINES)}")
@@ -1395,11 +1395,9 @@ class Run:
         run = cls(repo, run_id)
         run.agent_dir.mkdir(parents=True, exist_ok=True)
         hosts = getattr(cfg, "hosts", None)  # a stand-in config has none: A1's GitHub pair
-        extra = {key: value for key, value in (("github_git_auth", github_git_auth), ("ghe_host", ghe_host),
-                                               ("ghe_git_auth", ghe_git_auth)) if value is not None}
         run.emit("run_started", run_id=run_id, pipeline=pipeline, params=params,
                  budget_usd=cfg.defaults.run_budget_hard_usd, soft_budget_usd=cfg.defaults.run_budget_usd,
-                 forge=getattr(hosts, "forge", "github"), tracker=getattr(hosts, "tracker", "github"), **extra)
+                 forge=getattr(hosts, "forge", "github"), tracker=getattr(hosts, "tracker", "github"), **facts)
         return platform_run.note_degraded(run)
 
     @classmethod

@@ -1,7 +1,7 @@
 """A loopback GitLab for the tests (issue-279), in the manner of `fake_ado.py`.
 
-It answers only what `reply` scripted (anything else is a 404) and records each request, with whether a token came and
-never its value.
+It answers what `reply` scripted and, after `serve`, the merge request calls of one project (issue-280, C4) from the
+`mrs` store; anything else is a 404. It records each request, with whether a token came and never its value.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ import threading
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Mapping
+from urllib.parse import parse_qsl, quote
 
 
 def env(fake: "FakeGitLab") -> dict[str, str]:
@@ -33,6 +34,12 @@ class FakeGitLab:
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self.port = 0
+        self.mrs: list[dict[str, Any]] = []
+        self._served: tuple[str, int, int] | None = None
+
+    def serve(self, project: str, *, user_id: int = 7, project_id: int = 11) -> None:
+        """Answer C4's requests for `project` (its full path; letter case ignored, as GitLab does) and `GET user`."""
+        self._served = (project, user_id, project_id)
 
     @property
     def url(self) -> str:
@@ -40,7 +47,8 @@ class FakeGitLab:
 
     @property
     def requests(self) -> list[dict[str, Any]]:
-        """Each request that arrived: method, path (raw), query (raw) and token (a `PRIVATE-TOKEN` header came)."""
+        """Each request that arrived: method, path (raw), query (raw), token (a `PRIVATE-TOKEN` header came) and body
+        (the parsed JSON, or None)."""
         with self._lock:
             return list(self._requests)
 
@@ -52,12 +60,61 @@ class FakeGitLab:
         with self._lock:
             self._replies.setdefault((method.upper(), path), []).append(_Reply(status, body, dict(headers or {})))
 
-    def _take(self, method: str, path: str) -> _Reply:
+    def _take(self, method: str, path: str, query: str, sent: Any) -> _Reply:
         with self._lock:
             queue = self._replies.get((method, path))
-            if not queue:
-                return _Reply(404, {"message": "no scripted reply"}, {})
-            return queue.pop(0) if len(queue) > 1 else queue[0]
+            if queue:
+                return queue.pop(0) if len(queue) > 1 else queue[0]
+            found = self._store(method, path, dict(parse_qsl(query)), sent)
+            return found or _Reply(404, {"message": "no scripted reply"}, {})
+
+    def _store(self, method: str, path: str, query: dict[str, str], sent: Any) -> _Reply | None:
+        """The served project's reply from the store (called under the lock), or None."""
+        if self._served is None:
+            return None
+        project, user_id, project_id = self._served
+        if (method, path) == ("GET", "/api/v4/user"):
+            return _Reply(200, {"id": user_id}, {})
+        root = f"/api/v4/projects/{quote(project, safe='')}/merge_requests"
+        if path[: len(root)].lower() != root.lower():
+            return None
+        rest = path[len(root):].split("/")[1:]
+        if not rest:
+            if method == "GET":
+                return _Reply(200, [self._view(mr) for mr in self.mrs
+                                    if all(mr[key] == query[key] for key in
+                                           ("state", "source_branch", "target_branch") if key in query)], {})
+            return self._create(sent, user_id, project_id) if method == "POST" else None
+        mr = next((mr for mr in self.mrs if str(mr["iid"]) == rest[0]), None)
+        if mr is None:
+            return None
+        if rest[1:] == ["notes"] and method == "POST":
+            mr["notes"].append(sent["body"])
+            return _Reply(201, {"id": len(mr["notes"]), "body": sent["body"]}, {})
+        if rest[1:] or method not in ("GET", "PUT"):
+            return None
+        if method == "PUT":
+            mr.update(sent)
+            if "title" in sent:
+                mr["draft"] = sent["title"].startswith("Draft:")
+        return _Reply(200, self._view(mr), {})
+
+    def _create(self, sent: dict[str, Any], user_id: int, project_id: int) -> _Reply:
+        pair = (sent["source_branch"], sent["target_branch"])
+        if any(mr["state"] == "opened" and (mr["source_branch"], mr["target_branch"]) == pair for mr in self.mrs):
+            return _Reply(409, {"message": ["Another open merge request already exists for this source branch"]}, {})
+        iid = len(self.mrs) + 1
+        self.mrs.append({**sent, "id": 1000 + iid, "iid": iid, "project_id": project_id, "state": "opened",
+                         "draft": sent["title"].startswith("Draft:"), "source_project_id": project_id,
+                         "target_project_id": project_id, "author": {"id": user_id}, "sha": "a" * 40,
+                         "has_conflicts": False, "notes": [],
+                         "web_url": f"https://elsewhere.invalid/other/-/merge_requests/{iid}"})
+        return _Reply(201, self._view(self.mrs[-1]), {})
+
+    @staticmethod
+    def _view(mr: dict[str, Any]) -> dict[str, Any]:
+        """A store entry as a reply: an entry that sets `detailed_merge_status` itself keeps it."""
+        return {"detailed_merge_status": "draft_status" if mr["draft"] else "mergeable", **mr}
 
     def __enter__(self) -> "FakeGitLab":
         fake = self
@@ -68,10 +125,12 @@ class FakeGitLab:
 
             def _serve(self) -> None:
                 path, _, query = self.path.partition("?")
+                sent = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                payload = json.loads(sent) if sent else None
                 with fake._lock:
                     fake._requests.append({"method": self.command, "path": path, "query": query,
-                                           "token": "PRIVATE-TOKEN" in self.headers})
-                scripted = fake._take(self.command, path)
+                                           "token": "PRIVATE-TOKEN" in self.headers, "body": payload})
+                scripted = fake._take(self.command, path, query, payload)
                 body = scripted.body
                 if body is None:
                     data = b""

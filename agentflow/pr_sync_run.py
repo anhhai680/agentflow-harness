@@ -27,7 +27,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
 
-from . import forge, keepawake, pack, platform_compat, pr_sync, retro, run_cap, safeio, slots
+from . import forge, integrations, keepawake, pack, platform_compat, pr_sync, retro, run_cap, safeio, slots
 from .agents import make_agents
 from .conditions import make_ctx
 from .config import PR_SYNC_PIPELINE, Config, Phase, Step, for_lane, worktrees_root
@@ -126,12 +126,16 @@ def _read_state(cfg: Config, cwd: Path, url: str) -> MergeState:
 def run_pass(cfg: Config, repo: Path, *, dry_run: bool = False, as_json: bool = False,
              out: TextIO | None = None) -> int:
     """One pass (the module doc); returns the CLI's exit code. With `ci.keep_mergeable` empty it prints one line and
-    does nothing else. `dry_run` takes no lock, creates no record and writes nothing."""
+    does nothing else; else a GitLab repository is refused (exit 2). `dry_run` takes no lock, creates no record and
+    writes nothing."""
     out = out or sys.stdout
     repo = Path(repo).resolve()
     if not cfg.ci.get("keep_mergeable"):
         print("ci.keep_mergeable lists no lane: nothing to keep mergeable", file=out)
         return 0
+    if cfg.hosts.forge in integrations.GITLAB_KINDS:
+        print(integrations.GITLAB_NO_SYNC, file=sys.stderr)
+        return 2
     if dry_run:
         return _pass(cfg, repo, True, as_json, out)
     with _pass_lock(repo, blocking=False) as held:

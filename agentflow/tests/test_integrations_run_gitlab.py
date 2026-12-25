@@ -1,5 +1,5 @@
 """The actor side of a GitLab repository (issue-279, L1): it is recognised from `origin`, parked or refused, and never
-reaches `gh` (Design §2 and §3, C8 and C9)."""
+reaches `gh` (Design §2 and §3, C8 and C9). A connected one may start a run (issue-280, C6 and C7)."""
 
 from __future__ import annotations
 
@@ -20,11 +20,11 @@ from conftest import ROOT, run_git, user_config_file
 from test_backlog import ClaimBoard
 from test_module_queue import QUEUE_YML
 
-from agentflow import dashboard, doctor, flow, forge, integrations_run, layers, module_queue
+from agentflow import dashboard, doctor, flow, forge, gitlab_auth, integrations_run, layers, module_queue
 from agentflow.config import load_config
 from agentflow.integrations import (
     GITHUB_ONLY,
-    GITLAB_NOT_AVAILABLE,
+    GITLAB_NO_ISSUES,
     NO_GITLAB_CONNECTION_LINE,
     PARKED_LINE,
     Hosts,
@@ -44,7 +44,9 @@ fakebin = test_init.fakebin
 fake_checks = test_switches.fake_checks
 
 KINDS = ["gitlab", "gitlab_enterprise"]
-CASES = ["off", "no_match", "match"]
+CASES = ["off", "no_match"]  # the two that are parked; a connected repository starts
+ISSUE_COMMANDS = [["run", "feature", "--issue", "5"], ["run", "feature", "--issue", "5", "--dry-run"],
+                  ["explain", "feature", "--issue", "5"]]
 URLS = {
     "gitlab": "https://gitlab.com/fabrikam/app.git",
     "gitlab_enterprise": "https://gitlab.contoso.com/fabrikam/app.git",
@@ -69,14 +71,19 @@ def write_user(**blocks: dict) -> None:
     user_config_file().write_text(yaml.safe_dump(blocks), encoding="utf-8")
 
 
+def connect(host: str) -> None:
+    """A user file whose switch for `host` is on and whose one connection serves the repository."""
+    write_user(**{host: {"enabled": True, "connections": [CONNECTIONS[host]]}})
+
+
 def case(host: str, name: str, **more: dict) -> str:
-    """Write the user file of one row of Design §3's table and return the line that refuses a start there. A
+    """Write the user file of one parked row of Design §3's table and return the line that refuses a start there. A
     self-managed host is only recognised through its connections, so every row keeps one on its hostname."""
     connection = dict(CONNECTIONS[host])
     if name == "no_match":
         connection["path"] = "elsewhere"
     write_user(**{host: {"enabled": name != "off", "connections": [connection]}}, **more)
-    return {"off": PARKED_LINE[host], "no_match": NO_GITLAB_CONNECTION_LINE[host], "match": GITLAB_NOT_AVAILABLE}[name]
+    return {"off": PARKED_LINE[host], "no_match": NO_GITLAB_CONNECTION_LINE[host]}[name]
 
 
 def origin(repo: Path, url: str) -> Path:
@@ -181,9 +188,58 @@ def test_the_three_cases(host, name, pack_repo_python):
     repo = origin(pack_repo_python, URLS[host])
     cfg = cfg_of(repo)
     assert cfg.hosts == Hosts(host, host)
-    found = integrations_run.parked(cfg, repo)
-    assert (None if found is None else found.line) == (None if name == "match" else line)
+    assert integrations_run.parked(cfg, repo).line == line
     assert integrations_run.start_line(cfg, repo) == start_refusal(cfg, repo, {}) == line
+
+
+@pytest.mark.parametrize("host", KINDS)
+def test_a_connected_repository_may_start(host, pack_repo_python):
+    connect(host)
+    repo = origin(pack_repo_python, URLS[host])
+    cfg = cfg_of(repo)
+    assert cfg.hosts == Hosts(host, host)
+    assert integrations_run.parked(cfg, repo) is None
+    assert integrations_run.start_line(cfg, repo) is None
+    for params in ({}, {"module": "demo"}, {"issue": ""}, {"issue": None}):  # only a named issue is refused
+        assert integrations_run.start_line(cfg, repo, params) is None
+        assert start_refusal(cfg, repo, params) is None
+
+
+@pytest.mark.parametrize("name", CASES)
+@pytest.mark.parametrize("host", KINDS)
+def test_a_parked_repository_with_an_issue_shows_the_parked_line(host, name, pack_repo_python):
+    line = case(host, name)
+    repo = origin(pack_repo_python, URLS[host])
+    cfg = cfg_of(repo)
+    assert integrations_run.start_line(cfg, repo, {"issue": "5"}) == start_refusal(cfg, repo, {"issue": "5"}) == line
+
+
+def nothing_made(repo: Path) -> None:
+    """No run, no branch and no worktree."""
+    assert refused(repo) == []
+    assert run_git(repo, "for-each-ref", "--format=%(refname)", "refs/heads").split() == ["refs/heads/main"]
+    assert run_git(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
+
+
+def gh_log(path: Path) -> str:
+    return path.read_text(encoding="utf-8") if path.exists() else ""
+
+
+@pytest.mark.parametrize("args", ISSUE_COMMANDS)
+@pytest.mark.parametrize("host", KINDS)
+def test_an_issue_is_refused(host, args, pack_repo_python, gh, monkeypatch, capsys):
+    connect(host)
+    repo = origin(pack_repo_python, URLS[host])
+    monkeypatch.chdir(repo)
+    with FakeGitLab() as served:
+        for name, value in fake_gitlab.env(served).items():
+            monkeypatch.setenv(name, value)
+        assert flow.main(args) == 2
+        assert served.requests == []
+    captured = capsys.readouterr()
+    assert captured.err.strip() == GITLAB_NO_ISSUES and captured.out == ""
+    nothing_made(repo)
+    assert gh_log(gh) == ""
 
 
 def test_a_broken_user_file_keeps_gitlab_com_on_gitlab(pack_repo_python):
@@ -222,31 +278,33 @@ from types import SimpleNamespace
 from agentflow import integrations
 from agentflow.forge import HostError
 module = importlib.import_module("agentflow." + sys.argv[2])
-found = []
-for kind in integrations.GITLAB_KINDS:
-    for on in (False, True):
-        cfg = SimpleNamespace(hosts=integrations.Hosts(kind, kind),
-                              switches=integrations.Switches(True, True, True, on, on))
-        try:
-            module.for_repo(".", cfg)
-            found.append(["returned"])
-        except integrations.HostOff as exc:
-            found.append(["off", exc.host])
-        except HostError as exc:
-            found.append(["error", str(exc)])
-hosts = ("agentflow.forge_github", "agentflow.tracker_github", "agentflow.forge_azure", "agentflow.tracker_azure")
-print(json.dumps({"found": found, "loaded": sorted(m for m in hosts if m in sys.modules)}))
+def ask(kind, on):
+    cfg = SimpleNamespace(hosts=integrations.Hosts(kind, kind),
+                          switches=integrations.Switches(True, True, True, on, on))
+    try:
+        return ["returned", module.for_repo(".", cfg).name]
+    except integrations.HostOff as exc:
+        return ["off", exc.host]
+    except HostError as exc:
+        return ["error", str(exc)]
+hosts = ("agentflow.forge_github", "agentflow.tracker_github", "agentflow.forge_azure", "agentflow.tracker_azure",
+         "agentflow.forge_gitlab", "agentflow.tracker_gitlab")
+off = [ask(kind, False) for kind in integrations.GITLAB_KINDS]
+loaded = sorted(m for m in hosts if m in sys.modules)
+print(json.dumps({"off": off, "loaded": loaded, "on": [ask(kind, True) for kind in integrations.GITLAB_KINDS]}))
 """
 
 
-@pytest.mark.parametrize("module", ["forge", "tracker"])
-def test_for_repo_refuses_before_any_import(module):
+@pytest.mark.parametrize("module, on", [
+    ("forge", [["returned", "gitlab"], ["returned", "gitlab_enterprise"]]),
+    ("tracker", [["returned", "gitlab"], ["returned", "gitlab_enterprise"]]),
+])
+def test_for_repo_refuses_before_any_import(module, on):
     done = subprocess.run([sys.executable, "-I", "-c", FOR_REPO, str(ROOT), module], cwd=ROOT, capture_output=True,
                           text=True, timeout=120)
     assert done.returncode == 0, done.stderr
     out = json.loads(done.stdout.strip().splitlines()[-1])
-    assert out == {"found": [["off", "gitlab"], ["error", GITLAB_NOT_AVAILABLE], ["off", "gitlab_enterprise"],
-                             ["error", GITLAB_NOT_AVAILABLE]], "loaded": []}
+    assert out == {"off": [["off", "gitlab"], ["off", "gitlab_enterprise"]], "loaded": [], "on": on}
 
 
 # --------------------------------------------------------------------------- what the commands and the page show
@@ -305,6 +363,26 @@ def test_start_on_the_page_is_a_409_with_the_line(host, name, idash, monkeypatch
     assert idash.fake.calls == []  # no agent call, no run
 
 
+@pytest.mark.parametrize("host", KINDS)
+def test_an_issue_is_refused_on_the_page(host, idash, tmp_path, monkeypatch):
+    connect(host)
+    gitlab_page(idash, monkeypatch, host)
+    root = idash.flow.root
+    before = run_git(root, "for-each-ref", "--format=%(refname)", "refs/heads")
+    gh = tmp_path / "gh.log"  # where `idash`'s fake `gh` logs
+    gh.unlink(missing_ok=True)  # what the fixture's own GitHub sync asked, before the repository moved
+    with FakeGitLab() as served:
+        for name, value in fake_gitlab.env(served).items():
+            monkeypatch.setenv(name, value)
+        code, _, body = idash.post("/api/backlog/start", {"item": "issue:12"})
+        test_dashboard.settle(idash)
+        assert served.requests == []
+    assert code == 409 and test_dashboard.payload(body) == {"error": GITLAB_NO_ISSUES}
+    assert idash.fake.calls == [] and refused(root) == [] and gh_log(gh) == ""
+    assert run_git(root, "for-each-ref", "--format=%(refname)", "refs/heads") == before
+    assert run_git(root, "worktree", "list", "--porcelain").count("worktree ") == 1
+
+
 def test_the_page_shows_the_pair_and_no_new_switch(dash, monkeypatch):
     def shown(path: str) -> dict:
         return test_dashboard.payload(dash.get(path)[2])
@@ -350,10 +428,12 @@ def test_no_gh_call(pair, pack_repo_python, tmp_path, gh, monkeypatch, capsys):
     monkeypatch.setattr(doctor, "run_bounded", serve)
     monkeypatch.chdir(repo)
     for enabled in (False, True):
-        case("gitlab", "match" if enabled else "off")
+        connect("gitlab") if enabled else case("gitlab", "off")
         cfg = cfg_of(repo)
         assert cfg.issues.sync_label == "agentflow" and cfg.switches.github
-        assert flow.main(["run", "feature", "--module", "demo"]) == 2
+        # a connected repository may start, so there only a start that is refused (an issue) or starts nothing is asked
+        assert flow.main(["run", "feature", "--issue", "5"] if enabled else ["run", "feature", "--module", "demo"]) == 2
+        assert flow.main(["run", "feature", "--module", "demo", "--dry-run"]) == (0 if enabled else 2)
         flow.main(["sync-prs"])
         server = dashboard.make_server(repo, cfg, "127.0.0.1", 0, "k" * 40)
         try:
@@ -364,6 +444,65 @@ def test_no_gh_call(pair, pack_repo_python, tmp_path, gh, monkeypatch, capsys):
         assert module_queue.run_queue(cfg, repo, 5, lambda m: "r", once=True, log=lambda m: None) == 0
     capsys.readouterr()
     assert not gh.exists() or gh.read_text(encoding="utf-8") == ""
+
+
+# --------------------------------------------------------------------------- what a started run records
+
+
+SENTINEL = "GL-SENTINEL-TOKEN-start-91ab"
+
+
+@pytest.fixture
+def token_reads(monkeypatch):
+    """A recorder for `gitlab_auth.token`: nothing at run start may ask for a token."""
+    asked: list[object] = []
+
+    def token(conn):
+        asked.append(conn)
+        return SENTINEL
+
+    monkeypatch.setattr(gitlab_auth, "token", token)
+    monkeypatch.setenv("GL_PAT", SENTINEL)
+    return asked
+
+
+def begin(flow_repo, monkeypatch, url: str):
+    """A run started with `url` as `origin`; the config is loaded after the origin is set, so its hosts follow it."""
+    monkeypatch.setattr(integrations_run, "_origin_url", lambda repo: url)
+    run = start(flow_repo.configure(), flow_repo.root, "feature", {"module": "demo"}, RunOptions())
+    [event] = flow_repo.events(run, "run_started")
+    return run, event
+
+
+@pytest.mark.parametrize(("source", "recorded"), [({"token": "env:GL_PAT"}, "env"), ({"token": "keychain"}, "keychain"),
+                                                  ({"token": "file"}, "file"),
+                                                  ({"token": "keychain", "git_auth": "credential_manager"},
+                                                   "credential_manager")])
+@pytest.mark.parametrize("host", KINDS)
+def test_run_started_names_the_host(host, source, recorded, flow_repo, token_reads, monkeypatch):
+    write_user(**{host: {"enabled": True, "connections": [{**CONNECTIONS[host], **source}]}})
+    run, event = begin(flow_repo, monkeypatch, URLS[host])
+    hostname = URLS[host].split("/")[2]
+    assert (event["forge"], event["gitlab_host"], event["gitlab_git_auth"]) == (host, hostname, recorded)
+    assert run.state["gitlab_host"] == hostname
+    assert token_reads == [] and SENTINEL not in json.dumps(event)
+
+
+@pytest.mark.parametrize("host", KINDS)
+def test_an_ssh_origin_records_the_host_alone(host, flow_repo, token_reads, monkeypatch):
+    connect(host)
+    hostname = URLS[host].split("/")[2]
+    run, event = begin(flow_repo, monkeypatch, f"git@{hostname}:fabrikam/app.git")
+    assert event["gitlab_host"] == run.state["gitlab_host"] == hostname
+    assert "gitlab_git_auth" not in event and token_reads == []
+
+
+def test_a_github_run_records_no_gitlab_host(flow_repo, token_reads, monkeypatch):
+    connect("gitlab")
+    run, event = begin(flow_repo, monkeypatch, "https://github.com/fabrikam/app.git")
+    assert event["forge"] == "github"
+    assert "gitlab_host" not in event and "gitlab_git_auth" not in event
+    assert "gitlab_host" not in run.state
 
 
 # --------------------------------------------------------------------------- end to end
@@ -380,7 +519,8 @@ code = flow.main(["run", "feature", "--module", "demo", "--dry-run"])
 flow.main(["validate"])
 rows = doctor.run_checks(load_config(repo / ".agentflow" / "config.yaml"), repo)
 assert rows[0].name == "integrations"
-loaded = [name for name in ("gitlab_auth", "gitlab_http") if "agentflow." + name in sys.modules]
+names = ("gitlab_auth", "gitlab_http", "gitlab_text", "gitlab_checks", "forge_gitlab", "tracker_gitlab")
+loaded = [name for name in names if "agentflow." + name in sys.modules]
 print("RESULT", code, loaded)
 """
 

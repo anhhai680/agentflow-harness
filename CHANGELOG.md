@@ -7,6 +7,18 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.110] - 2026-12-24
+
+### Added
+
+- Runs on GitLab, from the start to a merge request that is ready for review. The pack needs `autonomy.residual_findings: human` or `carry`, and `backlog.claim_ref: branch` with claims on. CI isn't watched yet, so check the pipeline before you merge.
+- `doctor`'s `gitlab git auth` row.
+- Five `validate` errors for settings GitLab doesn't support yet.
+
+### Changed
+
+- A parked GitLab repository's line no longer says that runs aren't available.
+
 ## [3.109] - 2026-12-24
 
 ### Added
