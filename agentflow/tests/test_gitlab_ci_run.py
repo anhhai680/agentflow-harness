@@ -19,12 +19,13 @@ from test_azure_repos_run import to_ship
 from test_ci import change, go
 from test_gitlab_run import KINDS, Died, assert_ready, before_ci, quick_lines
 
-from agentflow import ci_lane
+from agentflow import ci_evidence, ci_lane
 from agentflow.ci_gitlab_lane import host_name, job_word, none_yet
 from agentflow.hitl import approve
 from agentflow.state import Run
 
 FIX = "ship/ci/fix-1"
+IMPL = "build/build/task-1/implement"
 MR_URL = "https://gitlab.com/fabrikam/platform/api/-/merge_requests/1"
 ORIGIN = "https://gitlab.com/fabrikam/platform/api.git"
 OTHER = "b" * 40
@@ -637,3 +638,111 @@ def test_nothing_to_retry_still_uses_a_round(flow_repo, monkeypatch, served):
     assert_stopped(flow_repo, run, served)
     assert [e["action"] for e in flow_repo.events(run, "ci_round")] == ["rerun"]
     assert served.retried == [] and not [r for r in served.requests if r["path"].endswith("/retry")]
+
+
+# -- CI as the verify evidence (Design §8) ----------------------------------------------------------------------------
+
+
+def evidence_of(*names: str) -> dict:
+    return {"verify": {"evidence": "ci", "ci_checks": list(names)}}
+
+
+def local_runs(flow, run) -> list[dict]:
+    """The gate results the `ci` step recorded: the full local run that stands in for a check that never reported."""
+    return [e for e in flow.events(run, "gate_result") if e["key"] == STOP_KEY]
+
+
+def assert_the_local_run_stood_in(flow, run, served, missing: list[str]) -> dict:
+    """The run is ready on a local pass of the pushed commit, not on CI's; returns the `ci_evidence_missing` event."""
+    assert not flow.events(run, "ci_evidence")
+    [event] = flow.events(run, "ci_evidence_missing")
+    [local] = flow.events(run, "ci_local_verified")
+    assert event["missing"] == missing
+    assert event["sha"] == local["sha"] == branch_head(flow, served)
+    assert local_runs(flow, run) and all(e["passed"] for e in local_runs(flow, run))
+    assert_ready(served)
+    return event
+
+
+def test_a_named_job_is_the_evidence(flow_repo, monkeypatch, served):
+    watched(flow_repo, monkeypatch, served, patch=evidence_of("test 1/2", "test 2/2"))
+    served.plan(state(job("test 1/2"), job("test 2/2")))
+    run, status = to_ship(flow_repo)
+    assert status == "done", run.state["waiting"]
+    [event] = flow_repo.events(run, "ci_evidence")
+    assert event["sha"] == branch_head(flow_repo, served)
+    assert [(c["name"], c["app"], c["conclusion"]) for c in event["checks"]] == [
+        ("test 1/2", "gitlab-ci", "success"), ("test 2/2", "gitlab-ci", "success")]
+    assert not flow_repo.events(run, "ci_local_verified") and local_runs(flow_repo, run) == []
+    assert_ready(served)
+
+
+def test_an_untied_pipeline_is_never_evidence(flow_repo, monkeypatch, served):
+    watched(flow_repo, monkeypatch, served, patch=evidence_of("test"))
+    real = ci_lane.CILane._evidence
+
+    def evidence(lane, *args):  # the pipeline was tied while the checks were watched, and is not when they are read
+        becomes(served, state(job("test"), sha=OTHER))
+        return real(lane, *args)
+
+    monkeypatch.setattr(ci_lane.CILane, "_evidence", evidence)
+    run, status = to_ship(flow_repo)
+    assert status == "done", run.state["waiting"]
+    event = assert_the_local_run_stood_in(flow_repo, run, served, ["test"])
+    assert event["unproven"] == [f"pipeline {pipeline_id(served)}"]
+
+
+def test_an_outside_status_is_never_evidence(flow_repo, monkeypatch, served):
+    watched(flow_repo, monkeypatch, served, patch=evidence_of("outside"))
+    served.plan(state(job("test"), statuses=[job("outside")]))
+    run, status = to_ship(flow_repo)
+    assert status == "done", run.state["waiting"]
+    assert "unproven" not in assert_the_local_run_stood_in(flow_repo, run, served, ["outside"])
+
+
+def test_an_allowed_failure_does_not_meet_the_evidence(flow_repo, monkeypatch, served):
+    watched(flow_repo, monkeypatch, served, patch=evidence_of("audit"))
+    served.plan(state(job("test"), job("audit", "failed", allow=True, log="audit boom")))
+    served.plan(state(job("test"), job("audit", allow=True)))  # the fix's commit
+    run, status = to_ship(flow_repo, {FIX: [change()]})
+    assert status == "done", run.state["waiting"]
+    [round_] = flow_repo.events(run, "ci_round")
+    assert round_["action"] == "fix" and round_["failed"] == ["audit"]
+    assert "audit boom" in fix_prompt(flow_repo)
+    [event] = flow_repo.events(run, "ci_evidence")
+    assert event["sha"] == round_["sha"]
+    assert_ready(served)
+
+
+@pytest.mark.parametrize("changed, stands_in", [(".gitlab/ci/test.yml", False), ("src/app.yml", True)])
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_change_to_the_ci_files_runs_the_full_suite(flow_repo, monkeypatch, served, kind, changed, stands_in):
+    affected = {"gates": {"ok": {"affected": {"run": "true {paths}", "paths": ["**"]}}}}
+    watched(flow_repo, monkeypatch, served, kind=kind, patch={**evidence_of("test"), **affected})
+    build = {"write": {changed: "x: 1\n"}, "result": {"status": "done", "summary": "built"}}
+    run, status = to_ship(flow_repo, {IMPL: [build]})
+    assert status == "done", run.state["waiting"]
+    results = [e for e in flow_repo.events(run, "gate_result") if e["gate"] == "ok" and not e.get("skipped")]
+    tiers = {key: {e.get("tier", "full") for e in results if e["key"] == key}
+             for key in ("verify/verify", "ship/finish")}
+    # the verify step is affected under this evidence either way; `finish` owes the full run unless CI stands in
+    assert tiers == {"verify/verify": {"affected"}, "ship/finish": set() if stands_in else {"full"}}
+    assert ci_evidence.left_to_ci(run.events.read()) is stands_in
+    fallbacks = flow_repo.events(run, "ci_evidence_fallback")
+    if stands_in:
+        assert fallbacks == [] and flow_repo.events(run, "ci_evidence")
+    else:
+        assert [(e["reason"], e["paths"]) for e in fallbacks] == [("ci_paths", [changed])]
+        assert not flow_repo.events(run, "ci_evidence")
+
+
+def test_a_fix_can_not_edit_the_ci_files(flow_repo, monkeypatch, served):
+    watched(flow_repo, monkeypatch, served, patch=evidence_of("test"))
+    served.plan(state(job("test", "failed")))
+    run, status = to_ship(flow_repo, {FIX: [change(".gitlab-ci.yml")]})
+    assert status != "done"
+    waiting = run.state["waiting"]
+    assert waiting["kind"] == "guard_violation" and ".gitlab-ci.yml" in waiting["summary"], waiting
+    assert not flow_repo.events(run, "ci_round")
+    assert branch_head(flow_repo, served) == pushed_shas(flow_repo, run)[-1]
+    assert served.mrs[0]["draft"] is True

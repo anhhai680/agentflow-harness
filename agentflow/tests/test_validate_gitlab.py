@@ -158,8 +158,6 @@ BACKLOG = {"work_source": {"kind": "backlog", "path": "backlog.yml"}}  # claims 
 LATER = [
     ("autonomy.residual_findings", {"autonomy": {"residual_findings": "issue"}},
      "must be human or carry on a GitLab forge: filing findings as GitLab issues is not available in this version yet"),
-    ("verify.evidence", {"verify": {"evidence": "ci"}},
-     "must be local on a GitLab forge: reading GitLab pipelines is not available in this version yet"),
     ("ci.auto_merge", {"ci": {"auto_merge": ["bug"]}},
      "must be empty on a GitLab forge: merging a GitLab merge request is not available in this version yet"),
     ("ci.keep_mergeable", {"ci": {"keep_mergeable": ["bug"]}},
@@ -212,6 +210,25 @@ def test_a_gitlab_pack_with_the_two_lines_is_clean(flow_repo, monkeypatch, kind,
     user(**{kind: {"enabled": True, "connections": [GOOD[kind]]}})
     found = issues(flow_repo, patch)
     assert [issue for path in LATER_PATHS for issue in errors_at(found, path)] == []
+
+
+@pytest.mark.parametrize("on", [True, False])
+@pytest.mark.parametrize("kind", KINDS)
+def test_ci_may_be_the_verify_evidence(flow_repo, monkeypatch, kind, on):
+    patch = {**on_gitlab(flow_repo, monkeypatch, kind), "verify": {"evidence": "ci", "ci_checks": ["test"]}}
+    user(**{kind: {"enabled": on, "connections": [GOOD[kind]]}})
+    found = issues(flow_repo, patch)
+    assert errors_at(found, "verify.evidence") == [] and errors_at(found, "verify.ci_checks") == []
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_ci_evidence_still_needs_a_named_check(flow_repo, monkeypatch, kind):
+    patch = {**on_gitlab(flow_repo, monkeypatch, kind), "verify": {"evidence": "ci", "ci_checks": []}}
+    user(**{kind: {"enabled": True, "connections": [GOOD[kind]]}})
+    found = issues(flow_repo, patch)
+    assert errors_at(found, "verify.evidence") == []
+    assert errors_at(found, "verify.ci_checks") == [
+        ("error", "verify.ci_checks", "evidence: ci needs at least one non-empty check name to wait for")]
 
 
 @pytest.mark.parametrize("change", [

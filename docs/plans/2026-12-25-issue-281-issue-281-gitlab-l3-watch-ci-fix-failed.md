@@ -568,7 +568,7 @@ Each test runs under the fake's rule that no single job is ever started.
 - Consumes: `ci_evidence.judge`, `effective_ci_paths`, `GitLabForge.checks_at`.
 - Produces: `verify.evidence: ci` is accepted on both GitLab forges.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 In `test_validate_gitlab.py`: `evidence: ci` with a non-empty `ci_checks` gives no error on both kinds; with an empty `ci_checks` the general error stays; the other four L2 errors stay.
 
@@ -580,9 +580,9 @@ In `test_gitlab_ci_run.py`, all with `verify.evidence: ci`:
 - `test_a_change_to_the_ci_files_runs_the_full_suite`, for both kinds of host: the build changes `.gitlab/ci/test.yml`; the local verify runs at the full tier, and the audit doesn't leave it to CI.
 - `test_a_fix_can_not_edit_the_ci_files`: a fix session that writes `.gitlab-ci.yml` is refused as a forbidden path, and nothing is pushed.
 
-- [ ] **Step 2: Run them.** pytest `test_validate_gitlab.py test_gitlab_ci_run.py`. Expected: FAIL (`validate` refuses the setting; the runs may pass already, because they skip `validate`)
-- [ ] **Step 3: Implement:** delete `LATER_EVIDENCE` and its row. A run that fails here is a bug in Task 7, 9 or 10: fix it there and add the missing test beside that task's tests.
-- [ ] **Step 4: Run them again,** with `test_ci_evidence.py` and `test_ci_evidence_lane.py`, then the constraint checks. If `test_gitlab_ci_run.py` nears 1,000 lines, move this task's runs to `test_gitlab_ci_evidence_run.py`. Expected: PASS
+- [x] **Step 2: Run them.** pytest `test_validate_gitlab.py test_gitlab_ci_run.py`. Expected: FAIL (`validate` refuses the setting; the runs may pass already, because they skip `validate`)
+- [x] **Step 3: Implement:** delete `LATER_EVIDENCE` and its row. A run that fails here is a bug in Task 7, 9 or 10: fix it there and add the missing test beside that task's tests.
+- [x] **Step 4: Run them again,** with `test_ci_evidence.py` and `test_ci_evidence_lane.py`, then the constraint checks. If `test_gitlab_ci_run.py` nears 1,000 lines, move this task's runs to `test_gitlab_ci_evidence_run.py`. Expected: PASS
 
 ---
 
