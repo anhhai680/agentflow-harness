@@ -27,6 +27,7 @@ from agentflow.forge import (
     Check,
     CommitChecks,
     HostError,
+    ManualJob,
     MergeState,
     MergeTimeout,
     Policy,
@@ -802,7 +803,8 @@ class AzureForge:
             sections.append(f"## {ado_http.redact(name, token)}\n{body}")
         return "\n".join(sections)
 
-    def rerun(self, wt: Path, checks: Sequence[Check]) -> None:
+    def rerun(self, wt: Path, checks: Sequence[Check], *, seen_manual: Sequence[ManualJob] = ()) -> None:
+        """Always refused: a rerun on Azure Repos needs the pull request. `seen_manual` is ignored."""
         raise HostError(RERUN_NEEDS_PR)
 
     # ------------------------------------------------------------------ completing a pull request (A5)

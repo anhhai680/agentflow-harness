@@ -88,7 +88,7 @@
 **Interfaces:**
 - Produces: `forge.ManualJob`, `Check.manual`, `Check.held`, `Check.allowed`, `forge.ChecksNotReady(HostError)`, `forge.ManualJobFailed(message: str, job: ManualJob)` with the attribute `job`, and `Forge.rerun(wt, checks, *, seen_manual: Sequence[ManualJob] = ()) -> None`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_a_check_has_no_manual_job_by_default():
@@ -110,9 +110,9 @@ def test_rerun_takes_seen_manual_as_a_keyword(module, name): ...   # inspect.sig
 
 Use the classes' real names. Also `test_github_ignores_seen_manual`: `rerun` with a `ManualJob` runs the same `gh` calls as without it.
 
-- [ ] **Step 2: Run them.** pytest `test_forge.py`. Expected: FAIL (`ManualJob` is missing)
-- [ ] **Step 3: Implement** the two dataclasses exactly as in C1, the two errors, and the keyword in the protocol and the three forges. GitHub and Azure ignore it, and their docstrings say so. GitLab's `rerun` still raises `GITLAB_NO_CI` here.
-- [ ] **Step 4: Run them again,** with `test_forge_github_ghe.py`, `test_forge_gitlab.py` and `test_host_seams.py`, then the constraint checks. Expected: PASS
+- [x] **Step 2: Run them.** pytest `test_forge.py`. Expected: FAIL (`ManualJob` is missing)
+- [x] **Step 3: Implement** the two dataclasses exactly as in C1, the two errors, and the keyword in the protocol and the three forges. GitHub and Azure ignore it, and their docstrings say so. GitLab's `rerun` still raises `GITLAB_NO_CI` here.
+- [x] **Step 4: Run them again,** with `test_forge_github_ghe.py`, `test_forge_gitlab.py` and `test_host_seams.py`, then the constraint checks. Expected: PASS
 
 ---
 

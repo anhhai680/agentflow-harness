@@ -19,7 +19,18 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from agentflow import gitlab_auth, gitlab_checks, gitlab_http, gitlab_text, integrations, integrations_run, layers
-from agentflow.forge import GITLAB, Check, CommitChecks, HostError, MergeState, Policy, PrRef, Remote, Requeue
+from agentflow.forge import (
+    GITLAB,
+    Check,
+    CommitChecks,
+    HostError,
+    ManualJob,
+    MergeState,
+    Policy,
+    PrRef,
+    Remote,
+    Requeue,
+)
 
 if TYPE_CHECKING:
     from agentflow.config import Config
@@ -335,7 +346,7 @@ class GitLabForge:
     def failed_log(self, wt: Path, check: Check) -> str:
         raise HostError(integrations.GITLAB_NO_CI)
 
-    def rerun(self, wt: Path, checks: Sequence[Check]) -> None:
+    def rerun(self, wt: Path, checks: Sequence[Check], *, seen_manual: Sequence[ManualJob] = ()) -> None:
         raise HostError(integrations.GITLAB_NO_CI)
 
     def merge(
