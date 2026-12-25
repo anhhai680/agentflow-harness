@@ -642,9 +642,10 @@ items:
     status: done
     issue: 279
   - id: accept-commits
+    plan: docs/plans/2026-12-24-accept-commits.md
     title: "Spec: accept a person's commits, so a hand fix unblocks a run — V1"
     lane: feature
-    status: backlog
+    status: ready
     spec: docs/specs/agentflow-accept-commits.md
     notes: "Slice 1: CLI only. Accepting settles who made a commit; it waives no gate, constraint or review. Security review needed."
   - id: issue-280
