@@ -683,6 +683,7 @@ items:
     depends_on: [connect-hosts-h1]
     notes: "Spec Rollout H2: host_connect.py, POST /api/user-config/connect, the failure texts. Try it by hand on a real Enterprise Server before it ships. Plan and review with security-and-hardening and security-auditor (tokens)."
   - id: connect-hosts-h3
+    plan: docs/plans/2026-12-25-connect-hosts-h3.md
     title: "Connect hosts H3: connect Azure DevOps by token or Azure CLI sign-in"
     lane: feature
     status: ready
