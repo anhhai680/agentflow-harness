@@ -7,20 +7,23 @@ request, and the URL handed back is built from `origin` and the integer `iid` of
 
 `GitLabForge` does nothing at construction. `origin` and the connection are resolved once, on first use, and the token is
 a local of each call. Pipelines are read and retried, and their logs read, through `gitlab_pipelines`. Which branches
-are merged is read from the project's own merged merge requests. The merge itself is not built: it raises a fixed text
-and never returns a made-up result.
+are merged is read from the project's own merged merge requests. A merge is pinned to the pushed commit, is asked for
+once, and counts only when GitLab says `merged` (issue-282, C3 and Design 1, 3 and 4). Every text of its errors is
+fixed: none of a reply's words are shown.
 """
 
 from __future__ import annotations
 
 import contextlib
 import re
+import time
 import urllib.parse
 from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
 
 from agentflow import (
+    auto_merge,
     gitlab_auth,
     gitlab_checks,
     gitlab_http,
@@ -37,7 +40,9 @@ from agentflow.forge import (
     CommitChecks,
     HostError,
     ManualJob,
+    MergeSkipped,
     MergeState,
+    MergeTimeout,
     Policy,
     PrRef,
     Remote,
@@ -53,6 +58,11 @@ OTHER_PROJECT_URL = "That merge request URL is not one of this repository's, so 
 NOT_ON_GITLAB = "That call is for Azure Repos only, so agentflow does not make it on GitLab."
 MR_NOT_OPEN = "That merge request is not open, so agentflow will not mark it ready."
 BODY_UNREADABLE = "The merge request description file could not be read."
+HEAD_MOVED = "The merge request's head is no longer the commit agentflow pushed."
+MAY_NOT_MERGE = ("GitLab doesn't let this token merge into `{branch}`. Give its role permission to merge there in the "
+                 "project's protected branch settings.")
+NOT_NOW = "GitLab says this merge request can't be merged now."
+MERGE_TIMEOUT = "GitLab did not finish the merge in time."
 
 _IID = r"[1-9][0-9]{0,18}"
 _ID_MAX = 10**19
@@ -456,13 +466,134 @@ class GitLabForge:
             rows = self._merged_page(conn, token, 1, branch)
         return any(self._merged_source(row) == branch for row in rows)
 
-    # ------------------------------------------------------------------ merging (L4): not built
+    # ------------------------------------------------------------------ merging
 
     def merge(
         self, wt: Path, url: str, sha: str, method: str, title: str, number: int, trailer: str, *, transition: bool = False
     ) -> None:
-        raise HostError(integrations.GITLAB_NO_MERGE)
+        """Merge the merge request at exactly `sha` and return only when GitLab says `merged`. `transition` is ignored.
+        Bad input is a `ValueError` before any token read or request."""
+        if method not in auto_merge.MERGE_METHODS:
+            raise ValueError("unknown merge method")
+        if not isinstance(sha, str) or _SHA.fullmatch(sha) is None:
+            raise ValueError("sha is not a commit")
+        if isinstance(number, bool) or not isinstance(number, int) or number < 1:
+            raise ValueError("number is not a merge request number")
+        if not isinstance(title, str) or not isinstance(trailer, str):
+            raise ValueError("title and trailer must be text")
+        iid, sha = self._iid(url), sha.lower()
 
+        mr = self._unlocked(iid, self._judged(iid))
+        self._still_open(mr, sha)
+        try:
+            project = self._project_settings()
+        except HostError as exc:
+            raise MergeSkipped("unknown", f"the project's settings could not be read: {exc}") from None
+        misfit = gitlab_merge.settings_misfit(project, method) or gitlab_merge.squash_misfit(mr, method)
+        if misfit is not None:
+            raise MergeSkipped(*misfit)
+
+        body = gitlab_merge.merge_body(project, method, sha, gitlab_merge.merge_message(title, number, trailer))
+        reply: object = None
+        error: gitlab_http.GitLabError | None = None
+        with self._session() as (conn, token):
+            try:
+                reply = gitlab_http.send(conn, token, "PUT", self._mrs(str(iid), "merge"), body)
+            except gitlab_http.GitLabError as exc:
+                error = exc  # caught in the session: this call's 401 says nothing about the token
+
+        if error is None:
+            if isinstance(reply, dict) and _positive(reply.get("iid")) == iid and reply.get("state") == "merged":
+                return
+            self._await_merged(iid, sha)
+        elif error.kind in ("server", "network") or (error.kind == "refused" and error.status is None):
+            self._unclear_answer(iid, sha, method, error)
+        else:
+            mr = self._judged_or_none(iid)
+            self._refusal(sha, method, error, None if mr is None else self._unlocked(iid, mr))
+
+    def _judged(self, iid: int) -> dict:
+        """Merge request `iid`, with a state GitLab documents and its head lower-cased; anything else is a failed
+        read."""
+        with self._session() as (conn, token):
+            mr = self._read(conn, token, iid)
+        state = mr.get("state")
+        if not isinstance(state, str) or state not in _STATE:
+            raise _refused()
+        return {**mr, "sha": _sha(mr.get("sha"))}
+
+    def _judged_or_none(self, iid: int) -> dict | None:
+        try:
+            return self._judged(iid)
+        except HostError:
+            return None
+
+    def _project_settings(self) -> object:
+        with self._session() as (conn, token):
+            return gitlab_http.get(conn, token, ["projects", self._project()])
+
+    @staticmethod
+    def _still_open(mr: dict, sha: str) -> None:
+        """Raise when a person has merged or closed the merge request, or its head is no longer `sha`."""
+        if mr["state"] in ("merged", "closed"):
+            raise MergeSkipped("closed", _STATE[mr["state"]])
+        if mr["sha"] != sha:
+            raise HostError(HEAD_MOVED)
+
+    def _later_reads(self, iid: int) -> Iterator[dict]:
+        """The merge request, read every `ci.poll_s` seconds; a failed read is left out. After `ci.timeout_min` minutes
+        it is a `MergeTimeout`, with nothing to withdraw."""
+        poll = float(self._cfg.ci.get("poll_s", 0) or 0)
+        deadline = time.monotonic() + float(self._cfg.ci.get("timeout_min", 0) or 0) * 60
+        while True:
+            time.sleep(poll)
+            mr = self._judged_or_none(iid)
+            if mr is not None:
+                yield mr
+            if time.monotonic() >= deadline:
+                raise MergeTimeout(MERGE_TIMEOUT, False)
+
+    def _unlocked(self, iid: int, mr: dict) -> dict:
+        """`mr`, or while it is `locked` (GitLab is already merging) the first later read that shows another state."""
+        if mr["state"] != "locked":
+            return mr
+        return next(later for later in self._later_reads(iid) if later["state"] != "locked")
+
+    def _await_merged(self, iid: int, sha: str) -> None:
+        for mr in self._later_reads(iid):
+            if mr["state"] == "merged":
+                return
+            self._still_open(mr, sha)
+
+    def _unclear_answer(self, iid: int, sha: str, method: str, error: gitlab_http.GitLabError) -> None:
+        """Nobody knows whether GitLab merged, so the merge request is read once. That read is the refusal's too: a
+        second one could find the run's own merge and take it for a person's."""
+        mr = self._judged_or_none(iid)
+        state = None if mr is None else mr["state"]
+        if state == "locked":
+            self._await_merged(iid, sha)
+        elif state != "merged":
+            self._refusal(sha, method, error, mr)
+
+    def _refusal(self, sha: str, method: str, error: gitlab_http.GitLabError, mr: dict | None) -> NoReturn:
+        """Why GitLab did not merge (D2), by the merge request as it is now (None: it can't be read) and the project's
+        settings. The first cause that holds decides."""
+        if mr is not None:
+            self._still_open(mr, sha)
+        try:
+            project = self._project_settings()
+        except HostError:
+            project = None
+        for misfit in (gitlab_merge.settings_misfit(project, method), gitlab_merge.squash_misfit(mr, method)):
+            if misfit is not None and misfit.reason != "unknown":
+                raise MergeSkipped(*misfit)
+        if mr is None and error.status == 409:
+            raise HostError(HEAD_MOVED)
+        if mr is not None and error.status == 401:
+            raise HostError(MAY_NOT_MERGE.format(branch=self._cfg.project.fork_from))
+        if error.status in (405, 422):
+            raise HostError(NOT_NOW)
+        raise error
 
 def forge_for(repo: Path, cfg: Config) -> GitLabForge:
     """A new `GitLabForge`: no process, file, `origin`, token or request."""

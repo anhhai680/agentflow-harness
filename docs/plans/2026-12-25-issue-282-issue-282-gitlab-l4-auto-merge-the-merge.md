@@ -211,13 +211,13 @@ def test_merged_branches(world):
   - Constants in `forge_gitlab`, with Design §4's texts: `HEAD_MOVED`, `MAY_NOT_MERGE` (a format string with `{branch}`), `NOT_NOW`, and `MERGE_TIMEOUT = "GitLab did not finish the merge in time."`.
   - On `FakeGitLab`, for Tasks 4–7: `settings: dict[str, object]`, the `GET projects/:id` reply (by default Task 1's `FITS`); `on_merge(status: int = 200, *, body: object = <the MR>, reads: Sequence[str] = ("merged",))`, which scripts the next merge call: its answer, and the states the MR's later reads show one by one, the last one staying (`()` leaves the MR as it is); `show(iid: int, *states: str)`, the same for reads without a merge call.
 
-- [ ] **Step 1: Teach the fake to merge.**
+- [x] **Step 1: Teach the fake to merge.**
   - `GET projects/:id` answers `settings`. A created MR gets `squash: settings["squash_option"] in ("always", "default_on")`. An MR reply holds `squash_on_merge`: true for `always`, false for `never`, else its `squash`.
   - An unscripted `PUT merge_requests/:iid/merge` answers as GitLab: another `sha` is 409; an MR that isn't `opened`, or is a draft, is 405; else it becomes `merged` and the reply is the MR. `squash: true` sets the MR's `squash`; `squash: false` is ignored.
   - A merged MR keeps the `sha` it had, because `head_of` can't read a branch the runner has deleted.
   - Leaving the `with` block fails, as for `_ONE_JOB`, when any request went to `/rebase`, or a merge body had no `sha`, had `should_remove_source_branch` other than `False`, or held a key other than `sha`, `should_remove_source_branch`, `squash`, `merge_commit_message` and `squash_commit_message`. Record this in `_serve`, so a scripted `reply` is checked too.
-- [ ] **Step 2: Write the failing contract tests** in `test_gitlab_merge.py`: `MergeSkipped("closed", "MERGED")` is a `HostError` with `.reason == "closed"` and `str() == "MERGED"`; `SKIP_REASONS` holds the two reasons at the two places after `head_moved`.
-- [ ] **Step 3: Write the failing forge tests** in `test_forge_gitlab.py`. `World.cfg` gains `ci={"poll_s": 0, "timeout_min": 0}`, and these helpers do the work:
+- [x] **Step 2: Write the failing contract tests** in `test_gitlab_merge.py`: `MergeSkipped("closed", "MERGED")` is a `HostError` with `.reason == "closed"` and `str() == "MERGED"`; `SKIP_REASONS` holds the two reasons at the two places after `head_moved`.
+- [x] **Step 3: Write the failing forge tests** in `test_forge_gitlab.py`. `World.cfg` gains `ci={"poll_s": 0, "timeout_min": 0}`, and these helpers do the work:
 
 ```python
 SHA = "a" * 40
@@ -274,14 +274,14 @@ def test_merge(world):
   | `test_the_merge_calls_401_keeps_the_token` | 401 on the merge call, the MR readable | `gitlab_auth.drop_cached` (a spy) isn't called |
 
   No text of a reply is in any of these errors: script each refusal with the body `{"message": "SECRET-WORDS"}` and check it. Drop the last `GITLAB_NO_MERGE` row of `LATER` and the unused import, and add `merge` to `BY_URL`.
-- [ ] **Step 4: Run them.** pytest `test_gitlab_merge.py test_forge_gitlab.py`. Expected: the new tests FAIL.
-- [ ] **Step 5: Implement.** Add `MergeSkipped` with C1's code, the two docstrings and the two reasons. In `forge_gitlab`, each read is a session of its own, as `_calls` does it; the merge call's `GitLabError` is caught inside its `with self._session()` block. Keep `merge` to the order of Design §1 and give the waits, the unclear answer and the refusal a private method each:
+- [x] **Step 4: Run them.** pytest `test_gitlab_merge.py test_forge_gitlab.py`. Expected: the new tests FAIL.
+- [x] **Step 5: Implement.** Add `MergeSkipped` with C1's code, the two docstrings and the two reasons. In `forge_gitlab`, each read is a session of its own, as `_calls` does it; the merge call's `GitLabError` is caught inside its `with self._session()` block. Keep `merge` to the order of Design §1 and give the waits, the unclear answer and the refusal a private method each:
   - One `_judged(iid)`-style read returns the reply with its checked `state` (one of `_STATE`'s keys) and lower-cased `sha`, else raises `_refused()`.
   - One wait for `locked` serves step 1 and the refusal. One poll serves the accepted call and the unclear `locked`. Each has its own limit of `ci.timeout_min`, and each sleeps `ci.poll_s` before a read. Measure with `time.monotonic()` of a module-level `import time`.
   - An answer is unclear for the kinds `server` and `network`, and for `refused` with `status is None`.
   - The refusal looks at the MR, then reads the project even when the MR couldn't be read, and applies `settings_misfit`, then `squash_misfit`. An `unknown` misfit is ignored there.
   - `transition` is ignored. Delete `GITLAB_NO_MERGE`, and correct the module docstring and the comment at `integrations.py:84`.
-- [ ] **Step 6: Run** pytest `test_gitlab_merge.py test_forge_gitlab.py test_gitlab_commands.py test_auto_merge.py test_host_seams.py test_gitlab_run.py test_gitlab_ci_run.py`, then ruff and the `portability` gate. Expected: PASS, `test_auto_merge.py` without an edit.
+- [x] **Step 6: Run** pytest `test_gitlab_merge.py test_forge_gitlab.py test_gitlab_commands.py test_auto_merge.py test_host_seams.py test_gitlab_run.py test_gitlab_ci_run.py`, then ruff and the `portability` gate. Expected: PASS, `test_auto_merge.py` without an edit.
 
 ---
 

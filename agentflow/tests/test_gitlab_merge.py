@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from agentflow import gitlab_text
+from agentflow import auto_merge, gitlab_text
+from agentflow.forge import HostError, MergeSkipped
 from agentflow.gitlab_merge import Misfit, merge_body, merge_message, plain_branch, settings_misfit, squash_misfit
 
 FITS = {"merge_method": "merge", "squash_option": "default_off", "merge_trains_enabled": False}
@@ -122,3 +123,14 @@ def test_plain_branch(name):
 ])
 def test_not_a_plain_branch(name):
     assert plain_branch(name) is False
+
+
+def test_merge_skipped():
+    skipped = MergeSkipped("closed", "MERGED")
+    assert isinstance(skipped, HostError)
+    assert (skipped.reason, str(skipped)) == ("closed", "MERGED")
+
+
+def test_the_skip_reasons():
+    at = auto_merge.SKIP_REASONS.index("head_moved")
+    assert auto_merge.SKIP_REASONS[at + 1 : at + 3] == ("project_settings", "merge_train")
