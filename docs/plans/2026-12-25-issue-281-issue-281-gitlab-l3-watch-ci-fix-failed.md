@@ -425,7 +425,7 @@ Also: a 500 while reading the commit is a plain `HostError`, not `ChecksNotReady
 - Consumes: `gitlab_checks.handle`, `clean_log`, `seen_failure`; `Calls.trace`, `Calls.retry`; `forge.ManualJobFailed`.
 - Produces: `gitlab_pipelines.failed_log` and `rerun` (C12); `GitLabForge.job_of`, `failed_log` and `rerun` (C5, C6). `integrations.GITLAB_NO_CI` no longer exists. The forge reads `lines` from `cfg.context.gate_output_lines`, so the world in `test_forge_gitlab.py` gets that value.
 
-- [ ] **Step 1: Write the failing log tests**
+- [x] **Step 1: Write the failing log tests**
 
 - `test_a_job_log`: the cleaned end of the trace. With a cut trace, the first line is `(This log was cut: its end is missing.)`.
 - `test_a_redirected_trace_gives_the_fixed_line`: `(GitLab could not give this log: GitLab keeps this log in object storage, which agentflow does not read: <job link>)`, and the redirect's target gets no request.
@@ -435,7 +435,7 @@ Also: a 500 while reading the commit is a plain `HostError`, not `ChecksNotReady
 - `test_failed_log_never_raises`: 401, 500, a missing connection, a wrong shape and an unknown link each give one line. The token is in none.
 - `test_job_of_makes_no_request`: it answers without a token or connection, for a check rebuilt from its name and link alone.
 
-- [ ] **Step 2: Write the failing retry tests**
+- [x] **Step 2: Write the failing retry tests**
 
 ```python
 def test_rerun_retries_each_pipeline_once_children_first(world):   # two failed jobs and a failed trigger, child id 9 > parent 3
@@ -458,9 +458,9 @@ Also:
 - The jobs are read again in this call, before the first POST.
 - When the second POST fails, the first stays sent, the error is raised and nothing is sent twice.
 
-- [ ] **Step 3: Run them.** pytest `test_gitlab_pipelines.py test_forge_gitlab.py`. Expected: FAIL
-- [ ] **Step 4: Implement.** `gitlab_pipelines.failed_log` turns the error of one job into its line, and the forge does the same for an error before any job (session, URL). A job's pipeline comes from `GET jobs/:id`, which must carry that id. All pipelines are read and checked before the first POST. Delete `GITLAB_NO_CI`, and the last L3 rows of `LATER`.
-- [ ] **Step 5: Run them again,** with `test_host_seams.py`, then the constraint checks. `grep -rn GITLAB_NO_CI agentflow` finds nothing. Expected: PASS
+- [x] **Step 3: Run them.** pytest `test_gitlab_pipelines.py test_forge_gitlab.py`. Expected: FAIL
+- [x] **Step 4: Implement.** `gitlab_pipelines.failed_log` turns the error of one job into its line, and the forge does the same for an error before any job (session, URL). A job's pipeline comes from `GET jobs/:id`, which must carry that id. All pipelines are read and checked before the first POST. Delete `GITLAB_NO_CI`, and the last L3 rows of `LATER`.
+- [x] **Step 5: Run them again,** with `test_host_seams.py`, then the constraint checks. `grep -rn GITLAB_NO_CI agentflow` finds nothing. Expected: PASS
 
 ---
 

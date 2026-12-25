@@ -32,7 +32,8 @@ class World:
         self.host = HOSTS[kind]
         self.root = root
         self.origin: str | None = f"https://{self.host}/{PROJECT}.git"
-        self.cfg = SimpleNamespace(hosts=integrations.Hosts(kind, kind))
+        self.cfg = SimpleNamespace(hosts=integrations.Hosts(kind, kind),
+                                   context=SimpleNamespace(gate_output_lines=200))
         self.forge = forge_gitlab.forge_for(root, self.cfg)
         self.token_calls = 0
 
@@ -286,8 +287,6 @@ LATER = [
     (forge_gitlab.NOT_ON_GITLAB, lambda f, wt, url: f.requeue(wt, url, "1")),
     (forge_gitlab.NOT_ON_GITLAB, lambda f, wt, url: f.publish_wip(wt, url, "t")),
     (forge_gitlab.NOT_ON_GITLAB, lambda f, wt, url: f.mark_ready(wt, url, title="t")),
-    (integrations.GITLAB_NO_CI, lambda f, wt, url: f.failed_log(wt, Check("build", "fail"))),
-    (integrations.GITLAB_NO_CI, lambda f, wt, url: f.rerun(wt, [Check("build", "fail")])),
     (integrations.GITLAB_NO_MERGE, lambda f, wt, url: f.merge(wt, url, "a" * 40, "squash", "t", 1, "")),
     (integrations.GITLAB_NO_MERGE, lambda f, wt, url: f.merged_branches(wt, 10)),
     (integrations.GITLAB_NO_MERGE, lambda f, wt, url: f.branch_merged(wt, BRANCH)),

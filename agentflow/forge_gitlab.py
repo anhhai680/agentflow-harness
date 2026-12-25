@@ -6,8 +6,8 @@ merge request URL is untrusted input: it is checked against the repository's own
 request, and the URL handed back is built from `origin` and the integer `iid` of a reply, never taken from a reply.
 
 `GitLabForge` does nothing at construction. `origin` and the connection are resolved once, on first use, and the token is
-a local of each call. Pipelines are read through `gitlab_pipelines`. What logs, retries (L3) and merging (L4) need raises
-a fixed text and never returns a made-up result.
+a local of each call. Pipelines are read and retried, and their logs read, through `gitlab_pipelines`. What merging (L4)
+needs raises a fixed text and never returns a made-up result.
 """
 
 from __future__ import annotations
@@ -384,16 +384,31 @@ class GitLabForge:
         except HostError:
             return CommitChecks(None, None)
 
-    # ------------------------------------------------------------------ logs and retries (L3), merging (L4): not built
+    # ------------------------------------------------------------------ logs and retries
 
     def job_of(self, check: Check) -> str | None:
-        return None
+        """The handle of the check's link when it is one this repository's checks have, else None. No token or
+        request."""
+        try:
+            remote = self._remote()
+        except HostError:
+            return None
+        return gitlab_pipelines.handle(self._web_path(remote), check.link)
 
     def failed_log(self, wt: Path, check: Check) -> str:
-        raise HostError(integrations.GITLAB_NO_CI)
+        """Never raises: what can't be read is one line."""
+        try:
+            calls, project_url = self._calls(wt)
+        except HostError as exc:
+            return gitlab_pipelines.no_log(exc)
+        lines = int(self._cfg.context.gate_output_lines)
+        return gitlab_pipelines.failed_log(calls, project_url, self.job_of(check) or "", check.link, lines)
 
     def rerun(self, wt: Path, checks: Sequence[Check], *, seen_manual: Sequence[ManualJob] = ()) -> None:
-        raise HostError(integrations.GITLAB_NO_CI)
+        calls, project_url = self._calls(wt)
+        gitlab_pipelines.rerun(calls, project_url, checks, seen_manual)
+
+    # ------------------------------------------------------------------ merging (L4): not built
 
     def merge(
         self, wt: Path, url: str, sha: str, method: str, title: str, number: int, trailer: str, *, transition: bool = False
