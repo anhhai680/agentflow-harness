@@ -301,7 +301,7 @@ def test_merge(world):
 - Consumes: `forge.MergeSkipped`, and the fake's `settings`, `on_merge` and `show` from Task 3.
 - Produces, for Tasks 5 and 7, in `test_gitlab_merge_run.py`: `prepare(flow, monkeypatch, served, *, kind="gitlab", method="squash", patch=None)`, `merges(served) -> list[dict]`, `before_merge(monkeypatch, act)` (calls `act()` each time `GitLabForge.merge` starts) and `skipped(flow, run) -> tuple[str, str]` (the reason and detail of the one `auto_merge_skipped`).
 
-- [ ] **Step 1: Write the failing whole-run tests.** The file has `pytestmark = pytest.mark.usefixtures("eligible_rates")` and the `served` fixture of `test_gitlab_run.py`. `prepare` is `gitlab_fixture.setup` with `ci: {auto_merge: [feature], merge_method: method}` merged under `patch`.
+- [x] **Step 1: Write the failing whole-run tests.** The file has `pytestmark = pytest.mark.usefixtures("eligible_rates")` and the `served` fixture of `test_gitlab_run.py`. `prepare` is `gitlab_fixture.setup` with `ci: {auto_merge: [feature], merge_method: method}` merged under `patch`.
 
 ```python
 @pytest.mark.parametrize("kind", KINDS)
@@ -328,14 +328,14 @@ def test_a_listed_lane_merges(flow_repo, monkeypatch, served, kind):
   - `test_an_unclear_answer_that_merged`: 502 with `reads=("merged",)` ends with `pr_merged` and one merge call.
   - `test_a_runner_that_died_after_the_call`: the first `merge` really merges, then raises `RuntimeError`. The resumed run (`go`) ends `done` with the skip `("closed", "MERGED")`, one merge call in all, and the claim released.
   - `test_every_door_still_holds`, with the expected reason: `overlays.security_path` returns True (`security_path`); `CILane._excluded_changed` returns `[".gitlab-ci.yml"]` (`excluded_path`); `CILane._lane_rate` returns None (`revert_rate`); a `constraint_approved` event (`human_override`) and a `conformance_checked` event with `passed: False` (`conformance`) emitted as the `ci` step starts. No merge call and no project read in any.
-- [ ] **Step 2: Change the tests that expect L3.**
+- [x] **Step 2: Change the tests that expect L3.**
   - `test_gitlab_run.py::test_never_merges` becomes `test_a_settled_ci_step_asks_nothing_again`: the lane isn't listed; its two passes and no merge call stay as they are.
   - `test_gitlab_ci_run.py::test_never_merges_even_when_listed` becomes `test_a_listed_lane_loads_no_github_module`. The child process has no `eligible_rates`, so the run ends with one `auto_merge_skipped` whose reason is `revert_rate`, no merge call, and `forge_github` not loaded.
   - `test_validate_gitlab.py`: drop the `ci.auto_merge` row of `LATER`; add `test_auto_merge_is_no_error`, for both kinds and the switch on and off, with `errors_at(...) == []`.
   - `test_gitlab_commands.py::test_dry_run_names_a_merge_request`: both dry runs hold `ship/ci: watch the merge request's pipeline; fix what fails and push; mark the merge request ready` and neither holds `gh pr`. The GitHub test also pins `ship/ci: gh pr checks <pr>; fix what fails and push; gh pr ready <pr>`.
-- [ ] **Step 3: Run them.** pytest `test_gitlab_merge_run.py test_gitlab_run.py test_gitlab_ci_run.py test_validate_gitlab.py test_gitlab_commands.py`. Expected: the new and changed tests FAIL: no run merges.
-- [ ] **Step 4: Implement.** `run_ci` drops `not self._on_gitlab() and`. `_auto_merge` catches `forge.MergeSkipped` before `HostError`: for `closed` with the detail `MERGED` it first calls `claim_sync.release_merged(self.cfg, Path(self.run.repo), fetch=True)`, then returns `self._merge_skip(key, exc.reason, str(exc))`. Correct the module docstring's GitLab paragraph. Remove `LATER_AUTO_MERGE` with its row. The dry run's line follows `:929`'s pattern.
-- [ ] **Step 5: Run** the same files, plus `test_auto_merge.py test_azure_merge_run.py`, then ruff and the `portability` gate. Expected: PASS, the last two without edits. `wc -l agentflow/ci_lane.py` is at most 995, which leaves room for Task 5.
+- [x] **Step 3: Run them.** pytest `test_gitlab_merge_run.py test_gitlab_run.py test_gitlab_ci_run.py test_validate_gitlab.py test_gitlab_commands.py`. Expected: the new and changed tests FAIL: no run merges.
+- [x] **Step 4: Implement.** `run_ci` drops `not self._on_gitlab() and`. `_auto_merge` catches `forge.MergeSkipped` before `HostError`: for `closed` with the detail `MERGED` it first calls `claim_sync.release_merged(self.cfg, Path(self.run.repo), fetch=True)`, then returns `self._merge_skip(key, exc.reason, str(exc))`. Correct the module docstring's GitLab paragraph. Remove `LATER_AUTO_MERGE` with its row. The dry run's line follows `:929`'s pattern.
+- [x] **Step 5: Run** the same files, plus `test_auto_merge.py test_azure_merge_run.py`, then ruff and the `portability` gate. Expected: PASS, the last two without edits. `wc -l agentflow/ci_lane.py` is at most 995, which leaves room for Task 5.
 
 ---
 

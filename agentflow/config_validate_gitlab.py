@@ -14,7 +14,6 @@ IN_PACK = "is a personal setting a pack may never hold; put it in your user conf
 SHARED_HOSTNAME = "is also a GitHub Enterprise connection's hostname; remove it from one of the two lists"
 LATER_RESIDUAL = ("must be human or carry on a GitLab forge: filing findings as GitLab issues is not available in this "
                   "version yet")
-LATER_AUTO_MERGE = "must be empty on a GitLab forge: merging a GitLab merge request is not available in this version yet"
 LATER_KEEP_MERGEABLE = ("must be empty on a GitLab forge: keeping GitLab merge requests mergeable is not available in "
                         "this version yet")
 LATER_CLAIM_REF = ("must be branch on a GitLab forge: GitLab does not document that it keeps refs/agentflow/claims over "
@@ -74,7 +73,6 @@ class _GitLabChecks:
             return
         for path, wanted, message in (
             ("autonomy.residual_findings", cfg.autonomy.get("residual_findings") == "issue", LATER_RESIDUAL),
-            ("ci.auto_merge", cfg.ci.get("auto_merge"), LATER_AUTO_MERGE),
             ("ci.keep_mergeable", cfg.ci.get("keep_mergeable"), LATER_KEEP_MERGEABLE),
             ("backlog.claim_ref", cfg.backlog.claims and work_source.kind(cfg) == "backlog"
              and cfg.backlog.claim_ref != "branch", LATER_CLAIM_REF),

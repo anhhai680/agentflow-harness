@@ -5,6 +5,7 @@ value."""
 from __future__ import annotations
 
 from collections.abc import Sequence
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from agentflow import forge as forges
@@ -71,11 +72,12 @@ def _manual_text(waiting: Sequence[tuple[forges.ManualJob, str]]) -> str:
 
 
 class CIGitLabLane:
-    """`_note_manual`, `_seen_manual`, `_manual_wait`, `_note_allowed` and `_awaits_pipeline` for `ci_lane.CILane`;
-    relies on its `cfg`, `run`, `_forge`, `_pushed_sha` and `_needs_evidence`."""
+    """`_merged_since_ready`, `_note_manual`, `_seen_manual`, `_manual_wait`, `_note_allowed` and `_awaits_pipeline` for
+    `ci_lane.CILane`; relies on its `cfg`, `run`, `worktree`, `_forge`, `_pushed_sha` and `_needs_evidence`."""
 
     cfg: Config
     run: Run
+    worktree: Path
     _manual_last: frozenset[tuple[int, str]] = frozenset()  # the manual jobs the poll just before waited for
 
     if TYPE_CHECKING:
@@ -88,6 +90,16 @@ class CIGitLabLane:
 
     def _on_gitlab(self) -> bool:
         return self.cfg.hosts.forge in integrations.GITLAB_KINDS
+
+    def _merged_since_ready(self, url: str) -> bool:
+        """True when this run marked the merge request ready before and it is merged now, by an earlier pass or by a
+        person. GitLab refuses to ready it again, and there is nothing to ready: `_auto_merge` judges it."""
+        if not self._on_gitlab() or not any(e["type"] == "pr_marked_ready" for e in self.run.events.read()):
+            return False
+        try:
+            return self._forge().pr_merge_state(self.worktree, url).state == "MERGED"
+        except forges.HostError:
+            return False
 
     def _note_manual(self, key: str, checks: Sequence[forges.Check]) -> None:
         """Record the unstarted manual jobs the log doesn't hold yet (`ci_manual_seen`, one event per pipeline). A job

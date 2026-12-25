@@ -45,10 +45,10 @@ the non-check policies are recorded as `ci_policies` once per change, `checks_at
 pull request published with a `[WIP]` title (`ci_wip_published`) is marked ready with its own title back. There is no
 dependency review there.
 
-On GitLab the same loop watches the merge request's head pipeline (issue-281), and never
-merges. The head is always checked against the pushed sha, a pipeline that does not count is no checks yet
-(`ChecksNotReady`), commit statuses alone pass only after `ci.appear_min`, and failures a job is allowed are recorded
-(`ci_gitlab_lane`). There is no dependency review there either.
+On GitLab the same loop watches the merge request's head pipeline (issue-281). The head is always checked against the
+pushed sha, a pipeline that does not count is no checks yet (`ChecksNotReady`), commit statuses alone pass only after
+`ci.appear_min`, and failures a job is allowed are recorded (`ci_gitlab_lane`). A listed lane then merges, or `merge`
+leaves the merge request ready for a person (`forge.MergeSkipped`). There is no dependency review there either.
 """
 
 from __future__ import annotations
@@ -130,7 +130,7 @@ class CILane(CIGitLabLane):
         link(self.run, self.cfg)  # a link that failed at `finish` gets another try; a no-op once `issue_linked` is logged
         ready = [i for i, e in enumerate(events) if e["type"] == "pr_marked_ready"]
         lane = str(self.run.state.get("pipeline") or "")
-        merges = not self._on_gitlab() and auto_merge.listed(self.cfg, lane)  # GitLab: never (issue-281, Design §9)
+        merges = auto_merge.listed(self.cfg, lane)
         if ready and not (
             merges and not any(e["type"] in ("pr_merged", "auto_merge_skipped") for e in events[ready[-1] :])
         ):
@@ -635,8 +635,9 @@ class CILane(CIGitLabLane):
             else:
                 host.mark_ready(self.worktree, url)
         except HostError as exc:
-            self._ci_raise("blocked", key, f"CI passed, but {url} could not be marked ready: {exc}")
-            return "stopped"
+            if not self._merged_since_ready(url):  # GitLab only: a merged one is `_auto_merge`'s to judge
+                self._ci_raise("blocked", key, f"CI passed, but {url} could not be marked ready: {exc}")
+                return "stopped"
         if not any(e["type"] == "pr_marked_ready" for e in self.run.events.read()):
             self.run.emit("pr_marked_ready", by=AUTO_BY, url=url, key=key)
         self._record_policies(key, url)  # what the reviewers' policies say now that the pull request is out of draft
@@ -693,6 +694,10 @@ class CILane(CIGitLabLane):
         try:
             self._forge().merge(self.worktree, url, sha, method, state.title, state.number,
                                 self.cfg.project.commit_trailer, transition=self._transition())
+        except forge.MergeSkipped as exc:  # GitLab: left ready for a person, not a stop (issue-282, C1)
+            if (exc.reason, str(exc)) == ("closed", "MERGED"):
+                claim_sync.release_merged(self.cfg, Path(self.run.repo), fetch=True)
+            return self._merge_skip(key, exc.reason, str(exc))
         except HostError as exc:
             return self._merge_refused(key, url, sha, exc)
         self._after_merge(key, url, sha)

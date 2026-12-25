@@ -313,7 +313,10 @@ def test_dry_run_names_a_merge_request(kind, flow_repo, capsys, monkeypatch):
     at_finish = dry_run(flow_repo, capsys, AT_FINISH)
     assert ("  ship/finish: git pull --no-commit origin next; check the result; git push -u origin <branch>; "
             "open a draft merge request into next\n") in at_finish
-    assert "gh pr create" not in early + at_finish
+    for said in (early, at_finish):
+        assert ("  ship/ci: watch the merge request's pipeline; fix what fails and push; mark the merge request "
+                "ready\n") in said
+    assert "gh pr" not in early + at_finish
 
 
 def test_dry_run_on_github_is_as_before(flow_repo, capsys):
@@ -321,6 +324,7 @@ def test_dry_run_on_github_is_as_before(flow_repo, capsys):
     assert early.count("  ⇪ early draft PR: git push origin <branch>; gh pr create --draft\n") == 1
     assert ("  ship/finish: git pull --no-commit origin next; check the result; git push -u origin <branch>; "
             "gh pr create --draft --base next --head <branch>\n") in early
+    assert "  ship/ci: gh pr checks <pr>; fix what fails and push; gh pr ready <pr>\n" in early
 
 
 # --------------------------------------------------------------------------- the vuln lane's alerts
