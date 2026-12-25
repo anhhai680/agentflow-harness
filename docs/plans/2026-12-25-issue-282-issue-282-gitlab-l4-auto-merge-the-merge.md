@@ -362,8 +362,8 @@ FAILED_UNSEEN = "{host} says the pipeline of {sha} failed, but the CI watch find
 MERGE_LATE = "{url} did not complete within {minutes} minutes: {host} may still finish it."
 ```
 
-- [ ] **Step 1: Put the new waits on the fixture's clock.** `gitlab_fixture.clock` also sets `ci_gitlab_lane.time` and `forge_gitlab.time` to its namespace.
-- [ ] **Step 2: Write the failing tests**, with `ci: {poll_s: 30, timeout_min: 2, appear_min: 2, early_pr_after: ""}` and the clock. "Shows" means the entry's `detailed_merge_status`, set once the MR is marked ready (wrap `CILane._ready`, as `test_azure_merge_run.after_ready` does).
+- [x] **Step 1: Put the new waits on the fixture's clock.** `gitlab_fixture.clock` also sets `ci_gitlab_lane.time` and `forge_gitlab.time` to its namespace.
+- [x] **Step 2: Write the failing tests**, with `ci: {poll_s: 30, timeout_min: 2, appear_min: 2, early_pr_after: ""}` and the clock. "Shows" means the entry's `detailed_merge_status`, set once the MR is marked ready (wrap `CILane._ready`, as `test_azure_merge_run.after_ready` does).
 
   | Test | Given | Then |
   |---|---|---|
@@ -380,13 +380,13 @@ MERGE_LATE = "{url} did not complete within {minutes} minutes: {host} may still 
   | `test_a_target_that_moved_on` | `land_on_origin` once the MR is ready | one `auto_merge_synced`, a new pipeline, then a merge at the new head |
   | `test_a_conflict` | `has_conflicts` true until the head changes | the same, with the reason `conflicts` |
 
-- [ ] **Step 3: Run it.** pytest `test_gitlab_merge_run.py`. Expected: the wait, `FAILING`, timeout and Enterprise-text tests FAIL; the others may pass already, and stay as proofs.
-- [ ] **Step 4: Implement.**
+- [x] **Step 3: Run it.** pytest `test_gitlab_merge_run.py`. Expected: the wait, `FAILING`, timeout and Enterprise-text tests FAIL; the others may pass already, and stay as proofs.
+- [x] **Step 4: Implement.**
   - `_settled_on_gitlab` reads `_merge_state(url)` and returns it unless the MR is open, `PENDING` and still at the pushed sha. Otherwise, past `ci.timeout_min`, it calls `_ci_stop` with `STILL_RUNNING` and returns None; else it sleeps `ci.poll_s`, refreshes the run and returns None when `halted`. It uses a module-level `import time`. Declare what it borrows under `TYPE_CHECKING`, as the class does already.
   - `_settled_state` hands over to it when `_on_gitlab()`.
   - The unread state's detail is `STATE_UNREAD` for every host, with `Azure Repos` or `host_name(...)`; the GitHub and Azure texts come out as today.
   - `_merge_wait` uses `FAILED_UNSEEN`, and `_merge_refused` `MERGE_LATE`, on GitLab only.
-- [ ] **Step 5: Run** pytest `test_gitlab_merge_run.py test_gitlab_ci_run.py test_auto_merge.py test_azure_merge_run.py test_ci.py`, then ruff and the `portability` gate. Expected: PASS, the last three without edits. `wc -l agentflow/ci_lane.py` is at most 1000; shorten a docstring this change makes outdated if it isn't, and move nothing else.
+- [x] **Step 5: Run** pytest `test_gitlab_merge_run.py test_gitlab_ci_run.py test_auto_merge.py test_azure_merge_run.py test_ci.py`, then ruff and the `portability` gate. Expected: PASS, the last three without edits. `wc -l agentflow/ci_lane.py` is at most 1000; shorten a docstring this change makes outdated if it isn't, and move nothing else.
 
 ---
 

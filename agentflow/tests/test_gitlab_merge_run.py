@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import dataclasses
+import itertools
 from pathlib import Path
+from types import SimpleNamespace
 
 import gitlab_fixture
 import pytest
-from conftest import deep_merge, run_git
+from conftest import deep_merge, land_on_origin, run_git
 from fake_gitlab import FakeGitLab
+from test_azure_merge_run import after_ready
 from test_azure_repos_run import to_ship
 from test_ci import go
 
-from agentflow import ci_lane, forge_gitlab, gitlab_http, overlays
+from agentflow import ci_gitlab_lane, ci_lane, forge_gitlab, gitlab_http, overlays, run_control
 from agentflow.forge_gitlab import GitLabForge
 from agentflow.hitl import approve
 
@@ -304,3 +308,245 @@ def test_every_door_still_holds(flow_repo, monkeypatch, served, door):
     assert_left_ready(flow_repo, served, run)
     assert merges(served) == []
     assert not [r for r in served.requests if r["path"] == PROJECT_PATH]
+
+
+# --------------------------------------------------------------------------- waiting for GitLab
+
+WAITING = {"ci": {"poll_s": 30, "timeout_min": 2, "appear_min": 2, "early_pr_after": ""}}
+LABELS = {"gitlab": "GitLab", "gitlab_enterprise": "GitLab Enterprise"}
+
+
+def waiting(flow, monkeypatch, served, *, kind: str = "gitlab") -> None:
+    """`prepare` with real waits on the fixture's clock."""
+    prepare(flow, monkeypatch, served, kind=kind, patch=WAITING)
+    gitlab_fixture.clock(monkeypatch, served)
+
+
+def shows(monkeypatch, served, **fields) -> None:
+    """The merge request shows `fields` once it is marked ready."""
+    after_ready(monkeypatch, lambda: served.mrs[0].update(fields))
+
+
+def on_sleep(monkeypatch, act=lambda count: None) -> list[int]:
+    """Call `act(n)` after the n-th sleep of the wait for GitLab's merge state; returns the n so far."""
+    clock = ci_gitlab_lane.time
+    counter, slept = itertools.count(1), []
+
+    def sleep(seconds: float) -> None:
+        assert seconds == 30
+        clock.sleep(seconds)
+        slept.append(next(counter))
+        act(slept[-1])
+
+    monkeypatch.setattr(ci_gitlab_lane, "time", SimpleNamespace(monotonic=clock.monotonic, sleep=sleep))
+    return slept
+
+
+def pushed(flow, run) -> str:
+    """The head of the run's branch on `origin`."""
+    return run_git(flow.origin, "rev-parse", f"refs/heads/{run.state['branch']}").strip()
+
+
+def recorded(run, *types: str) -> list[str]:
+    """The run's events of any of `types`."""
+    return [e["type"] for e in run.events.read() if e["type"] in types]
+
+
+def test_a_running_pipeline_is_waited_out(flow_repo, monkeypatch, served):
+    waiting(flow_repo, monkeypatch, served)
+    shows(monkeypatch, served, detailed_merge_status="ci_still_running")
+
+    def settle(count: int) -> None:
+        if count == 2:
+            served.mrs[0]["detailed_merge_status"] = "mergeable"
+
+    slept = on_sleep(monkeypatch, settle)
+    run, status = to_ship(flow_repo)
+    assert status == "done", run.state["waiting"]
+    assert slept == [1, 2]
+    assert flow_repo.events(run, "pr_merged") and len(merges(served)) == 1
+    assert not recorded(run, "hitl_raised", "auto_merge_waiting", "auto_merge_skipped")
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_pipeline_that_never_settles(flow_repo, monkeypatch, served, kind):
+    waiting(flow_repo, monkeypatch, served, kind=kind)
+    shows(monkeypatch, served, detailed_merge_status="ci_still_running")
+    slept = on_sleep(monkeypatch)
+    run, status = to_ship(flow_repo)
+    assert status == "waiting_human"
+    assert run.state["waiting"]["kind"] == "ci_failed"
+    assert run.state["waiting"]["summary"] == (
+        f"CI did not settle within 2 minutes: {LABELS[kind]} still reports a running pipeline for "
+        f"{pushed(flow_repo, run)[:12]}.")
+    assert slept == [1, 2, 3, 4]
+    assert merges(served) == [] and not flow_repo.events(run, "auto_merge_skipped")
+
+
+def test_a_push_during_the_wait(flow_repo, monkeypatch, served, tmp_path):
+    waiting(flow_repo, monkeypatch, served)
+    shows(monkeypatch, served, detailed_merge_status="ci_still_running")
+    moved: list[str] = []
+
+    def push(count: int) -> None:
+        if count == 1:
+            moved.append(person_pushes(flow_repo, tmp_path, served.mrs[0]["source_branch"]))
+
+    slept = on_sleep(monkeypatch, push)
+    run, status = to_ship(flow_repo)
+    assert status == "done", run.state["waiting"]
+    assert slept == [1]
+    assert skipped(flow_repo, run) == ("head_moved", moved[0])
+    assert merges(served) == [] and not flow_repo.events(run, "hitl_raised")
+
+
+@pytest.mark.parametrize("control, ended", [(run_control.pause, "paused"), (run_control.cancel, "cancelled")])
+def test_a_pause_or_a_cancel_ends_the_wait(flow_repo, monkeypatch, served, control, ended):
+    waiting(flow_repo, monkeypatch, served)
+    shows(monkeypatch, served, detailed_merge_status="ci_still_running")
+    started: list = []
+    slept = on_sleep(monkeypatch, lambda count: control(started[0], by="me", cfg=flow_repo.cfg))
+    run, status = to_ship(flow_repo, on_start=started.append)
+    assert status == ended
+    assert slept == [1]
+    assert merges(served) == []
+    assert not recorded(run, "hitl_raised", "auto_merge_skipped", "auto_merge_waiting")
+
+
+def test_an_old_server_never_merges(flow_repo, monkeypatch, served):
+    waiting(flow_repo, monkeypatch, served)
+    shows(monkeypatch, served, detailed_merge_status=None)
+    run, status = to_ship(flow_repo)
+    assert status == "done", run.state["waiting"]
+    assert skipped(flow_repo, run) == ("unknown", "UNKNOWN/UNKNOWN")
+    assert_left_ready(flow_repo, served, run)
+    assert merges(served) == []
+
+
+def test_a_missing_approval(flow_repo, monkeypatch, served):
+    waiting(flow_repo, monkeypatch, served)
+    shows(monkeypatch, served, detailed_merge_status="not_approved")
+    run, status = to_ship(flow_repo)
+    assert status == "done", run.state["waiting"]
+    assert skipped(flow_repo, run) == ("blocked", "")
+    assert_left_ready(flow_repo, served, run)
+    assert merges(served) == []
+
+
+def test_a_failure_the_watch_cannot_see(flow_repo, monkeypatch, served):
+    waiting(flow_repo, monkeypatch, served)
+    real = GitLabForge.pr_merge_state
+
+    def failing(self, wt, url, **options):
+        return dataclasses.replace(real(self, wt, url, **options), merge_state="FAILING")
+
+    monkeypatch.setattr(GitLabForge, "pr_merge_state", failing)
+    run, status = to_ship(flow_repo)
+    assert status == "waiting_human"
+    assert len(flow_repo.events(run, "auto_merge_waiting")) == 1
+    assert run.state["waiting"]["kind"] == "blocked"
+    summary = run.state["waiting"]["summary"]
+    assert summary == (f"GitLab says the pipeline of {pushed(flow_repo, run)[:12]} failed, but the CI watch finds "
+                       "nothing failed.")
+    assert "Azure" not in summary
+    assert merges(served) == []
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_an_unread_state(flow_repo, monkeypatch, served, kind):
+    waiting(flow_repo, monkeypatch, served, kind=kind)
+    after_ready(monkeypatch, lambda: served.reply("GET", f"{PROJECT_PATH}/merge_requests/1", 500))
+    run, status = to_ship(flow_repo)
+    assert status == "done", run.state["waiting"]
+    assert skipped(flow_repo, run) == (
+        "unknown", f"{LABELS[kind]}'s merge state could not be read: {gitlab_http.MESSAGES['server']}")
+    assert merges(served) == []
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_merge_that_never_finishes(flow_repo, monkeypatch, served, kind):
+    waiting(flow_repo, monkeypatch, served, kind=kind)
+    served.on_merge(200, reads=("locked",))
+    run, status = to_ship(flow_repo)
+    assert status == "waiting_human"
+    assert run.state["waiting"]["kind"] == "merge_failed"
+    url = flow_repo.events(run, "pr_opened")[0]["url"]
+    summary = run.state["waiting"]["summary"]
+    assert summary == f"{url} did not complete within 2 minutes: {LABELS[kind]} may still finish it."
+    assert "Azure" not in summary
+    [cancelled] = flow_repo.events(run, "merge_cancelled")
+    assert cancelled["cancelled"] is False
+    assert len(merges(served)) == 1 and not flow_repo.events(run, "pr_merged")
+
+
+@pytest.mark.parametrize("last, detail", [("merged", "MERGED"), ("closed", "CLOSED")])
+def test_locked_before_the_call(flow_repo, monkeypatch, served, last, detail):
+    waiting(flow_repo, monkeypatch, served)
+    before_merge(monkeypatch, lambda: served.show(1, "locked", last))
+    run, status = to_ship(flow_repo)
+    assert status == "done", run.state["waiting"]
+    assert skipped(flow_repo, run) == ("closed", detail)
+    assert merges(served) == [] and not flow_repo.events(run, "pr_merged")
+
+
+def heads_marked_ready(flow, monkeypatch, run_of: list, act) -> list[str]:
+    """Call `act()` each time the merge request is marked ready; returns the branch's head at each time."""
+    heads: list[str] = []
+
+    def ready() -> None:
+        heads.append(pushed(flow, run_of[0]))
+        act()
+
+    after_ready(monkeypatch, ready)
+    return heads
+
+
+def assert_synced_then_merged(flow, served, run, heads: list[str], reason: str) -> None:
+    [synced] = flow.events(run, "auto_merge_synced")
+    assert synced["reason"] == reason
+    first, second = heads
+    assert first != second == synced["sha"]
+    assert len(flow.events(run, "ci_watching")) == 2 and second in served._runs  # a new pipeline, watched again
+    [merged] = flow.events(run, "pr_merged")
+    assert [body["sha"] for body in merges(served)] == [second] and merged["sha"] == second
+
+
+def test_a_target_that_moved_on(flow_repo, monkeypatch, served, tmp_path):
+    waiting(flow_repo, monkeypatch, served)
+    landed: list[bool] = []
+
+    def land() -> None:
+        if not landed:
+            landed.append(True)
+            land_on_origin(flow_repo, tmp_path, {"elsewhere.txt": "another merge request\n"})
+
+    started: list = []
+    heads = heads_marked_ready(flow_repo, monkeypatch, started, land)
+    run, status = to_ship(flow_repo, on_start=started.append)
+    assert status == "done", run.state["waiting"]
+    assert_synced_then_merged(flow_repo, served, run, heads, "base_moved")
+
+
+def test_a_conflict(flow_repo, monkeypatch, served, tmp_path):
+    waiting(flow_repo, monkeypatch, served)
+    first: list[str] = []
+    real = served.head_of
+
+    def head_of(branch: str) -> str:  # the conflict is gone once the head is another commit
+        head = real(branch)
+        if first and head != first[0]:
+            served.mrs[0]["has_conflicts"] = False
+        return head
+
+    def conflict() -> None:
+        if not first:
+            first.append(real(served.mrs[0]["source_branch"]))
+            served.mrs[0]["has_conflicts"] = True
+            land_on_origin(flow_repo, tmp_path, {"elsewhere.txt": "another merge request\n"})
+
+    served.head_of = head_of
+    started: list = []
+    heads = heads_marked_ready(flow_repo, monkeypatch, started, conflict)
+    run, status = to_ship(flow_repo, on_start=started.append)
+    assert status == "done", run.state["waiting"]
+    assert_synced_then_merged(flow_repo, served, run, heads, "conflicts")
