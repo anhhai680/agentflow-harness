@@ -641,3 +641,9 @@ items:
     title: "GitHub issue #279"
     status: done
     issue: 279
+  - id: accept-commits
+    title: "Spec: accept a person's commits, so a hand fix unblocks a run — V1"
+    lane: feature
+    status: backlog
+    spec: docs/specs/agentflow-accept-commits.md
+    notes: "Slice 1: CLI only. Accepting settles who made a commit; it waives no gate, constraint or review. Security review needed."
