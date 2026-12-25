@@ -19,6 +19,7 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 ### Changed
 
 - `validate` accepts `ci.auto_merge` and `ci.keep_mergeable` on a GitLab forge.
+- The revert rate also counts GitLab's `This reverts merge request !N`, which names no sha.
 
 ## [3.112] - 2026-12-25
 

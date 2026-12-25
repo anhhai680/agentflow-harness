@@ -366,7 +366,10 @@ The rows are tried from the bottom up: unreadable, `unknown`, a misfit, `default
 
 ### 10. The revert-rate door on GitLab
 
-The door is unchanged: a lane needs 20 settled merged MRs before anything merges. The rate reads git only. It finds an MR a
+The door's bar is unchanged: a lane needs 20 settled merged MRs before anything merges. One rule is added (D24): GitLab's
+Revert button on a commit that landed an MR writes `This reverts merge request !N` and no sha, so the revert scan reads
+that line too. Without it such a revert counts as clean and the lane goes on merging. A revert whose own message was lost
+(squashed under a template that keeps only the title) is still not found. The rate reads git only. It finds an MR a
 person merged with a merge commit. It may not find one a person *squashed* under GitLab's default template, whose subject has
 no `(!N)`; that MR counts as not merged. So such a project may stay at `revert_rate` for longer. That is safe, and the
 playbook says it, with the remedy: a squash template whose subject ends in `(!N)`. The plan looks up the template variable for
@@ -574,7 +577,7 @@ This doesn't block L4.
 | D21 | A 401 blames the role only after the same token could read the MR again. | The client reads every 401 as a bad token. |
 | D22 | Merged MRs are ordered by `updated_at`. | `merged_at` needs GitLab 17.2. |
 | D23 | Cleanup needs the run's forge and the pack's to be the same when either is GitLab. | Dropping both conditions could send an MR's URL to `gh`. |
-| D24 | The revert rate isn't changed for GitLab. | The issue keeps every door as it is, and a missed MR only delays merging. |
+| D24 | The revert scan also reads `This reverts merge request !N`; nothing else in the revert rate changes for GitLab. | A missed MR only delays merging, but a missed revert lets the lane go on merging. Changed by this run's security review; the runner took the recommended option, not a person. |
 | D25 | The fake server ignores `squash: false`. | A fake that obeyed it would hide the case D32 covers. |
 
 **From the API review** (2026-12-25; precision that follows from the decisions above and the code, no new choice)
