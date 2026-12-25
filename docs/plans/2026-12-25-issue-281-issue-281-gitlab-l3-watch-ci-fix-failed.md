@@ -270,7 +270,7 @@ def clean_log(text: str) -> str: ...
 def seen_failure(seen: Sequence[ManualJob], pipeline: int, rows: Sequence[Row]) -> tuple[ManualJob, str] | None: ...
 ```
 
-- [ ] **Step 1: Write the failing table tests**
+- [x] **Step 1: Write the failing table tests**
 
 ```python
 P = "https://gitlab.com/fabrikam/platform/api"
@@ -298,7 +298,7 @@ def test_tied(pipeline_sha, parents, wanted): ...
 def test_handle(link, wanted): ...
 ```
 
-- [ ] **Step 2: Write the failing tests of the composed rules**
+- [x] **Step 2: Write the failing tests of the composed rules**
 
 - **Shapes:** `test_parse_wrong_shapes`: an id that is missing, `True`, `0`, `-1` or `"7"`; no name; a name with only control characters; a non-object row; another id than the one asked for; a sha that isn't 40 hex characters. Each is a `HostError`. `test_parse_tolerates`: `allow_failure` of `None`, `1` or `"true"` is False; an unusable `target_url` is no link.
 - **Names** (Review Focus 5): `clean_name("a\nb`c/merge\u200b🎉")` has no line break or other unprintable character and keeps the backtick and the emoji; 300 characters become 200.
@@ -311,9 +311,9 @@ def test_handle(link, wanted): ...
 - **`seen_failure`:** matches by pipeline and name with a new job id; `failed` and `canceled` give the job and the word `failed` or `was cancelled`; `success`, `manual` and `running` give None, and so does the same name in another pipeline. When a name appears twice, one failed row is enough.
 - **`clean_log`:** colour and cursor codes, OSC titles, `section_start:1700000000:build[collapsed=true]\r\x1b[0K` markers and other control characters go; `10%\r50%\r100%\n` is `100%\n`; `a\r\nb` keeps both lines; tabs and emoji stay. `test_clean_log_is_linear`: 1 MiB of `\x1b[`, of `\r`, of `section_start:` and of one plain line each finish in under 2 seconds.
 
-- [ ] **Step 3: Run them.** pytest `test_gitlab_checks.py`. Expected: FAIL
-- [ ] **Step 4: Implement.** Update the module's docstring: `merge_state` still never raises. Ids in `handle` are ASCII digits with no leading zero. `clean_log` is one pass over the text with a pattern that has no nested repetition. For the failed-word rule of `seen_failure`, return the exact words `failed` and `was cancelled`, which Task 8 puts into the message.
-- [ ] **Step 5: Run them again,** then the constraint checks. Expected: PASS
+- [x] **Step 3: Run them.** pytest `test_gitlab_checks.py`. Expected: FAIL
+- [x] **Step 4: Implement.** Update the module's docstring: `merge_state` still never raises. Ids in `handle` are ASCII digits with no leading zero. `clean_log` is one pass over the text with a pattern that has no nested repetition. For the failed-word rule of `seen_failure`, return the exact words `failed` and `was cancelled`, which Task 8 puts into the message.
+- [x] **Step 5: Run them again,** then the constraint checks. Expected: PASS
 
 ---
 
