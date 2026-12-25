@@ -79,11 +79,8 @@ def test_a_feature_run_ends_with_a_ready_mr(flow_repo, monkeypatch, served, kind
     assert status == "done", run.state["waiting"]
     [mr] = served.mrs
     assert mr["draft"] is False and not mr["title"].startswith("Draft:") and mr["state"] == "opened"
-    [event] = flow_repo.events(run, "ci_not_watched")
-    assert event["reason"] == kind
-    assert event["sha"] == run_git(flow_repo.origin, "rev-parse", mr["source_branch"]).strip()
-    assert not_watched(event["sha"]) in mr["description"]
-    assert flow_repo.events(run, "pr_marked_ready") and not flow_repo.events(run, "ci_watching")
+    assert not flow_repo.events(run, "ci_not_watched") and "did not watch CI" not in mr["description"]
+    assert flow_repo.events(run, "pr_marked_ready") and len(flow_repo.events(run, "ci_watching")) == 1
 
 
 @pytest.mark.parametrize("state", ["closed", "merged"])
@@ -95,8 +92,7 @@ def test_a_closed_mr_stops_the_run(flow_repo, monkeypatch, served, state):
     waiting = run.state["waiting"]
     url = flow_repo.events(run, "pr_opened")[0]["url"]
     assert waiting["kind"] == "blocked"
-    assert f"{url} could not be marked ready: {forge_gitlab.MR_NOT_OPEN}" in waiting["summary"]
-    assert "CI passed" not in waiting["summary"]
+    assert f"CI passed, but {url} could not be marked ready: {forge_gitlab.MR_NOT_OPEN}" in waiting["summary"]
     assert title_writes(served) == [] and served.mrs[0]["draft"] is True
     assert not flow_repo.events(run, "pr_marked_ready")
 
@@ -110,7 +106,6 @@ def test_a_reopened_mr_goes_on(flow_repo, monkeypatch, served):
     approve(run, run.state["waiting"]["key"], by="me")
     assert go(flow_repo, run) == "done", run.state["waiting"]
     assert served.mrs[0]["draft"] is False
-    assert len(flow_repo.events(run, "ci_not_watched")) == 1
 
 
 def test_a_reply_that_is_still_a_draft_stops_the_run(flow_repo, monkeypatch, served):
@@ -145,17 +140,18 @@ def test_never_merges(flow_repo, monkeypatch, served):
 
 
 def test_ci_evidence_without_validate(flow_repo, monkeypatch, served):
-    gitlab_fixture.setup(flow_repo, monkeypatch, served, patch={"verify": {"evidence": "ci", "ci_checks": ["ci"]}})
+    gitlab_fixture.setup(flow_repo, monkeypatch, served, patch={"verify": {"evidence": "ci", "ci_checks": ["test"]}})
     run, status = to_ship(flow_repo)
-    assert status != "done"
-    assert "There is no CI evidence for the pushed commit" in run.state["waiting"]["summary"]
-    assert served.mrs[0]["draft"] is True and title_writes(served) == []
-    assert not flow_repo.events(run, "pr_marked_ready")
+    assert status == "done", run.state["waiting"]
+    [event] = flow_repo.events(run, "ci_evidence")
+    assert [c["name"] for c in event["checks"]] == ["test"]
+    assert served.mrs[0]["draft"] is False
 
 
 def test_the_merge_state_may_stay_unknown(flow_repo, monkeypatch, served):
     gitlab_fixture.setup(flow_repo, monkeypatch, served)
-    monkeypatch.setattr(served, "_view", lambda mr: {**mr, "detailed_merge_status": "checking"})
+    view = served._view
+    monkeypatch.setattr(served, "_view", lambda mr: {**view(mr), "detailed_merge_status": "checking"})
     run, status = to_ship(flow_repo)
     assert status == "done", run.state["waiting"]
     assert served.mrs[0]["draft"] is False
@@ -169,6 +165,18 @@ def test_ci_lines():
     assert pr_ci_lines.ci_lines([older, *rounds, newer]) == [
         "- round 1: fixed and pushed", f"- {not_watched('b' * 40)}"]
     assert pr_ci_lines.ci_lines([{"type": "ci_not_watched", "sha": "c" * 40, "reason": "azure_repos"}]) == []
+
+    watching = {"type": "ci_watching", "round": 0}
+    assert pr_ci_lines.ci_lines([older, watching, *rounds]) == ["- round 1: fixed and pushed"]
+    assert pr_ci_lines.ci_lines([watching, newer]) == [f"- {not_watched('b' * 40)}"]  # only a later watch drops it
+
+    def failed(*jobs: str) -> dict:
+        return {"type": "ci_allowed_failures", "jobs": list(jobs)}
+
+    assert pr_ci_lines.ci_lines([failed("old"), *rounds, failed("audit", "lint`-docs")]) == [
+        "- round 1: fixed and pushed", "- Allowed to fail, and failed: `audit`, `lint-docs`"]
+    assert pr_ci_lines.ci_lines([failed("old"), failed()]) == []
+    assert pr_ci_lines.ci_lines([failed("`", "a\n/merge")]) == ["- Allowed to fail, and failed: `a /merge`"]
 
 
 # ---------------------------------------------------------------- full runs: tokens, quick actions, recovery

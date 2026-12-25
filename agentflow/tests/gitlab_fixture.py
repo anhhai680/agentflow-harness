@@ -7,7 +7,9 @@ from __future__ import annotations
 import os
 import shlex
 import subprocess
+import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from conftest import deep_merge, run_git
@@ -15,7 +17,7 @@ from fake_gitlab import env as gitlab_env
 from test_azure_repos_run import to_ship
 from test_git_auth_gitlab import write_gitlab_user
 
-from agentflow import gitlab_auth, integrations_run, token_store
+from agentflow import ci_lane, gitlab_auth, integrations_run, token_store
 from agentflow.state import Run
 
 HOSTNAMES = {"gitlab": "gitlab.com", "gitlab_enterprise": "gitlab.contoso.com"}
@@ -43,9 +45,10 @@ def setup(
 ) -> None:
     """Make `flow` (a `FlowRepo`) the GitLab `project` of a `kind` host, served by `fake`: the user file (one connection
     for the project's top group), the token and the seam in the environment, `origin` (by default the project's HTTPS
-    URL) as what host detection reads, a bare `origin` that takes push options, the `feature` lane on autopilot, and a
-    `gh` that records its call in `gh_log(flow)` and fails. `token="env"` gives the connection `token: env:<TOKEN_ENV>`
-    and the sentinel in that variable; any other value is written as the connection's token source."""
+    URL) as what host detection reads, a bare `origin` that takes push options and gives `fake` the head of each branch,
+    the `feature` lane on autopilot, and a `gh` that records its call in `gh_log(flow)` and fails. `token="env"` gives
+    the connection `token: env:<TOKEN_ENV>` and the sentinel in that variable; any other value is written as the
+    connection's token source."""
     hostname = HOSTNAMES[kind]
     write_gitlab_user(kind, token=f"env:{TOKEN_ENV}" if token == "env" else token, git_auth=git_auth,
                       path=project.split("/")[0], hostname=hostname)
@@ -54,11 +57,26 @@ def setup(
     for name, value in gitlab_env(fake).items():
         monkeypatch.setenv(name, value)
     fake.serve(project)
+    fake.head_of = lambda branch: run_git(flow.origin, "rev-parse", f"refs/heads/{branch}").strip()
     url = origin or f"https://{hostname}/{project}.git"
     monkeypatch.setattr(integrations_run, "_origin_url", lambda repo: url)
     run_git(flow.origin, "config", "receive.advertisePushOptions", "true")
     flow.configure(deep_merge(_PACK, patch or {}), autopilot=True)
     _refuse_gh(gh_log(flow), monkeypatch)
+
+
+def clock(monkeypatch, fake) -> None:
+    """`ci_lane`'s clock: `sleep(s)` moves both clocks on by `s` and takes `fake`'s pipelines to their next moment, and
+    reading a clock moves nothing, so one poll sees one state. The global `time` module is untouched."""
+    marks = {"monotonic": 0.0, "time": time.time()}
+
+    def sleep(seconds: float) -> None:
+        for name in marks:
+            marks[name] += seconds
+        fake.tick()
+
+    monkeypatch.setattr(ci_lane, "time", SimpleNamespace(monotonic=lambda: marks["monotonic"],
+                                                         time=lambda: marks["time"], sleep=sleep))
 
 
 def file_token_run(flow, monkeypatch, fake, *, patch: dict | None = None) -> tuple[Run, str]:

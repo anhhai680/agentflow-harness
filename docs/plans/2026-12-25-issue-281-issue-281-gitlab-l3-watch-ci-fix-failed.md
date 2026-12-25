@@ -481,7 +481,7 @@ Also:
 - Produces, in `ci_gitlab_lane.py`: `class CIGitLabLane` with `_note_allowed` and `_awaits_pipeline`; the pure helpers `host_name(forge: str) -> str` (the `HOST_LABELS` label of a GitLab forge, else `GitHub`), `none_yet(forge: str, url: str) -> tuple[str, str]` (what was missing, and the sentence after the minutes, `""` elsewhere) and `job_word(forge: str) -> str` (`a GitLab job`, `an Azure Pipelines build`, `a GitHub Actions job`).
 - Produces, in `gitlab_fixture.py`: `setup` sets `fake.head_of` from the bare `origin`; `clock(monkeypatch, fake) -> None` replaces `ci_lane.time` as `test_ci.clock` does, but `sleep(s)` moves both clocks by `s` and calls `fake.tick()`, and reading them moves nothing. So one poll sees one state.
 
-- [ ] **Step 1: Write the failing whole runs** in `test_gitlab_ci_run.py`, with `poll_s: 30`, `appear_min: 2`, `timeout_min: 30` and `clock`
+- [x] **Step 1: Write the failing whole runs** in `test_gitlab_ci_run.py`, with `poll_s: 30`, `appear_min: 2`, `timeout_min: 30` and `clock`
 
 - `test_a_failed_job_is_fixed_and_the_mr_is_ready`, for both kinds of host: the first pipeline has a failed job. One `ci_round` with `action: fix`; the fix session's prompt holds the job's log; two pushed shas; the MR is ready; no `/merge` request.
 - `test_no_pipeline_stops_the_run`: kind `ci_failed`, the MR stays a draft, and the text is C3's sentence with the MR's URL and the hint about the token's role.
@@ -499,20 +499,20 @@ Also:
 - `test_a_network_error_is_no_verdict`: one 500 between two good polls: `done`.
 - `test_never_merges_even_when_listed`: `ci.auto_merge: [feature]` without `validate`: ready, no `pr_merged`, no `auto_merge_skipped`; `forge_github` isn't in `sys.modules` of a child process that ran the step, also with `vuln.dependency_review: true`.
 
-- [ ] **Step 2: Change the L2 tests that expected no watching** in `test_gitlab_run.py`:
+- [x] **Step 2: Change the L2 tests that expected no watching** in `test_gitlab_run.py`:
   - `test_a_feature_run_ends_with_a_ready_mr`: no `ci_not_watched`, one `ci_watching`.
   - `test_a_closed_mr_stops_the_run`: the stop may now say "CI passed, but".
   - `test_a_reopened_mr_goes_on`: ends `done`, without the count of `ci_not_watched`.
   - `test_ci_evidence_without_validate`: names the default job `test`, and ends `done` with one `ci_evidence` event.
   - `test_ci_lines`: a later `ci_watching` drops the "did not watch" line, and only the last `ci_allowed_failures` counts. The Azure row stays.
-- [ ] **Step 3: Run them.** pytest `test_gitlab_ci_run.py test_gitlab_run.py`. Expected: FAIL
-- [ ] **Step 4: Implement the mixin and `ci_lane.py`.** `CILane` inherits `CIGitLabLane`.
+- [x] **Step 3: Run them.** pytest `test_gitlab_ci_run.py test_gitlab_run.py`. Expected: FAIL
+- [x] **Step 4: Implement the mixin and `ci_lane.py`.** `CILane` inherits `CIGitLabLane`.
   - `run_ci`: the unwatched branch goes. Merging needs a forge outside `integrations.GITLAB_KINDS` and `auto_merge.listed`, in both places that ask. The dependency review is `off` on Azure and on GitLab.
   - `_stale_head`: on a GitLab forge it always checks.
   - `_wait`: `ChecksNotReady` is caught before `HostError` and leaves `error` empty. Its text is kept per poll and used where `stale` is used for the stop's text, in the `appear_min` stop and in the watch's last reason, but not where `stale` skips the conflict path. Before a pass, `_awaits_pipeline(checks, waited)` sends it to the next poll. `_note_allowed` is called just before `pass` is returned.
   - `_ready` goes back to always saying "CI passed, but ". Texts that name GitHub use the three helpers.
-- [ ] **Step 5: Implement `pr_ci_lines.py`.** The names lose their backticks and go into inline code; an empty last list gives no line.
-- [ ] **Step 6: Run them again,** with `test_ci.py`, `test_ci_evidence_lane.py`, `test_ci_queue_lane.py`, `test_azure_lane.py`, `test_azure_ci_run.py`, `test_auto_merge.py`, `test_pr_sync.py`, `test_gitlab_changes.py`, `test_gitlab_commands.py` and `test_feature_map.py`, then the constraint checks. `wc -l agentflow/ci_lane.py` is at most 985, which leaves room for Task 10. If it is more, move the Azure-only `_record_policies` unchanged to `CIQueueLane` in `ci_queue_lane.py`, which holds the other Azure polls. Expected: PASS
+- [x] **Step 5: Implement `pr_ci_lines.py`.** The names lose their backticks and go into inline code; an empty last list gives no line.
+- [x] **Step 6: Run them again,** with `test_ci.py`, `test_ci_evidence_lane.py`, `test_ci_queue_lane.py`, `test_azure_lane.py`, `test_azure_ci_run.py`, `test_auto_merge.py`, `test_pr_sync.py`, `test_gitlab_changes.py`, `test_gitlab_commands.py` and `test_feature_map.py`, then the constraint checks. `wc -l agentflow/ci_lane.py` is at most 985, which leaves room for Task 10. If it is more, move the Azure-only `_record_policies` unchanged to `CIQueueLane` in `ci_queue_lane.py`, which holds the other Azure polls. Expected: PASS
 
 ---
 
