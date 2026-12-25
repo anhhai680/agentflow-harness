@@ -13,6 +13,18 @@ DEPENDENCY_FILES = (
 PIN_MODES = ("required", "off")
 # MSBuild files can run commands in a build, so no list in a pack lets a change to one merge without a person.
 MERGE_CODE_GLOBS = ("**/*.csproj", "**/*.fsproj", "**/*.vbproj", "**/*.props", "**/*.targets")
+# The ways on from the two stops of the dependency review (`hitl._way_on` fills `{run}` and `{key}`).
+NEW_ADVISORY_WAY_ON = (
+    "The pushed head adds a dependency with an advisory at or above `vuln.min_severity`. "
+    "`agentflow approve {run} {key}` accepts this head and marks the PR ready (its body names the "
+    "advisories), `agentflow cancel {run}` ends the run so the dependency can be fixed by hand, or "
+    "`agentflow retry {run} {key}` asks GitHub again about the same head.")
+REVIEW_FAILED_WAY_ON = (
+    "GitHub's dependency review could not be read for the pushed head (a 403 is a private repository "
+    "without GitHub Advanced Security, or a fork; an empty or partial compare means the dependency graph "
+    "has not caught up). `agentflow retry {run} {key}` asks GitHub again about the same head, "
+    "`agentflow approve {run} {key}` accepts this head unchecked and marks the PR ready, or set "
+    "`vuln.dependency_review: false`.")
 
 
 @dataclass

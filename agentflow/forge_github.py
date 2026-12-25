@@ -19,7 +19,18 @@ from typing import TYPE_CHECKING, Any
 
 from agentflow import integrations_run
 from agentflow.auto_merge import MERGE_METHODS
-from agentflow.forge import GITHUB_ENTERPRISE, Check, CommitChecks, HostError, MergeState, Policy, PrRef, Remote, Requeue
+from agentflow.forge import (
+    GITHUB_ENTERPRISE,
+    Check,
+    CommitChecks,
+    HostError,
+    ManualJob,
+    MergeState,
+    Policy,
+    PrRef,
+    Remote,
+    Requeue,
+)
 
 if TYPE_CHECKING:
     from agentflow.config import Config
@@ -394,7 +405,8 @@ class GitHubForge:
             raise ValueError("the check has no Actions job to read a log from")
         return job_log(wt, job, **self._kw)
 
-    def rerun(self, wt: Path, checks: Sequence[Check]) -> None:
+    def rerun(self, wt: Path, checks: Sequence[Check], *, seen_manual: Sequence[ManualJob] = ()) -> None:
+        """Run the failed jobs of each check's Actions run again. `seen_manual` is ignored (no manual jobs here)."""
         for run_id in sorted({m.group(1) for c in checks if (m := self._job(c))}):
             rerun_failed(wt, run_id, **self._kw)
 

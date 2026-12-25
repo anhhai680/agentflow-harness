@@ -9,7 +9,7 @@ import pytest
 from conftest import user_config_file
 
 from agentflow import forge_gitlab, gitlab_auth, gitlab_http, integrations, integrations_run, layers
-from agentflow.forge import Check, CommitChecks, HostError, MergeState, PrRef
+from agentflow.forge import Check, HostError, MergeState, PrRef
 from agentflow.gitlab_http import GitLabError
 from agentflow.tests import fake_gitlab
 from agentflow.tests.fake_gitlab import FakeGitLab
@@ -32,7 +32,8 @@ class World:
         self.host = HOSTS[kind]
         self.root = root
         self.origin: str | None = f"https://{self.host}/{PROJECT}.git"
-        self.cfg = SimpleNamespace(hosts=integrations.Hosts(kind, kind))
+        self.cfg = SimpleNamespace(hosts=integrations.Hosts(kind, kind),
+                                   context=SimpleNamespace(gate_output_lines=200))
         self.forge = forge_gitlab.forge_for(root, self.cfg)
         self.token_calls = 0
 
@@ -286,9 +287,6 @@ LATER = [
     (forge_gitlab.NOT_ON_GITLAB, lambda f, wt, url: f.requeue(wt, url, "1")),
     (forge_gitlab.NOT_ON_GITLAB, lambda f, wt, url: f.publish_wip(wt, url, "t")),
     (forge_gitlab.NOT_ON_GITLAB, lambda f, wt, url: f.mark_ready(wt, url, title="t")),
-    (integrations.GITLAB_NO_CI, lambda f, wt, url: f.checks(wt, url)),
-    (integrations.GITLAB_NO_CI, lambda f, wt, url: f.failed_log(wt, Check("build", "fail"))),
-    (integrations.GITLAB_NO_CI, lambda f, wt, url: f.rerun(wt, [Check("build", "fail")])),
     (integrations.GITLAB_NO_MERGE, lambda f, wt, url: f.merge(wt, url, "a" * 40, "squash", "t", 1, "")),
     (integrations.GITLAB_NO_MERGE, lambda f, wt, url: f.merged_branches(wt, 10)),
     (integrations.GITLAB_NO_MERGE, lambda f, wt, url: f.branch_merged(wt, BRANCH)),
@@ -300,7 +298,6 @@ def test_later_slices(world):
         with pytest.raises(HostError) as found:
             call(world.forge, world.root, world.url())
         assert str(found.value) == text
-    assert world.forge.checks_at(world.root, "a" * 40, url=world.url()) == CommitChecks(None, None)
     assert world.forge.job_of(Check("build", "fail", world.url())) is None
     assert world.forge.policies(world.root, world.url()) is None
     assert world.forge.body_thread(world.root, world.url()) == ""
@@ -313,6 +310,7 @@ BY_URL = [
     lambda w, url: w.forge.pr_merge_state(w.root, url),
     lambda w, url: w.forge.comment(w.root, url, "x"),
     lambda w, url: w.forge.mark_ready(w.root, url),
+    lambda w, url: w.forge.checks(w.root, url),
 ]
 
 

@@ -45,8 +45,10 @@ the non-check policies are recorded as `ci_policies` once per change, `checks_at
 pull request published with a `[WIP]` title (`ci_wip_published`) is marked ready with its own title back. There is no
 dependency review there.
 
-On GitLab nothing is watched until L3 reads its pipelines: the step marks the merge request ready at once and never
-merges it (`ci_unwatched_lane`, issue-280 Design section 5).
+On GitLab the same loop watches the merge request's head pipeline (issue-281), and never
+merges. The head is always checked against the pushed sha, a pipeline that does not count is no checks yet
+(`ChecksNotReady`), commit statuses alone pass only after `ci.appear_min`, and failures a job is allowed are recorded
+(`ci_gitlab_lane`). There is no dependency review there either.
 """
 
 from __future__ import annotations
@@ -59,16 +61,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from agentflow import auto_merge, azure_checks, claim_sync, forge, integrations, overlays
+from agentflow import auto_merge, azure_checks, claim_sync, forge, overlays
 from agentflow.autonomy import AUTO_BY
 from agentflow.ci_evidence import EVIDENCE_GATE_SET, Judgement, ci_paths_changed, effective_ci_paths, judge, left_to_ci
+from agentflow.ci_gitlab_lane import CIGitLabLane, host_name, job_word, none_yet
 from agentflow.ci_target import target_red_note
-from agentflow.ci_unwatched_lane import CIUnwatchedLane
 from agentflow.config import PR_SYNC_PIPELINE, Config, Phase, Step
 from agentflow.conformance import probe_before_push, recheck, satisfied_by_ci
 from agentflow.flow_control import halted
 from agentflow.feature_lane import work_item_for
-from agentflow.forge import Check, HostError, MergeState
+from agentflow.forge import Check, ChecksNotReady, HostError, ManualJobFailed, MergeState
 from agentflow.gate_report import failed_paths
 from agentflow.gates import failure_report, gates_ok, record_results, run_gates
 from agentflow.gates import resolve as resolve_gates
@@ -106,7 +108,7 @@ def _failed_names(checks: list[Check]) -> list[str]:
     return sorted({c.name for c in failed_checks(checks)})
 
 
-class CILane(CIUnwatchedLane):
+class CILane(CIGitLabLane):
     """`run_ci` for `lanes.Executor`; relies on its `cfg`, `run`, `worktree`, `run_agent_step` and
     `runner_commits_only` and `write_pr_body`."""
 
@@ -128,15 +130,12 @@ class CILane(CIUnwatchedLane):
         link(self.run, self.cfg)  # a link that failed at `finish` gets another try; a no-op once `issue_linked` is logged
         ready = [i for i, e in enumerate(events) if e["type"] == "pr_marked_ready"]
         lane = str(self.run.state.get("pipeline") or "")
-        unwatched = self.cfg.hosts.forge in integrations.GITLAB_KINDS
-        if ready and (unwatched or not (
-            auto_merge.listed(self.cfg, lane)
-            and not any(e["type"] in ("pr_merged", "auto_merge_skipped") for e in events[ready[-1] :])
-        )):
+        merges = not self._on_gitlab() and auto_merge.listed(self.cfg, lane)  # GitLab: never (issue-281, Design §9)
+        if ready and not (
+            merges and not any(e["type"] in ("pr_merged", "auto_merge_skipped") for e in events[ready[-1] :])
+        ):
             self.run.emit("step_finished", key=key, status="done", summary=f"ready for review: {url}")
             return "done"
-        if unwatched:
-            return self._ci_unwatched(key, url)
         first = True
 
         def again() -> None:
@@ -148,15 +147,15 @@ class CILane(CIUnwatchedLane):
             first = False
             if self.watch_ci(phase, step, key, url, each_round=again) != "pass":
                 return "stopped"
-            # GitHub's dependency review: the vuln lane is not available on Azure Repos (`validate` refuses it)
-            review, summary = (("off", "") if self._on_azure()
+            # GitHub's dependency review: there is none on Azure Repos or GitLab (the call would import `forge_github`)
+            review, summary = (("off", "") if self._on_azure() or self._on_gitlab()
                                else review_dependencies(self.cfg, self.run, self.worktree, key, self._pushed_sha()))
             if review in REVIEW_STOPS:
                 self._ci_raise(review, key, summary)
                 return "stopped"
             if self._ready(key, url) != "done":
                 return "stopped"
-            if not auto_merge.listed(self.cfg, lane):
+            if not merges:
                 self.run.emit("step_finished", key=key, status="done", summary=f"ready for review: {url}")
                 return "done"
             outcome = self._auto_merge(phase, key, url)
@@ -234,25 +233,27 @@ class CILane(CIUnwatchedLane):
         return shas[-1] if shas else ""
 
     def _stale_head(self, url: str) -> str:
-        """Why the checks cannot be read yet ("" when they can): for an early draft, and for a pull request `finish`
-        updated after a person's commits were accepted (`commits_accepted`), the auto-merge synced (`auto_merge_synced`)
-        or the watch synced because it conflicted (`ci_synced`). GitHub's head for it must be the sha the runner pushed
-        last, or its checks may still be an older push's, and a pass for that head never counts."""
-        pushed_again = ("commits_accepted", "auto_merge_synced", "ci_synced")
-        if not self._early and not any(e["type"] in pushed_again for e in self.run.events.read()):
+        """Why the checks cannot be read yet ("" when they can): for an early draft, for a pull request `finish` updated
+        after a person's commits were accepted (`commits_accepted`), the auto-merge synced (`auto_merge_synced`) or the
+        watch synced because it conflicted (`ci_synced`), and always on GitLab. The host's head for it must be the sha
+        the runner pushed last, or its checks may still be an older push's, and a pass for that head never counts."""
+        pushed_again = any(e["type"] in ("commits_accepted", "auto_merge_synced", "ci_synced")
+                           for e in self.run.events.read())
+        if not (self._early or pushed_again or self._on_gitlab()):
             return ""
         want = self._pushed_sha()
         if not want:  # `_finish_took` guarantees one for a real early PR: none is never read as a match
             return f"no pushed commit is recorded for {url}"
+        host = host_name(self.cfg.hosts.forge)
         try:
             got = self._forge().pr_head(self.worktree, url)
         except HostError as exc:
-            return f"GitHub's head for {url} could not be read: {exc}"
+            return f"{host}'s head for {url} could not be read: {exc}"
         if got == want:
             return ""
         if self._adopt_head(want, got):
             return ""
-        return f"GitHub still shows {url} at {got[:12] or 'no commit'}, not the pushed {want[:12]}"
+        return f"{host} still shows {url} at {got[:12] or 'no commit'}, not the pushed {want[:12]}"
 
     def _adopt_head(self, want: str, got: str) -> bool:
         """GitHub's head moved past the pushed sha by itself (its "Update branch" button merges the target in): when
@@ -311,26 +312,41 @@ class CILane(CIUnwatchedLane):
                     held = self._end_hold(key, held)
                     return "stopped", "", []
                 waited = (time.monotonic() - started) / 60
-                stale = self._stale_head(url)  # an early draft whose head is not the pushed sha: none yet
+                stale = self._stale_head(url)  # a head that is not the pushed sha: none yet
+                unready = ""  # why no pipeline counts yet (GitLab), as `stale` says why the head does not
                 try:
                     checks = [] if stale else self._forge().checks(self.worktree, url)
                     error = ""
-                except HostError as exc:  # GitHub being unreachable for a moment is no verdict on the code
+                except ChecksNotReady as exc:
+                    checks, error, unready = [], "", str(exc)
+                except HostError as exc:  # the host being unreachable for a moment is no verdict on the code
                     checks, error = [], str(exc)
-                if not checks and not error and deadline is None:  # none yet: GitHub has not seen the push, or no CI
+                self._note_manual(key, checks or [])
+                manual = self._manual_wait(key, url, checks or [])  # before any verdict, and on every poll
+                if manual == "again":
+                    continue
+                if manual == "stopped":
+                    held = False  # it ended the hold
+                    return "stopped", "", []
+                if not checks and not error and deadline is None:  # none yet: the host has not seen the push, or no CI
                     if waited >= float(settings["appear_min"]):
                         if not stale and self._syncs_conflicts() and self._mergeable(url) == "CONFLICTING":
                             return "conflict", "", []
-                        what = stale or f"GitHub reported no checks for {url}"
-                        self._ci_stop(key, f"{what} after {waited:.0f} minutes.")
+                        what, after = none_yet(self.cfg.hosts.forge, url)
+                        if stale or unready:
+                            what, after = stale or unready, ""
+                        self._ci_stop(key, f"{what} after {waited:.0f} minutes. {after}".rstrip())
                         return "stopped", "", []
                     continue
                 failed = failed_checks(checks or [])
                 pending = [c for c in checks or [] if c.bucket in PENDING]
                 if checks and not failed and not pending:
+                    if self._awaits_pipeline(checks, waited):
+                        continue
                     held = self._end_hold(key, held)
+                    self._note_allowed(key, checks)
                     return "pass", "", checks
-                if checks and failed and not pending:
+                if checks and failed and all(c.held for c in pending):  # only a person can move what is left
                     held = self._end_hold(key, held)
                     return "fail", ", ".join(_failed_names(checks)), checks
                 if deadline is not None:  # watching: a `gh` error or no checks (just after a re-run) is no verdict
@@ -338,8 +354,8 @@ class CILane(CIUnwatchedLane):
                     # lands meanwhile, and its claim is this machine's to release (never raises)
                     claim_sync.release_merged(self.cfg, Path(self.run.repo), fetch=True)
                     if time.time() >= deadline:
-                        why = error or stale or (f"{len(pending)} check(s) still pending" if checks
-                                                 else "GitHub reported no checks")
+                        silent = f"{host_name(self.cfg.hosts.forge)} reported no checks"
+                        why = error or stale or unready or (f"{len(pending)} check(s) still pending" if checks else silent)
                         held = self._end_hold(key, held)  # before the stop: `metrics` reads the hold's end as a wait's
                         self._ci_stop(key, f"CI did not settle within {timeout_min} minutes and {watch_h} h of "
                                            f"watching: {why}.")
@@ -486,8 +502,7 @@ class CILane(CIUnwatchedLane):
                 continue
             job = host.job_of(check)
             if job is None:
-                what = "an Azure Pipelines build" if host.name == forge.AZURE_REPOS else "a GitHub Actions job"
-                parts.append(f"### {check.name}\n\nNot {what}, so no log: {check.link or 'no link'}")
+                parts.append(f"### {check.name}\n\nNot {job_word(host.name)}, so no log: {check.link or 'no link'}")
                 continue
             name = check.name
             if name in seen:  # `pull_request` and `push` each run the workflow: one log per check is enough
@@ -561,8 +576,12 @@ class CILane(CIUnwatchedLane):
         """Nothing to fix in the code: a flake, or the infrastructure. Run the failed jobs again."""
         if self._on_azure():
             return self._requeue_failed(key, checks, round_, url)
+        seen = self._seen_manual()  # GitLab only: a retry must not start a manual job again
         try:
-            self._forge().rerun(self.worktree, failed_checks(checks))
+            self._forge().rerun(self.worktree, failed_checks(checks), **({"seen_manual": seen} if seen else {}))
+        except ManualJobFailed as exc:
+            self._ci_stop(key, str(exc))
+            return False
         except HostError as exc:
             self._ci_raise("blocked", key, f"Could not run the failed CI jobs again: {exc}")
             return False
@@ -605,22 +624,6 @@ class CILane(CIUnwatchedLane):
             self.cfg.hosts.tracker, self.cfg.azure_boards.complete_on_merge, work_item_for(params, self.cfg),
             bool(params.get("issue_epic")))
 
-    def _record_policies(self, key: str, url: str) -> None:
-        """Azure Repos only: record the non-check policies (`ci_policies`, no reviewer identity) when their list differs
-        from the last one recorded (none counts as empty, so an empty first list records nothing). A failed read
-        records nothing and never stops the run."""
-        if not self._on_azure():
-            return
-        try:
-            listed = self._forge().policies(self.worktree, url)
-        except HostError:
-            return
-        rows = azure_checks.other_rows(listed or [])
-        last = [e for e in self.run.events.read() if e["type"] == "ci_policies"]
-        before = last[-1].get("policies") if last else []
-        if rows != (before if isinstance(before, list) else []):
-            self.run.emit("ci_policies", key=key, sha=self._pushed_sha(), policies=rows)
-
     def _ready(self, key: str, url: str) -> Outcome:
         if not self._evidenced():  # never ready on CI's word for another commit, or on none
             return self._no_evidence(key)
@@ -633,10 +636,7 @@ class CILane(CIUnwatchedLane):
             else:
                 host.mark_ready(self.worktree, url)
         except HostError as exc:
-            sha = self._pushed_sha()
-            watched = not any(e["type"] == "ci_not_watched" and e.get("sha") == sha for e in self.run.events.read())
-            passed = "CI passed, but " if watched else ""
-            self._ci_raise("blocked", key, f"{passed}{url} could not be marked ready: {exc}")
+            self._ci_raise("blocked", key, f"CI passed, but {url} could not be marked ready: {exc}")
             return "stopped"
         if not any(e["type"] == "pr_marked_ready" for e in self.run.events.read()):
             self.run.emit("pr_marked_ready", by=AUTO_BY, url=url, key=key)
@@ -821,7 +821,8 @@ class CILane(CIUnwatchedLane):
         used, limit = self._syncs_since_approval(key, "ci_synced"), int(self.cfg.ci.get("sync_rounds", DEFAULT_ROUNDS))
         if used >= limit:
             self._ci_raise("blocked", key, f"{url} still conflicts with origin/{self.cfg.project.fork_from} after "
-                                           f"{used} sync(s), and GitHub runs no CI on a conflicting pull request.")
+                                           f"{used} sync(s), and {host_name(self.cfg.hosts.forge)} runs no CI on a "
+                                           "conflicting pull request.")
             return "stopped"
         status = self._sync_for("ci_synced", phase, key, "conflicts", used, url=url)
         return "wait" if status == "wait" else "stopped"

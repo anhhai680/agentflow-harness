@@ -26,7 +26,7 @@ from typing import Any, NamedTuple
 
 import yaml
 
-from . import layers, pack, repo_set, safeio
+from . import layers, pack, repo_set, safeio, vuln_policy
 from .config import (
     ASK_PIPELINE, CONFORMANCE_FAILED, PR_SYNC_PIPELINE, QUESTION_KINDS, RECONCILE_CHANGED, RETRO_PIPELINE, Config,
     for_lane,
@@ -890,16 +890,13 @@ def _way_on(run: Run, kind: str, key: str, has_questions: bool, cfg: Config, tim
                 f"`ok_exit`/`found_exit`), then `agentflow retry {run.id} {key}` runs the step again; or "
                 f"`agentflow cancel {run.id}` ends the run.")
     if kind == "new_advisory":
-        return (f"The pushed head adds a dependency with an advisory at or above `vuln.min_severity`. "
-                f"`agentflow approve {run.id} {key}` accepts this head and marks the PR ready (its body names the "
-                f"advisories), `agentflow cancel {run.id}` ends the run so the dependency can be fixed by hand, or "
-                f"`agentflow retry {run.id} {key}` asks GitHub again about the same head.")
+        return vuln_policy.NEW_ADVISORY_WAY_ON.format(run=run.id, key=key)
     if kind == "dependency_review_failed":
-        return (f"GitHub's dependency review could not be read for the pushed head (a 403 is a private repository "
-                f"without GitHub Advanced Security, or a fork; an empty or partial compare means the dependency graph "
-                f"has not caught up). `agentflow retry {run.id} {key}` asks GitHub again about the same head, "
-                f"`agentflow approve {run.id} {key}` accepts this head unchecked and marks the PR ready, or set "
-                f"`vuln.dependency_review: false`.")
+        return vuln_policy.REVIEW_FAILED_WAY_ON.format(run=run.id, key=key)
+    if kind == "ci_manual_job":
+        return (f"Start the manual job in GitLab first (agentflow never starts one), then `agentflow approve {run.id} "
+                f"{key}` watches CI again; approved with the job still waiting, the run stops here again. "
+                f"`agentflow cancel {run.id}` ends the run.")
     if kind == "merge_failed":
         return (f"The PR was not merged. `agentflow approve {run.id} {key}` waits for CI once more and tries the "
                 f"merge once; `agentflow reject {run.id} {key}` ends the run with the PR ready for review.")

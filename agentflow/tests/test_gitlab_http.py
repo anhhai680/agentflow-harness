@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import email.message
 import ssl
+import time
 import types
 import urllib.error
 
@@ -404,3 +405,129 @@ def test_send_never_follows_a_redirect(fake, status):
         fake.reply("POST", MRS_PATH, status, None, {"Location": elsewhere.url + "stolen"})
         assert error_of(send).kind == "moved"
         assert len(fake.requests) == 1 and elsewhere.requests == []
+
+
+TRACE = ["projects", "fabrikam/platform", "jobs", "7", "trace"]
+TRACE_PATH = PROJECT + "/jobs/7/trace"
+
+
+def trace():
+    return gitlab_http.trace(CONN, SENTINEL, TRACE)
+
+
+@pytest.mark.parametrize("body, wanted", [
+    (b"", ("", True)), (b"plain\n", ("plain\n", True)), (b"a\xffb", ("a\ufffdb", True)),
+])
+def test_trace(fake, body, wanted):
+    fake.reply("GET", TRACE_PATH, 200, body)
+    assert trace() == wanted
+    assert fake.requests == [{"method": "GET", "path": TRACE_PATH, "query": "", "token": True, "body": None}]
+
+
+def test_a_long_trace_keeps_its_end(fake, monkeypatch):
+    monkeypatch.setattr(gitlab_http, "TRACE_KEEP", 100)
+    body = b"".join(b"%09d\n" % number for number in range(100))
+    fake.reply("GET", TRACE_PATH, 200, body)
+    text, ended = trace()
+    assert ended and text == body[-100:].decode()
+
+
+def test_a_trace_over_the_read_limit_says_its_end_is_missing(fake, monkeypatch):
+    monkeypatch.setattr(gitlab_http, "TRACE_READ_MAX", 500)
+    body = b"".join(b"%09d\n" % number for number in range(100))
+    fake.reply("GET", TRACE_PATH, 200, body)
+    assert trace() == (body[:500].decode(), False)
+
+
+def test_a_trace_of_exactly_the_read_limit_is_whole(fake, monkeypatch):
+    monkeypatch.setattr(gitlab_http, "TRACE_READ_MAX", 500)
+    fake.reply("GET", TRACE_PATH, 200, b"y" * 500)
+    assert trace() == ("y" * 500, True)
+
+
+def test_a_slow_trace_stops_at_the_time_limit(fake, monkeypatch):
+    monkeypatch.setattr(gitlab_http, "TRACE_SECONDS", 0.3)
+    body = b"y" * 3200  # 200 pieces of 16 bytes: 10 seconds in all
+    fake.reply("GET", TRACE_PATH, 200, body, pause_s=0.05)
+    started = time.monotonic()
+    text, ended = trace()
+    assert time.monotonic() - started < 3
+    assert not ended and 0 < len(text) < len(body) and set(text) == {"y"}
+
+
+@pytest.mark.parametrize("second", [False, True], ids=["one_token", "two_tokens"])
+@pytest.mark.parametrize("window", [100, 100 + len(SENTINEL)], ids=["the_kept_end", "the_bytes_asked_for"])
+def test_no_part_of_the_token_is_left_at_the_edge(fake, monkeypatch, window, second):
+    monkeypatch.setattr(gitlab_http, "TRACE_KEEP", 100)
+    for start in range(len(SENTINEL)):  # the last `window` bytes of the log start at this character of the token
+        tail = window - len(SENTINEL) + start
+        later = SENTINEL if second else ""
+        body = "x" * 200 + SENTINEL + "x" * (tail - len(later) - 5) + later + "x" * 5
+        assert body[-window:].startswith(SENTINEL[start:])
+        fake.reply("GET", TRACE_PATH, 200, body.encode())
+        text, ended = trace()
+        fake._replies.clear()
+        assert ended and len(text) <= 100 and text.endswith("x" * 5)
+        assert SENTINEL not in text
+        assert not any(text.startswith(SENTINEL[-size:]) for size in range(4, len(SENTINEL) + 1)), (start, text)
+
+
+def test_no_part_of_the_token_is_left_where_the_read_stopped(fake, monkeypatch):
+    monkeypatch.setattr(gitlab_http, "TRACE_READ_MAX", 50)
+    fake.reply("GET", TRACE_PATH, 200, b"x" * 40 + SENTINEL.encode() + b"x" * 40)
+    assert trace() == ("x" * 40, False)
+
+
+def test_a_redirected_trace_is_moved(fake):
+    with FakeGitLab() as elsewhere:
+        fake.reply("GET", TRACE_PATH, 302, None, {"Location": elsewhere.url + "stolen"})
+        error = error_of(trace)
+        assert (error.kind, error.status) == ("moved", None)
+        assert len(fake.requests) == 1 and elsewhere.requests == []
+        assert_no_token(error)
+
+
+def test_a_refused_trace_makes_no_request(fake):
+    conn = GitLabConnection(0, "gitlab", "evil.example", "fabrikam", "env:GL_PAT", "token")
+    assert error_of(lambda: gitlab_http.trace(conn, SENTINEL, TRACE)).kind == "refused"
+    for path in ("version", [""], []):
+        with pytest.raises(ValueError):
+            gitlab_http.trace(CONN, SENTINEL, path)
+    assert fake.requests == []
+
+
+@pytest.mark.parametrize("status, body, kind", [
+    (401, {}, "auth"), (403, {"error": "insufficient_scope"}, "scope"), (403, {}, "forbidden"), (404, {}, "not_found"),
+    (500, {}, "server"),
+    (403, b'{"error": "insufficient_scope", "pad": "' + b"x" * (64 * 1024) + b'"}', "forbidden"),
+], ids=["401", "403_scope", "403", "404", "500", "403_over_64_kib"])
+def test_trace_keeps_the_rules_of_get(fake, monkeypatch, status, body, kind):
+    monkeypatch.setattr(gitlab_http, "TRACE_KEEP", 4)  # an error reply is read from its start, whatever the log keeps
+    monkeypatch.setattr(gitlab_http, "TRACE_READ_MAX", 4)
+    fake.reply("GET", TRACE_PATH, status, body)
+    error = error_of(trace)
+    assert (error.kind, error.status) == (kind, status)
+    assert_no_token(error)
+
+
+def test_a_throttled_trace_is_read_again_once(fake, monkeypatch):
+    waited = sleeps(monkeypatch)
+    fake.reply("GET", TRACE_PATH, 429, {}, {"Retry-After": "2"})
+    fake.reply("GET", TRACE_PATH, 200, b"done\n")
+    assert trace() == ("done\n", True)
+    assert waited == [2] and len(fake.requests) == 2
+
+
+def test_a_trace_throttled_twice_raises(fake, monkeypatch):
+    waited = sleeps(monkeypatch)
+    fake.reply("GET", TRACE_PATH, 429, {}, {"Retry-After": "2"})
+    error = error_of(trace)
+    assert (error.kind, error.status) == ("throttled", 429)
+    assert waited == [2] and len(fake.requests) == 2
+
+
+def test_a_dropped_trace_is_a_network_error(fake):
+    fake.reply("GET", TRACE_PATH, 200, b"the start of the log", {"Content-Length": "1000"})
+    error = error_of(trace)
+    assert (error.kind, error.status) == ("network", None)
+    assert_no_token(error)
