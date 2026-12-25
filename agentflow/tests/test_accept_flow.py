@@ -11,6 +11,7 @@ import pytest
 
 from agentflow.accept import accept, find
 from agentflow.accept_rules import stale_steps
+from agentflow.config import Evidence, Obligation
 from agentflow.feature_lane import render_pr_body
 from agentflow.flow import main
 from agentflow.hitl import approve
@@ -77,6 +78,28 @@ def test_stale_steps_table(flow_repo):
     assert stale_steps(cfg, done(FINISH), numbered(*finished(FINISH), ACCEPTED, ("step_retry", FINISH))) == []
 
 
+def test_a_planning_step_an_obligation_names_is_not_rerun(flow_repo):
+    cfg = flow_repo.configure(autopilot=True)
+    cfg.policy.obligations["plan_approved"] = Obligation("plan_approved", (Evidence("step", "plan"),),
+                                                         lanes=("feature",))
+    keys = ["plan/plan", VERIFY, REVIEW]
+    assert stale_steps(cfg, done(*keys), numbered(*finished(*keys), ACCEPTED)) == [VERIFY, REVIEW]
+
+
+def test_a_skipped_review_is_decided_again(flow_repo):
+    cfg = flow_repo.configure(autopilot=True)
+    skipped = {REVIEW: {"status": "skipped"}}
+    skip, retry = ("step_skipped", REVIEW), ("step_retry", REVIEW)
+    assert stale_steps(cfg, skipped, numbered(skip, ACCEPTED)) == [REVIEW]
+    assert stale_steps(cfg, skipped, numbered(ACCEPTED, skip)) == []  # decided with the commit already there
+    assert stale_steps(cfg, skipped, numbered(skip, ACCEPTED, retry)) == []
+    assert stale_steps(cfg, skipped, numbered(skip, ACCEPTED, skip, ACCEPTED)) == [REVIEW]
+    for key in (VERIFY, FIX_STEP, FINISH):  # only a review is decided again
+        assert stale_steps(cfg, {key: {"status": "skipped"}}, numbered(("step_skipped", key), ACCEPTED)) == []
+    cfg.policy.obligations.clear()  # no obligation needs it
+    assert stale_steps(cfg, skipped, numbered(skip, ACCEPTED)) == []
+
+
 def test_a_second_look_after_the_retries_finds_nothing(flow_repo):
     cfg = flow_repo.configure(autopilot=True)
     events = numbered(*finished(*NEEDED), ACCEPTED, *[("step_retry", key) for key in NEEDED])
@@ -103,9 +126,9 @@ def no_resolver(*phases: str):
     return edit
 
 
-def fix_by_hand(flow_repo, run) -> str:
+def fix_by_hand(flow_repo, run, name: str = "hand.txt") -> str:
     """A person commits in the run's work tree and accepts it; returns the sha."""
-    sha = hand(Path(run.state["worktree"]), {"hand.txt": "by hand\n"})
+    sha = hand(Path(run.state["worktree"]), {name: "by hand\n"})
     accept(run, flow_repo.cfg, sha, "me")
     return sha
 
@@ -143,6 +166,58 @@ def test_accepted_at_ship_is_verified_and_reviewed_before_the_push(flow_repo, gh
     assert accepted < audit["seq"] < opened
     assert not [f for f in audit["obligations"] if f["status"] == "missing"]
     run_git(flow_repo.origin, "merge-base", "--is-ancestor", sha, run.state["branch"])
+
+
+def guarded_security_review(data: dict) -> None:
+    """A security review that only a change to `guarded.txt` calls for, and the obligation that then needs it."""
+    data["conditions"]["guarded_path"] = {"check": "changed_paths", "globs": ["guarded.txt"]}
+    for step in data["phases"]["review"]["steps"]:
+        if step.get("id") == "security_review":
+            step["when"] = "guarded_path"
+    data["policy"]["obligations"]["guarded_reviewed"] = {"when": "guarded_path", "require": ["step:security_review"]}
+    no_resolver("ship")(data)
+
+
+@pytest.mark.parametrize("name", ["guarded.txt", "hand.txt"])
+@pytest.mark.parametrize("enforce", ["block", "report"])
+def test_a_review_skipped_before_an_acceptance_is_decided_again(flow_repo, gh, enforce, name):
+    gh.play(PASS)
+    marker = flow_repo.origin.parent / "refused"
+    origin_hook(flow_repo, "pre-receive",
+                f"if [ ! -e '{marker}' ]; then touch '{marker}'; echo 'remote down' >&2; exit 1; fi")
+    security = "review/security_review"
+    run = bug_run(flow_repo, patch={**AT_FINISH, "policy": {"enforce": enforce}}, autopilot=True,
+                  edit=guarded_security_review)
+    assert go(flow_repo, run) == "waiting_human"
+    assert run.state["waiting"]["key"] == FINISH
+    assert run.state["steps"][security]["status"] == "skipped"
+    fix_by_hand(flow_repo, run, name)
+    approve(run, FINISH, by="me")
+    assert go(flow_repo, run) == "done"
+    (accepted,) = seq_of(run, "commits_accepted")
+    (opened,) = seq_of(run, "pr_opened")
+    started = seq_of(run, "agent_started", step=security)
+    if name == "guarded.txt":
+        assert started and all(accepted < seq < opened for seq in started)
+    else:
+        assert not started and run.state["steps"][security]["status"] == "skipped"
+    assert not [e for e in flow_repo.events(run, "hitl_raised") if e["kind"] == "conformance_failed"]
+
+
+def test_an_accepted_fix_does_not_rerun_the_plan(flow_repo, gh):
+    gh.play(PASS)
+    plan_approved = {"plan_approved": {"lanes": ["feature"], "require": ["step:plan"]}}
+    run = planned_stop(flow_repo, {"policy": {"obligations": plan_approved}})
+    key = run.state["waiting"]["key"]
+    # the run starts at build, so give it the plan row a whole run has
+    run.emit("step_started", key="plan/plan", phase="plan")
+    run.emit("step_finished", key="plan/plan", status="done", summary="")
+    accept(run, flow_repo.cfg, hand(Path(run.state["worktree"]), {"LOCK.md": "by hand\n"}), "me")
+    approve(run, key, by="me")
+    assert go(flow_repo, run) == "done"
+    (accepted,) = seq_of(run, "commits_accepted")
+    assert "plan/plan" not in runner_retries(run)
+    assert not [seq for seq in seq_of(run, "agent_started", step="plan/plan") if seq > accepted]
 
 
 def test_accepted_while_approving_review_is_reviewed_again(flow_repo, gh):
@@ -245,9 +320,10 @@ LOCKED = {"guardrails": {"forbidden_paths": ["LOCK.md"]}}
 SHA_HERE = "<HEAD sha>"
 
 
-def planned_stop(flow_repo):
+def planned_stop(flow_repo, patch: dict | None = None):
     """A feature run whose build stopped before its first task, because the plan names a forbidden file."""
-    flow_repo.configure({**AT_FINISH, **LOCKED, "conditions": {"plan_is_small": {"max": 0}}}, autopilot=True,
+    flow_repo.configure({**AT_FINISH, **LOCKED, "conditions": {"plan_is_small": {"max": 0}}, **(patch or {})},
+                        autopilot=True,
                         edit=no_resolver("build"))
     spec = flow_repo.root / "docs" / "specs" / "SPEC-demo.md"
     spec.parent.mkdir(parents=True, exist_ok=True)

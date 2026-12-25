@@ -331,3 +331,51 @@ def test_the_dashboard_refuses_with_the_command(flow_repo, server, action, body,
     assert events(run) == before and server.spawned == []
     assert server.post(f"/api/runs/{run.id}/pause")[0] == 200
     assert server.post(f"/api/runs/{run.id}/cancel")[0] == 200
+
+
+def test_the_dashboard_never_fills_in_a_forbidden_file(flow_repo, server, capsys):
+    forbid_lock(flow_repo)
+    run = blocked(flow_repo)
+    sha = hand(flow_repo.root, {"LOCK.md": "changed\n"})
+    before = events(run)
+    status, _, raw = server.post(f"/api/runs/{run.id}/approve", {})
+    error = json.loads(raw)["error"]
+    assert status == 409
+    assert f"--accept-commits {sha}" in error and "--accept-forbidden" not in error
+    pasted = shlex.split(error.split("Run this in a terminal: ", 1)[1])[1:]
+    capsys.readouterr()
+    assert main([*pasted, "--by", "me", "--no-continue", "--config", str(flow_repo.cfg.path)]) == 1
+    assert "LOCK.md" in capsys.readouterr().out and events(run) == before
+
+
+# --------------------------------------------------------------------------- the flag
+
+
+def test_the_flag_prints_what_it_accepts(flow_repo, monkeypatch, capsys):
+    run = blocked(flow_repo)
+    sha = hand(flow_repo.root, {"fix.txt": "by hand\n"})
+    asked = terminal(monkeypatch, tty=False)
+    capsys.readouterr()
+    assert approve_cli(flow_repo, run, "--accept-commits", sha) == 0
+    out = capsys.readouterr().out
+    assert f"{sha[:12]} Test: hand fix" in out and "fix.txt" in out and asked == []
+
+
+def test_a_refused_flag_still_prints_the_list(flow_repo, capsys):
+    forbid_lock(flow_repo)
+    run = blocked(flow_repo)
+    sha = hand(flow_repo.root, {"LOCK.md": "changed\n"})
+    before = events(run)
+    capsys.readouterr()
+    assert approve_cli(flow_repo, run, "--accept-commits", sha) == 1
+    out = capsys.readouterr().out
+    assert f"{sha[:12]} Test: hand fix" in out and "--accept-forbidden LOCK.md" in out
+    assert events(run) == before
+
+
+def test_the_prompt_prints_the_list_once(flow_repo, monkeypatch, capsys):
+    run = blocked(flow_repo)
+    sha = hand(flow_repo.root, {"fix.txt": "by hand\n"})
+    terminal(monkeypatch, "y")
+    assert main(command(flow_repo, run, "approve", [KEY, "--no-continue"])) == 0
+    assert capsys.readouterr().out.count(f"{sha[:12]} Test: hand fix") == 1

@@ -11,7 +11,8 @@ import math
 import os
 import shlex
 import subprocess
-from collections.abc import Collection
+from collections.abc import Callable, Collection
+from dataclasses import replace
 from pathlib import Path
 
 from agentflow import accept_rules, hitl, vuln
@@ -169,8 +170,9 @@ def refuse_unaccepted(run: Run, cfg: Config, action: str) -> None:
             rest += ["--note", "<what to change>"]
     elif action == "done":
         verb, rest = "resume", ["--mark-done"]
+    # no list was shown here, so no forbidden file is filled in: `accept` refuses and names each one
     raise Refused(f"{run.id} holds commits that are not accepted, which the dashboard cannot do. Run this in a "
-                  f"terminal: {accept_rules.command(run.id, verb, found, rest)}")
+                  f"terminal: {accept_rules.command(run.id, verb, replace(found, unasked=()), rest)}")
 
 
 def holds_any(run: Run) -> bool:
@@ -185,7 +187,7 @@ def holds_any(run: Run) -> bool:
 
 
 def rerun_stale(run: Run, cfg: Config) -> None:
-    """Retry, as the runner, each finished step an accepted commit made stale (`accept_rules.stale_steps`). Not while a
+    """Retry, as the runner, each step an accepted commit made stale (`accept_rules.stale_steps`). Not while a
     phase approval waits: an approval given after the retry settles its phase again, and the step would never rerun."""
     run.refresh()
     if (run.state.get("waiting") or {}).get("kind") == "phase_approval":
@@ -208,9 +210,11 @@ def _refuse_live(run: Run, cfg: Config) -> None:
                       "finish, then accept")
 
 
-def accept(run: Run, cfg: Config, sha: str, by: str, forbidden_ok: Collection[str] = ()) -> dict:
+def accept(run: Run, cfg: Config, sha: str, by: str, forbidden_ok: Collection[str] = (),
+           show: Callable[[Found], None] | None = None) -> dict:
     """Record `by`'s acceptance of every commit `find` lists at `HEAD` `sha`, and return the `commits_accepted` event.
-    `forbidden_ok` names the forbidden files no plan task asked for that they accept too. `Refused` writes nothing."""
+    `forbidden_ok` names the forbidden files no plan task asked for that they accept too. `show` is handed what `HEAD`
+    holds before its content is judged. `Refused` writes nothing."""
     problem = accept_rules.person_problem(by, os.environ)
     if problem:
         raise Refused(problem)
@@ -245,6 +249,8 @@ def accept(run: Run, cfg: Config, sha: str, by: str, forbidden_ok: Collection[st
         if found.head != sha:  # a commit that landed since the check above was never shown
             raise Refused(f"HEAD is {found.head}, not {sha}: a commit landed while accepting. Read it, then run this "
                           "again")
+        if show:
+            show(found)
         rejected = {c.sha: ", ".join(v.detail for v in bad) for c in found.commits
                     if (bad := check_message(cfg, c.message))}
         scanner = _matching(found.commits, vuln.run_forbidden(cfg, run))

@@ -109,16 +109,20 @@ def _every(steps: Sequence[Step]) -> list[Step]:
 
 def stale_steps(cfg: Config, steps: Mapping[str, Mapping], events: Sequence[Mapping]) -> list[str]:
     """The keys of `steps` (the run's step rows), in the run's order, that the last acceptance made stale: done, last
-    finished before it and not retried since. Only a `finish` step and a step some obligation needs count, and of the
-    latter only the run's last key, as in `conformance.missing_steps`."""
+    finished before it and not retried since. Only a `finish` step and a verify or review step some obligation needs
+    count, and of the latter only the run's last key, as in `conformance.missing_steps`; a planning or build step named
+    by a `step:` item is never rerun (a `red_then_green` proof's step is). A needed review step that was skipped before
+    the acceptance counts too, so its condition is decided again."""
     accepted = max((e["seq"] for e in events if e["type"] == "commits_accepted"), default=0)
     if not accepted:
         return []
     configured = _every([step for phase in cfg.phases.values() for step in phase.steps])
+    reviews = {step.id for step in configured if step.role == "review"}
     needed = set()
     for item in (item for obligation in cfg.policy.obligations.values() for item in obligation.require):
         if item.kind == "step":
-            needed.add(item.arg)
+            if item.arg in reviews or item.arg == "verify":
+                needed.add(item.arg)
         elif (item.kind, item.arg) == ("proof", "verify"):
             needed.add("verify")
         elif (item.kind, item.arg) == ("expect", "red_then_green"):
@@ -129,8 +133,14 @@ def stale_steps(cfg: Config, steps: Mapping[str, Mapping], events: Sequence[Mapp
     wanted |= {key for key in steps if key.split("/")[-1] in finishes}
     finished = {e.get("key"): e["seq"] for e in events if e["type"] == "step_finished"}
     retried = {e.get("key") for e in events if e["type"] == "step_retry" and e["seq"] > accepted}
-    return [key for key, row in steps.items() if key in wanted and row.get("status") == "done"
-            and finished.get(key, accepted) < accepted and key not in retried]
+    skipped = {e.get("key") or e.get("step"): e["seq"] for e in events if e["type"] == "step_skipped"}
+
+    def stale(key: str, status: object) -> bool:
+        if status == "done":
+            return finished.get(key, accepted) < accepted
+        return status == "skipped" and key.split("/")[-1] in reviews and skipped.get(key, accepted) < accepted
+
+    return [key for key, row in steps.items() if key in wanted and key not in retried and stale(key, row.get("status"))]
 
 
 def _shown(path: object) -> str:
