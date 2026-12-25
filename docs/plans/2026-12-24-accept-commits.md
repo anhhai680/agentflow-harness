@@ -136,7 +136,7 @@ def content_problem(found: Found, rejected: Mapping[str, str], scanner: Sequence
 - Produces, in `run_control.py`: `live_agents(run: Run, cfg: Config | None) -> list[int]`, over `_verify` and `_agent_commands`.
 - Produces, in `accept_cli.py`: `add_flags(parser)` for `--accept-commits SHA` and `--accept-forbidden PATH` (repeatable); `settle(run, args, cfg=None) -> bool` (True: go on). In this task it handles only the flag; without it, nothing changes yet.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 | Test | Asserts |
 |---|---|
@@ -154,18 +154,18 @@ def content_problem(found: Found, rejected: Mapping[str, str], scanner: Sequence
 | `test_approve_with_the_flag_gets_past_the_stop` | the CLI `approve <run> <key> --accept-commits <sha>`: events in order `commits_accepted`, `hitl_approved` |
 | `test_the_constraint_flag_still_needs_its_gate` | `--accept-commits` alone: the gate stops again; with `--constraint` it passes |
 
-- [ ] **Step 2: Run them.** `PYTEST agentflow/tests/test_accept.py`. Expected: FAIL with `No module named 'agentflow.accept'`.
+- [x] **Step 2: Run them.** `PYTEST agentflow/tests/test_accept.py`. Expected: FAIL with `No module named 'agentflow.accept'`.
 
-- [ ] **Step 3: Implement.** What the tests don't settle:
+- [x] **Step 3: Implement.** What the tests don't settle:
   - Own commits: `unrecorded(run, wt, base_sha, exclude=[origin tip])`. `target` is `git merge-base HEAD <origin tip>` when `unrecorded` without that exclude finds more, else `None`.
   - Paths of one commit: `git diff-tree -r -c --root --no-commit-id --no-renames --name-only -z <sha>`. For a merge, `-c` gives the files that differ from every parent.
   - `unasked`: the plan's path from `plan_view.run_plan`, its text from `gitops.read_blob` at `runner_head`, its files from `conditions.forbidden_plan_files`.
   - Open wave: a `wave_started` whose key has no later `wave_finished` or `wave_dissolved`.
   - `accept` runs its checks and `emit` inside `run.locked()`, on a fresh `find`. The fetch goes before the lock.
 
-- [ ] **Step 4: Run** the new file, `test_accept_event.py` and `test_constraint.py`. Expected: PASS. Then ruff and the gate.
+- [x] **Step 4: Run** the new file, `test_accept_event.py` and `test_constraint.py`. Expected: PASS. Then ruff and the gate.
 
-- [ ] **Step 5: Commit** "Let a person accept their commits when approving a stop".
+- [x] **Step 5: Commit** "Let a person accept their commits when approving a stop".
 
 ---
 

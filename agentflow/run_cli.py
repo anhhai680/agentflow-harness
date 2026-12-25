@@ -12,6 +12,7 @@ import shutil
 import signal
 import sys
 
+from agentflow import accept_cli
 from agentflow.cli_context import _by, _find_repo, _human_errors, _load_cfg
 
 
@@ -182,6 +183,8 @@ def cmd_approve(args: argparse.Namespace) -> int:
                 cfg = None  # the run's own soft budget instead; continuing reports the config error
         if args.constraint:  # its refusals read the pack's constraint gates; a config error is reported, not skipped
             cfg = _run_cfg(run, args)
+        if not accept_cli.settle(run, args, cfg):  # accepted commits are recorded before the approval
+            return 1
         approve(run, args.target, _by(args), budget=args.budget, hold=args.no_continue, note=args.note,
                 budget_step=cfg.defaults.run_budget_usd if cfg is not None else None,
                 constraint=args.constraint, cfg=cfg)
@@ -203,6 +206,7 @@ def add_approve(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
     app.add_argument("--constraint", action="store_true",
                      help="lift a constraint gate (guardrails.constraint_override) as a person: the runner writes the "
                           "override commit with your name in the pack's human-only trailer")
+    accept_cli.add_flags(app)
     _continue_flags(app)
     app.set_defaults(func=cmd_approve)
     return app
