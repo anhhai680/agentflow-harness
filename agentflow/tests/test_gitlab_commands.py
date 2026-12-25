@@ -1,6 +1,6 @@
-"""Claims and the other commands on a GitLab repository (issue-280, Design §7 and §9): a claim push starts no
-pipeline, "is it merged?" is unknown, `sync-prs` and the worktree cleanup stand aside, and a dry run names a merge
-request."""
+"""Claims and the other commands on a GitLab repository (issue-280, Design §7 and §9; issue-282, C5): a claim push
+starts no pipeline, "is it merged?" reads the merged merge requests, `sync-prs` and the worktree cleanup stand aside,
+and a dry run names a merge request."""
 
 from __future__ import annotations
 
@@ -14,11 +14,21 @@ from test_ci import AT_FINISH, EARLY
 from test_claims import remote_refs
 from test_worktree_cleanup import done_run, gh_views, tree_of
 
-from agentflow import claims, config_trust, gitops, graph_pin, integrations_run, vuln, vuln_start, worktree_cleanup_run
+from agentflow import (
+    claims,
+    config_trust,
+    gitlab_http,
+    gitops,
+    graph_pin,
+    integrations_run,
+    vuln,
+    vuln_start,
+    worktree_cleanup_run,
+)
 from agentflow.conditions import evaluate, make_ctx
 from agentflow.flow import main
 from agentflow.forge import HostError
-from agentflow.integrations import GITLAB_KINDS, GITLAB_NO_MERGE, GITLAB_NO_SYNC, Hosts
+from agentflow.integrations import GITLAB_KINDS, GITLAB_NO_SYNC, Hosts
 from agentflow.state import list_runs, runs_root
 from agentflow.tests import fake_gitlab
 from agentflow.tests.fake_gitlab import FakeGitLab
@@ -201,13 +211,25 @@ def merged_questions(flow_repo):
 
 
 @pytest.mark.parametrize("kind", GITLAB_KINDS)
-def test_is_it_merged_is_unknown(kind, flow_repo, gh, monkeypatch):
+def test_is_it_merged(kind, flow_repo, gh, served, monkeypatch):
     connect(kind)
     fake_origin(monkeypatch, URLS[kind])
-    done, open_dep, branch = merged_questions(flow_repo)
-    assert done[0] is True and done[1].startswith("done: a (")
-    assert open_dep == (None, GITLAB_NO_MERGE)
-    assert branch == (None, GITLAB_NO_MERGE)
+    served.serve("fabrikam/app")
+
+    def answers() -> list[bool | None]:
+        done, open_dep, branch = merged_questions(flow_repo)
+        assert done[0] is True and done[1].startswith("done: a (")
+        return [open_dep[0], branch[0]]
+
+    assert answers() == [False, False]
+    served.add_merged("flow/feature/b", "next", source_project_id=99)  # a fork's merge request
+    assert answers() == [False, False]
+    served.add_merged("flow/feature/b", "next")
+    assert answers() == [True, True]
+    served.reply("GET", "/api/v4/projects/fabrikam%2Fapp/merge_requests", 500)
+    _, open_dep, branch = merged_questions(flow_repo)
+    assert open_dep == (None, gitlab_http.MESSAGES["server"])
+    assert branch == (None, gitlab_http.MESSAGES["server"])
     assert gh.read_text(encoding="utf-8") == ""
 
 

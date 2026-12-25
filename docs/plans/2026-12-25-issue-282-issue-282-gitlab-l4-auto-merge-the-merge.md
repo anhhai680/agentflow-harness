@@ -161,8 +161,8 @@ More tests, each with C4's exact detail:
 - Consumes: `gitlab_merge.plain_branch(name) -> bool`.
 - Produces: `GitLabForge.merged_branches(wt: Path, limit: int) -> set[str]` and `branch_merged(wt: Path, branch: str) -> bool`. For tests, `FakeGitLab.add_merged(source: str, target: str = "main", **change) -> dict`: a merged entry of `mrs` from the project itself, with `change` laid over it (`source_project_id=99` is a fork).
 
-- [ ] **Step 1: Let the fake serve the list.** The existing list reply also sorts by `updated_at`, newest first, when the query asks for `order_by=updated_at`, and goes through `_page`. An entry without `updated_at` keeps its place at the end. Add `add_merged`.
-- [ ] **Step 2: Write the failing forge tests** in `test_forge_gitlab.py`. `World.cfg` gains `project=SimpleNamespace(fork_from="main")`.
+- [x] **Step 1: Let the fake serve the list.** The existing list reply also sorts by `updated_at`, newest first, when the query asks for `order_by=updated_at`, and goes through `_page`. An entry without `updated_at` keeps its place at the end. Add `add_merged`.
+- [x] **Step 2: Write the failing forge tests** in `test_forge_gitlab.py`. `World.cfg` gains `project=SimpleNamespace(fork_from="main")`.
 
 ```python
 def test_merged_branches(world):
@@ -184,10 +184,10 @@ def test_merged_branches(world):
   - `test_a_branch_that_is_not_plain_is_not_merged`: `"-x"`, `"a b"`, `""` give False with `world.token_calls == 0` and no request.
   - `test_merged_reads_fail`: a 500, a 401 and a reply `{}` raise `HostError` in both methods.
   - Drop the two rows of `LATER` for these methods.
-- [ ] **Step 3: Write the failing condition tests** in `test_gitlab_commands.py`. `test_is_it_merged_is_unknown` becomes `test_is_it_merged` for both kinds, with `served.serve("fabrikam/app")` and target `next`: with nothing merged, `d`'s `modules_done` and `branch_merged` are False; after `add_merged("flow/feature/b", "next")` both are True; with only a fork's merged MR of that branch both are False; when the list answers 500 both are `(None, gitlab_http.MESSAGES["server"])`. `gh` is never called. Remove the `GITLAB_NO_MERGE` import and correct the module docstring.
-- [ ] **Step 4: Run them.** pytest `test_forge_gitlab.py test_gitlab_commands.py`. Expected: the new tests FAIL with "is not available in this version yet".
-- [ ] **Step 5: Implement both methods** with `gitlab_http.get`. One private helper reads one page of the query and refuses a reply that is no list; one private rule says whether a row counts. `limit` is held to 1–200, and the first `limit` rows are looked at whether they count or not. Page 2 is asked for only when page 1 had 100 rows and more are wanted.
-- [ ] **Step 6: Run** the same files, then ruff and the `portability` gate. Expected: PASS.
+- [x] **Step 3: Write the failing condition tests** in `test_gitlab_commands.py`. `test_is_it_merged_is_unknown` becomes `test_is_it_merged` for both kinds, with `served.serve("fabrikam/app")` and target `next`: with nothing merged, `d`'s `modules_done` and `branch_merged` are False; after `add_merged("flow/feature/b", "next")` both are True; with only a fork's merged MR of that branch both are False; when the list answers 500 both are `(None, gitlab_http.MESSAGES["server"])`. `gh` is never called. Remove the `GITLAB_NO_MERGE` import and correct the module docstring.
+- [x] **Step 4: Run them.** pytest `test_forge_gitlab.py test_gitlab_commands.py`. Expected: the new tests FAIL with "is not available in this version yet".
+- [x] **Step 5: Implement both methods** with `gitlab_http.get`. One private helper reads one page of the query and refuses a reply that is no list; one private rule says whether a row counts. `limit` is held to 1–200, and the first `limit` rows are looked at whether they count or not. Page 2 is asked for only when page 1 had 100 rows and more are wanted.
+- [x] **Step 6: Run** the same files, then ruff and the `portability` gate. Expected: PASS.
 
 ---
 

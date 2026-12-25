@@ -126,6 +126,18 @@ class FakeGitLab:
         """Answer C4's requests for `project` (its full path; letter case ignored, as GitLab does) and `GET user`."""
         self._served = (project, user_id, project_id)
 
+    def add_merged(self, source: str, target: str = "main", **change: object) -> dict[str, Any]:
+        """A merged entry of `mrs` from the served project itself, with `change` laid over it."""
+        with self._lock:
+            iid = len(self.mrs) + 1
+            project_id = 11 if self._served is None else self._served[2]
+            mr = {"id": 1000 + iid, "iid": iid, "project_id": project_id, "state": "merged", "draft": False,
+                  "title": source, "source_branch": source, "target_branch": target, "source_project_id": project_id,
+                  "target_project_id": project_id, "sha": "a" * 40, "head_pipeline": None, "has_conflicts": False,
+                  "notes": [], **change}
+            self.mrs.append(mr)
+        return mr
+
     @property
     def url(self) -> str:
         return f"http://127.0.0.1:{self.port}/"
@@ -171,9 +183,7 @@ class FakeGitLab:
             return self._ci(method, area, rest, query)
         if not rest:
             if method == "GET":
-                return _Reply(200, [self._view(mr) for mr in self.mrs
-                                    if all(mr[key] == query[key] for key in
-                                           ("state", "source_branch", "target_branch") if key in query)], {})
+                return self._list(query)
             return self._create(sent, user_id, project_id) if method == "POST" else None
         mr = next((mr for mr in self.mrs if str(mr["iid"]) == rest[0]), None)
         if mr is None:
@@ -188,6 +198,13 @@ class FakeGitLab:
             if "title" in sent:
                 mr["draft"] = sent["title"].startswith("Draft:")
         return _Reply(200, self._view(mr), {})
+
+    def _list(self, query: dict[str, str]) -> _Reply:
+        found = [mr for mr in self.mrs if all(mr[key] == query[key] for key in
+                                              ("state", "source_branch", "target_branch") if key in query)]
+        if query.get("order_by") == "updated_at":  # newest first; an entry without one keeps its place at the end
+            found.sort(key=lambda mr: mr.get("updated_at", ""), reverse=True)
+        return self._page([self._view(mr) for mr in found], query)
 
     def _create(self, sent: dict[str, Any], user_id: int, project_id: int) -> _Reply:
         pair = (sent["source_branch"], sent["target_branch"])

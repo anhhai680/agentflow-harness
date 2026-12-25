@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import parse_qsl
 
 import pytest
 from conftest import user_config_file
@@ -33,7 +34,8 @@ class World:
         self.root = root
         self.origin: str | None = f"https://{self.host}/{PROJECT}.git"
         self.cfg = SimpleNamespace(hosts=integrations.Hosts(kind, kind),
-                                   context=SimpleNamespace(gate_output_lines=200))
+                                   context=SimpleNamespace(gate_output_lines=200),
+                                   project=SimpleNamespace(fork_from="main"))
         self.forge = forge_gitlab.forge_for(root, self.cfg)
         self.token_calls = 0
 
@@ -281,6 +283,86 @@ def test_a_description_file_that_cannot_be_read(world):
     assert not world.fake.requests
 
 
+# -- which branches are merged ----------------------------------------------------------------------------------------
+
+
+def _query(request: dict) -> dict[str, str]:
+    return dict(parse_qsl(request["query"]))
+
+
+def test_merged_branches(world):
+    world.fake.add_merged("flow/feature/a")
+    world.fake.add_merged("flow/feature/fork", source_project_id=99)
+    world.fake.add_merged("flow/feature/gone", source_project_id=None)  # a deleted fork
+    world.fake.add_merged("flow/feature/other", "release")
+    world.fake.add_merged("has space")
+    assert world.forge.merged_branches(world.root, 200) == {"flow/feature/a"}
+    [request] = world.fake.requests
+    assert _query(request) == {
+        "state": "merged", "target_branch": "main", "order_by": "updated_at", "sort": "desc",
+        "per_page": "100", "page": "1"}
+
+
+@pytest.mark.parametrize("limit, pages, found", [
+    (5000, ["1", "2"], 200), (200, ["1", "2"], 200), (100, ["1"], 100), (50, ["1"], 50), (1, ["1"], 1),
+    (0, ["1"], 1),
+])
+def test_merged_branches_reads_what_the_limit_needs(world, limit, pages, found):
+    for number in range(1200):  # more than the ten pages `gitlab_http.pages` takes
+        world.fake.add_merged(f"flow/feature/{number}")
+    assert len(world.forge.merged_branches(world.root, limit)) == found
+    assert [_query(one)["page"] for one in world.fake.requests] == pages
+
+
+def test_merged_branches_stops_at_a_page_that_is_not_full(world):
+    for number in range(60):
+        world.fake.add_merged(f"flow/feature/{number}")
+    assert len(world.forge.merged_branches(world.root, 200)) == 60
+    assert [_query(one)["page"] for one in world.fake.requests] == ["1"]
+
+
+def _row(**change: object) -> dict:
+    return {"source_branch": BRANCH, "source_project_id": 11, "target_project_id": 11, **change}
+
+
+def test_odd_rows_are_left_out(world):
+    odd = _row(source_branch="flow/feature/bool", source_project_id=True, target_project_id=True)
+    world.fake.reply("GET", MRS, 200, [None, 3, [], {}, odd, _row()])
+    assert world.forge.merged_branches(world.root, 200) == {BRANCH}
+
+
+def test_branch_merged(world):
+    world.fake.add_merged(BRANCH)
+    world.fake.add_merged("flow/feature/open", state="opened")
+    world.fake.add_merged("flow/feature/fork", source_project_id=99)
+    world.fake.add_merged("flow/feature/other", "release")
+    assert world.forge.branch_merged(world.root, BRANCH) is True
+    [request] = world.fake.requests
+    assert _query(request) == {
+        "state": "merged", "source_branch": BRANCH, "target_branch": "main", "order_by": "updated_at", "sort": "desc",
+        "per_page": "100", "page": "1"}
+    for name in ("flow/feature/open", "flow/feature/fork", "flow/feature/other"):
+        assert world.forge.branch_merged(world.root, name) is False
+    world.fake.reply("GET", MRS, 200, [_row(source_branch="flow/feature/another")])
+    assert world.forge.branch_merged(world.root, BRANCH) is False
+
+
+@pytest.mark.parametrize("branch", ["-x", "a b", ""])
+def test_a_branch_that_is_not_plain_is_not_merged(world, branch):
+    assert world.forge.branch_merged(world.root, branch) is False
+    assert world.token_calls == 0 and not world.fake.requests
+
+
+@pytest.mark.parametrize("status, body, kind", [(500, None, "server"), (401, None, "auth"), (200, {}, "refused")])
+def test_merged_reads_fail(world, status, body, kind):
+    world.fake.reply("GET", MRS, status, body)
+    for call in (lambda: world.forge.merged_branches(world.root, 200),
+                 lambda: world.forge.branch_merged(world.root, BRANCH)):
+        with pytest.raises(GitLabError) as found:
+            call()
+        assert found.value.kind == kind
+
+
 # -- what isn't built, and what is refused ----------------------------------------------------------------------------
 
 LATER = [
@@ -288,8 +370,6 @@ LATER = [
     (forge_gitlab.NOT_ON_GITLAB, lambda f, wt, url: f.publish_wip(wt, url, "t")),
     (forge_gitlab.NOT_ON_GITLAB, lambda f, wt, url: f.mark_ready(wt, url, title="t")),
     (integrations.GITLAB_NO_MERGE, lambda f, wt, url: f.merge(wt, url, "a" * 40, "squash", "t", 1, "")),
-    (integrations.GITLAB_NO_MERGE, lambda f, wt, url: f.merged_branches(wt, 10)),
-    (integrations.GITLAB_NO_MERGE, lambda f, wt, url: f.branch_merged(wt, BRANCH)),
 ]
 
 

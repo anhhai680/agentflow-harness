@@ -6,8 +6,9 @@ merge request URL is untrusted input: it is checked against the repository's own
 request, and the URL handed back is built from `origin` and the integer `iid` of a reply, never taken from a reply.
 
 `GitLabForge` does nothing at construction. `origin` and the connection are resolved once, on first use, and the token is
-a local of each call. Pipelines are read and retried, and their logs read, through `gitlab_pipelines`. What merging (L4)
-needs raises a fixed text and never returns a made-up result.
+a local of each call. Pipelines are read and retried, and their logs read, through `gitlab_pipelines`. Which branches
+are merged is read from the project's own merged merge requests. The merge itself is not built: it raises a fixed text
+and never returns a made-up result.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from agentflow import (
     gitlab_auth,
     gitlab_checks,
     gitlab_http,
+    gitlab_merge,
     gitlab_pipelines,
     gitlab_text,
     integrations,
@@ -408,17 +410,57 @@ class GitLabForge:
         calls, project_url = self._calls(wt)
         gitlab_pipelines.rerun(calls, project_url, checks, seen_manual)
 
+    # ------------------------------------------------------------------ which branches are merged
+
+    def _merged_page(self, conn: GitLabConnection, token: str, page: int, source: str | None = None) -> list[object]:
+        """One page of the merged merge requests into `project.fork_from`, the last updated first."""
+        query = {
+            "state": "merged",
+            **({} if source is None else {"source_branch": source}),
+            "target_branch": self._cfg.project.fork_from,
+            "order_by": "updated_at",
+            "sort": "desc",
+            "per_page": str(gitlab_http.PER_PAGE),
+            "page": str(page),
+        }
+        reply = gitlab_http.get(conn, token, self._mrs(), query=query)
+        if not isinstance(reply, list):
+            raise _refused()
+        return reply
+
+    @staticmethod
+    def _merged_source(row: object) -> str | None:
+        """The source branch of a row that counts, else None: a plain branch of the project itself, no fork's."""
+        if not isinstance(row, dict):
+            return None
+        source = _positive(row.get("source_project_id"))
+        branch = row.get("source_branch")
+        if source is None or source != _positive(row.get("target_project_id")):
+            return None
+        return branch if gitlab_merge.plain_branch(branch) else None
+
+    def merged_branches(self, wt: Path, limit: int) -> set[str]:
+        """Of the first `limit` rows (1 to 200), the branches that count. `gitlab_http.pages` isn't used: it refuses a
+        project with more than ten pages."""
+        wanted = max(1, min(limit, 2 * gitlab_http.PER_PAGE))
+        with self._session() as (conn, token):
+            rows = self._merged_page(conn, token, 1)
+            if len(rows) == gitlab_http.PER_PAGE and wanted > len(rows):
+                rows += self._merged_page(conn, token, 2)
+        return {branch for row in rows[:wanted] if (branch := self._merged_source(row)) is not None}
+
+    def branch_merged(self, wt: Path, branch: str) -> bool:
+        if not gitlab_merge.plain_branch(branch):
+            return False
+        with self._session() as (conn, token):
+            rows = self._merged_page(conn, token, 1, branch)
+        return any(self._merged_source(row) == branch for row in rows)
+
     # ------------------------------------------------------------------ merging (L4): not built
 
     def merge(
         self, wt: Path, url: str, sha: str, method: str, title: str, number: int, trailer: str, *, transition: bool = False
     ) -> None:
-        raise HostError(integrations.GITLAB_NO_MERGE)
-
-    def merged_branches(self, wt: Path, limit: int) -> set[str]:
-        raise HostError(integrations.GITLAB_NO_MERGE)
-
-    def branch_merged(self, wt: Path, branch: str) -> bool:
         raise HostError(integrations.GITLAB_NO_MERGE)
 
 
