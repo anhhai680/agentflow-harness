@@ -1,5 +1,5 @@
 """The doctor's GitLab rows (issue-279, L1, C10; `gitlab git auth`, issue-280, C7) and the `integrations` row for a
-GitLab repository (D19)."""
+GitLab repository (D19); `gitlab ci config` is issue-281's C11."""
 
 from __future__ import annotations
 
@@ -317,7 +317,7 @@ def test_a_failing_row_ends_the_list(tmp_cfg, repo, fake, git_call, monkeypatch)
 
 
 NAMES = ["gitlab connection", "gitlab token", "gitlab token valid", "gitlab scopes", "gitlab project",
-         "gitlab version", "gitlab git auth"]
+         "gitlab version", "gitlab git auth", "gitlab ci config"]
 PROJECT = "/api/v4/projects/fabrikam%2Fapi"
 MEMBER = f"{PROJECT}/members/all/7"
 VERSION = "/api/v4/version"
@@ -330,7 +330,7 @@ def access(project=None, group=None) -> dict:
 
 def green(fake, project: str = PROJECT) -> None:
     fake.reply("GET", SELF, 200, DESCRIPTION)
-    fake.reply("GET", project, 200, access(30))
+    fake.reply("GET", project, 200, {**access(30), "ci_config_path": None})
     fake.reply("GET", VERSION, 200, {"version": "17.5.1"})
 
 
@@ -357,7 +357,7 @@ def test_all_green(host, project, quoted, tmp_cfg, repo, fake):
     assert rows[5].detail == "17.5.1"
     assert rows[6].detail == "git reads origin (env)"
     assert fake.requests == [{"method": "GET", "path": path, "query": "", "token": True, "body": None}
-                             for path in (SELF, f"/api/v4/projects/{quoted}", VERSION)]
+                             for path in (SELF, f"/api/v4/projects/{quoted}", VERSION, f"/api/v4/projects/{quoted}")]
 
 
 @pytest.mark.parametrize("scopes, status", [
@@ -405,7 +405,7 @@ def test_project(body, member, status, tmp_cfg, repo, fake):
     row = row_of(all_rows(tmp_cfg, repo), "gitlab project")
     assert row.status == status
     assert status == "ok" or row.fix
-    assert [r["path"] for r in fake.requests] == [SELF, PROJECT, *([MEMBER] if member else []), VERSION]
+    assert [r["path"] for r in fake.requests] == [SELF, PROJECT, *([MEMBER] if member else []), VERSION, PROJECT]
 
 
 @pytest.mark.parametrize("user_id", [None, "7", True, 0])
@@ -414,7 +414,7 @@ def test_project_with_no_user_id(user_id, tmp_cfg, repo, fake):
     fake.reply("GET", SELF, 200, description if user_id is None else {**description, "user_id": user_id})
     fake.reply("GET", PROJECT, 200, access(20))
     assert row_of(all_rows(tmp_cfg, repo), "gitlab project").status == "warn"
-    assert [r["path"] for r in fake.requests] == [SELF, PROJECT, VERSION]
+    assert [r["path"] for r in fake.requests] == [SELF, PROJECT, VERSION, PROJECT]
 
 
 @pytest.mark.parametrize("code, status, kind", [
@@ -461,7 +461,7 @@ def test_every_version_error_warns(code, tmp_cfg, repo, fake):
 
 @pytest.mark.parametrize("source", ["keychain", "file", "env:MY_GL_PAT"])
 def test_a_sentinel_stays_in_its_source(source, tmp_cfg, repo, fake, monkeypatch, capsys):
-    """With all seven rows green, and again with a 401 whose body echoes the token: the token is in no row, output, argv of
+    """With all eight rows green, and again with a 401 whose body echoes the token: the token is in no row, output, argv of
     the keychain tool, or file under the state and config roots other than the token file."""
     sentinel = "GL-SENTINEL-SOURCE-8d2c"
     token_file = gitlab_auth.token_file(GitLabConnection(0, "gitlab", "gitlab.com", "fabrikam", source, "token"))
@@ -544,11 +544,11 @@ def faked_row(repo: Path) -> Check:
     return doctor_gitlab.gitlab_git_row(repo, connection("env:GL_PAT"))
 
 
-def test_git_auth_ok_is_the_last_row(tmp_cfg, repo, served, fake, git_call):
+def test_git_auth_ok_over_real_git(tmp_cfg, repo, served, fake, git_call):
     green(fake, "/api/v4/projects/fabrikam%2Fapp")
     rows = rows_of(tmp_cfg, served.work)[1]
     assert [r.name for r in rows] == NAMES
-    assert rows[-1] == Check(ROW, "ok", "git reads origin (env)")  # the remote refuses a call without the header
+    assert rows[-2] == Check(ROW, "ok", "git reads origin (env)")  # the remote refuses a call without the header
     assert git_call.argvs[-1][-3:] == ["ls-remote", "origin", "HEAD"]
 
 
@@ -623,3 +623,78 @@ def test_git_auth_never_prompts(repo, git_call, monkeypatch):
     monkeypatch.setenv("GIT_TERMINAL_PROMPT", "1")
     faked_row(repo)
     assert git_call.envs[-1]["GIT_TERMINAL_PROMPT"] == "0"
+
+
+CI_ROW = "gitlab ci config"
+UNREAD = "couldn't read the CI file setting"
+
+
+def ci_row(tmp_cfg, repo: Path, fake, reply: object, code: int = 200) -> Check:
+    """The `gitlab ci config` row when the read of the project that it makes is answered with `code` and `reply`."""
+    green(fake)
+    fake._replies.pop(("GET", PROJECT))
+    fake.reply("GET", PROJECT, 200, access(30))  # what `gitlab project` reads first
+    fake.reply("GET", PROJECT, code, reply)
+    return row_of(all_rows(tmp_cfg, repo), CI_ROW)
+
+
+@pytest.mark.parametrize("reply, status, text", [
+    ({"ci_config_path": None}, "ok", ".gitlab-ci.yml"), ({"ci_config_path": ""}, "ok", ".gitlab-ci.yml"),
+    ({"ci_config_path": ".gitlab/ci/main.yml"}, "ok", ".gitlab/ci/main.yml"),
+    ({"ci_config_path": "build/ci.yml"}, "warn", "add it to `verify.ci_paths`"),
+    ({"ci_config_path": ".gitlab/ci/../../build/ci.yml"}, "warn", "add it to `verify.ci_paths`"),
+    ({"ci_config_path": "ci.yml@fabrikam/shared"}, "ok", "outside this repository"),
+    ({"ci_config_path": "https://ci.example/a.yml"}, "ok", "outside this repository"),
+    ({"ci_config_path": "http://ci.example/a.yml"}, "ok", "outside this repository"),
+    ({}, "warn", UNREAD), ({"ci_config_path": 3}, "warn", UNREAD), ([], "warn", UNREAD),
+])
+def test_gitlab_ci_row(reply, status, text, tmp_cfg, repo, fake):
+    row = ci_row(tmp_cfg, repo, fake, reply)
+    assert row.status == status
+    assert text in f"{row.detail} {row.fix}"
+    assert status == "ok" or row.fix
+
+
+@pytest.mark.parametrize("code, kind", [
+    (301, "moved"), (401, "auth"), (403, "forbidden"), (404, "not_found"), (429, "throttled"), (503, "server"),
+    (418, "refused"),
+])
+def test_gitlab_ci_row_errors_only_warn(code, kind, tmp_cfg, repo, fake):
+    row = ci_row(tmp_cfg, repo, fake, {}, code)
+    assert (row.status, row.detail) == ("warn", gitlab_http.MESSAGES[kind])
+    assert row.fix
+
+
+def test_gitlab_ci_row_reads_the_packs_own_ci_paths(tmp_cfg, repo, fake):
+    def patch(data: dict) -> None:
+        patch_pack(data)
+        data["verify"] = {**data.get("verify", {}), "ci_paths": ["build/*.yml"]}
+
+    fake.reply("GET", PROJECT, 200, {"ci_config_path": "build/ci.yml"})
+    origin(repo, "https://gitlab.com/fabrikam/api.git")
+    gitlab_user("gitlab")
+    cfg = load_config(tmp_cfg(patch))
+    row = doctor_gitlab.gitlab_ci_row(cfg, connection("env:GL_PAT"), "GL-SENTINEL-TOKEN-4b1e", "fabrikam/api")
+    assert (row.name, row.status) == (CI_ROW, "ok")
+    assert "build/ci.yml" in row.detail
+
+
+def test_gitlab_ci_row_prints_the_path_as_one_short_line(tmp_cfg, repo, fake):
+    path = "build/a\nfail  forged row\x1b[31m" + "x" * 500
+    row = ci_row(tmp_cfg, repo, fake, {"ci_config_path": path})
+    assert row.status == "warn" and "build/a fail forged row [31mxxx" in row.detail
+    assert "\n" not in row.detail and "\x1b" not in row.detail
+    assert len(row.detail) < 260 and "xxx" not in row.fix
+
+
+def test_gitlab_ci_row_never_shows_the_token(tmp_cfg, repo, fake):
+    token = "GL-SENTINEL-TOKEN-4b1e"  # the `repo` fixture's GL_PAT
+    row = ci_row(tmp_cfg, repo, fake, {"ci_config_path": f"ci/{token}.yml"})
+    assert "[redacted]" in row.detail and token not in repr(row)
+
+
+def test_no_gitlab_ci_row_on_another_forge(tmp_cfg, repo, fake):
+    origin(repo, "https://github.com/fabrikam/app.git")
+    write_user(gitlab={"enabled": True, "connections": [CONNECTIONS["gitlab"]]})
+    assert CI_ROW not in [c.name for c in run_checks(load(tmp_cfg), repo)]
+    assert fake.requests == []

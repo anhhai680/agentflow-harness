@@ -1,6 +1,7 @@
-"""The doctor's GitLab rows (issue-279, C10), and last `gitlab git auth` (issue-280, C7): whether git, given the header
-the runner would give it, can read `origin`. `doctor.run_checks` imports this module only for a repository whose pair
-needs a GitLab switch."""
+"""The doctor's GitLab rows (issue-279, C10), then `gitlab git auth` (issue-280, C7): whether git, given the header
+the runner would give it, can read `origin`; and last `gitlab ci config` (issue-281, C11): whether a change to the
+project's CI file is one `verify.ci_paths` sees. `doctor.run_checks` imports this module only for a repository whose
+pair needs a GitLab switch."""
 
 from __future__ import annotations
 
@@ -11,6 +12,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from agentflow import forge, git_auth, git_network, gitops, integrations, integrations_run, layers, token_store
+from agentflow.ci_evidence import ci_paths_changed, effective_ci_paths
+from agentflow.claims import one_line
 from agentflow.config import Config
 from agentflow.doctor import Check, _last_line, run_bounded
 from agentflow.doctor_integrations import gitlab_fix
@@ -24,6 +27,8 @@ _DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _SELF = ["personal_access_tokens", "self"]
 DEVELOPER = 30
 OLDEST_VERSION = (15, 6)
+CI_FILE = ".gitlab-ci.yml"  # what GitLab reads when the project names no other file
+_CI_PATH_SHOWN = 200
 _OLDEST = ".".join(map(str, OLDEST_VERSION))
 _VERSION = re.compile(r"([0-9]{1,4})\.([0-9]{1,4})(?:\.[0-9]{1,4})?(?:-[A-Za-z0-9.]{1,32})?")
 GITLAB_GIT_FIX = ("check `token` and `git_auth` of {kind}.connections[{index}] in your user config, "
@@ -231,6 +236,35 @@ def gitlab_git_row(repo: Path, conn: GitLabConnection) -> Check:
     return Check(name, "fail", f"git could not read origin: {_last_line(redacted) or f'exit {code}'}", fix)
 
 
+def gitlab_ci_row(cfg: Config, conn: GitLabConnection, token: str, project: str) -> Check:
+    """`gitlab ci config`: is the file that defines the project's pipelines covered by the effective `verify.ci_paths`?
+    It never fails. The path is the project's own text, so it is shown only as one short line."""
+    from agentflow import gitlab_http
+
+    name = "gitlab ci config"
+    unread = Check(name, "warn", "couldn't read the CI file setting",
+                   "check that the project's CI/CD configuration file is covered by `verify.ci_paths`")
+    try:
+        reply = gitlab_http.get(conn, token, ["projects", project])
+    except gitlab_http.GitLabError as exc:
+        return _problem_row(name, exc, conn, frozenset(gitlab_http.KINDS))
+    if not isinstance(reply, dict) or "ci_config_path" not in reply:
+        return unread
+    path = reply["ci_config_path"]
+    if path is None or path == "":
+        return Check(name, "ok", f"`{CI_FILE}` is covered by `verify.ci_paths`")
+    if not isinstance(path, str):
+        return unread
+    shown = f"`{one_line(path, _CI_PATH_SHOWN)}`"
+    if "@" in path or path.startswith(("http://", "https://")):
+        return Check(name, "ok", f"{shown} is outside this repository")
+    patterns = effective_ci_paths(cfg.verify.ci_paths, cfg.hosts.forge)
+    # a `..` can leave the directory a pattern names (GitLab itself refuses one)
+    if ".." not in path.split("/") and ci_paths_changed([path], patterns):
+        return Check(name, "ok", f"{shown} is covered by `verify.ci_paths`")
+    return Check(name, "warn", f"{shown} is not covered by `verify.ci_paths`", "add it to `verify.ci_paths`")
+
+
 def gitlab_checks(cfg: Config, repo: Path, on: integrations.Switches) -> list[Check]:
     """The `gitlab` rows. A row that cannot go on ends the list."""
     name = "gitlab connection"
@@ -257,6 +291,6 @@ def gitlab_checks(cfg: Config, repo: Path, on: integrations.Switches) -> list[Ch
     rows.append(row)
     if row.status == "fail":
         return rows
-    return [*rows, _scopes_row(conn, description, kind),
-            _project_row(conn, token, _project_path(repo), description), _version_row(conn, token),
-            gitlab_git_row(repo, conn)]
+    project = _project_path(repo)
+    return [*rows, _scopes_row(conn, description, kind), _project_row(conn, token, project, description),
+            _version_row(conn, token), gitlab_git_row(repo, conn), gitlab_ci_row(cfg, conn, token, project)]

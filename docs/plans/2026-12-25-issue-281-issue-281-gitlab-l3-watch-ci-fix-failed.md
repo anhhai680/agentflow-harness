@@ -332,7 +332,7 @@ def test_handle(link, wanted): ...
 - Consumes: `effective_ci_paths(cfg.verify.ci_paths, cfg.hosts.forge)`, `gitlab_http.get`.
 - Produces: `gitlab_ci_row(cfg: Config, conn: GitLabConnection, token: str, project: str) -> Check`, named `gitlab ci config`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 @pytest.mark.parametrize("reply, status, text", [
@@ -349,9 +349,9 @@ def test_gitlab_ci_row(fake, reply, status, text): ...
 
 Also: a path the pack's own `verify.ci_paths` covers is ok; a 403 warns with the client's text; a path with a line break, an escape code and 500 characters is printed as one short line; the sentinel token is in no row; the row is the last GitLab row and is missing on a repository whose forge isn't GitLab. No reply makes it `fail`.
 
-- [ ] **Step 2: Run them.** pytest `test_doctor_gitlab.py`. Expected: FAIL
-- [ ] **Step 3: Implement** the row and add it after `gitlab_git_row` in `gitlab_checks`. When an earlier row already stopped the list, this one isn't added either. `doctor.py` doesn't change.
-- [ ] **Step 4: Run them again,** then the constraint checks. Expected: PASS
+- [x] **Step 2: Run them.** pytest `test_doctor_gitlab.py`. Expected: FAIL
+- [x] **Step 3: Implement** the row and add it after `gitlab_git_row` in `gitlab_checks`. When an earlier row already stopped the list, this one isn't added either. `doctor.py` doesn't change.
+- [x] **Step 4: Run them again,** then the constraint checks. Expected: PASS
 
 ---
 
