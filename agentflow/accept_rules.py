@@ -12,7 +12,7 @@ from agentflow.config import Config, Step
 from agentflow.hitl import clean_fact
 
 __all__ = ["Commit", "Found", "command", "content_problem", "escaped", "listing", "open_wave", "person_name",
-           "person_problem", "stale_steps"]
+           "person_problem", "pr_lines", "shelf_lines", "stale_steps"]
 
 
 @dataclass(frozen=True)
@@ -131,6 +131,36 @@ def stale_steps(cfg: Config, steps: Mapping[str, Mapping], events: Sequence[Mapp
     retried = {e.get("key") for e in events if e["type"] == "step_retry" and e["seq"] > accepted}
     return [key for key, row in steps.items() if key in wanted and row.get("status") == "done"
             and finished.get(key, accepted) < accepted and key not in retried]
+
+
+def _shown(path: object) -> str:
+    """`path` on one line of markdown: no newline to start a line with, no backtick to close its code span."""
+    return clean_fact(str(path)).replace("`", "'")
+
+
+def pr_lines(events: list[dict]) -> list[str]:
+    """The pull request's "Commits a person accepted": one line per commit, then the forbidden files among them."""
+    lines = []
+    for event in events:
+        if event["type"] != "commits_accepted":
+            continue
+        by = clean_fact(str(event.get("by") or ""))
+        lines += [f"- `{_shown(sha)[:12]}` accepted by {by}" for sha in event.get("commits") or []]
+        if forbidden := event.get("forbidden"):
+            lines.append(f"- Forbidden files in them: {', '.join(f'`{_shown(p)}`' for p in forbidden)}")
+    return lines
+
+
+def shelf_lines(events: Sequence[Mapping]) -> list[str]:
+    """What an acceptance says of each parked task whose shelf is still open: the committed work can meet it."""
+    shelves: dict[str, str] = {}
+    for event in events:
+        if event["type"] == "step_parked" and event.get("shelf"):
+            shelves[str(event["shelf"])] = str(event.get("key")).rpartition("/")[0]
+        elif event["type"] == "unit_unparked":
+            shelves.pop(str(event.get("shelf")), None)
+    return [f"{task} still has shelved work (commit {shelf[:12]}). If you committed that work, the task may stop once "
+            "more at its `unshelve` step: approve that stop too." for shelf, task in shelves.items()]
 
 
 def content_problem(found: Found, rejected: Mapping[str, str], scanner: Sequence[str]) -> str:

@@ -257,7 +257,7 @@ A `finish` step is stale by rules 2 and 3 alone.
 **Interfaces:**
 - Produces: `accept_rules.pr_lines(events: list[dict]) -> list[str]`, rendered as the section "Commits a person accepted": one line per commit (12 characters of the sha, who accepted it), then its forbidden files. It is left out when there are none.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 | Test | Asserts |
 |---|---|
@@ -269,13 +269,13 @@ A `finish` step is stale by rules 2 and 3 alone.
 | `test_a_shelved_task_needs_at_most_one_more_approve` | the person commits the shelved work: `done` after at most two approvals, and the accept output names the shelf |
 | `test_an_auto_merge_lane_leaves_it_to_a_person` | listed lane: `auto_merge_skipped` with `human_override` |
 
-- [ ] **Step 2: Run them.** Expected: FAIL on the messages, the section and the shelf line. The other cases pass already and pin the behaviour.
+- [x] **Step 2: Run them.** Expected: FAIL on the messages, the section and the shelf line. The other cases pass already and pin the behaviour.
 
-- [ ] **Step 3: Implement** the texts and `pr_lines`. Edit messages in place, with no growth in `hitl.py` or `feature_lane.py`.
+- [x] **Step 3: Implement** the texts and `pr_lines`. Edit messages in place, with no growth in `hitl.py` or `feature_lane.py`.
 
-- [ ] **Step 4: Run** the four `test_accept*.py` files, and in parallel `test_feature_lane.py`, `test_agent_step.py`, `test_auto_merge.py` and the test files that quote a changed message (`grep -rln "reset it first\|commit them, or edit the plan\|Commit or remove the changes" agentflow/tests`). Expected: PASS. Then ruff, the gate and the numstat check.
+- [x] **Step 4: Run** the four `test_accept*.py` files, and in parallel `test_feature_lane.py`, `test_agent_step.py`, `test_auto_merge.py` and the test files that quote a changed message (`grep -rln "reset it first\|commit them, or edit the plan\|Commit or remove the changes" agentflow/tests`). Expected: PASS. Then ruff, the gate and the numstat check.
 
-- [ ] **Step 5: Commit** "Tell people how to accept a commit, and list accepted commits in the pull request".
+- [x] **Step 5: Commit** "Tell people how to accept a commit, and list accepted commits in the pull request".
 
 ---
 

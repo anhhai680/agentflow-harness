@@ -21,6 +21,7 @@ def settle(run, args: argparse.Namespace, cfg=None) -> bool:
     one has accepted and no runner is on it. True to go on with the action, False when the person did not accept. A
     refused acceptance raises `accept.Refused`."""
     from agentflow.accept import accept, holds_any, offer
+    from agentflow.accept_rules import shelf_lines
     from agentflow.events import lock_state
     from agentflow.run_cli import _run_cfg  # it imports this module
 
@@ -38,6 +39,8 @@ def settle(run, args: argparse.Namespace, cfg=None) -> bool:
         sha, forbidden = found.head, found.unasked
     event = accept(run, cfg or _run_cfg(run, args), sha, _by(args), forbidden)
     print(f"accepted {len(event['commits'])} commit(s) at {event['sha'][:12]} as {event['by']}'s.")
+    for line in shelf_lines(run.events.read()):
+        print(line)
     return True
 
 

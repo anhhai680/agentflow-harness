@@ -320,9 +320,8 @@ class FeatureLane:
                                            f"${float(hard):.2f}; the run goes on and stops there for approval")
 
     def _needs_human_files(self, plan: Path, prefix: str) -> bool:
-        """Stop before the first task when an open task names a forbidden path: the guards would fail that task
-        after every task before it was built. An approval of this stop (the human made the change, or edited the
-        plan) lets the run go on; the check is not repeated. True = stopped."""
+        """Stop before the first task when an open task names a forbidden path, which the guards would fail only after
+        every earlier task was built. An approval of this stop lets the run go on, unchecked. True = stopped."""
         if self._waiting_on(prefix):
             return True
         if any(e["type"] == "hitl_approved" and e.get("key") == prefix and e.get("kind") != "guard_violation"
@@ -336,8 +335,8 @@ class FeatureLane:
         lines = "; ".join(f"Task {n}: {', '.join(paths)}" for n, paths in found.items())
         raise_hitl(self.cfg, self.run, "blocked", prefix,
                    f"The plan needs files that `guardrails.forbidden_paths` refuses in a run, so no agent can write "
-                   f"them ({lines}). Make those changes yourself in the run's worktree and commit them, or edit the "
-                   f"plan to drop them, then approve.")
+                   f"them ({lines}). Commit those changes yourself in the run's worktree (or a plan without them), then "
+                   f"`agentflow approve {self.run.id} {prefix} --accept-commits <HEAD sha>`.")
         return True
 
     def _plan_pass(self, phase: Phase, step: Step, plan: Path, rel: str, prefix: str,
@@ -1693,20 +1692,6 @@ def _runner_settled(events: list[dict]) -> list[str]:
             for e in events if e["type"] == "resolve_finished"]
 
 
-def _sync_lines(events: list[dict]) -> list[str]:
-    """What the runner brought in from the target branch: the tip, any conflicts and how they were resolved, the gates."""
-    lines = []
-    for e in events:
-        if e["type"] != "base_synced":
-            continue
-        files = f"; conflicts resolved in {', '.join(f'`{p}`' for p in e['conflicts'])}" if e.get("conflicts") else ""
-        gates = f"; gates: {e['gates']}" if e.get("gates") else ""
-        lines.append(f"- `origin/{e.get('branch')}` at `{str(e.get('target'))[:12]}` merged as `{str(e.get('sha'))[:12]}`"
-                     f"{files}{gates}")
-        lines += [f"  - {' '.join(str(n).split())}" for n in e.get("notes") or []]
-    return lines
-
-
 def _issue_link(state: dict, run_id: str, key: str, finding: dict) -> str:
     """` ([#N](url))` for a finding filed as a GitHub issue (`residual_findings: issue`), ` (filed as [AB#N](url))` for
     one filed as an Azure Boards work item, "" for one that is not. Only a URL that is an issue's or a work item's own
@@ -1957,7 +1942,7 @@ def render_pr_body(run: Run, plan: str | None = None, *, early: bool = False, cf
         _section("Decisions the runner took", _runner_decisions(events)),
         _section("Precedents applied", _precedent_lines(events)) if _precedent_lines(events) else None,
         _section("Stops the runner settled", _runner_settled(events)),
-        _section("Merge from the target branch", _sync_lines(events)) if _sync_lines(events) else None,
+        *(_section(title, lines) for title, lines in pr_ci_lines.history_sections(events) if lines),
         _section("CI", pr_ci_lines.ci_lines(events)),
         _section("Findings left open", _open_findings(state, events, run.id)),
         PR_FOOTER,

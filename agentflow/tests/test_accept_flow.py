@@ -1,18 +1,25 @@
-"""After an acceptance the runner reruns the finished steps it made stale, and pushes their result."""
+"""After an acceptance the runner reruns the finished steps it made stale, and pushes their result. Also what a stop
+tells a person to do, and what the pull request lists."""
 
 from __future__ import annotations
 
+import re
+import shlex
 from pathlib import Path
 
 import pytest
 
-from agentflow.accept import accept
+from agentflow.accept import accept, find
 from agentflow.accept_rules import stale_steps
+from agentflow.feature_lane import render_pr_body
+from agentflow.flow import main
 from agentflow.hitl import approve
 from agentflow.pipeline import RunOptions, start
 from conftest import run_git
-from test_accept_event import BLOCKED, hand
+from test_accept import attach
+from test_accept_event import BLOCKED, KEY, blocked_then_fixed, hand, run_step
 from test_ci import AT_FINISH, FAIL, FIXED, GOOD_TEST, PASS, PIPE, RED, REVIEW, gh, go, origin_hook, to_ship
+from test_feature_lane import BIG, DONE_RESULT, IMPL, begin_build, begin_finish, build, commit_plan, plan_text
 
 __all__ = ["gh"]  # the fixture of the fake `gh`
 
@@ -230,3 +237,207 @@ def test_accepted_during_build_retries_nothing(flow_repo, gh):
     approve(run, FIX_STEP, by="me")
     assert go(flow_repo, run) == "done"
     assert not flow_repo.events(run, "step_retry")
+
+
+# --------------------------------------------------------------------------- what a person is told, and what they get
+
+LOCKED = {"guardrails": {"forbidden_paths": ["LOCK.md"]}}
+SHA_HERE = "<HEAD sha>"
+
+
+def planned_stop(flow_repo):
+    """A feature run whose build stopped before its first task, because the plan names a forbidden file."""
+    flow_repo.configure({**AT_FINISH, **LOCKED, "conditions": {"plan_is_small": {"max": 0}}}, autopilot=True,
+                        edit=no_resolver("build"))
+    spec = flow_repo.root / "docs" / "specs" / "SPEC-demo.md"
+    spec.parent.mkdir(parents=True, exist_ok=True)
+    spec.write_text("# Spec: `demo`\n\n## M5\n\nToken handling.\n", encoding="utf-8")
+    commit_plan(flow_repo, plan_text(count=1, files={1: ["LOCK.md"]}))
+    run_git(flow_repo.root, "push", "-q", "origin", "next")
+    flow_repo.script({})
+    run = start(flow_repo.cfg, flow_repo.root, "feature", {"module": "demo"}, RunOptions(from_phase="build"))
+    assert go(flow_repo, run) == "waiting_human"
+    return run
+
+
+def follow(flow_repo, run, key: str, files: dict[str, str]) -> None:
+    """Do what the stop on `key` says to do for a commit of one's own: commit `files`, then run its command."""
+    text = run.inbox_path(key).read_text(encoding="utf-8")
+    (command,) = set(re.findall(rf"`agentflow (approve [^`]*--accept-commits {SHA_HERE})`", text))
+    sha = hand(Path(run.state["worktree"]), files)
+    argv = shlex.split(command.replace(SHA_HERE, sha))
+    assert main([*argv, "--by", "me", "--no-continue", "--config", str(flow_repo.cfg.path)]) == 0
+    run.refresh()
+
+
+def way_on(run, key: str) -> str:
+    return f"`agentflow approve {run.id} {key} --accept-commits {SHA_HERE}`"
+
+
+def test_the_stops_name_the_way_on(flow_repo, gh):
+    run = planned_stop(flow_repo)
+    key = run.state["waiting"]["key"]
+    assert way_on(run, key) in run.state["waiting"]["summary"]
+
+    run = begin_finish(flow_repo)
+    (Path(run.state["worktree"]) / "scratch.txt").write_text("wip\n", encoding="utf-8")
+    assert go(flow_repo, run) == "waiting_human"
+    assert run.state["waiting"]["kind"] == "dirty_tree"
+    assert way_on(run, FINISH) in run.inbox_path(FINISH).read_text(encoding="utf-8")
+
+
+def test_the_reset_it_first_stop_names_the_way_on(flow_repo):
+    run, _sha = blocked_then_fixed(flow_repo)
+    for _ in range(2):  # the first restart sees the moved `HEAD`; the one after a failed step says to reset it
+        approve(run, KEY, "me")
+        assert run_step(flow_repo) == "stopped"
+    (violation,) = flow_repo.events(run, "guard_tripped")[-1]["violations"]
+    assert "reset it first" in violation["detail"] and "--accept-commits" in violation["detail"]
+    assert way_on(run, KEY) in run.inbox_path(KEY).read_text(encoding="utf-8")
+
+
+def test_following_a_planned_file_stops_own_text_gets_past_it(flow_repo, gh):
+    gh.play(PASS)
+    run = planned_stop(flow_repo)
+    follow(flow_repo, run, run.state["waiting"]["key"], {"LOCK.md": "by hand\n"})
+    assert go(flow_repo, run) == "done"
+
+
+def test_following_a_dirty_tree_stops_own_text_gets_past_it(flow_repo, gh):
+    run = begin_finish(flow_repo)
+    (Path(run.state["worktree"]) / "scratch.txt").write_text("wip\n", encoding="utf-8")
+    assert go(flow_repo, run) == "waiting_human"
+    follow(flow_repo, run, FINISH, {"scratch.txt": "wip\n"})
+    assert go(flow_repo, run) == "done"
+
+
+def accepted_section(body: str) -> list[str]:
+    return body.split("## Commits a person accepted\n\n", 1)[1].split("\n\n", 1)[0].splitlines()
+
+
+def test_the_pull_request_lists_accepted_commits(flow_repo):
+    run = flow_repo.new_run()
+    assert "Commits a person accepted" not in render_pr_body(run)
+    first, second = "a" * 40, "b" * 40
+    run.emit("commits_accepted", by="Eve\n## Injected **x**\u202e", key=KEY, sha=second, commits=[first, second],
+             paths=[], forbidden=["LOCK.md"], target=None)
+    body = render_pr_body(run)
+    assert accepted_section(body) == [f"- `{'a' * 12}` accepted by Eve ## Injected **x**",
+                                      f"- `{'b' * 12}` accepted by Eve ## Injected **x**",
+                                      "- Forbidden files in them: `LOCK.md`"]
+    assert "\n## Injected" not in body and "\u202e" not in body
+
+
+def ordinary_fix(flow_repo) -> object:
+    run = bug_run(flow_repo, {FIX_STEP: [BLOCKED, FIXED]}, patch=AT_FINISH, autopilot=True, edit=no_resolver("build"))
+    assert go(flow_repo, run) == "waiting_human"
+    fix_by_hand(flow_repo, run)
+    approve(run, FIX_STEP, by="me")
+    return run
+
+
+def merge_of_the_target(flow_repo) -> object:
+    run = bug_run(flow_repo, {FIX_STEP: [BLOCKED, FIXED]}, patch=AT_FINISH, autopilot=True, edit=no_resolver("build"))
+    assert go(flow_repo, run) == "waiting_human"
+    theirs = hand(flow_repo.root, {"theirs.txt": "from the target\n"}, "target work")
+    run_git(flow_repo.root, "push", "-q", "origin", "next")
+    worktree = Path(run.state["worktree"])
+    run_git(worktree, "fetch", "-q", "origin", "next")
+    run_git(worktree, "merge", "-q", "--no-ff", "-m", "merge the target", "origin/next")
+    accept(run, flow_repo.cfg, run_git(worktree, "rev-parse", "HEAD").strip(), "me")
+    (event,) = flow_repo.events(run, "commits_accepted")
+    assert event["target"] == theirs and theirs not in event["commits"]
+    approve(run, FIX_STEP, by="me")
+    return run
+
+
+def asked_forbidden_file(flow_repo) -> object:
+    run = planned_stop(flow_repo)
+    key = run.state["waiting"]["key"]
+    sha = hand(Path(run.state["worktree"]), {"LOCK.md": "by hand\n"})
+    accept(run, flow_repo.cfg, sha, "me")  # no `forbidden_ok`: the plan asked for it
+    approve(run, key, by="me")
+    return run
+
+
+def buried_commit(flow_repo) -> object:
+    flow_repo.configure(AT_FINISH, autopilot=True, edit=no_resolver("ship"))
+    flow_repo.script({RED: [GOOD_TEST], FIX_STEP: [FIXED]})
+    run = start(flow_repo.cfg, flow_repo.root, "bug", {"task": "x"}, RunOptions())
+    assert go(flow_repo, run) == "awaiting_approval"
+    sha = hand(Path(run.state["worktree"]), {"hand.txt": "by hand\n"})  # the runner then commits on top of it
+    approve(run, "define", by="me")
+    assert go(flow_repo, run) == "waiting_human"
+    key = run.state["waiting"]["key"]
+    assert find(run, flow_repo.cfg).buried
+    accept(run, flow_repo.cfg, run_git(Path(run.state["worktree"]), "rev-parse", "HEAD").strip(), "me")
+    assert flow_repo.events(run, "commits_accepted")[0]["commits"] == [sha]
+    approve(run, key, by="me")
+    return run
+
+
+@pytest.mark.parametrize("case", [ordinary_fix, merge_of_the_target, asked_forbidden_file, buried_commit])
+def test_each_accepted_case_reaches_a_pull_request(flow_repo, gh, case):
+    gh.play(PASS)
+    run = case(flow_repo)
+    assert go(flow_repo, run) == "done"
+    (opened,) = flow_repo.events(run, "pr_opened")
+    (accepted,) = flow_repo.events(run, "commits_accepted")
+    assert accepted["seq"] < opened["seq"]
+    for sha in accepted["commits"]:
+        run_git(flow_repo.origin, "merge-base", "--is-ancestor", sha, run.state["branch"])
+    body = (run.dir / "pr.md").read_text(encoding="utf-8")
+    assert [line.split("`")[1] for line in accepted_section(body) if "accepted by me" in line] == \
+        [sha[:12] for sha in accepted["commits"]]
+    assert ("`LOCK.md`" in "\n".join(accepted_section(body))) == (case is asked_forbidden_file)
+
+
+def test_a_failing_gate_on_an_accepted_commit_still_stops(flow_repo, gh):
+    gh.play(PASS)
+    patch = {**AT_FINISH, "gates": {"clean": {"run": "test ! -f broken.txt"}},
+             "gate_sets": {"build": ["ok"], "verify": ["clean"], "setup": []}}
+    run = bug_run(flow_repo, {FIX_STEP: [BLOCKED, FIXED]}, patch=patch, autopilot=True,
+                  edit=no_resolver("build", "verify"))
+    assert go(flow_repo, run) == "waiting_human"
+    sha = hand(Path(run.state["worktree"]), {"broken.txt": "by hand\n"})
+    accept(run, flow_repo.cfg, sha, "me")
+    approve(run, FIX_STEP, by="me")
+    assert go(flow_repo, run) == "waiting_human"
+    assert run.state["waiting"]["kind"] == "fix_attempts_exhausted" and "clean" in run.state["waiting"]["summary"]
+    assert flow_repo.events(run, "gate_result")[-1]["gate"] == "clean"
+    assert not flow_repo.events(run, "gate_result")[-1]["passed"]
+    assert not flow_repo.events(run, "pr_opened") and not gh.did("pr", "create")
+    assert run.state["branch"] not in run_git(flow_repo.origin, "branch", "--list")
+
+
+def test_a_shelved_task_needs_at_most_one_more_approve(flow_repo, capsys):
+    flow_repo.configure(BIG)
+    run = begin_build(flow_repo, plan_text({1: "none", 2: "none"}))
+    attach(flow_repo, run, flow_repo.root)
+    first = IMPL.format(n=1)
+    flow_repo.script({first: [{"write": {"src/one.py": "one\n"}, **BLOCKED}, {"result": DONE_RESULT}]})
+    assert build(flow_repo, run) == ("stopped", True)
+    (parked,) = flow_repo.events(run, "step_parked")
+    sha = hand(flow_repo.root, {"src/one.py": "one\n"})  # the person commits the work the runner shelved
+    capsys.readouterr()
+    assert main(["approve", run.id, first, "--by", "me", "--no-continue", "--config", str(flow_repo.cfg.path),
+                 "--accept-commits", sha]) == 0
+    out = capsys.readouterr().out
+    assert "build/build/task-1" in out and parked["shelf"][:12] in out and "shelved work" in out
+    approvals, outcome = 1, build(flow_repo, run)
+    while outcome[0] == "stopped" and approvals < 2:
+        approve(run, run.refresh()["waiting"]["key"], by="me")
+        approvals, outcome = approvals + 1, build(flow_repo, run)
+    assert outcome[0] == "done"
+
+
+def test_an_auto_merge_lane_leaves_it_to_a_person(flow_repo, gh):
+    gh.play(PASS)
+    patch = {**AT_FINISH, "ci": {**AT_FINISH["ci"], "auto_merge": ["bug"]}}
+    run = bug_run(flow_repo, {FIX_STEP: [BLOCKED, FIXED]}, patch=patch, autopilot=True, edit=no_resolver("build"))
+    assert go(flow_repo, run) == "waiting_human"
+    fix_by_hand(flow_repo, run)
+    approve(run, FIX_STEP, by="me")
+    assert go(flow_repo, run) == "done"
+    assert [e["reason"] for e in flow_repo.events(run, "auto_merge_skipped")] == ["human_override"]
+    assert not gh.did("pr", "merge")

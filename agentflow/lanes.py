@@ -311,7 +311,8 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
                 known = runner_head(self.run)
                 if known and sr.start_head != known:  # e.g. the commit an agent made: never the new baseline
                     return self._fail(sr, [Violation("agent_commit", f"HEAD is {sr.start_head[:12]}, not the "
-                                                     f"{known[:12]} the runner last recorded: reset it first")])
+                                                     f"{known[:12]} the runner last recorded: reset it first, or "
+                                                     "`--accept-commits` yours")])
                 dirty = self._uncommitted_forbidden(sr.start_tree)
                 if dirty:
                     return self._fail(sr, [Violation("forbidden_path", p) for p in dirty])
