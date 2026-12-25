@@ -661,6 +661,7 @@ items:
     status: done
     issue: 281
   - id: settings-coverage
+    plan: docs/plans/2026-12-25-settings-coverage.md
     title: "Settings coverage: every config key is on the Settings page, and CI fails the PR that forgets one"
     lane: feature
     status: ready
