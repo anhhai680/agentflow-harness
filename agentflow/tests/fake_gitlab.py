@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Mapping
@@ -24,6 +25,7 @@ class _Reply:
     status: int
     body: object
     headers: dict[str, str]
+    pause_s: float = 0
 
 
 class FakeGitLab:
@@ -53,12 +55,15 @@ class FakeGitLab:
             return list(self._requests)
 
     def reply(
-        self, method: str, path: str, status: int, body: object = None, headers: Mapping[str, str] | None = None
+        self, method: str, path: str, status: int, body: object = None, headers: Mapping[str, str] | None = None,
+        *, pause_s: float = 0,
     ) -> None:
         """Script one reply for `(method, path)`; the replies of one key are served in order and the last one stays.
-        `body` is None (empty), bytes, or JSON data."""
+        `body` is None (empty), bytes, or JSON data. With `pause_s` it is sent in 16-byte pieces with that long a sleep
+        between them. A `Content-Length` in `headers` is sent in place of the body's own."""
         with self._lock:
-            self._replies.setdefault((method.upper(), path), []).append(_Reply(status, body, dict(headers or {})))
+            self._replies.setdefault((method.upper(), path), []).append(
+                _Reply(status, body, dict(headers or {}), pause_s))
 
     def _take(self, method: str, path: str, query: str, sent: Any) -> _Reply:
         with self._lock:
@@ -139,10 +144,21 @@ class FakeGitLab:
                 self.send_response(scripted.status)
                 for name, value in scripted.headers.items():
                     self.send_header(name, value)
-                self.send_header("Content-Length", str(len(data)))
+                if "Content-Length" not in scripted.headers:
+                    self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 if scripted.status != 304:  # a 304 has no body
-                    self.wfile.write(data)
+                    self._write(data, scripted.pause_s)
+
+            def _write(self, data: bytes, pause_s: float) -> None:
+                size = 16 if pause_s else max(len(data), 1)
+                try:
+                    for start in range(0, len(data), size):
+                        if start:
+                            time.sleep(pause_s)
+                        self.wfile.write(data[start:start + size])
+                except OSError:  # the client stopped reading, as it may at its size or time limit
+                    pass
 
             do_GET = do_POST = do_PATCH = do_PUT = do_DELETE = _serve
 

@@ -130,7 +130,7 @@ Use the classes' real names. Also `test_github_ignores_seen_manual`: `rerun` wit
 **Interfaces:**
 - Produces: `host_http.exchange_end(...)`, and `gitlab_http.trace(conn, token, path) -> tuple[str, bool]` with `TRACE_READ_MAX`, `TRACE_KEEP` and `TRACE_SECONDS`, as in C10. In the fake, a scripted `bytes` body can be sent in pieces: `reply(..., pause_s: float = 0)` sleeps that long between 16-byte pieces.
 
-- [ ] **Step 1: Write the failing tests** in `test_gitlab_http.py`
+- [x] **Step 1: Write the failing tests** in `test_gitlab_http.py`
 
 ```python
 TRACE = ["projects", "fabrikam/platform", "jobs", "7", "trace"]
@@ -154,16 +154,16 @@ Also:
 - `test_trace_keeps_the_rules_of_get`: a refused host and a bare string path make no request; 401, 403, 404 and 500 have `get`'s kinds; a 429 with `Retry-After` is read again once.
 - `test_a_dropped_trace_is_a_network_error`: the server promises more bytes in `Content-Length` than it sends.
 
-- [ ] **Step 2: Run them.** pytest `test_gitlab_http.py`. Expected: FAIL (`trace` is missing)
-- [ ] **Step 3: Implement `exchange_end`.** It shares the opening part and the error rules with `exchange` through one private helper. It reads with `read1`, so a slow sender can't hold one call past the limit, checks the byte count and the clock after each piece, and holds no more than `keep` bytes plus one piece. The last item of its result is True only when the reply ended by itself.
-- [ ] **Step 4: Implement `trace`.** `_call` and `trace` share the checks and the 429 loop. The cut at the front needs care, because the kept part may begin inside a token and redaction may change the length:
+- [x] **Step 2: Run them.** pytest `test_gitlab_http.py`. Expected: FAIL (`trace` is missing)
+- [x] **Step 3: Implement `exchange_end`.** It shares the opening part and the error rules with `exchange` through one private helper. It reads with `read1`, so a slow sender can't hold one call past the limit, checks the byte count and the clock after each piece, and holds no more than `keep` bytes plus one piece. The last item of its result is True only when the reply ended by itself.
+- [x] **Step 4: Implement `trace`.** `_call` and `trace` share the checks and the 429 loop. The cut at the front needs care, because the kept part may begin inside a token and redaction may change the length:
   1. ask `exchange_end` for `TRACE_KEEP + len(token)` bytes;
   2. redact whole tokens;
   3. if the front was cut, remove the longest suffix of the token that the text starts with;
   4. keep the last `TRACE_KEEP` bytes, then decode with `errors="replace"`.
 
   An error reply is read only to `ERROR_BODY_MAX`.
-- [ ] **Step 5: Run them again,** with `test_ado_http.py`, whose client uses `exchange` too, then the constraint checks. Expected: PASS
+- [x] **Step 5: Run them again,** with `test_ado_http.py`, whose client uses `exchange` too, then the constraint checks. Expected: PASS
 
 ---
 

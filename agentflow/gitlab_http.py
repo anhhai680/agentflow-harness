@@ -15,7 +15,7 @@ import os
 import re
 import time
 import urllib.request
-from typing import TYPE_CHECKING, Literal, Mapping, Sequence
+from typing import TYPE_CHECKING, Callable, Literal, Mapping, Sequence, TypeVar
 from urllib.parse import quote, urlencode
 
 from agentflow import gitlab_text, host_http, integrations_gitlab
@@ -43,8 +43,12 @@ REPLY_MAX = 8 * 1024 * 1024
 PAGES_MAX = 10
 PER_PAGE = 100
 PLAIN_FIELDS = ("source_branch", "target_branch")  # the only fields `send` takes a plain `str` for: they name branches
-ERROR_BODY_MAX = 64 * 1024  # an error reply is read only to look for a missing scope, never returned
+ERROR_BODY_MAX = host_http.ERROR_BODY_MAX  # an error reply is read only to look for a missing scope, never returned
+TRACE_READ_MAX = 64 * 1024 * 1024  # as much of a job's log as is read
+TRACE_KEEP = 1024 * 1024  # and as much of its end as is kept: the failure is there
+TRACE_SECONDS = 120  # for the whole read; `host_http.TIMEOUT_S` covers only one wait
 
+_Trip = TypeVar("_Trip", bound=tuple)
 _SEAM = re.compile(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/")
 _NEXT_PAGE = re.compile(r"[0-9]{1,9}")
 _REDIRECTS = (301, 302, 303, 307, 308)
@@ -112,16 +116,18 @@ def _status_error(status: int, body: bytes, token: str, project: bool) -> GitLab
     return GitLabError("moved" if project and status in _REDIRECTS else "refused")
 
 
-def _call(
+def _answer(
     conn: GitLabConnection,
     token: str,
     path: Sequence[str],
     query: Mapping[str, str] | None,
-    limit: int,
+    trip: Callable[[urllib.request.Request, host_http.Fail, bool], _Trip],
     *,
     method: str = "GET",
     data: bytes | None = None,
-) -> tuple[object, http.client.HTTPMessage]:
+) -> _Trip:
+    """The checks, the request and the 429 loop that every call shares. `trip(request, fail, direct)` is one round trip
+    of `host_http`, whose result starts with (status, headers, body); the result of a 2xx reply is returned whole."""
     parts = _segments(path)
     if not _host_ok(conn):
         raise GitLabError("refused")
@@ -140,14 +146,10 @@ def _call(
         headers["Content-Type"] = "application/json"
     for attempt in range(2):
         request = urllib.request.Request(url, data=data, headers=headers, method=method)
-        status, reply_headers, raw = host_http.exchange(request, limit, fail, direct=port is not None)
+        answer = trip(request, fail, port is not None)
+        status, reply_headers, raw = answer[:3]
         if 200 <= status < 300:
-            if len(raw) > limit:
-                raise GitLabError("refused")
-            ok, parsed = host_http.parse_json(raw, [token])
-            if not ok:
-                raise GitLabError("refused")
-            return parsed, reply_headers
+            return answer
         if status != 429:
             raise _status_error(status, raw[:ERROR_BODY_MAX], token, project)
         wait = host_http.retry_after(reply_headers)
@@ -155,6 +157,55 @@ def _call(
             raise GitLabError("throttled", status, wait)
         time.sleep(wait)
     raise GitLabError("throttled", 429)  # unreachable: the second attempt always returns or raises
+
+
+def _call(
+    conn: GitLabConnection,
+    token: str,
+    path: Sequence[str],
+    query: Mapping[str, str] | None,
+    limit: int,
+    *,
+    method: str = "GET",
+    data: bytes | None = None,
+) -> tuple[object, http.client.HTTPMessage]:
+    def trip(request: urllib.request.Request, fail: host_http.Fail, direct: bool):
+        return host_http.exchange(request, limit, fail, direct=direct)
+
+    _, reply_headers, raw = _answer(conn, token, path, query, trip, method=method, data=data)
+    if len(raw) > limit:
+        raise GitLabError("refused")
+    ok, parsed = host_http.parse_json(raw, [token])
+    if not ok:
+        raise GitLabError("refused")
+    return parsed, reply_headers
+
+
+def _log_end(raw: bytes, token: str, cut_front: bool, cut_back: bool) -> str:
+    """`raw`, a part of a log, as its last `TRACE_KEEP` bytes of text without the token. Where `raw` was cut from the
+    log, a part of the token may be left at that edge: the longest one found there goes too."""
+    secret = token.encode("utf-8")
+    if secret:
+        raw = raw.replace(secret, b"[redacted]")
+    lengths = range(len(secret) - 1, 0, -1)
+    if cut_front:
+        raw = raw[next((n for n in lengths if raw.startswith(secret[-n:])), 0):]
+    if cut_back:
+        raw = raw[: len(raw) - next((n for n in lengths if raw.endswith(secret[:n])), 0)]
+    return raw[-TRACE_KEEP:].decode("utf-8", errors="replace")
+
+
+def trace(conn: GitLabConnection, token: str, path: Sequence[str]) -> tuple[str, bool]:
+    """One `GET /api/v4/<path>` of a job's log, which is plain text: (its last `TRACE_KEEP` bytes, whether its end was
+    reached). It reads at most `TRACE_READ_MAX` bytes for at most `TRACE_SECONDS`, and neither limit is an error. The
+    path rules, the host check, the retry of a 429 and the errors are `get`'s; a redirect is never followed."""
+    keep = TRACE_KEEP + len(token.encode("utf-8"))  # room to see a token that lies across the final cut
+
+    def trip(request: urllib.request.Request, fail: host_http.Fail, direct: bool):
+        return host_http.exchange_end(request, keep, TRACE_READ_MAX, TRACE_SECONDS, fail, direct=direct)
+
+    _, _, raw, ended = _answer(conn, token, path, None, trip)
+    return _log_end(raw, token, len(raw) >= keep, not ended), ended
 
 
 def get(
