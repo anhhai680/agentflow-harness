@@ -9,11 +9,11 @@ import os
 from typing import TYPE_CHECKING, Literal
 
 from agentflow import backlog_file, backlog_writes, step_state, vuln
-from agentflow.commit_checks import RUNNER_COMMITS, runner_head
+from agentflow.commit_checks import accepted, runner_commits, runner_head
 from agentflow.conditions import fmt
 from agentflow.flow_control import current_refine, refine_note_block, refine_subject
 from agentflow.gitops import (CommitRejected, GitError, NothingToCommit, commit, commit_artifact, commits_between,
-                              git_state_changes, head, outside_only, reconcile_baseline, shown)
+                              git_state_changes, head, head_tree, outside_only, reconcile_baseline, shown)
 from agentflow.guards import Violation, changed_paths, path_matches, snapshot
 from agentflow.hitl import raise_hitl
 
@@ -76,11 +76,34 @@ class StepOutput:
                 failed = self._record_output(sr)
                 if failed:
                     return self._fail(sr, failed)
+            else:
+                sha = self._accepted_head(sr.key)
         extra = {"tree": tree} if tree else {}
         self._remember_code_map(sr, result)
         self._remember_lessons_cited(sr, result)
         self.run.emit("step_finished", key=sr.key, status="done", summary=result.summary, sha=sha, **extra)
         return "done"
+
+    def _accepted_unfinished(self, key: str) -> list[dict]:
+        """The `commits_accepted` events, under any key, since `key` first started after it last finished as done (all
+        of its starts when it never did). A failed or retried step restarts on a `HEAD` that already holds those
+        commits, so they count for it until it is done."""
+        events = self.run.events.read()
+        first = None
+        for index, event in enumerate(events):
+            if event.get("key") != key:
+                continue
+            if event["type"] == "step_finished" and event.get("status") == "done":
+                first = None
+            elif event["type"] == "step_started" and first is None:
+                first = index
+        return [] if first is None else accepted(events[first:])
+
+    def _accepted_head(self, key: str) -> str | None:
+        """For a step with nothing left to commit: the `HEAD` a person's commits were last accepted at while it was
+        unfinished, when `HEAD` is still that commit (their commit holds the step's work)."""
+        events = self._accepted_unfinished(key)
+        return events[-1]["sha"] if events and events[-1].get("sha") == head(self.worktree) else None
 
     def _record_output(self, sr: StepRun) -> list[Violation]:
         """After a step committed its `output`: put the path in the run's backlog item when it is the run's spec or
@@ -199,10 +222,12 @@ class StepOutput:
         make the step fail before any call.
 
         The recorded start, unless the runner committed other work since (another task while this one
-        was parked, a recorded decision, a person's constraint override): then `HEAD` and the tree as they are now
-        (`step_rebased`), so the runner's own commits never count as the agent moving `HEAD`. A rebase is refused when a
-        commit since the start is not one the runner recorded (an agent committed), or when the tree
-        holds an uncommitted change to a forbidden path: adopting either would hide it from the guards.
+        was parked, a recorded decision, a person's constraint override) or a person's commits were accepted (under any
+        key: a resolver's acceptance serves its parent step too): then `HEAD` and the tree as they are now
+        (`step_rebased`), so those commits never count as the agent moving `HEAD`. After an acceptance the tree is
+        `HEAD`'s own, so uncommitted edits stay in the guards' view. A rebase is refused when a commit since the start
+        is neither recorded nor accepted (an agent committed), or when the tree holds an uncommitted change to a
+        forbidden path: adopting either would hide it from the guards.
         """
         head_sha = started.get("start_head") or head(self.worktree)
         tree = started.get("start_tree") or snapshot(self.worktree)
@@ -211,13 +236,15 @@ class StepOutput:
             if event["type"] == "step_rebased" and event.get("key") == key:
                 head_sha, tree, rebased = event["start_head"], event["start_tree"], event["seq"]
         others = [e for e in since if e.get("sha") and e["seq"] > rebased
-                  and ((e["type"] == "step_committed" and e.get("key") != key) or e["type"] == "constraint_approved")]
+                  and ((e["type"] == "step_committed" and e.get("key") != key)
+                       or e["type"] in ("constraint_approved", "commits_accepted"))]
         if not others:
             return head_sha, tree
-        ours = {e["sha"] for e in self.run.events.read()
-                if e["type"] in RUNNER_COMMITS and e.get("sha")}
+        ours = runner_commits(self.run)
+        by_person = accepted(others)
         try:
-            moved = commits_between(self.worktree, head_sha)
+            moved = commits_between(self.worktree, head_sha,
+                                    exclude=[e["target"] for e in by_person if e.get("target")])
         except GitError as exc:
             return [Violation("agent_commit", f"cannot tell what moved HEAD since {head_sha[:12]}: {exc}")]
         foreign = [sha for sha in moved if sha not in ours]
@@ -229,8 +256,10 @@ class StepOutput:
         if dirty:
             return [Violation("forbidden_path", path) for path in dirty]
         now_head = head(self.worktree)
+        if by_person:
+            now_tree = head_tree(self.worktree)
         self.run.emit("step_rebased", key=key, start_head=now_head, start_tree=now_tree,
-                      reason=f"the runner committed {len(others)} other change(s) since the step started")
+                      reason=f"the runner committed or accepted {len(others)} other change(s) since the step started")
         return now_head, now_tree
 
     def _since_step_started(self, key: str) -> list[dict]:

@@ -55,8 +55,8 @@ START_SLACK_S = 2.0  # `ps` reports start times in whole seconds
 
 RUN_ACTIONS = ("approve", "answer", "reject", "resume", "done", "pause", "retry", "cancel")  # the dashboard's, in order
 
-__all__ = ["ControlError", "RUN_ACTIONS", "attach", "available_actions", "cancel", "mark_done", "pause", "resume", "retry", "run_config", "spawn_resume",
-           "wait_for_agents"]
+__all__ = ["ControlError", "RUN_ACTIONS", "attach", "available_actions", "cancel", "live_agents", "mark_done", "pause", "resume", "retry", "run_config",
+           "spawn_resume", "wait_for_agents"]
 
 
 class ControlError(Exception):
@@ -263,6 +263,11 @@ def _verify(run: Run, commands: dict[str, list[str]], skip: set[int], settle_s: 
         rows = pending
         time.sleep(POLL_S * 2)
     return verified, [{"pid": pid, "reason": why} for pid, why in refused.items()]
+
+
+def live_agents(run: Run, cfg: Config | None) -> list[int]:
+    """The PIDs of the run's agents that are verified to be running now."""
+    return _verify(run, _agent_commands(run, cfg), set(), 0.0)[0]
 
 
 def _agent_commands(run: Run, cfg: Config | None) -> dict[str, list[str]]:

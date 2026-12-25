@@ -1,7 +1,7 @@
 """The rules of the ship phase's opt-in auto-merge. Pure: reads no file, no clock, runs no process.
 
 It reads these events of a run (as dicts): `triage_rendered` (`facts`, the last one decides a vuln run's major-bump door via `vuln_bump`), `conformance_checked`
-(`passed`), `hitl_approved` (`kind`), `constraint_approved`, `pr_merged`, and `auto_merge_skipped` (`reason`, `detail`), `auto_merge_waiting` (`reason`), `merge_requested` and `merge_cancelled`.
+(`passed`), `hitl_approved` (`kind`), `constraint_approved`, `commits_accepted`, `pr_merged`, and `auto_merge_skipped` (`reason`, `detail`), `auto_merge_waiting` (`reason`), `merge_requested` and `merge_cancelled`.
 `ci_lane` acts on what it decides; `forge_github` supplies the `MergeState` it judges. Two doors take their input from
 `ci_lane`: the changed paths among `exclusions` (the CI paths floor, `verify.ci_paths`, `ci.auto_merge_exclude`) and the
 lane's `reverts.Rate`, which must be `ELIGIBLE`; `skip_detail` words what an `auto_merge_skipped` event says of them.
@@ -108,7 +108,7 @@ def eligibility(
         return "vuln_code_change"
     for event in events:
         kind = event.get("type")
-        if kind == "constraint_approved":
+        if kind in ("constraint_approved", "commits_accepted"):
             return "human_override"
         if kind == "hitl_approved" and event.get("kind") in HUMAN_OVERRIDE_STOPS:
             return "human_override"
