@@ -19,6 +19,7 @@ from agentflow.inbox_view import approve_note, inbox_view, item_title, split_cli
     ({"kind": "parked", "key": "build/build/task-4/implement", "questions": [{"id": "q1"}, {"id": "q2"}]},
      "Answer 2 questions (Task 4 · implement)"),
     ({"kind": "dirty_tree", "key": "ship/finish", "questions": []}, "ship · finish stopped (dirty_tree)"),
+    ({"kind": "ci_manual_job", "key": "ship/ci", "questions": []}, "CI waits for a manual job"),
 ])
 def test_items_have_titles_in_words(item, title):
     assert item_title(item) == title

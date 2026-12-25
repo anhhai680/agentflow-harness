@@ -214,7 +214,7 @@ Also `test_the_gitlab_floor_matches`, through `ci_paths_changed` or the matcher 
 **Interfaces:**
 - Produces: `"ci_manual_job"` in `config.NEVER_RESOLVED`; `state.REQUIRED["ci_manual_seen"] == ("key", "pipeline", "jobs")` and `state.REQUIRED["ci_allowed_failures"] == ("key", "sha", "jobs")`; `vuln_policy.NEW_ADVISORY_WAY_ON` and `vuln_policy.REVIEW_FAILED_WAY_ON`, format strings with `{run}` and `{key}`.
 
-- [ ] **Step 1: Write the failing tests** in `test_ci_manual_stop.py`
+- [x] **Step 1: Write the failing tests** in `test_ci_manual_stop.py`
 
 - `test_the_events_need_their_fields`: each event with one field missing is refused, and with all of them it is written.
 - `test_the_way_on`: `_way_on(run, "ci_manual_job", "ship/ci", False, cfg)` names `agentflow approve <run> ship/ci` and `agentflow cancel <run>`, says to start the job in GitLab first, and doesn't offer `retry` as a way around the job.
@@ -224,9 +224,9 @@ Also `test_the_gitlab_floor_matches`, through `ci_paths_changed` or the matcher 
 
 In `test_inbox_view.py`: the title of a `ci_manual_job` stop is "CI waits for a manual job".
 
-- [ ] **Step 2: Run them.** pytest `test_ci_manual_stop.py test_inbox_view.py`. Expected: FAIL, except the unchanged vuln texts
-- [ ] **Step 3: Implement.** The kind goes on an existing line of `NEVER_RESOLVED`. The two event rows are paid for by joining two pairs of short neighbouring rows of `REQUIRED`, as `"phase_ready"` and `"run_marked_done"` already share a line. The moved texts pay for the new branch in `_way_on`.
-- [ ] **Step 4: Run them again,** with `test_vuln_lane.py`, then the constraint checks. `git diff --numstat 5bffa4f8 -- agentflow/config.py agentflow/state.py agentflow/hitl.py` shows no more added than deleted lines. Expected: PASS
+- [x] **Step 2: Run them.** pytest `test_ci_manual_stop.py test_inbox_view.py`. Expected: FAIL, except the unchanged vuln texts
+- [x] **Step 3: Implement.** The kind goes on an existing line of `NEVER_RESOLVED`. The two event rows are paid for by joining two pairs of short neighbouring rows of `REQUIRED`, as `"phase_ready"` and `"run_marked_done"` already share a line. The moved texts pay for the new branch in `_way_on`.
+- [x] **Step 4: Run them again,** with `test_vuln_lane.py`, then the constraint checks. `git diff --numstat 5bffa4f8 -- agentflow/config.py agentflow/state.py agentflow/hitl.py` shows no more added than deleted lines. Expected: PASS
 
 ---
 
