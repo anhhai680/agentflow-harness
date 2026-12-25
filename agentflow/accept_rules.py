@@ -108,8 +108,8 @@ def _every(steps: Sequence[Step]) -> list[Step]:
 
 
 def stale_steps(cfg: Config, steps: Mapping[str, Mapping], events: Sequence[Mapping]) -> list[str]:
-    """The keys of `steps` (the run's step rows), in the run's order, that the last acceptance made stale: done, last
-    finished before it and not retried since. Only a `finish` step and a verify or review step some obligation needs
+    """The keys of `steps` (the run's step rows), in the run's order, that the last acceptance made stale: done or
+    unchanged, last answered before it and not retried since. Only a `finish` step and a verify or review step some obligation needs
     count, and of the latter only the run's last key, as in `conformance.missing_steps`; a planning or build step named
     by a `step:` item is never rerun (a `red_then_green` proof's step is). A needed review step that was skipped before
     the acceptance counts too, so its condition is decided again."""
@@ -131,13 +131,14 @@ def stale_steps(cfg: Config, steps: Mapping[str, Mapping], events: Sequence[Mapp
     last = {key.split("/")[-1]: key for key in steps}
     wanted = {key for step_id, key in last.items() if step_id in needed}
     wanted |= {key for key in steps if key.split("/")[-1] in finishes}
-    finished = {e.get("key"): e["seq"] for e in events if e["type"] == "step_finished"}
+    answered = {e.get("key") or e.get("step"): e["seq"] for e in events
+                if e["type"] in ("step_finished", "step_unchanged")}
     retried = {e.get("key") for e in events if e["type"] == "step_retry" and e["seq"] > accepted}
     skipped = {e.get("key") or e.get("step"): e["seq"] for e in events if e["type"] == "step_skipped"}
 
     def stale(key: str, status: object) -> bool:
-        if status == "done":
-            return finished.get(key, accepted) < accepted
+        if status in ("done", "unchanged"):
+            return answered.get(key, accepted) < accepted
         return status == "skipped" and key.split("/")[-1] in reviews and skipped.get(key, accepted) < accepted
 
     return [key for key, row in steps.items() if key in wanted and key not in retried and stale(key, row.get("status"))]

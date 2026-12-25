@@ -47,6 +47,10 @@ def finished(*keys: str) -> list[tuple]:
     return [("step_finished", key) for key in keys]
 
 
+def retry_of(key: str) -> tuple:
+    return ("step_retry", key)
+
+
 ACCEPTED = ("commits_accepted", FINISH)
 NEEDED = [FIX_STEP, VERIFY, REVIEW, FINISH]
 OTHERS = ["define/define", RED, "build/build/task-1/implement"]
@@ -61,9 +65,13 @@ def test_stale_steps_table(flow_repo):
     # rule 1: only the run's last key of a step counts
     two = ["early/verify", VERIFY]
     assert stale_steps(cfg, done(*two), numbered(*finished(*two), ACCEPTED)) == [VERIFY]
-    # rule 2: done, and finished before the last acceptance
-    for status in ("pending", "running", "failed", "waiting_human", "unchanged"):
+    # rule 2: done or unchanged, and last answered before the last acceptance
+    for status in ("pending", "running", "failed", "waiting_human"):
         assert stale_steps(cfg, {VERIFY: {"status": status}}, numbered(*finished(VERIFY), ACCEPTED)) == []
+    unchanged, answer = {VERIFY: {"status": "unchanged"}}, ("step_unchanged", VERIFY)
+    assert stale_steps(cfg, unchanged, numbered(*finished(VERIFY), answer, ACCEPTED)) == [VERIFY]
+    assert stale_steps(cfg, unchanged, numbered(*finished(VERIFY), ACCEPTED, answer)) == []
+    assert stale_steps(cfg, unchanged, numbered(*finished(VERIFY), answer, ACCEPTED, retry_of(VERIFY))) == []
     assert stale_steps(cfg, done(VERIFY), numbered(ACCEPTED, *finished(VERIFY))) == []
     assert stale_steps(cfg, done(VERIFY), numbered(*finished(VERIFY), ACCEPTED, *finished(VERIFY))) == []
     assert stale_steps(cfg, done(VERIFY), numbered(ACCEPTED, *finished(VERIFY), ACCEPTED)) == [VERIFY]
@@ -143,8 +151,9 @@ def bug_run(flow_repo, acts: dict | None = None, **configure) -> object:
     return run
 
 
+@pytest.mark.parametrize("answered", ["done", "unchanged"])
 @pytest.mark.parametrize("enforce", ["block", "report"])
-def test_accepted_at_ship_is_verified_and_reviewed_before_the_push(flow_repo, gh, enforce):
+def test_accepted_at_ship_is_verified_and_reviewed_before_the_push(flow_repo, gh, enforce, answered):
     gh.play(PASS)
     marker = flow_repo.origin.parent / "refused"
     origin_hook(flow_repo, "pre-receive",
@@ -153,6 +162,9 @@ def test_accepted_at_ship_is_verified_and_reviewed_before_the_push(flow_repo, gh
                   edit=no_resolver("ship"))
     assert go(flow_repo, run) == "waiting_human"
     assert run.state["waiting"]["key"] == FINISH
+    if answered == "unchanged":  # as a refine round leaves a step that had nothing to change
+        for step in (VERIFY, REVIEW):
+            run.emit("step_unchanged", key=step, reason="the note needs no change")
     sha = fix_by_hand(flow_repo, run)
     approve(run, FINISH, by="me")
     assert go(flow_repo, run) == "done"
