@@ -667,6 +667,7 @@ items:
     spec: docs/specs/agentflow-settings-coverage.md
     notes: "Read-only rows and the catch-all, one group per host (GitHub, Azure DevOps, GitLab), the stricter test_invariants.py checks. Plan and review with security-and-hardening: the dashboard sends more than today."
   - id: connect-hosts-h1
+    plan: docs/plans/2026-12-25-connect-hosts-h1.md
     title: "Connect hosts H1: say which repositories need a connection"
     lane: feature
     status: ready
