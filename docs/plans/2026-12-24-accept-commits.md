@@ -69,7 +69,7 @@ The event, written by `accept.accept` only:
 
 The tests write the event with `run.emit`. Reuse `flow_repo` and the step helper pattern of `test_hardening.py`. A module helper `hand(root, files, msg="hand fix") -> sha` commits as a person.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 | Test | Asserts |
 |---|---|
@@ -85,9 +85,9 @@ The tests write the event with `run.emit`. Reuse `flow_repo` and the step helper
 | `test_a_step_whose_work_was_committed_records_the_accepted_sha` | nothing left to commit: the `step_finished` event's `sha` is the accepted `HEAD`, and no `step_committed` is written |
 | `test_an_accepted_commit_is_a_human_override` | `auto_merge.eligibility(...) == "human_override"` |
 
-- [ ] **Step 2: Run them.** `PYTEST agentflow/tests/test_accept_event.py`. Expected: all fail except the loop's first half, the trailer test and the forbidden-edit test, which pin today's protection.
+- [x] **Step 2: Run them.** `PYTEST agentflow/tests/test_accept_event.py`. Expected: all fail except the loop's first half, the trailer test and the forbidden-edit test, which pin today's protection.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
   - `commit_checks`: add `commits_accepted` to `RUNNER_COMMITS`; count each event's `commits` as ours and its `target` as a target. `foreign_commits` uses `unrecorded` for its "not made by the runner" half.
   - `_baseline`: a `commits_accepted` of any key counts in `others`; its `commits` are ours; pass its `target` as `exclude`. When one is among `others`, `start_tree` is `gitops.head_tree(worktree)`, not the snapshot, so uncommitted edits stay visible.
   - `_finish`: on `NothingToCommit`, `sha` is the last `commits_accepted.sha` in `_since_step_started(key)` when it equals `HEAD`, else `None`.
@@ -95,9 +95,9 @@ The tests write the event with `run.emit`. Reuse `flow_repo` and the step helper
   - `conformance`: the event is a code change; `_staling` never treats it as covered; `_stale_by` never skips it for sharing the evidence's key.
   - `auto_merge.eligibility`: `kind in ("constraint_approved", "commits_accepted")`.
 
-- [ ] **Step 4: Run** the new file, then `test_hardening.py test_guards.py test_constraint.py`, `test_conformance.py`, `test_auto_merge.py test_gate_tier.py` and `test_agent_step.py` in parallel. Expected: PASS. Then ruff and the gate.
+- [x] **Step 4: Run** the new file, then `test_hardening.py test_guards.py test_constraint.py`, `test_conformance.py`, `test_auto_merge.py test_gate_tier.py` and `test_agent_step.py` in parallel. Expected: PASS. Then ruff and the gate.
 
-- [ ] **Step 5: Commit** "Honour a commits_accepted event wherever the runner checks its own commits".
+- [x] **Step 5: Commit** "Honour a commits_accepted event wherever the runner checks its own commits".
 
 ---
 
