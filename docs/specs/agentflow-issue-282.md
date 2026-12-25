@@ -7,7 +7,8 @@ Status: proposed
 Module `issue-282`, from GitHub issue #282. It is slice **L4** of the approved [`agentflow-gitlab.md`](agentflow-gitlab.md)
 ("the GitLab spec": §4 "Merging", §8, D14, D17). That spec settles what is built. This one settles how L4 fits the code at
 `ea81d6e7`, where the line numbers come from. D1–D7 are the answers to the seven idea questions, D8–D13 were taken as
-settled with them, D14–D25 are derived from the issue, the GitLab spec and the code, and D26–D31 come from the API review.
+settled with them, D14–D25 are derived from the issue, the GitLab spec and the code, D26–D31 come from the API review, and
+D32 answers the one question this draft left open.
 
 In short:
 
@@ -18,9 +19,9 @@ In short:
 - When the settings fit and GitLab still refuses, the run stops as `merge_failed`, as on GitHub and Azure.
 - `sync-prs`, worktree cleanup and the "is it merged?" conditions work on GitLab.
 - `doctor` gains the `gitlab merge settings` row.
+- With `ci.merge_method: merge` or `rebase`, an MR that GitLab would squash is left ready for a person, because GitLab
+  ignores `squash: false` (D32).
 - Nothing merges unless a pack lists a lane. Issues (L5) are still refused.
-
-**One question is open (Q1):** GitLab ignores `squash: false`, which the approved table relies on.
 
 ## Objective
 
@@ -46,7 +47,7 @@ the pushed commit, and each project whose settings don't fit ends with a ready M
    - a merged MR's list can be ordered by `merged_at` only from 17.2 on;
    - `locked` is a short state an MR passes through while it merges;
    - **`squash: false` is ignored.** The handler reads `merge_request.update(squash: params[:squash]) if params[:squash]`,
-     so the call can turn a squash on, never off (Q1).
+     so the call can turn a squash on, never off (D32).
 4. These are not in the docs we could read. None has to be true for the code to be safe:
 
 | Assumed | If it is wrong |
@@ -126,7 +127,7 @@ class Misfit(NamedTuple):
     detail: str
 
 def settings_misfit(project: object, method: str) -> Misfit | None: ...
-def squash_misfit(mr: object, method: str) -> Misfit | None: ...            # Q1
+def squash_misfit(mr: object, method: str) -> Misfit | None: ...            # D32
 def merge_message(title: str, number: int, trailer: str) -> str: ...
 def merge_body(project: Mapping[str, object], method: str, sha: str, message: str) -> dict[str, Safe | bool]: ...
 def plain_branch(name: object) -> bool: ...
@@ -248,7 +249,7 @@ The first row that holds decides:
 | `squash` | any | `never` |
 | `rebase` | `ff` | `always` |
 
-**The MR's own squash choice (Q1, written for its recommended answer).** For `merge` and `rebase` the MR's `squash_on_merge`
+**The MR's own squash choice (D32).** For `merge` and `rebase` the MR's `squash_on_merge`
 must be `false`. If it is `true`, the result is `project_settings`, with a detail that says the MR is set to squash. Only a
 reply without that field is read by `squash`. If the field that is read isn't a boolean, or neither is there, the result is
 `unknown`. For `squash` the MR's choice isn't read, because `squash: true` is obeyed.
@@ -357,7 +358,7 @@ It only warns, like the "merge method" row on GitHub, and writes nothing.
 |---|---|
 | fits | ok: "the project's settings fit `ci.merge_method: <method>`" |
 | doesn't fit, or uses merge trains | warns with the misfit's detail. The fix names the project setting and `ci.merge_method` |
-| turns squash on for new MRs (`default_on`), with `merge` or `rebase` | warns that its MRs are set to squash, so they are left for a person (Q1) |
+| turns squash on for new MRs (`default_on`), with `merge` or `rebase` | warns that its MRs are set to squash, so they are left for a person (D32) |
 | can't be read | warns with the client's text and its usual fix |
 | was read, but a setting is `unknown` (§2) | warns "couldn't read the merge settings"; the fix is to check them in the project |
 
@@ -390,8 +391,8 @@ the MR number in GitLab's docs; it wasn't checked for this spec.
   §14 (`ci.auto_merge`, `ci.merge_method`, `ci.keep_mergeable`, and the `gitlab.enabled` lines).
 - `docs/feature-map.md`: the `gitlab` entry. Its id stays.
 - `ARCHITECTURES.md`: the module map and the ship step.
-- `agentflow-gitlab.md`: D37–D43 and the L4 checks by hand (done with this draft). If Q1's answer changes the merge table, the
-  table is edited then.
+- `agentflow-gitlab.md`: D37–D43 and the L4 checks by hand (done with this draft), and D44 with its note under the merge
+  table (done with D32).
 - `CHANGELOG.md`, and the next minor version in both places.
 
 ## Size limits
@@ -477,7 +478,8 @@ _FITS = {  # ci.merge_method: (the project's merge methods it can use, the squas
       doesn't. The detail names the setting.
 - [ ] A project with merge trains is skipped with `merge_train`. A reply without the field merges when the method and the
       squash option are readable. A value that isn't true or false is skipped as `unknown`.
-- [ ] An MR that GitLab would squash is not merged with `ci.merge_method: merge` or `rebase` (Q1).
+- [ ] An MR that GitLab would squash is not merged with `ci.merge_method: merge` or `rebase`: the run ends with the MR ready
+      and a `project_settings` skip that says it is set to squash, and nothing is written to the MR to change that (D32).
 - [ ] The commits of each method carry the messages of Design §3, both of them for a squash in a merge-commit project.
 - [ ] A 401 on the merge call stops the run as `merge_failed` with a text about the branch, not the token. A 405 and a 422
       stop it too. Settings that changed in the meantime are a skip.
@@ -573,7 +575,7 @@ This doesn't block L4.
 | D22 | Merged MRs are ordered by `updated_at`. | `merged_at` needs GitLab 17.2. |
 | D23 | Cleanup needs the run's forge and the pack's to be the same when either is GitLab. | Dropping both conditions could send an MR's URL to `gh`. |
 | D24 | The revert rate isn't changed for GitLab. | The issue keeps every door as it is, and a missed MR only delays merging. |
-| D25 | The fake server ignores `squash: false`. | A fake that obeyed it would hide Q1. |
+| D25 | The fake server ignores `squash: false`. | A fake that obeyed it would hide the case D32 covers. |
 
 **From the API review** (2026-12-25; precision that follows from the decisions above and the code, no new choice)
 
@@ -586,22 +588,28 @@ This doesn't block L4.
 | D30 | A `MergeTimeout` still writes `merge_cancelled` with `cancelled: false`. | The event says only that nothing was withdrawn, and `_merge_refused` needs no new branch. |
 | D31 | The branch-name rule is written again in `gitlab_merge.py`. | An unused host's module is never imported, and Azure's code stays as it is. |
 
+**Answer to the open question** (developer, 2026-12-25)
+
+| # | Decision |
+|---|---|
+| D32 | With `ci.merge_method: merge` or `rebase`, an MR that GitLab would squash isn't merged. It is left ready, with a `project_settings` skip whose detail says it is set to squash. L4 makes no new write to GitLab for it. |
+
+The cost, accepted: a project that turns squash on by default never auto-merges with `merge` or `rebase` until that setting
+or `ci.merge_method` changes. `doctor` says so beforehand. `squash`, the default method, isn't affected.
+
 ## Open Questions
 
-- **Q1 — What if GitLab would squash an MR that `ci.merge_method` says not to squash?** The approved table sends
-  `squash: false` for `merge` and `rebase`, and lets them run unless the project *requires* squash. But GitLab's handler
-  ignores `squash: false` (Assumption 3). When squash is on for the MR, because the project turns it on by default or a
-  person ticked it, the merge would squash anyway. That can't be undone on the target branch. This narrows the approved
-  table, so a person should decide.
-  - **A (recommended).** Leave the MR ready, with `project_settings` and a detail that says it is set to squash. No new write,
-    and a person's tick is respected. The cost: with `merge` or `rebase`, a project that turns squash on by default never
-    auto-merges until that setting or `ci.merge_method` changes. `doctor` says so beforehand.
-  - **B.** Turn squash off on the MR with one more `PUT` right before the merge. More projects merge, but it is a new write to
-    GitLab, and it overrides a person's tick.
-  - **C.** Set squash to match `ci.merge_method` when the run opens the draft MR, and skip as in A if it has changed since.
-    Projects with the default on work, and a person's later tick is respected. It changes how every GitLab MR is opened.
+None.
+
+## Resolved
+
+- **Q1 — What if GitLab would squash an MR that `ci.merge_method` says not to squash?** Leave the MR for a person. GitLab
+  ignores `squash: false` (Assumption 3), so the merge would squash against the pack's setting, and that can't be undone on
+  the target branch (D32; Design §2 and §9; contract C4).
+  - Not taken: turning squash off on the MR with a `PUT` right before the merge (a new write, and it overrides a person's
+    tick), and setting squash when the run opens the draft MR (it changes how every GitLab MR is opened).
 
 ## Next step
 
-The API review is done; it added no question, and Q1 is still open. After Q1 is answered and a person has approved this spec:
-`writing-plans` with `security-and-hardening` (lane: feature).
+The API review is done and no question is open. After a person has approved this spec: `writing-plans` with
+`security-and-hardening` (lane: feature).

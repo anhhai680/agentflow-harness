@@ -210,6 +210,8 @@ GitLab computes this in the background, so `UNKNOWN` right after a push is norma
 | `squash` | `squash: true` | squash allowed |
 | `rebase` | `squash: false` | the fast-forward method, and squash not required |
 
+- GitLab ignores `squash: false`: the merge call can turn a squash on, never off. So with `merge` or `rebase`, an MR that
+  GitLab would squash (a project default, or a person's tick) isn't merged either (D44).
 - agentflow never calls GitLab's rebase endpoint: it would rewrite the branch and unpin the sha. A branch that is behind
   goes through the existing sync, which merges the target in.
 - A project that uses merge trains is never auto-merged, because a direct merge would skip the train. D37 says how a
@@ -286,7 +288,7 @@ For each repository on a GitLab forge or tracker, in this order. A failure in th
 | `gitlab project` | the project can't be seen, the role is below Developer, or MRs (or issues) are disabled |
 | `gitlab version` | **warns** below 15.6, the release that added `detailed_merge_status` |
 | `gitlab git auth` | `git ls-remote origin HEAD` fails |
-| `gitlab merge settings` | with `ci.auto_merge`: the project's method, squash setting or merge trains don't fit section 4 |
+| `gitlab merge settings` | with `ci.auto_merge`: the project's method, squash setting or merge trains don't fit section 4; **warns** when `merge` or `rebase` meets a project that turns squash on by default (D44) |
 | `gitlab ci config` | **warns** when the project's CI file path is one the `verify.ci_paths` floor doesn't cover |
 
 No row writes anything to GitLab.
@@ -576,11 +578,12 @@ token that may not merge. A result is recorded here.
 | D41 | Only the project's own merge settings are checked. A branch rule's squash option is a documented limit (developer, 2026-12-25). |
 | D42 | Only an MR merged into `project.fork_from` counts as merged, as on Azure (developer, 2026-12-25). |
 | D43 | L4 ships on the fake server's tests, with its checks by hand listed as not run (developer, 2026-12-25). |
+| D44 | GitLab ignores `squash: false`, so with `ci.merge_method: merge` or `rebase` an MR that GitLab would squash isn't merged. It is left ready with a `project_settings` skip, and nothing is written to the MR to turn squash off. This narrows the table in section 4 (developer, 2026-12-25). |
 
 D20–D22 come from the macOS and Windows review on 2026-12-23, after the first approval; the developer approved them the
 same day. D23–D25 answer the idea questions of L1 (`agentflow-issue-279.md`), D26–D28 those of L2
-(`agentflow-issue-280.md`), D29–D36 those of L3 (`agentflow-issue-281.md`, D35–D36 from its API review), and D37–D43 those of
-L4 (`agentflow-issue-282.md`).
+(`agentflow-issue-280.md`), D29–D36 those of L3 (`agentflow-issue-281.md`, D35–D36 from its API review), and D37–D44 those of
+L4 (`agentflow-issue-282.md`, which records D44 as its D32).
 
 D3–D19 were put to the developer with a recommendation, and each was accepted (grilling, 2026-12-23).
 
