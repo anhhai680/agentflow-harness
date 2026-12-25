@@ -675,6 +675,7 @@ items:
     spec: docs/specs/agentflow-connect-hosts.md
     notes: "Spec Rollout H1: host_setup.py, the Integrations list, the doctor warning for an unconfigured Enterprise host, linked badges."
   - id: connect-hosts-h2
+    plan: docs/plans/2026-12-25-connect-hosts-h2.md
     title: "Connect hosts H2: connect GitHub Enterprise with one form and one button"
     lane: feature
     status: ready
