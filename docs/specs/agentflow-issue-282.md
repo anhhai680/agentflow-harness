@@ -7,7 +7,7 @@ Status: proposed
 Module `issue-282`, from GitHub issue #282. It is slice **L4** of the approved [`agentflow-gitlab.md`](agentflow-gitlab.md)
 ("the GitLab spec": §4 "Merging", §8, D14, D17). That spec settles what is built. This one settles how L4 fits the code at
 `ea81d6e7`, where the line numbers come from. D1–D7 are the answers to the seven idea questions, D8–D13 were taken as
-settled with them, and D14–D25 are derived from the issue, the GitLab spec and the code.
+settled with them, D14–D25 are derived from the issue, the GitLab spec and the code, and D26–D31 come from the API review.
 
 In short:
 
@@ -85,23 +85,38 @@ class MergeSkipped(HostError):
         self.reason = reason
 ```
 
-`_auto_merge` catches it before `HostError` and calls `_merge_skip(key, exc.reason, str(exc))`. Only the GitLab forge raises
-it. `Forge.merge` keeps its signature.
+- `_auto_merge` catches it before `HostError` and calls `_merge_skip(key, exc.reason, str(exc))`. For the reason `closed`
+  with the detail `MERGED` it first calls `claim_sync.release_merged`, as the pre-merge table's `closed` row does.
+- Only the GitLab forge raises it. `Forge.merge` keeps its signature, and its docstring names the new exception.
+- `MergeTimeout` keeps its shape. `cancelled=False` now also covers a host that has no call to withdraw a merge.
 
-**C2. `auto_merge.SKIP_REASONS` gains `project_settings` and `merge_train`.** The signals, the scorecard and the Metrics tab
-count reasons by name, so they need no change.
+**C2. `auto_merge.SKIP_REASONS` gains `project_settings` and `merge_train`**, right after `head_moved`. They don't go at the
+end: `test_auto_merge.py`, which must pass without edits, pins the last four. The signals, the scorecard and the Metrics tab
+count reasons by name, so they need no change. No event or event field is new:
 
-**C3. `GitLabForge.merge(wt, url, sha, method, title, number, trailer, *, transition=False)`.** `transition` is ignored, as
-on GitHub. Bad input is a `ValueError` before any request, as on Azure. It returns only when GitLab says `merged`.
+| Event on a GitLab forge | Fields |
+|---|---|
+| `auto_merge_skipped` | `key`, `reason`, `detail`, as today |
+| `auto_merge_refused` | `key`, `head`, as today, when the head moved |
+| `merge_cancelled` | `key`, `url`, `sha`, `cancelled: false`, for every `MergeTimeout`, as `_merge_refused` writes it today |
+| `merge_requested` | never written (D20) |
+
+**C3. `GitLabForge.merge(wt, url, sha, method, title, number, trailer, *, transition=False) -> None`.** `transition` is
+ignored, as on GitHub. It returns only when GitLab says `merged`. These are a `ValueError` before any token read or request,
+as on Azure: an unknown `method`, a `sha` that isn't 40 hex characters, a `number` that isn't a positive integer, and a
+`title` or `trailer` that isn't text. A URL of another project is `HostError(OTHER_PROJECT_URL)`, also before the token.
 
 | Raises | When |
 |---|---|
 | `MergeSkipped("merge_train", …)` | the project uses merge trains |
 | `MergeSkipped("project_settings", …)` | the settings don't fit `method`; the detail names the setting and its value |
-| `MergeSkipped("unknown", …)` | the settings can't be read, or have a wrong shape |
+| `MergeSkipped("unknown", …)` | before the merge call only: the project can't be read ("the project's settings could not be read: " and the client's text), or a setting has a wrong shape |
 | `MergeSkipped("closed", "MERGED" or "CLOSED")` | a person merged or closed the MR in the meantime |
-| `MergeTimeout(…, cancelled=False)` | GitLab accepted the merge and it wasn't `merged` within `ci.timeout_min`. There is nothing to withdraw |
-| another `HostError` | any other refusal or failure |
+| `MergeTimeout(…, cancelled=False)` | the MR wasn't `merged` within `ci.timeout_min` after GitLab accepted the merge, or stayed `locked` that long. There is nothing to withdraw |
+| another `HostError` | any other refusal or failure, a head other than `sha` among them. Its text is one of Design §4 |
+
+The merge call's own error is caught inside the token's session, so its 401 doesn't drop the token from the cache:
+the reads that follow show whether the token still works.
 
 **C4. The rules, in a new pure module `gitlab_merge.py`:**
 
@@ -112,29 +127,92 @@ class Misfit(NamedTuple):
 
 def settings_misfit(project: object, method: str) -> Misfit | None: ...
 def squash_misfit(mr: object, method: str) -> Misfit | None: ...            # Q1
-def merge_fields(project: Mapping, method: str, message: str) -> dict[str, str]: ...
+def merge_message(title: str, number: int, trailer: str) -> str: ...
+def merge_body(project: Mapping[str, object], method: str, sha: str, message: str) -> dict[str, Safe | bool]: ...
+def plain_branch(name: object) -> bool: ...
 ```
 
-None of them raises. `doctor` uses the first one, so it and the runner can't disagree.
+- None of them raises. `None` from the first two means "it fits". `doctor` uses `settings_misfit`, so it and the runner can't
+  disagree. Their `method` is one of `auto_merge.MERGE_METHODS`; `validate` and C3 refuse any other, and here it is an
+  `unknown` misfit that says "`ci.merge_method` is not a method agentflow knows".
+- `merge_body` is the whole body of Design §3, ready for `gitlab_http.send`: the sha in lower case and each message as
+  `gitlab_text.Safe`, the rest `bool`. It is called only with a project and a method that fit.
+- `merge_message` puts the title on one line (each run of whitespace becomes one space). An empty trailer leaves out the
+  blank line too.
+- `plain_branch` holds the rule of `forge_azure._BRANCH`: 1 to 250 of `A-Za-z0-9._/-`, within git's ref rules, with no
+  leading `-`. The Azure module can't be imported on GitLab, and it isn't changed.
 
-**C5. `merged_branches(wt, limit)` and `branch_merged(wt, branch)`** read `GET merge_requests` with `state=merged` and
-`target_branch=<project.fork_from>` (D6). A row counts only when its `source_project_id` equals its `target_project_id`; a
-missing or null id doesn't count.
+The details. `<field>` and `<value>` are a setting and a value from GitLab's documented list, so no other text of a reply is
+shown:
 
-- `merged_branches` reads the most recently updated ones first, 100 a page, up to `limit` and never more than 200. It reads
-  pages itself, because `gitlab_http.pages` fails on a project with more than ten.
-- `branch_merged` also sends `source_branch`, and compares the name in the reply. A name that isn't a plain branch name is
-  False, with no request.
+| `reason` | `detail` |
+|---|---|
+| `merge_train` | the project uses merge trains (`merge_trains_enabled: true`) |
+| `project_settings` | the project's `<field>` is `<value>`, which `ci.merge_method: <method>` can't use |
+| `project_settings`, from `squash_misfit` | GitLab would squash this merge request, which `ci.merge_method: <method>` doesn't ask for |
+| `unknown` | the project's `<field>` is missing or has a value agentflow doesn't know |
+| `unknown`, for a reply that is no object | GitLab's reply holds no project settings |
+| `unknown`, from `squash_misfit` | GitLab doesn't say whether it would squash this merge request |
+
+When both `merge_method` and `squash_option` don't hold, `merge_method` is named.
+
+**C5. `merged_branches(wt, limit) -> set[str]` and `branch_merged(wt, branch) -> bool`** read `GET merge_requests` with
+`state=merged`, `target_branch=<project.fork_from>` (D6), `order_by=updated_at`, `sort=desc` and `per_page=100`. A row counts
+only when its `source_project_id` equals its `target_project_id`, both positive integers, and its `source_branch` is a
+`plain_branch`. Any other row is left out, without an error.
+
+- `merged_branches` looks at the first `limit` rows, at least 1 and at most 200, whether they count or not. It asks for
+  `page=1` and, only when that page was full and more rows are wanted, `page=2`. It uses `gitlab_http.get`, because
+  `gitlab_http.pages` fails on a project with more than ten pages.
+- `branch_merged` also sends `source_branch`, reads one page, and compares the name in the reply. A name that isn't a
+  `plain_branch` is False, with no token read or request.
 - A failed read, or a reply that is no list, is a `HostError`. The condition is then unknown, with that text as its reason.
 
 **C6. Removed:** `integrations.GITLAB_NO_MERGE` and `GITLAB_NO_SYNC`, and `config_validate_gitlab`'s `LATER_AUTO_MERGE` and
 `LATER_KEEP_MERGEABLE`. The errors for `autonomy.residual_findings` and `backlog.claim_ref` stay until L5.
 
+**C7. The doctor row `gitlab merge settings`**: `doctor_gitlab.gitlab_merge_row(cfg: Config, conn: GitLabConnection,
+token: str, project: str) -> Check`. `gitlab_checks` puts it between `gitlab git auth` and `gitlab ci config`, only when
+`ci.auto_merge` lists a lane. It never fails, only `ok` or `warn` (Design §9).
+
+**C8. What `ci_gitlab_lane.py` gives `ci_lane.py`.** The mixin gains one method, and the module four texts:
+
+```python
+def _settled_on_gitlab(self, key: str, url: str) -> MergeState | None: ...   # on CIGitLabLane
+```
+
+`_settled_state` returns its answer on a GitLab forge. It is the wait of Design §5: the state to decide on, or `None` when
+the `ci_failed` stop is raised or the run was paused or cancelled meanwhile. It raises `HostError` when the state can't be
+read. The texts are in Design §6.
+
+**What this changes in earlier contracts:**
+
+| Earlier | Now |
+|---|---|
+| L2 (`agentflow-issue-280.md`), C4's row for `merge`, `merged_branches` and `branch_merged` | C3 and C5 here |
+| L2's C6 texts `GITLAB_NO_MERGE` and `GITLAB_NO_SYNC`, and what printed them | deleted (C6 here) |
+| L2's C8 errors for `ci.auto_merge` and `ci.keep_mergeable` | gone; the other two stay |
+| L3 (`agentflow-issue-281.md`), Design §9: a listed lane still ends at "ready" | it goes on to the merge |
+
+No other spec's "Contracts this module needs" names `issue-282` (checked 2026-12-25). L5–L7 have no spec yet.
+
 ### Contracts this module needs
 
-`gitlab_http.get` and `send`, `gitlab_text.safe`, `gitlab_checks.merge_state`, and `ci_gitlab_lane.host_name`, all as they
-are. `send` takes no plain `str` but a branch name, so the sha and the messages go through `gitlab_text.safe`. That leaves a
-40-hex sha unchanged.
+- From L1–L3, all as they are: `gitlab_http.get` and `send`; `gitlab_text.safe` and `Safe`; `gitlab_checks.merge_state`;
+  `ci_gitlab_lane.host_name`; `forge_gitlab`'s URL check, project path, token session and MR read. `send` takes no plain
+  `str` but a branch name, so the sha goes through `safe` too, which leaves 40 hex characters unchanged.
+- From the engine: `claim_sync.release_merged`; `ci_lane`'s `_merge_skip`, `_merge_refused` and `_merge_state`.
+- From GitLab, REST v4 on the run's own project:
+
+| Request | For | Read from the reply |
+|---|---|---|
+| `GET merge_requests/:iid` | the state and the head, before, during and after the merge | `iid`, `state`, `sha`, `squash_on_merge`, `squash` |
+| `GET projects/:id` | whether the settings fit, for the runner and `doctor` | `merge_method`, `squash_option`, `merge_trains_enabled` |
+| `PUT merge_requests/:iid/merge` | the merge; the only write L4 adds | `iid`, `state` |
+| `GET merge_requests`, with C5's query | which branches are merged | `source_branch`, `source_project_id`, `target_project_id` |
+
+On an MR read, a wrong `iid`, a `state` that isn't one of GitLab's four, or a `sha` that isn't 40 hex characters is a wrong
+shape, so a failed read. The settings follow Design §2, and the merge call's reply follows Design §4.
 
 ## Design
 
@@ -143,8 +221,9 @@ are. `send` takes no plain `str` but a branch name, so the sha and the messages 
 The existing steps come first, unchanged: CI evidence for the pushed commit, `auto_merge.eligibility`, the merge state,
 `pre_merge`, the head check, and the check for a pause or a cancel. Then `merge`:
 
-1. Reads the MR. It must be open and its `sha` must be the pushed one. A moved head is a `HostError`, which `_merge_refused`
-   already turns into `auto_merge_refused` and a `head_moved` skip.
+1. Reads the MR. It must be `opened` and its `sha` must be the pushed one. Merged or closed is the `closed` skip, and
+   `locked` is waited out (§4). A moved head is a `HostError`, which `_merge_refused` already turns into
+   `auto_merge_refused` and a `head_moved` skip.
 2. Reads the project and applies §2. A misfit is a `MergeSkipped`, and no merge is requested.
 3. Sends `PUT merge_requests/:iid/merge` with the fields of §3.
 4. Reads the answer (§4), then polls if it has to.
@@ -170,8 +249,9 @@ The first row that holds decides:
 | `rebase` | `ff` | `always` |
 
 **The MR's own squash choice (Q1, written for its recommended answer).** For `merge` and `rebase` the MR's `squash_on_merge`
-must be `false`. If it is `true`, the result is `project_settings`, with a detail that says the MR is set to squash. A reply
-without that field is read by `squash`; with neither a boolean, the result is `unknown`.
+must be `false`. If it is `true`, the result is `project_settings`, with a detail that says the MR is set to squash. Only a
+reply without that field is read by `squash`. If the field that is read isn't a boolean, or neither is there, the result is
+`unknown`. For `squash` the MR's choice isn't read, because `squash: true` is obeyed.
 
 **Known limit (D5).** On Premium and Ultimate a branch rule can set its own squash option. Only the project's is checked. On
 such a branch GitLab may refuse the merge (§4) or squash differently from `ci.merge_method`. The playbook says so.
@@ -195,35 +275,42 @@ such a branch GitLab may refuse the merge (§4) or squash differently from `ci.m
 
 | Answer | What the runner does |
 |---|---|
-| 2xx, `state: merged` | done |
-| 2xx, any other state | reads the MR every `ci.poll_s` seconds until it is `merged`, for at most `ci.timeout_min` minutes. A failed read counts as "not yet". A closed MR or a moved head ends the wait |
-| a 5xx, or the connection failed | nobody knows whether it merged. Reads the MR once: `merged` is done, `locked` goes on as above, anything else is refused. The merge call isn't sent again |
+| 2xx, `state: merged` for this `iid` | done |
+| 2xx, any other JSON reply or an empty one | waits `ci.poll_s` seconds and reads the MR, again and again until it is `merged`, for at most `ci.timeout_min` minutes. A failed read counts as "not yet". `merged` is looked at first; then a closed MR is the `closed` skip and a moved head a `HostError` |
+| unclear: the error kind `server` or `network`, or `refused` without a status (a 2xx whose body can't be used) | nobody knows whether it merged. Reads the MR once: `merged` is done, `locked` goes on as above, anything else, a failed read too, is refused. The merge call isn't sent again |
 | any other error | refused |
 
-**Refused (D2).** Before it gives up, `merge` reads the MR and the project again:
+The client's own second try after a 429 stays: GitLab turned the first one away without acting on it.
+
+**Refused (D2).** Before it gives up, `merge` reads the MR and then the project once more. The first row that holds decides:
 
 | It finds | Result |
 |---|---|
 | the MR merged or closed | `MergeSkipped("closed", …)`; when merged, the run's claim is released |
 | another head | the `head_moved` skip |
-| a misfit of §2 | that skip |
-| none of these | a `HostError`, so a `merge_failed` stop |
+| a `project_settings` or `merge_train` misfit of §2 | that skip |
+| none of these, an `unknown` misfit or a failed read too | a `HostError`, so a `merge_failed` stop |
 
-The text of that stop names the likely cause:
+**`locked` is never a final answer.** When step 1 of §1 or the read after a refusal shows it, GitLab is already merging. No
+merge call is sent; the MR is read every `ci.poll_s` seconds until it shows another state, which is then judged there. After
+`ci.timeout_min` minutes it is a `MergeTimeout`.
 
-| Status | Text |
+The text of the `HostError`, which the `merge_failed` stop shows, names the likely cause:
+
+| Cause | Text |
 |---|---|
+| another head (shown only if the head can't be read again) | The merge request's head is no longer the commit agentflow pushed. |
+| the MR can't be read before the call | the client's fixed text |
 | 401, and the MR could be read again | GitLab doesn't let this token merge into `<fork_from>`. Give its role permission to merge there in the project's protected branch settings. |
 | 405, 422 | GitLab says this merge request can't be merged now. |
-| anything else | the client's fixed text, as today |
+| anything else | the merge call's own fixed text from the client, as today |
 
 GitLab's own words are never copied. An approval of the stop waits for CI once more and tries once more, as today.
 
 ### 5. Waiting for GitLab's merge state
 
 - **`PENDING`** (GitLab still sees a running pipeline) is read again every `ci.poll_s` seconds for at most `ci.timeout_min`
-  minutes, as on Azure (D3). Then the run stops as `ci_failed`: "CI did not settle within `<n>` minutes: GitLab still reports
-  a running pipeline for `<sha>`."
+  minutes, as on Azure (D3). Then the run stops as `ci_failed`, with the text of §6.
 - The wait ends at once when the MR's head is no longer the pushed commit, so a person's push is a `head_moved` skip and not
   a stop. A pause or a cancel ends it too.
 - **`UNKNOWN`** keeps today's few short tries, then is an `unknown` skip. That is how a server below 15.6 never merges (D11):
@@ -235,10 +322,18 @@ GitLab's own words are never copied. An approval of the stop waits for CI once m
 
 ### 6. Texts
 
-On a GitLab forge each of these names GitLab (`host_name`): "merge state could not be read", the two `blocked` and
-`ci_failed` texts of §5, and the merge timeout: "`<url>` did not complete within `<n>` minutes: GitLab may still finish it."
-The dry run's line for the `ci` step (`flow_control.py:940`) names no `gh` command there. The GitHub and Azure texts stay
-exactly as they are.
+On a GitLab forge these four texts are used. `<host>` is `host_name`, so `GitLab` or `GitLab Enterprise`, and `<sha>` is the
+first 12 characters:
+
+| Where | Text |
+|---|---|
+| the `unknown` skip's detail | `<host>`'s merge state could not be read: `<error>` |
+| the `ci_failed` stop of §5 | CI did not settle within `<n>` minutes: `<host>` still reports a running pipeline for `<sha>`. |
+| the `blocked` stop of §5 | `<host>` says the pipeline of `<sha>` failed, but the CI watch finds nothing failed. |
+| the `merge_failed` stop after a `MergeTimeout` | `<url>` did not complete within `<n>` minutes: `<host>` may still finish it. |
+
+The dry run's line for the `ci` step (`flow_control.py:940`) reads there: "watch the merge request's pipeline; fix what fails
+and push; mark the merge request ready". The GitHub and Azure texts stay exactly as they are.
 
 ### 7. `sync-prs`
 
@@ -263,9 +358,10 @@ It only warns, like the "merge method" row on GitHub, and writes nothing.
 | fits | ok: "the project's settings fit `ci.merge_method: <method>`" |
 | doesn't fit, or uses merge trains | warns with the misfit's detail. The fix names the project setting and `ci.merge_method` |
 | turns squash on for new MRs (`default_on`), with `merge` or `rebase` | warns that its MRs are set to squash, so they are left for a person (Q1) |
-| can't be read | warns with the client's text, or "couldn't read the merge settings" |
+| can't be read | warns with the client's text and its usual fix |
+| was read, but a setting is `unknown` (§2) | warns "couldn't read the merge settings"; the fix is to check them in the project |
 
-It can't see whether the token may merge into the target. That shows as the 401 of §4.
+The rows are tried from the bottom up: unreadable, `unknown`, a misfit, `default_on`, fits. It can't see whether the token may merge into the target. That shows as the 401 of §4.
 
 ### 10. The revert-rate door on GitLab
 
@@ -385,7 +481,8 @@ _FITS = {  # ci.merge_method: (the project's merge methods it can use, the squas
 - [ ] The commits of each method carry the messages of Design §3, both of them for a squash in a merge-commit project.
 - [ ] A 401 on the merge call stops the run as `merge_failed` with a text about the branch, not the token. A 405 and a 422
       stop it too. Settings that changed in the meantime are a skip.
-- [ ] A 5xx after which the MR is `merged` ends as merged, with one merge call.
+- [ ] A 5xx, or a 2xx with an unusable body, after which the MR is `merged` ends as merged, with one merge call.
+- [ ] An MR that is `locked` before the call gets no merge call, and ends as the state that follows says.
 - [ ] A merge that never finishes stops as `merge_failed`, and the text names GitLab.
 - [ ] A state that stays `PENDING` stops as `ci_failed` after `ci.timeout_min`, naming GitLab. A person's push during the
       wait is a `head_moved` skip.
@@ -478,6 +575,17 @@ This doesn't block L4.
 | D24 | The revert rate isn't changed for GitLab. | The issue keeps every door as it is, and a missed MR only delays merging. |
 | D25 | The fake server ignores `squash: false`. | A fake that obeyed it would hide Q1. |
 
+**From the API review** (2026-12-25; precision that follows from the decisions above and the code, no new choice)
+
+| # | Decision | Why |
+|---|---|---|
+| D26 | `project_settings` and `merge_train` go after `head_moved` in `SKIP_REASONS`. | `test_auto_merge.py` pins the last four, and it must pass without edits. |
+| D27 | A 2xx whose body can't be used is an unclear answer, like a 5xx. | It extends D16: GitLab accepted the call. Read as a refusal, the run's own merge would be recorded as a person's. |
+| D28 | `locked` before the call or after a refusal is waited out, and no merge call is sent. | GitLab is already merging, and `locked` is a short state (Assumption 3). |
+| D29 | After a refusal, settings that can't be read leave the refusal standing. | D2 names only a moved head, a mismatch and a merge train as skips. |
+| D30 | A `MergeTimeout` still writes `merge_cancelled` with `cancelled: false`. | The event says only that nothing was withdrawn, and `_merge_refused` needs no new branch. |
+| D31 | The branch-name rule is written again in `gitlab_merge.py`. | An unused host's module is never imported, and Azure's code stays as it is. |
+
 ## Open Questions
 
 - **Q1 — What if GitLab would squash an MR that `ci.merge_method` says not to squash?** The approved table sends
@@ -495,5 +603,5 @@ This doesn't block L4.
 
 ## Next step
 
-After Q1 is answered and a person has approved this spec: `api-and-interface-design` for the contracts, then `writing-plans`
-with `security-and-hardening` (lane: feature).
+The API review is done; it added no question, and Q1 is still open. After Q1 is answered and a person has approved this spec:
+`writing-plans` with `security-and-hardening` (lane: feature).
