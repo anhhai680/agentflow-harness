@@ -529,7 +529,7 @@ Also:
 - Consumes: `forge.ManualJob`, `forge.ManualJobFailed`, `Check.held`, `Check.manual`; `hitl.raise_hitl(..., human_only=True)`; `ci_lane._needs_evidence`, `_end_hold`.
 - Produces: the three remaining methods of `CIGitLabLane`.
 
-- [ ] **Step 1: Write the failing whole runs**
+- [x] **Step 1: Write the failing whole runs**
 
 - `test_a_manual_job_stops_the_run`: `deploy-review` is required and unstarted. Kind `ci_manual_job`, key `ship/ci`, no questions, and the text "The pipeline waits for the manual job `deploy-review`, which agentflow never starts. Start it in GitLab, then approve this stop." with the pipeline's link. The MR is a draft. `ci_manual_seen` is in the log before the stop, once.
 - `test_a_person_starts_it_and_approves`: the run goes on to a ready MR. Approving without starting it stops again, and writes no second `ci_manual_seen`.
@@ -547,11 +547,11 @@ Also:
 
 Each test runs under the fake's rule that no single job is ever started.
 
-- [ ] **Step 2: Run them.** pytest `test_gitlab_ci_run.py`. Expected: FAIL
-- [ ] **Step 3: Implement `_note_manual` and `_seen_manual`.** A job is known by `pipeline` and `name`. A malformed row in an old event is skipped.
-- [ ] **Step 4: Implement `_manual_wait`.** It answers `no` when a check failed or a pending one isn't `held`. "Two polls agree" means the same set of `(pipeline, name)` as in the poll just before, so `_wait` calls it on every poll, with `[]` when nothing was read, and any `no` forgets the last set. Before it raises the stop it ends an open hold (`run.state["hold"]`) and forgets the set. A child's job reads "the manual job `x` in the child pipeline of `trigger`"; several jobs are joined in one sentence. Names lose their backticks, as in the description.
-- [ ] **Step 5: Change `_wait` and `_rerun`.** `_wait` calls `_note_manual` and then `_manual_wait` right after the read and before its first verdict: `again` goes to the next poll, `stopped` returns the stopped verdict with `held = False`. A failure whose only pending checks are `held` is a `fail`. `_rerun` passes `seen_manual` only when it holds a job, and turns `ManualJobFailed`, caught before `HostError`, into `_ci_stop` with its text.
-- [ ] **Step 6: Run them again,** with `test_ci.py`, `test_ci_queue_lane.py` and `test_ci_manual_stop.py`, then the constraint checks. `wc -l agentflow/ci_lane.py` is at most 1,000. Expected: PASS
+- [x] **Step 2: Run them.** pytest `test_gitlab_ci_run.py`. Expected: FAIL
+- [x] **Step 3: Implement `_note_manual` and `_seen_manual`.** A job is known by `pipeline` and `name`. A malformed row in an old event is skipped.
+- [x] **Step 4: Implement `_manual_wait`.** It answers `no` when a check failed or a pending one isn't `held`. "Two polls agree" means the same set of `(pipeline, name)` as in the poll just before, so `_wait` calls it on every poll, with `[]` when nothing was read, and any `no` forgets the last set. Before it raises the stop it ends an open hold (`run.state["hold"]`) and forgets the set. A child's job reads "the manual job `x` in the child pipeline of `trigger`"; several jobs are joined in one sentence. Names lose their backticks, as in the description.
+- [x] **Step 5: Change `_wait` and `_rerun`.** `_wait` calls `_note_manual` and then `_manual_wait` right after the read and before its first verdict: `again` goes to the next poll, `stopped` returns the stopped verdict with `held = False`. A failure whose only pending checks are `held` is a `fail`. `_rerun` passes `seen_manual` only when it holds a job, and turns `ManualJobFailed`, caught before `HostError`, into `_ci_stop` with its text.
+- [x] **Step 6: Run them again,** with `test_ci.py`, `test_ci_queue_lane.py` and `test_ci_manual_stop.py`, then the constraint checks. `wc -l agentflow/ci_lane.py` is at most 1,000. Expected: PASS
 
 ---
 

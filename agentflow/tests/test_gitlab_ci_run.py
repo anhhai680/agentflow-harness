@@ -22,6 +22,7 @@ from test_gitlab_run import KINDS, Died, assert_ready, before_ci, quick_lines
 from agentflow import ci_lane
 from agentflow.ci_gitlab_lane import host_name, job_word, none_yet
 from agentflow.hitl import approve
+from agentflow.state import Run
 
 FIX = "ship/ci/fix-1"
 MR_URL = "https://gitlab.com/fabrikam/platform/api/-/merge_requests/1"
@@ -394,3 +395,245 @@ def test_never_merges_even_when_listed(flow_repo, monkeypatch, served, review):
     assert not flow_repo.events(run, "pr_merged") and not flow_repo.events(run, "auto_merge_skipped")
     assert not [r for r in served.requests if r["path"].endswith("/merge")]
     assert not gitlab_fixture.gh_log(flow_repo).exists()
+
+
+# -- manual jobs and the retry (Design §4 and §7) ---------------------------------------------------------------------
+
+STOP_KEY = "ship/ci"
+NOTHING = {"result": {"status": "done", "summary": "không có gì để sửa"}}
+FLAKE = {FIX: [NOTHING], "ship/ci/fix-2": [NOTHING], "ship/ci/fix-3": [NOTHING]}
+WAITING = state(job("test"), job("deploy-review", "manual"))
+MANUAL_TEXT = ("The pipeline waits for the manual job `deploy-review`, which agentflow never starts. Start it in GitLab, "
+               "then approve this stop.")
+
+
+def becomes(served, *states: dict) -> None:
+    """The next moments of the one pipeline there is: what a person, or GitLab, does between two polls."""
+    [run] = served._runs.values()
+    run.moments, run.at = list(states), 0
+
+
+def pipeline_id(served) -> int:
+    return served._view(served.mrs[0])["head_pipeline"]["id"]
+
+
+def pipeline_url(pipeline: int) -> str:
+    return f"https://gitlab.com/fabrikam/platform/api/-/pipelines/{pipeline}"
+
+
+def stop_of(run, kind: str) -> str:
+    """The run waits for a person on a stop of `kind`, with the merge request's CI step; returns its text."""
+    waiting = run.state["waiting"]
+    assert waiting is not None and (waiting["kind"], waiting["key"]) == (kind, STOP_KEY), waiting
+    assert not waiting["questions"]
+    return waiting["summary"]
+
+
+def manual_stops(flow, run) -> list[dict]:
+    return [e for e in flow.events(run, "hitl_raised") if e["kind"] == "ci_manual_job"]
+
+
+def seen_names(flow, run) -> list[list[str]]:
+    return [[one["name"] for one in e["jobs"]] for e in flow.events(run, "ci_manual_seen")]
+
+
+def approve_and_go(flow, run) -> str:
+    approve(run, STOP_KEY, by="me")
+    return go(flow, run)
+
+
+def test_a_manual_job_stops_the_run(flow_repo, monkeypatch, served):
+    polls = watched(flow_repo, monkeypatch, served)
+    served.plan(WAITING)
+    run, status = to_ship(flow_repo)
+    assert status != "done"
+    summary = stop_of(run, "ci_manual_job")
+    assert f"{MANUAL_TEXT} Pipeline: {pipeline_url(pipeline_id(served))}" in summary
+    assert served.mrs[0]["draft"] is True and not flow_repo.events(run, "pr_marked_ready")
+    assert polls.count == 2  # two polls in a row agree
+    [seen] = flow_repo.events(run, "ci_manual_seen")
+    assert seen["pipeline"] == pipeline_id(served) and seen_names(flow_repo, run) == [["deploy-review"]]
+    assert seen["seq"] < manual_stops(flow_repo, run)[0]["seq"]
+
+
+def test_a_person_starts_it_and_approves(flow_repo, monkeypatch, served):
+    watched(flow_repo, monkeypatch, served)
+    served.plan(WAITING)
+    run, _ = to_ship(flow_repo)
+    stop_of(run, "ci_manual_job")
+    approve_and_go(flow_repo, run)  # not started: it stops again
+    stop_of(run, "ci_manual_job")
+    assert len(manual_stops(flow_repo, run)) == 2 and len(flow_repo.events(run, "ci_manual_seen")) == 1
+    becomes(served, state(job("test"), job("deploy-review")))
+    assert approve_and_go(flow_repo, run) == "done", run.state["waiting"]
+    assert_ready(served)
+
+
+def test_a_person_acts_between_two_polls(flow_repo, monkeypatch, served):
+    polls = watched(flow_repo, monkeypatch, served)
+    running = state(job("test"), job("deploy-review", "running"))
+    served.plan(WAITING, WAITING, running, state(job("test"), job("deploy-review")))
+    run, status = to_ship(flow_repo)
+    assert status == "done", run.state["waiting"]
+    assert polls.count == 3 and not manual_stops(flow_repo, run)
+    assert seen_names(flow_repo, run) == [["deploy-review"]]
+    assert_ready(served)
+
+
+def test_approving_while_the_job_runs_waits_for_it(flow_repo, monkeypatch, served):
+    polls = watched(flow_repo, monkeypatch, served)
+    served.plan(WAITING)
+    run, _ = to_ship(flow_repo)
+    stop_of(run, "ci_manual_job")
+    running = state(job("test"), job("deploy-review", "running"))
+    becomes(served, running, running, running, state(job("test"), job("deploy-review")))
+    before = polls.count
+    assert approve_and_go(flow_repo, run) == "done", run.state["waiting"]
+    assert polls.count - before == 3 and len(manual_stops(flow_repo, run)) == 1
+
+
+def test_a_second_manual_job_later(flow_repo, monkeypatch, served):
+    watched(flow_repo, monkeypatch, served)
+    served.plan(state(job("test"), job("deploy-review", "manual"), job("deploy-prod", "created")))
+    run, _ = to_ship(flow_repo)
+    assert "`deploy-prod`" not in stop_of(run, "ci_manual_job")
+    becomes(served, state(job("test"), job("deploy-review"), job("deploy-prod", "manual")))
+    approve_and_go(flow_repo, run)
+    summary = stop_of(run, "ci_manual_job")
+    assert "the manual job `deploy-prod`, which" in summary and "`deploy-review`" not in summary
+    assert seen_names(flow_repo, run) == [["deploy-review"], ["deploy-prod"]]
+
+
+def test_several_manual_jobs_are_one_sentence(flow_repo, monkeypatch, served):
+    watched(flow_repo, monkeypatch, served)
+    served.plan(state(job("one`x", "manual"), job("two\n/merge", "manual")))
+    run, _ = to_ship(flow_repo)
+    summary = stop_of(run, "ci_manual_job")
+    assert ("The pipeline waits for the manual job `onex` and the manual job `two/merge`, which agentflow never "
+            "starts. Start them in GitLab, then approve this stop.") in summary
+
+
+def test_the_runner_never_settles_it(flow_repo, monkeypatch, served):
+    watched(flow_repo, monkeypatch, served, patch={
+        "autonomy": {"residual_findings": "carry", "answer_recommended": True,
+                     "resolve_kinds": {"ci_manual_job": 2, "blocked": 2}},
+        "phases": {"ship": {"resolve": True}}})
+    served.plan(WAITING)
+    run, status = to_ship(flow_repo)
+    assert status != "done"
+    stop_of(run, "ci_manual_job")
+    [stop] = manual_stops(flow_repo, run)
+    assert stop["human_only"] is True and stop["notified"] is True
+    assert not [e for e in flow_repo.events(run, "resolve_started") if e["key"] == STOP_KEY]
+
+
+def test_a_manual_job_in_a_child(flow_repo, monkeypatch, served):
+    watched(flow_repo, monkeypatch, served)
+    child = state(job("approve", "manual"), job("extra", "manual", allow=True))
+    served.plan(state(job("test"), job("deploy", "running", child=child)))
+    run, _ = to_ship(flow_repo)
+    summary = stop_of(run, "ci_manual_job")
+    [seen] = flow_repo.events(run, "ci_manual_seen")
+    assert seen["pipeline"] != pipeline_id(served)  # the child's own id
+    assert ("The pipeline waits for the manual job `approve` in the child pipeline of `deploy`, which agentflow never "
+            f"starts. Start it in GitLab, then approve this stop. Pipeline: {pipeline_url(seen['pipeline'])}") in summary
+    assert "`extra`" not in summary
+
+
+@pytest.mark.parametrize("evidence, names, stops", [
+    ("ci", ["test", "smoke"], True), ("local", ["smoke"], False), ("ci", ["test"], False)])
+def test_an_optional_manual_job_named_as_evidence(flow_repo, monkeypatch, served, evidence, names, stops):
+    watched(flow_repo, monkeypatch, served, patch={"verify": {"evidence": evidence, "ci_checks": names}})
+    served.plan(state(job("test"), job("smoke", "manual", allow=True)))
+    run, status = to_ship(flow_repo)
+    if stops:
+        assert "the manual job `smoke`" in stop_of(run, "ci_manual_job")
+        assert served.mrs[0]["draft"] is True
+    else:
+        assert status == "done", run.state["waiting"]
+        assert not manual_stops(flow_repo, run)
+        assert_ready(served)
+
+
+def test_a_failure_is_fixed_before_a_manual_job(flow_repo, monkeypatch, served):
+    watched(flow_repo, monkeypatch, served)
+    served.plan(state(job("test", "failed"), job("deploy-review", "manual"), status="manual"))
+    run, status = to_ship(flow_repo, {FIX: [change()]})
+    assert status == "done", run.state["waiting"]
+    [round_] = flow_repo.events(run, "ci_round")
+    assert round_["action"] == "fix" and round_["failed"] == ["test"]
+    assert not manual_stops(flow_repo, run)
+
+
+def test_a_stop_during_the_watch_ends_the_hold(flow_repo, monkeypatch, served):
+    watched(flow_repo, monkeypatch, served, patch={"ci": {**TIMED["ci"], "timeout_min": 1, "watch_max_h": 1}})
+    running = state(job("test", "running"))
+    served.plan(running, running, running, running, WAITING)
+    run, _ = to_ship(flow_repo)
+    stop_of(run, "ci_manual_job")
+    [_held] = flow_repo.events(run, "run_held")
+    [ended] = flow_repo.events(run, "run_hold_ended")
+    assert ended["seq"] < manual_stops(flow_repo, run)[0]["seq"]
+
+
+@pytest.mark.parametrize("status", ["failed", "canceled"])
+def test_a_flake_is_retried_once_per_pipeline(flow_repo, monkeypatch, served, status):
+    watched(flow_repo, monkeypatch, served)
+    served.plan(state(job("test", status), job("lint", status)))
+    served.after_retry(state(job("test"), job("lint")))
+    run, result = to_ship(flow_repo, FLAKE)
+    assert result == "done", run.state["waiting"]
+    assert served.retried == [pipeline_id(served)]
+    [round_] = flow_repo.events(run, "ci_round")
+    assert round_["action"] == "rerun"
+    assert_ready(served)
+
+
+def test_a_cancelled_pipeline_that_stays_cancelled_stops(flow_repo, monkeypatch, served):
+    watched(flow_repo, monkeypatch, served)
+    served.plan(state(job("test", "canceled")))
+    run, _ = to_ship(flow_repo, FLAKE)
+    assert_stopped(flow_repo, run, served)
+    assert served.retried == [pipeline_id(served)] * int(flow_repo.cfg.ci["rerun_rounds"])
+
+
+@pytest.mark.parametrize("replaced", [False, True])
+@pytest.mark.parametrize("status, word", [("failed", "failed"), ("canceled", "was cancelled")])
+@pytest.mark.parametrize("child", [False, True])
+def test_a_started_manual_job_that_failed_is_not_retried(flow_repo, monkeypatch, served, child, status, word,
+                                                         replaced):
+    watched(flow_repo, monkeypatch, served)
+    name = "approve" if child else "deploy-review"
+    if child:
+        served.plan(state(job("test"), job("deploy", "running", child=state(job(name, "manual")))))
+        after = state(job("test"), job("deploy", "failed", child=state(job(name, status))))
+    else:
+        served.plan(WAITING)
+        after = state(job("test"), job(name, status))
+    run, _ = to_ship(flow_repo, FLAKE)
+    stop_of(run, "ci_manual_job")
+    becomes(served, after)
+    if replaced:  # the runner's process was replaced: only the state directory is left
+        run = Run.load(flow_repo.root, run.id)
+    approve_and_go(flow_repo, run)
+    assert (f"The manual job `{name}` {word} after a person started it. Retrying the pipeline could start it again, "
+            "so agentflow did not.") in assert_stopped(flow_repo, run, served)
+    assert served.retried == []
+    assert not [e for e in flow_repo.events(run, "ci_round") if e["action"] == "rerun"]
+
+
+def test_a_retry_that_gitlab_refuses(flow_repo, monkeypatch, served):
+    watched(flow_repo, monkeypatch, served)
+    served.plan(state(job("test", "failed")))
+    monkeypatch.setattr(served, "_retry", lambda *args: _Reply(403, {"message": "403 Forbidden"}, {}))
+    run, _ = to_ship(flow_repo, FLAKE)
+    assert "Could not run the failed CI jobs again" in stop_of(run, "blocked")
+
+
+def test_nothing_to_retry_still_uses_a_round(flow_repo, monkeypatch, served):
+    watched(flow_repo, monkeypatch, served)
+    served.plan(state(statuses=[job("outside", "failed")]))
+    run, _ = to_ship(flow_repo, FLAKE)
+    assert_stopped(flow_repo, run, served)
+    assert [e["action"] for e in flow_repo.events(run, "ci_round")] == ["rerun"]
+    assert served.retried == [] and not [r for r in served.requests if r["path"].endswith("/retry")]

@@ -70,7 +70,7 @@ from agentflow.config import PR_SYNC_PIPELINE, Config, Phase, Step
 from agentflow.conformance import probe_before_push, recheck, satisfied_by_ci
 from agentflow.flow_control import halted
 from agentflow.feature_lane import work_item_for
-from agentflow.forge import Check, ChecksNotReady, HostError, MergeState
+from agentflow.forge import Check, ChecksNotReady, HostError, ManualJobFailed, MergeState
 from agentflow.gate_report import failed_paths
 from agentflow.gates import failure_report, gates_ok, record_results, run_gates
 from agentflow.gates import resolve as resolve_gates
@@ -320,6 +320,13 @@ class CILane(CIGitLabLane):
                     checks, error, unready = [], "", str(exc)
                 except HostError as exc:  # the host being unreachable for a moment is no verdict on the code
                     checks, error = [], str(exc)
+                self._note_manual(key, checks or [])
+                manual = self._manual_wait(key, url, checks or [])  # before any verdict, and on every poll
+                if manual == "again":
+                    continue
+                if manual == "stopped":
+                    held = False  # it ended the hold
+                    return "stopped", "", []
                 if not checks and not error and deadline is None:  # none yet: the host has not seen the push, or no CI
                     if waited >= float(settings["appear_min"]):
                         if not stale and self._syncs_conflicts() and self._mergeable(url) == "CONFLICTING":
@@ -338,7 +345,7 @@ class CILane(CIGitLabLane):
                     held = self._end_hold(key, held)
                     self._note_allowed(key, checks)
                     return "pass", "", checks
-                if checks and failed and not pending:
+                if checks and failed and all(c.held for c in pending):  # only a person can move what is left
                     held = self._end_hold(key, held)
                     return "fail", ", ".join(_failed_names(checks)), checks
                 if deadline is not None:  # watching: a `gh` error or no checks (just after a re-run) is no verdict
@@ -568,8 +575,12 @@ class CILane(CIGitLabLane):
         """Nothing to fix in the code: a flake, or the infrastructure. Run the failed jobs again."""
         if self._on_azure():
             return self._requeue_failed(key, checks, round_, url)
+        seen = self._seen_manual()  # GitLab only: a retry must not start a manual job again
         try:
-            self._forge().rerun(self.worktree, failed_checks(checks))
+            self._forge().rerun(self.worktree, failed_checks(checks), **({"seen_manual": seen} if seen else {}))
+        except ManualJobFailed as exc:
+            self._ci_stop(key, str(exc))
+            return False
         except HostError as exc:
             self._ci_raise("blocked", key, f"Could not run the failed CI jobs again: {exc}")
             return False
