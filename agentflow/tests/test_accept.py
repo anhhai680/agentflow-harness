@@ -13,6 +13,7 @@ from agentflow import constraint
 from agentflow.accept import Refused, accept, find, holds_any
 from agentflow.commit_checks import foreign_commits, runner_head
 from agentflow.flow import main
+from agentflow.gitops import head_tree
 from agentflow.state import Run
 from conftest import land_on_origin, run_git
 from test_accept_event import BLOCKED, hand
@@ -339,6 +340,34 @@ def test_a_commit_that_lands_after_the_list_is_refused(flow_repo, spec_run):
     with pytest.raises(Refused, match="HEAD is"):
         accept(spec_run.run, flow_repo.cfg, shown, "me")
     assert accepted_events(spec_run.run) == []
+
+
+def test_a_commit_that_lands_while_accepting_is_refused(flow_repo, spec_run, monkeypatch):
+    sha = hand(spec_run.worktree, {"a.txt": "a\n"})
+
+    def land(events):  # called after the named HEAD was checked, before the commits are listed
+        hand(spec_run.worktree, {"b.txt": "b\n"})
+
+    monkeypatch.setattr("agentflow.accept_rules.open_wave", land)
+    with pytest.raises(Refused, match="HEAD is"):
+        accept(spec_run.run, flow_repo.cfg, sha, "me")
+    assert accepted_events(spec_run.run) == []
+
+
+def test_a_replace_ref_cannot_hide_a_commit(flow_repo, spec_run):
+    run, wt = spec_run.run, spec_run.worktree
+    below = hand(wt, {"sneaky.txt": "an agent's\n"}, "agent commit")
+    top = hand(wt, {"fix.txt": "by hand\n"})
+    run_git(wt, "replace", "--graft", top, f"{top}~2")  # git now says `below` is not in the history
+    assert accept(run, flow_repo.cfg, top, "me")["commits"] == [below, top]
+
+
+def test_a_replace_ref_cannot_change_the_baseline_tree(flow_repo):
+    old = run_git(flow_repo.root, "rev-parse", "HEAD").strip()
+    hand(flow_repo.root, {"fix.txt": "by hand\n"})
+    tree = run_git(flow_repo.root, "rev-parse", "HEAD^{tree}").strip()
+    run_git(flow_repo.root, "replace", "HEAD", old)
+    assert head_tree(flow_repo.root) == tree
 
 
 # --------------------------------------------------------------------------- the command line

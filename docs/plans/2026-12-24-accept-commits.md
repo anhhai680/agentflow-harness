@@ -284,11 +284,11 @@ A `finish` step is stale by rules 2 and 3 alone.
 **Files:**
 - Modify: `docs/feature-map.md` (`human-decisions`, `run-control`), `docs/agentflow-playbook.md` §8 (beside "A constraint gate is lifted by a person only"), §10, §12, `ARCHITECTURES.md` §5 and §9, `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py`, `docs/large-files.md` if a count changed
 
-- [ ] **Step 1: Write the docs.** `human-decisions` gains the two flags and `accept.py`. Playbook §12 gains one row, "A stop refuses a commit you made", with the command, the refusals and "pause, commit, resume" for a working run. Say that a late commit costs a verify and a review, and that it turns auto-merge off. Part 2's `--no-edit-needed` is not mentioned.
-- [ ] **Step 2: Bump the version** to the next minor above `main`'s (`3.110` today) in both files, and move the `[Unreleased]` entries under it.
-- [ ] **Step 3: Run** `PYTEST agentflow/tests/test_feature_map.py agentflow/tests/test_packaging.py`, the four `test_accept*.py` files, ruff, the gate and `bin/agentflow validate` (`0 warnings`). Expected: all pass.
-- [ ] **Step 4: Security review.** Give the `security-auditor` agent the branch diff and the spec's Safety section. Fix each confirmed finding with a failing test first, then run its test files again.
-- [ ] **Step 5: Commit** "Document accepting commits and bump the version". Do not push or open a pull request unless asked. CI runs the full suite there.
+- [x] **Step 1: Write the docs.** `human-decisions` gains the two flags and `accept.py`. Playbook §12 gains one row, "A stop refuses a commit you made", with the command, the refusals and "pause, commit, resume" for a working run. Say that a late commit costs a verify and a review, and that it turns auto-merge off. Part 2's `--no-edit-needed` is not mentioned.
+- [x] **Step 2: Bump the version** to the next minor above `main`'s (`3.110` today) in both files, and move the `[Unreleased]` entries under it.
+- [x] **Step 3: Run** `PYTEST agentflow/tests/test_feature_map.py agentflow/tests/test_packaging.py`, the four `test_accept*.py` files, ruff, the gate and `bin/agentflow validate` (`0 warnings`). Expected: all pass.
+- [x] **Step 4: Security review.** Give the `security-auditor` agent the branch diff and the spec's Safety section. Fix each confirmed finding with a failing test first, then run its test files again.
+- [x] **Step 5: Commit** "Document accepting commits and bump the version". Do not push or open a pull request unless asked. CI runs the full suite there.
 
 ## Not covered by a test
 

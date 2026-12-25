@@ -242,6 +242,9 @@ def accept(run: Run, cfg: Config, sha: str, by: str, forbidden_ok: Collection[st
         found = find(run, cfg)
         if found is None:
             raise Refused(f"{run.id} holds no commit of yours to accept: run this without --accept-commits")
+        if found.head != sha:  # a commit that landed since the check above was never shown
+            raise Refused(f"HEAD is {found.head}, not {sha}: a commit landed while accepting. Read it, then run this "
+                          "again")
         rejected = {c.sha: ", ".join(v.detail for v in bad) for c in found.commits
                     if (bad := check_message(cfg, c.message))}
         scanner = _matching(found.commits, vuln.run_forbidden(cfg, run))

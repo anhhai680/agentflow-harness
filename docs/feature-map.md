@@ -45,8 +45,8 @@ Start the workflow for a lane on a module, an issue or a task, or see first what
 Stop a run, continue it, redo a failed step, end it, or open a session in its worktree.
 - **Commands:** `agentflow resume`, `agentflow retry`, `agentflow pause`, `agentflow cancel`, `agentflow archive`, `agentflow attach`
 - **Dashboard:** the Pause, Resume, Retry failed step and Cancel run buttons on a run's page
-- **See it work:** `agentflow pause <run>` (needs a run) prints `<run> paused: a live agent finishes its step, then the run stops.`; `agentflow resume <run>` (needs a run) continues it; `agentflow retry <run>` (needs a run) prints `retrying <step> for <run>.`; `agentflow cancel <run>` (needs a run) prints `<run> cancelled`; `agentflow archive <run>` (needs a run) prints `<run> archived; its card moves to Done.`; `agentflow attach <run>` (needs a run) opens a Claude session in the run's worktree.
-- **Code:** [run_control.py](../agentflow/run_control.py), [run.js](../agentflow/dashboard_ui/run.js)
+- **See it work:** `agentflow pause <run>` (needs a run) prints `<run> paused: a live agent finishes its step, then the run stops.`; `agentflow resume <run>` (needs a run) continues it; `agentflow retry <run>` (needs a run) prints `retrying <step> for <run>.`; `agentflow cancel <run>` (needs a run) prints `<run> cancelled`; `agentflow archive <run>` (needs a run) prints `<run> archived; its card moves to Done.`; `agentflow attach <run>` (needs a run) opens a Claude session in the run's worktree. `resume` and `retry` also take `--accept-commits <HEAD sha>` and `--accept-forbidden <path>`, to go on from commits you made in that worktree (see `human-decisions`): pause a working run, commit, then `agentflow resume <run> --accept-commits <HEAD sha>`.
+- **Code:** [run_control.py](../agentflow/run_control.py), [accept_cli.py](../agentflow/accept_cli.py), [run.js](../agentflow/dashboard_ui/run.js)
 
 ### `run-watch`: Watch a run
 See what each run and each agent session is doing, what it has spent and what it is waiting for.
@@ -62,11 +62,11 @@ Read a run's spec and plan, the files it changed, and each gate's result and log
 - **Code:** [artifacts.py](../agentflow/artifacts.py), [plan_view.py](../agentflow/plan_view.py), [run_files.py](../agentflow/run_files.py), [gates.py](../agentflow/gates.py)
 
 ### `human-decisions`: Answer what a run asks
-See what is waiting on you, then answer a question, approve a phase or send it back with a note.
+See what is waiting on you, then answer a question, approve a phase or send it back with a note. Where you fixed a stop with your own commit, accept it as yours in the same command.
 - **Commands:** `agentflow inbox`, `agentflow answer`, `agentflow approve`, `agentflow reject`
-- **Dashboard:** the Inbox icon (`tab:inbox`) with its count badge, where each waiting run has Approve, Answer and Reject actions
-- **See it work:** `bin/agentflow inbox` prints `Nothing is waiting on you.` when no run needs you, and otherwise each waiting run with its questions or its approval; `agentflow answer <run>` (needs a run) prints `Answers recorded for <run> <step>.` and continues the run; `agentflow approve <run> <target>` (needs a run) prints `approved <target> for <run>.`; `agentflow reject <run> <target> --note <text>` (needs a run) prints `rejected <target> for <run>: refine round N recorded.`
-- **Code:** [hitl.py](../agentflow/hitl.py), [inbox_view.py](../agentflow/inbox_view.py)
+- **Dashboard:** the Inbox icon (`tab:inbox`) with its count badge, where each waiting run has Approve, Answer and Reject actions. It can't accept commits: while a run holds one, those actions answer 409 with the command to run
+- **See it work:** `bin/agentflow inbox` prints `Nothing is waiting on you.` when no run needs you, and otherwise each waiting run with its questions or its approval; `agentflow answer <run>` (needs a run) prints `Answers recorded for <run> <step>.` and continues the run; `agentflow approve <run> <target>` (needs a run) prints `approved <target> for <run>.`; `agentflow reject <run> <target> --note <text>` (needs a run) prints `rejected <target> for <run>: refine round N recorded.`; `agentflow approve <run> <target> --accept-commits <HEAD sha>` (needs a run with a commit of yours) prints `accepted 1 commit(s) at <sha> as <you>'s.` before it approves. `answer` and `reject` take the flag too, `--accept-forbidden <path>` names a forbidden file no stop asked for, and on a terminal, without the flag, the commits are listed and asked for.
+- **Code:** [hitl.py](../agentflow/hitl.py), [inbox_view.py](../agentflow/inbox_view.py), [accept.py](../agentflow/accept.py), [accept_rules.py](../agentflow/accept_rules.py), [accept_cli.py](../agentflow/accept_cli.py)
 
 ## Board and backlog
 

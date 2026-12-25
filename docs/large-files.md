@@ -6,19 +6,19 @@ Tracked engine files under `agentflow/` (excluding `agentflow/tests/`) with more
 |---:|---|---:|---|
 | 1 | `backlog.py` | 2170 | `agentflow/backlog.py` |
 | 2 | `config.py` | 2061 | `agentflow/config.py` |
-| 3 | `feature_lane.py` | 1967 | `agentflow/feature_lane.py` |
+| 3 | `feature_lane.py` | 1950 | `agentflow/feature_lane.py` |
 | 4 | `graph_walk.py` | 1949 | `agentflow/graph_walk.py` |
-| 5 | `dashboard.py` | 1887 | `agentflow/dashboard.py` |
+| 5 | `dashboard.py` | 1886 | `agentflow/dashboard.py` |
 | 6 | `gitops.py` | 1801 | `agentflow/gitops.py` |
 | 7 | `config_edit.py` | 1636 | `agentflow/config_edit.py` |
 | 8 | `graph_store.py` | 1626 | `agentflow/graph_store.py` |
 | 9 | `state.py` | 1569 | `agentflow/state.py` |
 | 10 | `retro.py` | 1423 | `agentflow/retro.py` |
-| 11 | `hitl.py` | 1368 | `agentflow/hitl.py` |
+| 11 | `hitl.py` | 1366 | `agentflow/hitl.py` |
 | 12 | `views.py` | 1361 | `agentflow/views.py` |
 | 13 | `graph.js` | 1334 | `agentflow/dashboard_ui/graph.js` |
 | 14 | `doctor.py` | 1327 | `agentflow/doctor.py` |
-| 15 | `pipeline.py` | 1313 | `agentflow/pipeline.py` |
+| 15 | `pipeline.py` | 1311 | `agentflow/pipeline.py` |
 | 16 | `module_queue.py` | 1310 | `agentflow/module_queue.py` |
 | 17 | `agents.py` | 1188 | `agentflow/agents.py` |
 | 18 | `graph_map.js` | 1150 | `agentflow/dashboard_ui/graph_map.js` |
