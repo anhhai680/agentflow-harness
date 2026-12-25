@@ -181,7 +181,7 @@ Also:
 **Interfaces:**
 - Produces: `ci_evidence.GITLAB_CI_PATHS_FLOOR`; `effective_ci_paths(pack_paths, host)` for `gitlab` and `gitlab_enterprise`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 @pytest.mark.parametrize("host", ["gitlab", "gitlab_enterprise"])
@@ -194,9 +194,9 @@ def test_effective_ci_paths_gitlab_floor(host):
 
 Also `test_the_gitlab_floor_matches`, through `ci_paths_changed` or the matcher it uses: `.gitlab-ci.yml`, `.gitlab-ci-extra.yml`, `.gitlab-ci/a/b.yml` and `.gitlab/ci/test.yml` match; `docs/.gitlab-ci.yml`, `.gitlab/CODEOWNERS` and `src/.gitlab/ci/x.yml` don't. The parametrised list of other hosts stays `["", "github", "bitbucket"]`: it names no GitLab host today, so it needs no edit.
 
-- [ ] **Step 2: Run them.** pytest `test_ci_evidence.py`. Expected: FAIL
-- [ ] **Step 3: Implement** the constant and the branch beside the Azure one.
-- [ ] **Step 4: Run them again,** with `test_auto_merge.py`, then the constraint checks. Expected: PASS
+- [x] **Step 2: Run them.** pytest `test_ci_evidence.py`. Expected: FAIL
+- [x] **Step 3: Implement** the constant and the branch beside the Azure one.
+- [x] **Step 4: Run them again,** with `test_auto_merge.py`, then the constraint checks. Expected: PASS
 
 ---
 

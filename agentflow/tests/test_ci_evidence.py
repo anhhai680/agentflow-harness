@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from agentflow.ci_evidence import effective_ci_paths, judge
+from agentflow.ci_evidence import ci_paths_changed, effective_ci_paths, judge
 
 
 def test_effective_ci_paths_azure_floor():
@@ -19,6 +19,20 @@ def test_effective_ci_paths_azure_floor():
 def test_effective_ci_paths_other_hosts_unchanged(host):
     assert effective_ci_paths(["ci/**"], host) == effective_ci_paths(["ci/**"]) == [".github/workflows/**", "ci/**"]
     assert effective_ci_paths(None, host) == [".github/workflows/**"]
+
+
+@pytest.mark.parametrize("host", ["gitlab", "gitlab_enterprise"])
+def test_effective_ci_paths_gitlab_floor(host):
+    floor = [".github/workflows/**", ".gitlab-ci*.yml", ".gitlab-ci/**", ".gitlab/ci/**"]
+    assert effective_ci_paths(["ci/**"], host) == [*floor, "ci/**"]
+    assert effective_ci_paths(["ci/**", ".gitlab/ci/**"], host) == [*floor, "ci/**"]
+    assert effective_ci_paths(None, host) == effective_ci_paths([], host) == floor
+
+
+def test_the_gitlab_floor_matches():
+    inside = [".gitlab-ci.yml", ".gitlab-ci-extra.yml", ".gitlab-ci/a/b.yml", ".gitlab/ci/test.yml"]
+    outside = ["docs/.gitlab-ci.yml", ".gitlab/CODEOWNERS", "src/.gitlab/ci/x.yml"]
+    assert ci_paths_changed([*inside, *outside], effective_ci_paths(None, "gitlab")) == inside
 
 
 def run(name, app="github-actions", status="completed", conclusion="success", id=1, url=""):

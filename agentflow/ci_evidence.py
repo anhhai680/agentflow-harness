@@ -14,6 +14,8 @@ from typing import Literal
 CI_PATHS_FLOOR = (".github/workflows/**",)
 # What an Azure Repos repository adds to that floor: the files its build pipelines are defined in.
 AZURE_CI_PATHS_FLOOR = ("azure-pipelines*.yml", ".azure-pipelines/**", ".azuredevops/**")
+# The same for a GitLab repository. `*` does not cross a `/`, so the first pattern matches in the root only.
+GITLAB_CI_PATHS_FLOOR = (".gitlab-ci*.yml", ".gitlab-ci/**", ".gitlab/ci/**")
 # The gate set the engine floor requires (`gate_sets.verify`), which a `ci_evidence` stands in for: named here so the
 # ci step's module names no phase.
 EVIDENCE_GATE_SET = "verify"
@@ -35,9 +37,13 @@ def left_to_ci(events: Sequence[dict]) -> bool:
 def effective_ci_paths(pack_paths: Sequence[str] | None, host: str = "") -> list[str]:
     """The floor first, then the pack's own `verify.ci_paths`, each pattern once and in order. A pack can add
     paths but never drop the floor, and `None` or an empty list leaves the floor alone. On `host` `azure_repos` (the
-    forge key, compared as a plain string) the floor also holds `AZURE_CI_PATHS_FLOOR`; any other host gets the
-    floor it always had."""
-    floor = (*CI_PATHS_FLOOR, *AZURE_CI_PATHS_FLOOR) if host == "azure_repos" else CI_PATHS_FLOOR
+    forge key, compared as a plain string) the floor also holds `AZURE_CI_PATHS_FLOOR`, and on `gitlab` or
+    `gitlab_enterprise` it holds `GITLAB_CI_PATHS_FLOOR`; any other host gets the floor it always had."""
+    floor = CI_PATHS_FLOOR
+    if host == "azure_repos":
+        floor += AZURE_CI_PATHS_FLOOR
+    elif host in ("gitlab", "gitlab_enterprise"):
+        floor += GITLAB_CI_PATHS_FLOOR
     out: list[str] = []
     for path in (*floor, *(pack_paths or ())):
         if path not in out:
