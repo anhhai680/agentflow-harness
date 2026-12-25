@@ -7,7 +7,7 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
-## [3.111] - 2026-12-25
+## [3.112] - 2026-12-25
 
 ### Added
 
@@ -19,6 +19,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 ### Changed
 
 - A GitLab project with no CI now stops as `ci_failed` after `ci.appear_min`.
+
+## [3.111] - 2026-12-25
+
+### Added
+
+- A spec for accepting a person's own commits, so a hand fix unblocks a run, and the plan for its first part (`docs/specs/agentflow-accept-commits.md`, backlog item `accept-commits`; not built yet).
 
 ## [3.110] - 2026-12-24
 
