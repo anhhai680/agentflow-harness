@@ -90,7 +90,7 @@ Four places where the spec allows more than one reading. None adds or changes a 
 - Consumes: `gitlab_text.safe`, `gitlab_text.Safe`, `auto_merge.method(cfg)`, `doctor_gitlab._problem_row`.
 - Produces: the six names of C4 with exactly its signatures; `doctor_gitlab.gitlab_merge_row(cfg: Config, conn: GitLabConnection, token: str, project: str) -> Check`.
 
-- [ ] **Step 1: Write the failing tests of the rules** in `test_gitlab_merge.py`
+- [x] **Step 1: Write the failing tests of the rules** in `test_gitlab_merge.py`
 
 ```python
 FITS = {"merge_method": "merge", "squash_option": "default_off", "merge_trains_enabled": False}
@@ -125,10 +125,10 @@ More tests, each with C4's exact detail:
 - `test_body`: with `sha="AB" * 20` and message `m`, the body is `{"sha": "ab" * 20, "should_remove_source_branch": False, "squash": <method is squash>}` plus: `merge` → `merge_commit_message`; `squash` on `merge` or `rebase_merge` → both messages; `squash` on `ff` → `squash_commit_message` only; `rebase` → none. Every text value has `type(value) is gitlab_text.Safe`, and the message `"/merge now"` arrives as `"\\/merge now"`.
 - `test_plain_branch`: true for `flow/feature/x`, `a`, `"a" * 250`; false for `""`, `"a" * 251`, `-x`, `a..b`, `a//b`, `/a`, `a/`, `a.`, `a/.b`, `a.lock`, `a.lock/b`, `a b`, `a\n`, `é`, `None`, `3`.
 
-- [ ] **Step 2: Run it.** pytest `test_gitlab_merge.py`. Expected: FAIL, no module `agentflow.gitlab_merge`.
-- [ ] **Step 3: Implement `gitlab_merge.py`.** Use the `_FITS` table of the spec's "Code style". The known values are the three merge methods and `never`, `always`, `default_on`, `default_off`. Check `isinstance(value, str)` before the lookup, so an unhashable value doesn't raise. `settings_misfit` checks in this order: no object, unknown method, then the rows of Design §2. `plain_branch` repeats the pattern of `forge_azure._BRANCH` (`forge_azure.py:64`) with `fullmatch`; don't import that module.
-- [ ] **Step 4: Run it.** Expected: PASS.
-- [ ] **Step 5: Write the failing doctor tests** in `test_doctor_gitlab.py`, beside the `gitlab ci config` ones. The row's helper configures `ci.auto_merge: [feature]` and a method, and scripts the project's reply the way `ci_row` does.
+- [x] **Step 2: Run it.** pytest `test_gitlab_merge.py`. Expected: FAIL, no module `agentflow.gitlab_merge`.
+- [x] **Step 3: Implement `gitlab_merge.py`.** Use the `_FITS` table of the spec's "Code style". The known values are the three merge methods and `never`, `always`, `default_on`, `default_off`. Check `isinstance(value, str)` before the lookup, so an unhashable value doesn't raise. `settings_misfit` checks in this order: no object, unknown method, then the rows of Design §2. `plain_branch` repeats the pattern of `forge_azure._BRANCH` (`forge_azure.py:64`) with `fullmatch`; don't import that module.
+- [x] **Step 4: Run it.** Expected: PASS.
+- [x] **Step 5: Write the failing doctor tests** in `test_doctor_gitlab.py`, beside the `gitlab ci config` ones. The row's helper configures `ci.auto_merge: [feature]` and a method, and scripts the project's reply the way `ci_row` does.
 
 | Project's reply | Method | Row |
 |---|---|---|
@@ -141,9 +141,9 @@ More tests, each with C4's exact detail:
 | 401, 403, 404, 429, 503, 418 | `squash` | `warn`, `gitlab_http.MESSAGES[kind]`, with a fix |
 
   Also: the row's place is between `gitlab git auth` and `gitlab ci config`; without a listed lane the names are exactly today's `NAMES`; every request is a `GET`; the token isn't in the row's `repr`.
-- [ ] **Step 6: Run it.** pytest `test_doctor_gitlab.py`. Expected: the new tests FAIL, the others pass.
-- [ ] **Step 7: Implement `gitlab_merge_row`** and add it in `gitlab_checks` when `cfg.ci.get("auto_merge")` is not empty. It reads the project itself, as `gitlab_ci_row` does, and passes `frozenset(gitlab_http.KINDS)` to `_problem_row`, so it never fails. The order is Design §9's: unreadable, `unknown`, a misfit, `default_on`, fits.
-- [ ] **Step 8: Run** pytest `test_gitlab_merge.py test_doctor_gitlab.py`, then ruff and the `portability` gate. Expected: PASS.
+- [x] **Step 6: Run it.** pytest `test_doctor_gitlab.py`. Expected: the new tests FAIL, the others pass.
+- [x] **Step 7: Implement `gitlab_merge_row`** and add it in `gitlab_checks` when `cfg.ci.get("auto_merge")` is not empty. It reads the project itself, as `gitlab_ci_row` does, and passes `frozenset(gitlab_http.KINDS)` to `_problem_row`, so it never fails. The order is Design §9's: unreadable, `unknown`, a misfit, `default_on`, fits.
+- [x] **Step 8: Run** pytest `test_gitlab_merge.py test_doctor_gitlab.py`, then ruff and the `portability` gate. Expected: PASS.
 
 ---
 

@@ -1,7 +1,8 @@
 """The doctor's GitLab rows (issue-279, C10), then `gitlab git auth` (issue-280, C7): whether git, given the header
-the runner would give it, can read `origin`; and last `gitlab ci config` (issue-281, C11): whether a change to the
-project's CI file is one `verify.ci_paths` sees. `doctor.run_checks` imports this module only for a repository whose
-pair needs a GitLab switch."""
+the runner would give it, can read `origin`; then `gitlab merge settings` (issue-282, C7), only when `ci.auto_merge`
+lists a lane: whether the project's settings fit `ci.merge_method`; and last `gitlab ci config` (issue-281, C11):
+whether a change to the project's CI file is one `verify.ci_paths` sees. `doctor.run_checks` imports this module only
+for a repository whose pair needs a GitLab switch."""
 
 from __future__ import annotations
 
@@ -11,7 +12,18 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import forge, git_auth, git_network, gitops, integrations, integrations_run, layers, token_store
+from agentflow import (
+    auto_merge,
+    forge,
+    git_auth,
+    git_network,
+    gitlab_merge,
+    gitops,
+    integrations,
+    integrations_run,
+    layers,
+    token_store,
+)
 from agentflow.ci_evidence import ci_paths_changed, effective_ci_paths
 from agentflow.claims import one_line
 from agentflow.config import Config
@@ -236,6 +248,35 @@ def gitlab_git_row(repo: Path, conn: GitLabConnection) -> Check:
     return Check(name, "fail", f"git could not read origin: {_last_line(redacted) or f'exit {code}'}", fix)
 
 
+def gitlab_merge_row(cfg: Config, conn: GitLabConnection, token: str, project: str) -> Check:
+    """`gitlab merge settings`: can the runner merge this project's merge requests with `ci.merge_method`? It reads the
+    project, writes nothing and never fails. It can't see whether the token may merge into the target."""
+    from agentflow import gitlab_http
+
+    name = "gitlab merge settings"
+    method = auto_merge.method(cfg)
+    try:
+        reply = gitlab_http.get(conn, token, ["projects", project])
+    except gitlab_http.GitLabError as exc:
+        return _problem_row(name, exc, conn, frozenset(gitlab_http.KINDS))
+    misfit = gitlab_merge.settings_misfit(reply, method)
+    if misfit is not None:
+        if misfit.reason == "unknown":
+            return Check(name, "warn", "couldn't read the merge settings", "check the merge settings in the project")
+        if misfit.reason == "merge_train":  # no `ci.merge_method` goes with a merge train
+            fix = ("turn off merge trains (`merge_trains_enabled`) in the project's settings; "
+                   "no `ci.merge_method` works with them")
+        else:
+            fix = "change the project's `merge_method` or `squash_option` setting, or `ci.merge_method`"
+        return Check(name, "warn", misfit.detail, fix)
+    if method != "squash" and reply["squash_option"] == "default_on":  # D32: each would be left for a person
+        return Check(name, "warn",
+                     f"new merge requests are set to squash (`squash_option: default_on`), so with "
+                     f"`ci.merge_method: {method}` they are left for a person",
+                     "set the project's `squash_option` to `default_off` or `never`, or set `ci.merge_method: squash`")
+    return Check(name, "ok", f"the project's settings fit `ci.merge_method: {method}`")
+
+
 def gitlab_ci_row(cfg: Config, conn: GitLabConnection, token: str, project: str) -> Check:
     """`gitlab ci config`: is the file that defines the project's pipelines covered by the effective `verify.ci_paths`?
     It never fails. The path is the project's own text, so it is shown only as one short line."""
@@ -292,5 +333,8 @@ def gitlab_checks(cfg: Config, repo: Path, on: integrations.Switches) -> list[Ch
     if row.status == "fail":
         return rows
     project = _project_path(repo)
-    return [*rows, _scopes_row(conn, description, kind), _project_row(conn, token, project, description),
-            _version_row(conn, token), gitlab_git_row(repo, conn), gitlab_ci_row(cfg, conn, token, project)]
+    rows += [_scopes_row(conn, description, kind), _project_row(conn, token, project, description),
+             _version_row(conn, token), gitlab_git_row(repo, conn)]
+    if cfg.ci.get("auto_merge"):
+        rows.append(gitlab_merge_row(cfg, conn, token, project))
+    return [*rows, gitlab_ci_row(cfg, conn, token, project)]
