@@ -234,12 +234,12 @@ class CILane(CIGitLabLane):
         return shas[-1] if shas else ""
 
     def _stale_head(self, url: str) -> str:
-        """Why the checks cannot be read yet ("" when they can): for an early draft, for a pull request the
-        auto-merge synced (`auto_merge_synced`) or the watch synced because it conflicted (`ci_synced`), and always on
-        GitLab. The host's head for it must be the sha the runner pushed last, or its checks may still be an older
-        push's, and a pass for that head never counts."""
-        synced = any(e["type"] in ("auto_merge_synced", "ci_synced") for e in self.run.events.read())
-        if not (self._early or synced or self._on_gitlab()):
+        """Why the checks cannot be read yet ("" when they can): for an early draft, a pull request updated after a
+        person's commits were accepted (`commits_accepted`) or synced by the auto-merge (`auto_merge_synced`) or the
+        watch (`ci_synced`), and always on GitLab. A host head other than the sha pushed last never counts."""
+        pushed_again = any(e["type"] in ("commits_accepted", "auto_merge_synced", "ci_synced")
+                           for e in self.run.events.read())
+        if not (self._early or pushed_again or self._on_gitlab()):
             return ""
         want = self._pushed_sha()
         if not want:  # `_finish_took` guarantees one for a real early PR: none is never read as a match

@@ -76,13 +76,14 @@ class _Item:
 
 
 def _is_code_change(event: dict) -> bool:
-    return (event.get("type") in ("step_committed", "task_committed")
+    return (event.get("type") in ("step_committed", "task_committed", "commits_accepted")
             or (event.get("type") == "base_synced" and bool(event.get("conflicts"))))
 
 
 def last_code_change(events: list[dict]) -> int:
-    """The seq of the last `step_committed` or `task_committed`, or of a `base_synced` that had conflicts to resolve
-    by hand (code no review has seen). A clean merge of the base branch is not the run's own change. 0: none."""
+    """The seq of the last `step_committed` or `task_committed`, of a `commits_accepted` (a person's commits), or of a
+    `base_synced` that had conflicts to resolve by hand (code no review has seen). A clean merge of the base branch is
+    not the run's own change. 0: none."""
     return max((e["seq"] for e in events if _is_code_change(e)), default=0)
 
 
@@ -109,18 +110,20 @@ def _verify_covered(cfg: Config, events: list[dict]) -> set[str]:
 def _staling(cfg: Config, events: list[dict]) -> list[dict]:
     """The code changes that make earlier `step:` and `expect:` evidence stale. A commit whose step ran the whole
     verify gate set (a refine-round fix, say) does not: today's bar re-checks such a fix with those gates, not with
-    a fresh review or a fresh verify step, and the floor still needs them on the final tree. A conflicted merge
-    always does: its hand-resolved code is a change no review has seen."""
+    a fresh review or a fresh verify step, and the floor still needs them on the final tree. A conflicted merge and a
+    person's accepted commits always do: theirs is code no review has seen, whatever gates ran under their key."""
     covered = _verify_covered(cfg, events)
     return [e for e in events if _is_code_change(e)
-            and not (e.get("type") != "base_synced" and str(e.get("key") or "") in covered)]
+            and not (e.get("type") not in ("base_synced", "commits_accepted") and str(e.get("key") or "") in covered)]
 
 
 def _stale_by(changes: list[dict], evidence: dict) -> int:
     """The seq of the last change after `evidence` that makes it stale, 0 when none does. A step's own commit (a
-    change with the evidence's own key, as `build/fix` commits after its green check) never does."""
+    change with the evidence's own key, as `build/fix` commits after its green check) never does; a person's accepted
+    commits are not the step's own, so they do."""
     key = evidence.get("key")
-    return max((c["seq"] for c in changes if c["seq"] > evidence["seq"] and not (key and c.get("key") == key)), default=0)
+    return max((c["seq"] for c in changes if c["seq"] > evidence["seq"]
+                and not (key and c.get("key") == key and c.get("type") != "commits_accepted")), default=0)
 
 
 def _last(candidates: list[dict]) -> dict | None:

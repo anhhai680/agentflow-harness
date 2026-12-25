@@ -118,7 +118,7 @@ def head(worktree: Path) -> str:
 
 def head_tree(worktree: Path) -> str:
     """The tree hash of the commit `HEAD` points at."""
-    return _git(Path(worktree), "rev-parse", "HEAD^{tree}").strip()
+    return _git(Path(worktree), *HARDENED, "rev-parse", "HEAD^{tree}").strip()
 
 
 def commit(worktree: Path, message: str, cfg: Config, paths: list[str] | None = None,
@@ -606,7 +606,7 @@ def commits_between(worktree: Path, base: str, tip: str = "HEAD", exclude: Seque
 
     Commits reachable from any of `exclude` are left out too: the target branch's own commits, once it is
     brought into the branch."""
-    return _git_or_raise(Path(worktree), "rev-list", f"{base}..{tip}", *[f"^{sha}" for sha in exclude]).split()
+    return _git_or_raise(Path(worktree), *HARDENED, "rev-list", f"{base}..{tip}", *[f"^{s}" for s in exclude]).split()
 
 
 # --------------------------------------------------------------------------- bringing the target branch in

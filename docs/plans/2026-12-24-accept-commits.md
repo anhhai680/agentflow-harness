@@ -69,7 +69,7 @@ The event, written by `accept.accept` only:
 
 The tests write the event with `run.emit`. Reuse `flow_repo` and the step helper pattern of `test_hardening.py`. A module helper `hand(root, files, msg="hand fix") -> sha` commits as a person.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 | Test | Asserts |
 |---|---|
@@ -85,9 +85,9 @@ The tests write the event with `run.emit`. Reuse `flow_repo` and the step helper
 | `test_a_step_whose_work_was_committed_records_the_accepted_sha` | nothing left to commit: the `step_finished` event's `sha` is the accepted `HEAD`, and no `step_committed` is written |
 | `test_an_accepted_commit_is_a_human_override` | `auto_merge.eligibility(...) == "human_override"` |
 
-- [ ] **Step 2: Run them.** `PYTEST agentflow/tests/test_accept_event.py`. Expected: all fail except the loop's first half, the trailer test and the forbidden-edit test, which pin today's protection.
+- [x] **Step 2: Run them.** `PYTEST agentflow/tests/test_accept_event.py`. Expected: all fail except the loop's first half, the trailer test and the forbidden-edit test, which pin today's protection.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
   - `commit_checks`: add `commits_accepted` to `RUNNER_COMMITS`; count each event's `commits` as ours and its `target` as a target. `foreign_commits` uses `unrecorded` for its "not made by the runner" half.
   - `_baseline`: a `commits_accepted` of any key counts in `others`; its `commits` are ours; pass its `target` as `exclude`. When one is among `others`, `start_tree` is `gitops.head_tree(worktree)`, not the snapshot, so uncommitted edits stay visible.
   - `_finish`: on `NothingToCommit`, `sha` is the last `commits_accepted.sha` in `_since_step_started(key)` when it equals `HEAD`, else `None`.
@@ -95,9 +95,9 @@ The tests write the event with `run.emit`. Reuse `flow_repo` and the step helper
   - `conformance`: the event is a code change; `_staling` never treats it as covered; `_stale_by` never skips it for sharing the evidence's key.
   - `auto_merge.eligibility`: `kind in ("constraint_approved", "commits_accepted")`.
 
-- [ ] **Step 4: Run** the new file, then `test_hardening.py test_guards.py test_constraint.py`, `test_conformance.py`, `test_auto_merge.py test_gate_tier.py` and `test_agent_step.py` in parallel. Expected: PASS. Then ruff and the gate.
+- [x] **Step 4: Run** the new file, then `test_hardening.py test_guards.py test_constraint.py`, `test_conformance.py`, `test_auto_merge.py test_gate_tier.py` and `test_agent_step.py` in parallel. Expected: PASS. Then ruff and the gate.
 
-- [ ] **Step 5: Commit** "Honour a commits_accepted event wherever the runner checks its own commits".
+- [x] **Step 5: Commit** "Honour a commits_accepted event wherever the runner checks its own commits".
 
 ---
 
@@ -136,7 +136,7 @@ def content_problem(found: Found, rejected: Mapping[str, str], scanner: Sequence
 - Produces, in `run_control.py`: `live_agents(run: Run, cfg: Config | None) -> list[int]`, over `_verify` and `_agent_commands`.
 - Produces, in `accept_cli.py`: `add_flags(parser)` for `--accept-commits SHA` and `--accept-forbidden PATH` (repeatable); `settle(run, args, cfg=None) -> bool` (True: go on). In this task it handles only the flag; without it, nothing changes yet.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 | Test | Asserts |
 |---|---|
@@ -154,18 +154,18 @@ def content_problem(found: Found, rejected: Mapping[str, str], scanner: Sequence
 | `test_approve_with_the_flag_gets_past_the_stop` | the CLI `approve <run> <key> --accept-commits <sha>`: events in order `commits_accepted`, `hitl_approved` |
 | `test_the_constraint_flag_still_needs_its_gate` | `--accept-commits` alone: the gate stops again; with `--constraint` it passes |
 
-- [ ] **Step 2: Run them.** `PYTEST agentflow/tests/test_accept.py`. Expected: FAIL with `No module named 'agentflow.accept'`.
+- [x] **Step 2: Run them.** `PYTEST agentflow/tests/test_accept.py`. Expected: FAIL with `No module named 'agentflow.accept'`.
 
-- [ ] **Step 3: Implement.** What the tests don't settle:
+- [x] **Step 3: Implement.** What the tests don't settle:
   - Own commits: `unrecorded(run, wt, base_sha, exclude=[origin tip])`. `target` is `git merge-base HEAD <origin tip>` when `unrecorded` without that exclude finds more, else `None`.
   - Paths of one commit: `git diff-tree -r -c --root --no-commit-id --no-renames --name-only -z <sha>`. For a merge, `-c` gives the files that differ from every parent.
   - `unasked`: the plan's path from `plan_view.run_plan`, its text from `gitops.read_blob` at `runner_head`, its files from `conditions.forbidden_plan_files`.
   - Open wave: a `wave_started` whose key has no later `wave_finished` or `wave_dissolved`.
   - `accept` runs its checks and `emit` inside `run.locked()`, on a fresh `find`. The fetch goes before the lock.
 
-- [ ] **Step 4: Run** the new file, `test_accept_event.py` and `test_constraint.py`. Expected: PASS. Then ruff and the gate.
+- [x] **Step 4: Run** the new file, `test_accept_event.py` and `test_constraint.py`. Expected: PASS. Then ruff and the gate.
 
-- [ ] **Step 5: Commit** "Let a person accept their commits when approving a stop".
+- [x] **Step 5: Commit** "Let a person accept their commits when approving a stop".
 
 ---
 
@@ -186,7 +186,7 @@ Texts, exact:
 - Target line: `From origin/<fork_from>: up to <12 characters of the sha>`
 - Decline: `Nothing was changed. To accept them: <command>` then `To take them out instead, put the branch back to <recorded sha> yourself, then run the command again.` For a buried commit the second line is `They sit under the runner's own commits, so taking them out means reverting them yourself.`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 | Test | Asserts |
 |---|---|
@@ -201,13 +201,13 @@ Texts, exact:
 | `test_a_run_with_nothing_to_accept_loads_no_config` | an unreadable pack config: `approve --no-continue` works as today |
 | `test_the_dashboard_refuses_with_the_command`, for approve, reject, answer, resume, done, retry | 409, the error holds `agentflow <action> <run>` and `--accept-commits <sha>`, no event; `pause` and `cancel` still work |
 
-- [ ] **Step 2: Run them.** `PYTEST agentflow/tests/test_accept_cli.py`. Expected: FAIL.
+- [x] **Step 2: Run them.** `PYTEST agentflow/tests/test_accept_cli.py`. Expected: FAIL.
 
-- [ ] **Step 3: Implement.** Each `cmd_*` calls `settle(run, args, cfg)` once `find_run` has returned and before it reads answers or acts; False returns 1. `settle` returns True at once when `holds_any` is False or the lock is not `idle` and no flag was given, and loads the config only after that. `cmd_resume` calls it before `mark_done`. An acceptance stands when the action after it is refused, and the error is printed as today. In `dashboard.py` call `refuse_unaccepted` inside the existing `try`, skipping `pause` and `cancel`, and pay for the lines from the module docstring.
+- [x] **Step 3: Implement.** Each `cmd_*` calls `settle(run, args, cfg)` once `find_run` has returned and before it reads answers or acts; False returns 1. `settle` returns True at once when `holds_any` is False or the lock is not `idle` and no flag was given, and loads the config only after that. `cmd_resume` calls it before `mark_done`. An acceptance stands when the action after it is refused, and the error is printed as today. In `dashboard.py` call `refuse_unaccepted` inside the existing `try`, skipping `pause` and `cancel`, and pay for the lines from the module docstring.
 
-- [ ] **Step 4: Run** the new file, `test_accept.py`, `test_constraint.py`, and in parallel `test_dashboard.py`. Expected: PASS. Then ruff, the gate, and `git diff --numstat main -- agentflow/dashboard.py` (added ≤ removed).
+- [x] **Step 4: Run** the new file, `test_accept.py`, `test_constraint.py`, and in parallel `test_dashboard.py`. Expected: PASS. Then ruff, the gate, and `git diff --numstat main -- agentflow/dashboard.py` (added ≤ removed).
 
-- [ ] **Step 5: Commit** "Offer a person's commits for acceptance on every command that continues a run".
+- [x] **Step 5: Commit** "Offer a person's commits for acceptance on every command that continues a run".
 
 ---
 
@@ -227,7 +227,7 @@ A step key is stale when all hold:
 
 A `finish` step is stale by rules 2 and 3 alone.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 | Test | Asserts |
 |---|---|
@@ -238,13 +238,13 @@ A `finish` step is stale by rules 2 and 3 alone.
 | `test_a_commit_accepted_at_a_ci_stop_reaches_the_pull_request` | `ci_failed` stop, hand fix, accept: `pr_updated.sha` contains the fix, one `gh pr create` in total, `ci` then reads the new sha |
 | `test_accepted_during_build_retries_nothing` | no `step_retry` by the runner |
 
-- [ ] **Step 2: Run them.** `PYTEST agentflow/tests/test_accept_flow.py`. Expected: FAIL.
+- [x] **Step 2: Run them.** `PYTEST agentflow/tests/test_accept_flow.py`. Expected: FAIL.
 
-- [ ] **Step 3: Implement.** In `run_finish`, `opened` counts only pull request events newer than the last acceptance, and `early` also takes a `pr_opened` older than it, so the existing "push and update" branch handles it. Keep both files' line counts level.
+- [x] **Step 3: Implement.** In `run_finish`, `opened` counts only pull request events newer than the last acceptance, and `early` also takes a `pr_opened` older than it, so the existing "push and update" branch handles it. Keep both files' line counts level.
 
-- [ ] **Step 4: Run** the new file, and in parallel `test_conformance.py`, `test_ci.py`, `test_feature_lane.py`, `test_autonomy.py`. Expected: PASS. Then ruff, the gate and the numstat check.
+- [x] **Step 4: Run** the new file, and in parallel `test_conformance.py`, `test_ci.py`, `test_feature_lane.py`, `test_autonomy.py`. Expected: PASS. Then ruff, the gate and the numstat check.
 
-- [ ] **Step 5: Commit** "Verify and review again after a person's commit is accepted".
+- [x] **Step 5: Commit** "Verify and review again after a person's commit is accepted".
 
 ---
 
@@ -257,7 +257,7 @@ A `finish` step is stale by rules 2 and 3 alone.
 **Interfaces:**
 - Produces: `accept_rules.pr_lines(events: list[dict]) -> list[str]`, rendered as the section "Commits a person accepted": one line per commit (12 characters of the sha, who accepted it), then its forbidden files. It is left out when there are none.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 | Test | Asserts |
 |---|---|
@@ -269,13 +269,13 @@ A `finish` step is stale by rules 2 and 3 alone.
 | `test_a_shelved_task_needs_at_most_one_more_approve` | the person commits the shelved work: `done` after at most two approvals, and the accept output names the shelf |
 | `test_an_auto_merge_lane_leaves_it_to_a_person` | listed lane: `auto_merge_skipped` with `human_override` |
 
-- [ ] **Step 2: Run them.** Expected: FAIL on the messages, the section and the shelf line. The other cases pass already and pin the behaviour.
+- [x] **Step 2: Run them.** Expected: FAIL on the messages, the section and the shelf line. The other cases pass already and pin the behaviour.
 
-- [ ] **Step 3: Implement** the texts and `pr_lines`. Edit messages in place, with no growth in `hitl.py` or `feature_lane.py`.
+- [x] **Step 3: Implement** the texts and `pr_lines`. Edit messages in place, with no growth in `hitl.py` or `feature_lane.py`.
 
-- [ ] **Step 4: Run** the four `test_accept*.py` files, and in parallel `test_feature_lane.py`, `test_agent_step.py`, `test_auto_merge.py` and the test files that quote a changed message (`grep -rln "reset it first\|commit them, or edit the plan\|Commit or remove the changes" agentflow/tests`). Expected: PASS. Then ruff, the gate and the numstat check.
+- [x] **Step 4: Run** the four `test_accept*.py` files, and in parallel `test_feature_lane.py`, `test_agent_step.py`, `test_auto_merge.py` and the test files that quote a changed message (`grep -rln "reset it first\|commit them, or edit the plan\|Commit or remove the changes" agentflow/tests`). Expected: PASS. Then ruff, the gate and the numstat check.
 
-- [ ] **Step 5: Commit** "Tell people how to accept a commit, and list accepted commits in the pull request".
+- [x] **Step 5: Commit** "Tell people how to accept a commit, and list accepted commits in the pull request".
 
 ---
 
@@ -284,11 +284,11 @@ A `finish` step is stale by rules 2 and 3 alone.
 **Files:**
 - Modify: `docs/feature-map.md` (`human-decisions`, `run-control`), `docs/agentflow-playbook.md` §8 (beside "A constraint gate is lifted by a person only"), §10, §12, `ARCHITECTURES.md` §5 and §9, `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py`, `docs/large-files.md` if a count changed
 
-- [ ] **Step 1: Write the docs.** `human-decisions` gains the two flags and `accept.py`. Playbook §12 gains one row, "A stop refuses a commit you made", with the command, the refusals and "pause, commit, resume" for a working run. Say that a late commit costs a verify and a review, and that it turns auto-merge off. Part 2's `--no-edit-needed` is not mentioned.
-- [ ] **Step 2: Bump the version** to the next minor above `main`'s (`3.110` today) in both files, and move the `[Unreleased]` entries under it.
-- [ ] **Step 3: Run** `PYTEST agentflow/tests/test_feature_map.py agentflow/tests/test_packaging.py`, the four `test_accept*.py` files, ruff, the gate and `bin/agentflow validate` (`0 warnings`). Expected: all pass.
-- [ ] **Step 4: Security review.** Give the `security-auditor` agent the branch diff and the spec's Safety section. Fix each confirmed finding with a failing test first, then run its test files again.
-- [ ] **Step 5: Commit** "Document accepting commits and bump the version". Do not push or open a pull request unless asked. CI runs the full suite there.
+- [x] **Step 1: Write the docs.** `human-decisions` gains the two flags and `accept.py`. Playbook §12 gains one row, "A stop refuses a commit you made", with the command, the refusals and "pause, commit, resume" for a working run. Say that a late commit costs a verify and a review, and that it turns auto-merge off. Part 2's `--no-edit-needed` is not mentioned.
+- [x] **Step 2: Bump the version** to the next minor above `main`'s (`3.110` today) in both files, and move the `[Unreleased]` entries under it.
+- [x] **Step 3: Run** `PYTEST agentflow/tests/test_feature_map.py agentflow/tests/test_packaging.py`, the four `test_accept*.py` files, ruff, the gate and `bin/agentflow validate` (`0 warnings`). Expected: all pass.
+- [x] **Step 4: Security review.** Give the `security-auditor` agent the branch diff and the spec's Safety section. Fix each confirmed finding with a failing test first, then run its test files again.
+- [x] **Step 5: Commit** "Document accepting commits and bump the version". Do not push or open a pull request unless asked. CI runs the full suite there.
 
 ## Not covered by a test
 

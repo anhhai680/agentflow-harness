@@ -1,10 +1,32 @@
-"""The CI section of a pull request's body, from the run's events. Pure: it reads nothing but what it is given."""
+"""The sections of a pull request's body for CI, the target-branch merge and a person's commits, from the run's events.
+Pure: it reads nothing but what it is given."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
 from agentflow import integrations
+from agentflow.accept_rules import pr_lines
+
+
+def history_sections(events: list[dict]) -> list[tuple[str, list[str]]]:
+    """`(title, lines)` for what reached the branch other than by the run's own steps; a section with no lines is left
+    out by the caller."""
+    return [("Merge from the target branch", sync_lines(events)), ("Commits a person accepted", pr_lines(events))]
+
+
+def sync_lines(events: Sequence[dict]) -> list[str]:
+    """What the runner brought in from the target branch: the tip, any conflicts and how they were resolved, the gates."""
+    lines = []
+    for e in events:
+        if e["type"] != "base_synced":
+            continue
+        files = f"; conflicts resolved in {', '.join(f'`{p}`' for p in e['conflicts'])}" if e.get("conflicts") else ""
+        gates = f"; gates: {e['gates']}" if e.get("gates") else ""
+        lines.append(f"- `origin/{e.get('branch')}` at `{str(e.get('target'))[:12]}` merged as `{str(e.get('sha'))[:12]}`"
+                     f"{files}{gates}")
+        lines += [f"  - {' '.join(str(n).split())}" for n in e.get("notes") or []]
+    return lines
 
 
 def ci_lines(events: Sequence[dict]) -> list[str]:

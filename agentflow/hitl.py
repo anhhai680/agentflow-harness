@@ -860,9 +860,9 @@ def _way_on(run: Run, kind: str, key: str, has_questions: bool, cfg: Config, tim
     if kind == "budget_exceeded":
         return (f"`agentflow approve {run.id} {key}` goes on with one more budget's worth of spend, then asks again "
                 f"(add `--budget <usd>` to set the limit yourself); {reject}")
-    if kind == "guard_violation":
-        return (f"Revert or fix the files yourself, then `agentflow approve {run.id} {key}` restarts the step in a "
-                f"fresh session (the runner checks the tree again first); {reject}")
+    if kind in ("guard_violation", "dirty_tree"):
+        return (f"Revert or remove the changes, then `agentflow approve {run.id} {key}` rechecks the tree and goes on. "
+                f"To keep them, commit them and `agentflow approve {run.id} {key} --accept-commits <HEAD sha>`; {reject}")
     if kind == "gate_failed":
         return f"Fix the cause, then `agentflow approve {run.id} {key}` runs the gates again; {reject}"
     if kind == "blocked_repeat":
@@ -914,8 +914,6 @@ def _way_on(run: Run, kind: str, key: str, has_questions: bool, cfg: Config, tim
     if kind == "finding_untracked":
         return (f"Some findings could not be filed as issues or work items.`agentflow approve {run.id} {key}` ships them as "
                 f"text in the pull request; `agentflow retry {run.id} {key}` files the ones still unfiled; {reject}")
-    if kind == "dirty_tree":
-        return f"Commit or remove the changes yourself, then `agentflow approve {run.id} {key}` runs the step again; {reject}"
     if kind == CONFORMANCE_FAILED:
         return _conformance_way_on(run, key, cfg)
     if kind == "preflight_failed":

@@ -7,7 +7,7 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
-## [3.113] - 2026-12-25
+## [3.114] - 2026-12-25
 
 ### Added
 
@@ -20,6 +20,20 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 - `validate` accepts `ci.auto_merge` and `ci.keep_mergeable` on a GitLab forge.
 - The revert rate also counts GitLab's `This reverts merge request !N`, which names no sha.
+
+## [3.113] - 2026-12-25
+
+### Added
+
+- You can accept your own commits in a run's work tree, so a hand fix or a merge of the target branch unblocks a stopped run: `--accept-commits <HEAD sha>` on `approve`, `answer`, `retry`, `reject` and `resume`, or the prompt those commands show on a terminal. A forbidden file no stop asked for also needs `--accept-forbidden <path>`. Accepting passes no gate, constraint or review: finished verify and review steps run again (a review skipped earlier has its condition decided again), auto-merge is skipped, and the pull request lists the accepted commits. The flag prints the list of what it accepts, and the dashboard's command leaves forbidden files for you to name.
+
+### Changed
+
+- `approve`, `answer`, `retry`, `reject` and `resume` now refuse a run that holds a commit nobody accepted, where they could go on before, and the dashboard's actions other than Pause and Cancel answer 409 with the command to run.
+
+### Fixed
+
+- A `git replace` ref in a run's work tree can no longer hide a commit from the runner's list of the commits it did not make.
 
 ## [3.112] - 2026-12-25
 
