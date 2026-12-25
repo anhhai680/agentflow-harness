@@ -1,6 +1,6 @@
-"""Claims and the other commands on a GitLab repository (issue-280, Design §7 and §9; issue-282, C5): a claim push
-starts no pipeline, "is it merged?" reads the merged merge requests, `sync-prs` and the worktree cleanup stand aside,
-and a dry run names a merge request."""
+"""Claims and the other commands on a GitLab repository (issue-280, Design §7 and §9; issue-282, C5, C6 and §8): a claim
+push starts no pipeline, "is it merged?" reads the merged merge requests, `sync-prs` with no run says nothing is wrong,
+the worktree cleanup asks no host but the run's own, and a dry run names a merge request."""
 
 from __future__ import annotations
 
@@ -28,8 +28,7 @@ from agentflow import (
 from agentflow.conditions import evaluate, make_ctx
 from agentflow.flow import main
 from agentflow.forge import HostError
-from agentflow.integrations import GITLAB_KINDS, GITLAB_NO_SYNC, Hosts
-from agentflow.state import list_runs, runs_root
+from agentflow.integrations import GITLAB_KINDS, Hosts
 from agentflow.tests import fake_gitlab
 from agentflow.tests.fake_gitlab import FakeGitLab
 
@@ -249,16 +248,13 @@ def sync_prs(flow_repo, *flags: str) -> int:
 
 @pytest.mark.parametrize("flags", [(), ("--dry-run",), ("--json",)])
 @pytest.mark.parametrize("kind", GITLAB_KINDS)
-def test_sync_prs_refuses(kind, flags, flow_repo, served, monkeypatch, capsys):
+def test_sync_prs_with_nothing_to_do(kind, flags, flow_repo, served, monkeypatch, capsys):
     connect(kind)
     fake_origin(monkeypatch, URLS[kind])
     flow_repo.configure({"ci": {"keep_mergeable": ["feature"]}}, autopilot=True)
-    assert sync_prs(flow_repo, *flags) == 2
-    said = capsys.readouterr()
-    assert (said.out, said.err) == ("", GITLAB_NO_SYNC + "\n")
+    assert sync_prs(flow_repo, *flags) == 0
+    assert capsys.readouterr().err == ""
     assert served.requests == []
-    assert not (runs_root(flow_repo.root) / "pr_sync.lock").exists()
-    assert list_runs(flow_repo.root) == []
 
 
 @pytest.mark.parametrize("kind", GITLAB_KINDS)
@@ -274,19 +270,24 @@ def test_sync_prs_with_no_lane_listed_is_as_before(kind, flow_repo, monkeypatch,
 # --------------------------------------------------------------------------- worktree cleanup
 
 
-@pytest.mark.parametrize("source", ["run", "pack"])
-@pytest.mark.parametrize("kind", GITLAB_KINDS)
-def test_cleanup_leaves_the_worktree(kind, source, flow_repo, gh, served, monkeypatch):
-    connect(kind)
-    run = done_run(flow_repo, monkeypatch, pr_url=URLS[kind].removesuffix(".git") + "/-/merge_requests/3")
-    run.emit("pr_merged", url=run.state["pr_url"], head=gitops.head(tree_of(run)))  # a merge already known
+@pytest.mark.parametrize("run_forge, pack_forge", [
+    *[(kind, "github") for kind in GITLAB_KINDS],
+    *[("github", kind) for kind in GITLAB_KINDS],
+    ("gitlab", "gitlab_enterprise"),
+])
+def test_cleanup_asks_no_other_host(run_forge, pack_forge, flow_repo, gh, served, monkeypatch):
+    pr_url = "https://github.com/fabrikam/app/pull/3"
+    if run_forge in GITLAB_KINDS:
+        pr_url = URLS[run_forge].removesuffix(".git") + "/-/merge_requests/3"
+    run = done_run(flow_repo, monkeypatch, pr_url=pr_url)
+    run.emit("pr_merged", url=pr_url, head=gitops.head(tree_of(run)))  # a merge already known
+    monkeypatch.setattr(config_trust, "run_hosts", lambda _run: Hosts(run_forge, run_forge))
     cfg = flow_repo.cfg
-    if source == "run":
-        monkeypatch.setattr(config_trust, "run_hosts", lambda _run: Hosts(kind, kind))
-    else:
-        fake_origin(monkeypatch, URLS[kind])
+    if pack_forge in GITLAB_KINDS:
+        connect(pack_forge)
+        fake_origin(monkeypatch, URLS[pack_forge])
         cfg = flow_repo.configure()
-        assert cfg.hosts == Hosts(kind, kind)
+    assert cfg.hosts.forge == pack_forge
     for trigger in ("after_merge", "sweep", "archived"):
         assert worktree_cleanup_run.clean(cfg, flow_repo.root, run, trigger, True) == ""
     assert worktree_cleanup_run.sweep(cfg, flow_repo.root) == []

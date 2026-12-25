@@ -158,8 +158,6 @@ BACKLOG = {"work_source": {"kind": "backlog", "path": "backlog.yml"}}  # claims 
 LATER = [
     ("autonomy.residual_findings", {"autonomy": {"residual_findings": "issue"}},
      "must be human or carry on a GitLab forge: filing findings as GitLab issues is not available in this version yet"),
-    ("ci.keep_mergeable", {"ci": {"keep_mergeable": ["bug"]}},
-     "must be empty on a GitLab forge: keeping GitLab merge requests mergeable is not available in this version yet"),
     ("backlog.claim_ref", BACKLOG,
      "must be branch on a GitLab forge: GitLab does not document that it keeps refs/agentflow/claims over git"),
 ]
@@ -181,10 +179,11 @@ def test_what_a_later_slice_builds_is_an_error(flow_repo, monkeypatch, kind, on,
 
 @pytest.mark.parametrize("on", [True, False])
 @pytest.mark.parametrize("kind", KINDS)
-def test_auto_merge_is_no_error(flow_repo, monkeypatch, kind, on):
-    patch = {**on_gitlab(flow_repo, monkeypatch, kind), "ci": {"auto_merge": ["bug"]}}
+def test_auto_merge_and_keep_mergeable_are_no_error(flow_repo, monkeypatch, kind, on):
+    patch = {**on_gitlab(flow_repo, monkeypatch, kind), "ci": {"auto_merge": ["bug"], "keep_mergeable": ["bug"]}}
     user(**{kind: {"enabled": on, "connections": [GOOD[kind]]}})
-    assert errors_at(issues(flow_repo, patch), "ci.auto_merge") == []
+    found = issues(flow_repo, patch)
+    assert errors_at(found, "ci.auto_merge") == errors_at(found, "ci.keep_mergeable") == []
 
 
 @pytest.mark.parametrize("path, patch, message", LATER)

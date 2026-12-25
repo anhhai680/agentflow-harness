@@ -406,7 +406,7 @@ MERGE_LATE = "{url} did not complete within {minutes} minutes: {host} may still 
 - Consumes: `GitLabForge.pr_merge_state`, `config_trust.run_hosts(run) -> Hosts`, the fake's store.
 - Produces: nothing new.
 
-- [ ] **Step 1: Write the failing tests** in `test_gitlab_pr_sync_run.py`, after the pattern of `test_azure_pr_sync_run.py`. `finished(flow, monkeypatch, served, *, kind="gitlab", patch=None)` is a `feature` run that ended with a ready MR, with `ci.keep_mergeable: [feature]`. Set `ci.poll_s: 0` and don't use the fixture's `clock`.
+- [x] **Step 1: Write the failing tests** in `test_gitlab_pr_sync_run.py`, after the pattern of `test_azure_pr_sync_run.py`. `finished(flow, monkeypatch, served, *, kind="gitlab", patch=None)` is a `feature` run that ended with a ready MR, with `ci.keep_mergeable: [feature]`. Set `ci.poll_s: 0` and don't use the fixture's `clock`.
   - `test_a_conflicting_mr_is_synced`, both kinds: `has_conflicts` is true until the head changes, and `land_on_origin` moved the target on. `run_pass` returns 0; one `pr_sync` record is `done`; its `pr_sync_finished` has `outcome: ok` and the MR's new head; the MR is `opened`; no merge call; `gh` never ran.
   - `test_a_listed_lane_is_still_not_merged_by_the_pass`: `ci.auto_merge` is empty for the run and lists `feature` for the pass. The MR is synced and stays open.
   - `test_what_the_pass_skips`: a draft (`draft`), another head (`head_moved`), no `detailed_merge_status` (`unknown`). No record, no push.
@@ -414,13 +414,13 @@ MERGE_LATE = "{url} did not complete within {minutes} minutes: {host} may still 
   - `test_the_tree_of_a_merge_by_a_person`: a sweep keeps the tree of an open MR (`pr_open`); after the MR is `merged`, a sweep 11 minutes later removes it (`merged`).
   - `test_the_tree_of_the_runs_own_merge` (with `eligible_rates` and `ci.auto_merge: [feature]`): the tree is gone when the run ends, with one `worktree_removed`.
   - `test_cleanup_can_be_off`: with `project.cleanup_worktree_on_merge: false` the merged run keeps its tree.
-- [ ] **Step 2: Change the tests that expect L3.**
+- [x] **Step 2: Change the tests that expect L3.**
   - `test_gitlab_commands.py`: `test_sync_prs_refuses` goes, with its import; `test_sync_prs_with_nothing_to_do` takes its place (a listed lane, no runs, each flag set: exit 0, nothing on stderr, no request).
   - `test_cleanup_leaves_the_worktree` becomes `test_cleanup_asks_no_other_host`: a GitLab run under a GitHub pack; a GitHub run under a GitLab pack; a `gitlab` run under a `gitlab_enterprise` pack. Its assertions stay: the tree is kept, no event, no request, no `gh` call. Correct the module docstring.
   - `test_validate_gitlab.py`: drop the `ci.keep_mergeable` row of `LATER`; Task 4's test also covers `ci.keep_mergeable` now.
-- [ ] **Step 3: Run them.** pytest `test_gitlab_pr_sync_run.py test_gitlab_commands.py test_validate_gitlab.py`. Expected: FAIL with `GITLAB_NO_SYNC` and kept trees.
-- [ ] **Step 4: Implement.** `run_pass` drops its refusal and that sentence of its docstring. `_candidate` replaces the two GitLab conditions with one: when the run's forge or the pack's is in `GITLAB_KINDS`, both must be equal. Delete `GITLAB_NO_SYNC` and `LATER_KEEP_MERGEABLE`, and correct the comments and docstrings that name them. The errors for `autonomy.residual_findings` and `backlog.claim_ref` stay. Remove imports that nothing uses.
-- [ ] **Step 5: Run** the same files, plus `test_pr_sync.py test_worktree_cleanup.py test_azure_pr_sync_run.py`, then ruff and the `portability` gate. Expected: PASS, the last three without edits.
+- [x] **Step 3: Run them.** pytest `test_gitlab_pr_sync_run.py test_gitlab_commands.py test_validate_gitlab.py`. Expected: FAIL with `GITLAB_NO_SYNC` and kept trees.
+- [x] **Step 4: Implement.** `run_pass` drops its refusal and that sentence of its docstring. `_candidate` replaces the two GitLab conditions with one: when the run's forge or the pack's is in `GITLAB_KINDS`, both must be equal. Delete `GITLAB_NO_SYNC` and `LATER_KEEP_MERGEABLE`, and correct the comments and docstrings that name them. The errors for `autonomy.residual_findings` and `backlog.claim_ref` stay. Remove imports that nothing uses.
+- [x] **Step 5: Run** the same files, plus `test_pr_sync.py test_worktree_cleanup.py test_azure_pr_sync_run.py`, then ruff and the `portability` gate. Expected: PASS, the last three without edits.
 
 ---
 

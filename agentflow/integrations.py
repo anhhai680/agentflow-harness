@@ -82,7 +82,6 @@ class Parked:
 
 
 # What is not built for GitLab yet (issue-280, C6): shown whole, never matched by a part of the text.
-GITLAB_NO_SYNC = "Keeping GitLab merge requests mergeable is not available in this version yet."
 GITLAB_NO_ISSUES = "GitLab issues are not available in this version yet; start the run with --task or --module."
 GITLAB_NO_FINDINGS = "Filing findings as GitLab issues is not available in this version yet; use `human` or `carry`."
 GITLAB_HOST_MOVED = ("{run} started on GitLab host {host}, and origin is not on that host now; a run never changes host. "
