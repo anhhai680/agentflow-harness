@@ -384,8 +384,8 @@ class FakeGitLab:
 
   A job with `child` is a trigger job. With `head_of` set and no plan left, a new sha gets one passing job named `test`. A job keeps its id across states and gets a new one after a retry. `GET pipelines/:id/jobs` and `trigger_jobs` give pages of 100. Any request to `jobs/:id/play` or `jobs/:id/retry` is recorded, and leaving the `with` block then fails the test.
 
-- [ ] **Step 1: Extend the fake server,** with a few tests of it in `test_gitlab_pipelines.py`, among them that a request to `play` fails the block. `_create` gives an MR `"head_pipeline": None`. The other users of the fake must pass unedited: `test_gitlab_commands.py`, `test_gitlab_changes.py`, `test_integrations_run_gitlab.py`, `test_tracker_gitlab.py`, `test_gitlab_run.py`.
-- [ ] **Step 2: Write the failing tests of `checks`,** calling the forge over the fake
+- [x] **Step 1: Extend the fake server,** with a few tests of it in `test_gitlab_pipelines.py`, among them that a request to `play` fails the block. `_create` gives an MR `"head_pipeline": None`. The other users of the fake must pass unedited: `test_gitlab_commands.py`, `test_gitlab_changes.py`, `test_integrations_run_gitlab.py`, `test_tracker_gitlab.py`, `test_gitlab_run.py`.
+- [x] **Step 2: Write the failing tests of `checks`,** calling the forge over the fake
 
 ```python
 def test_checks_of_a_tied_pipeline(world):       # job, trigger job and outside status, with the links of Design §3
@@ -400,15 +400,15 @@ def test_a_skipped_pipeline_is_not_ready(world):         # also when the commit 
 
 Also: a 500 while reading the commit is a plain `HostError`, not `ChecksNotReady`; an untied pipeline's jobs are never requested; `trigger_jobs` answering 404 falls back to `bridges`, and any other error doesn't; 101 jobs over two pages; more than 1,000 jobs raise; each wrong shape of the request table raises; a pipeline with the wrong id raises; a child that answers 404 is not in this project, and its jobs are never requested; at most 20 children per call; no path outside `projects/<project>/` is requested, whatever ids or URLs a reply holds.
 
-- [ ] **Step 3: Write the failing tests of `checks_at`:** one test per row of C4's table. Among them:
+- [x] **Step 3: Write the failing tests of `checks_at`:** one test per row of C4's table. Among them:
   - the target branch's sha, which is a parent of the merged results commit, gives `([], [], ("pipeline <id>",))`;
   - an empty or wrong `sha` or `url` makes no request and gives `(None, None)`;
   - each read that fails, a missing connection and a missing token give `(None, None)`, never an exception;
   - commit statuses are never requested, and there is no `pipeline` row.
-- [ ] **Step 4: Run them.** pytest `test_gitlab_pipelines.py test_forge_gitlab.py`. Expected: FAIL
-- [ ] **Step 5: Implement `gitlab_pipelines.py`.** The order of reads: the MR; with no head pipeline, the statuses of its `sha`; otherwise the tie, then the jobs and trigger jobs, then `ChecksNotReady` for `skipped` with no rows, then the statuses, then the children of `children_to_read`. A child's jobs are read only after `GET pipelines/<child>` answered with that id. A 404 is told by `getattr(error, "kind", "") == "not_found"`. The module imports no client, not even for types.
-- [ ] **Step 6: Wire the forge.** `checks` and `checks_at` check `url` before a token is read, as L2's methods do. `Calls.retry` sends `POST pipelines/<id>/retry` with `{}`. Remove `checks` from `LATER`.
-- [ ] **Step 7: Run them again,** with `test_host_seams.py` and the fake's other users from Step 1, then the constraint checks. Expected: PASS
+- [x] **Step 4: Run them.** pytest `test_gitlab_pipelines.py test_forge_gitlab.py`. Expected: FAIL
+- [x] **Step 5: Implement `gitlab_pipelines.py`.** The order of reads: the MR; with no head pipeline, the statuses of its `sha`; otherwise the tie, then the jobs and trigger jobs, then `ChecksNotReady` for `skipped` with no rows, then the statuses, then the children of `children_to_read`. A child's jobs are read only after `GET pipelines/<child>` answered with that id. A 404 is told by `getattr(error, "kind", "") == "not_found"`. The module imports no client, not even for types.
+- [x] **Step 6: Wire the forge.** `checks` and `checks_at` check `url` before a token is read, as L2's methods do. `Calls.retry` sends `POST pipelines/<id>/retry` with `{}`. Remove `checks` from `LATER`.
+- [x] **Step 7: Run them again,** with `test_host_seams.py` and the fake's other users from Step 1, then the constraint checks. Expected: PASS
 
 ---
 

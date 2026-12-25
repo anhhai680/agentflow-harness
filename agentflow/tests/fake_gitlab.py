@@ -1,23 +1,80 @@
 """A loopback GitLab for the tests (issue-279), in the manner of `fake_ado.py`.
 
-It answers what `reply` scripted and, after `serve`, the merge request calls of one project (issue-280, C4) from the
-`mrs` store; anything else is a 404. It records each request, with whether a token came and never its value.
+It answers what `reply` scripted and, after `serve`, the calls of one project from its stores: the merge requests of
+`mrs` (issue-280, C4) and the pipelines that `plan` and `head_of` make (issue-281, "Contracts this module needs").
+Anything else is a 404. It records each request, with whether a token came and never its value.
+
+No test may start or retry a single job: a request for that fails the `with` block when it is left.
 """
 
 from __future__ import annotations
 
+import itertools
 import json
+import re
 import threading
 import time
+from collections import Counter
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping, Sequence
 from urllib.parse import parse_qsl, quote
+
+_ONE_JOB = re.compile(r"/jobs/[^/]+/(?:play|retry)\Z")
+_ACTIVE = ("running", "pending", "preparing", "waiting_for_resource", "scheduled")
 
 
 def env(fake: "FakeGitLab") -> dict[str, str]:
     """The environment that makes `gitlab_http` talk to `fake`: its test seam, and the switch that allows the seam."""
     return {"AGENTFLOW_TESTING": "1", "AGENTFLOW_GITLAB_BASE": fake.url}
+
+
+def job(name: str, status: str = "success", *, allow: bool = False, log: str | bytes = "",
+        child: dict | None = None) -> dict:
+    """One job of a `state`, or one commit status an outside tool posted (which may also hold a `target_url`). `child`
+    is the child pipeline's `state`, which makes this a trigger job; `{}` is a trigger job without a child pipeline."""
+    return {"name": name, "status": status, "allow_failure": allow, "log": log, "child": child}
+
+
+def state(*jobs: dict, status: str = "", statuses: Sequence[dict] = (), sha: str = "",
+          parents: Sequence[str] | None = (), yaml_errors: str | None = None) -> dict:
+    """One moment of a pipeline. `status=""` follows from the jobs. With no job, no `status` and no `yaml_errors` there
+    is no pipeline, only the `statuses`. `sha=""` is the pushed commit; another commit has `parents`, and with None
+    for them GitLab doesn't have it."""
+    return {"jobs": list(jobs), "status": status, "statuses": list(statuses), "sha": sha,
+            "parents": None if parents is None else list(parents), "yaml_errors": yaml_errors}
+
+
+def _is_pipeline(moment: dict | None) -> bool:
+    return moment is not None and bool(moment["jobs"] or moment["status"] or moment["yaml_errors"])
+
+
+def _status_of(moment: dict) -> str:
+    """A pipeline's status, much as GitLab puts it together from its jobs."""
+    if moment["status"]:
+        return moment["status"]
+    if moment["yaml_errors"]:
+        return "failed"
+    words = [one["status"] for one in moment["jobs"]
+             if not (one["allow_failure"] and one["status"] in ("failed", "manual"))]
+    for word in (*_ACTIVE, "failed", "canceled", "manual", "created"):
+        if word in words:
+            return word
+    return "skipped" if words and set(words) == {"skipped"} else "success"
+
+
+@dataclass
+class _Run:
+    """The pipeline of one pushed commit: its moments, of which `at` is the present one. None is "no pipeline"."""
+
+    id: int
+    sha: str
+    moments: list[dict | None]
+    at: int = 0
+
+    @property
+    def moment(self) -> dict | None:
+        return self.moments[self.at]
 
 
 @dataclass
@@ -38,6 +95,32 @@ class FakeGitLab:
         self.port = 0
         self.mrs: list[dict[str, Any]] = []
         self._served: tuple[str, int, int] | None = None
+        # a branch's head, which an MR's `sha` then follows. Without it, that is "a" * 40 and nothing is made up.
+        self.head_of: Callable[[str], str] | None = None
+        self.retried: list[int] = []  # the pipelines a retry was asked for
+        self._plans: list[list[dict | None]] = []
+        self._retries: list[list[dict | None]] = []
+        self._runs: dict[str, _Run] = {}
+        self._numbers = itertools.count(101)
+        self._ids: dict[tuple, int] = {}
+        self._one_job: list[str] = []
+
+    def plan(self, *states: dict | None) -> None:
+        """The moments of the next pushed sha's pipeline; None is "no pipeline". A sha gets its pipeline the first
+        time the merge request shows it. With `head_of` set and no plan left, that is one passing job `test`."""
+        with self._lock:
+            self._plans.append(list(states))
+
+    def after_retry(self, *states: dict) -> None:
+        """What the pipeline that is retried next does from then on."""
+        with self._lock:
+            self._retries.append(list(states))
+
+    def tick(self) -> None:
+        """Each pipeline goes to its next moment; the last one stays."""
+        with self._lock:
+            for run in self._runs.values():
+                run.at = min(run.at + 1, len(run.moments) - 1)
 
     def serve(self, project: str, *, user_id: int = 7, project_id: int = 11) -> None:
         """Answer C4's requests for `project` (its full path; letter case ignored, as GitLab does) and `GET user`."""
@@ -80,10 +163,12 @@ class FakeGitLab:
         project, user_id, project_id = self._served
         if (method, path) == ("GET", "/api/v4/user"):
             return _Reply(200, {"id": user_id}, {})
-        root = f"/api/v4/projects/{quote(project, safe='')}/merge_requests"
+        root = f"/api/v4/projects/{quote(project, safe='')}/"
         if path[: len(root)].lower() != root.lower():
             return None
-        rest = path[len(root):].split("/")[1:]
+        area, *rest = path[len(root):].split("/")
+        if area != "merge_requests":
+            return self._ci(method, area, rest, query)
         if not rest:
             if method == "GET":
                 return _Reply(200, [self._view(mr) for mr in self.mrs
@@ -112,14 +197,146 @@ class FakeGitLab:
         self.mrs.append({**sent, "id": 1000 + iid, "iid": iid, "project_id": project_id, "state": "opened",
                          "draft": sent["title"].startswith("Draft:"), "source_project_id": project_id,
                          "target_project_id": project_id, "author": {"id": user_id}, "sha": "a" * 40,
-                         "has_conflicts": False, "notes": [],
+                         "head_pipeline": None, "has_conflicts": False, "notes": [],
                          "web_url": f"https://elsewhere.invalid/other/-/merge_requests/{iid}"})
         return _Reply(201, self._view(self.mrs[-1]), {})
 
+    def _view(self, mr: dict[str, Any]) -> dict[str, Any]:
+        """A store entry as a reply: an entry that sets `detailed_merge_status` itself keeps it. A sha that has a
+        pipeline shows the present moment of it."""
+        view = {"detailed_merge_status": "draft_status" if mr["draft"] else "mergeable", **mr}
+        if self.head_of is not None:
+            view["sha"] = self.head_of(mr["source_branch"])
+        run = self._run(view["sha"])
+        if run is not None:
+            view["head_pipeline"] = self._shown(run.id, run, run.moment) if _is_pipeline(run.moment) else None
+        return view
+
+    # ------------------------------------------------------------------ pipelines
+
+    def _id(self, *key: object) -> int:
+        if key not in self._ids:
+            self._ids[key] = next(self._numbers)
+        return self._ids[key]
+
+    def _run(self, sha: str) -> _Run | None:
+        """The pipeline of one pushed sha, made the first time it is asked for."""
+        if sha not in self._runs:
+            if self._plans:
+                self._runs[sha] = _Run(self._id("pipeline", sha), sha, self._plans.pop(0))
+            elif self.head_of is not None:
+                self._runs[sha] = _Run(self._id("pipeline", sha), sha, [state(job("test"))])
+        return self._runs.get(sha)
+
+    def _numbered(self, pipeline: int, jobs: Sequence[dict]) -> list[tuple[tuple, int, int | None, dict]]:
+        """(key, job id, child pipeline id, job) of each job. The key is its name, so the id outlives the moment."""
+        seen: Counter[str] = Counter()
+        found = []
+        for one in jobs:
+            seen[one["name"]] += 1
+            key = (pipeline, one["name"], seen[one["name"]])
+            ident = self._id(*key)
+            found.append((key, ident, self._id("child", *key) if one["child"] else None, one))
+        return found
+
+    def _pipelines(self) -> dict[int, tuple[_Run, dict]]:
+        """Each pipeline there is at present, by id, with its moment: the children among them."""
+        found: dict[int, tuple[_Run, dict]] = {}
+        for run in self._runs.values():
+            if not _is_pipeline(run.moment):
+                continue
+            found[run.id] = (run, run.moment)
+            for _, _, child, one in self._numbered(run.id, run.moment["jobs"]):
+                if child is not None:
+                    found[child] = (run, one["child"])
+        return found
+
     @staticmethod
-    def _view(mr: dict[str, Any]) -> dict[str, Any]:
-        """A store entry as a reply: an entry that sets `detailed_merge_status` itself keeps it."""
-        return {"detailed_merge_status": "draft_status" if mr["draft"] else "mergeable", **mr}
+    def _shown(ident: int, run: _Run, moment: dict) -> dict[str, Any]:
+        return {"id": ident, "sha": moment["sha"] or run.sha, "status": _status_of(moment)}
+
+    def _ci(self, method: str, area: str, rest: list[str], query: dict[str, str]) -> _Reply | None:
+        """The pipeline, job and commit requests (called under the lock)."""
+        if area == "repository" and rest[:1] == ["commits"] and method == "GET":
+            return self._commit(rest[1:], query)
+        if area == "jobs" and rest and method == "GET":
+            return self._job(rest)
+        if area != "pipelines" or not rest:
+            return None
+        pipelines = self._pipelines()
+        ident = next((one for one in pipelines if str(one) == rest[0]), None)
+        if ident is None:
+            return None
+        run, moment = pipelines[ident]
+        what = rest[1:]
+        if method == "POST" and what == ["retry"]:
+            return self._retry(ident, run, moment)
+        if method != "GET":
+            return None
+        if not what:
+            return _Reply(200, {**self._shown(ident, run, moment), "yaml_errors": moment["yaml_errors"]}, {})
+        if what not in (["jobs"], ["trigger_jobs"], ["bridges"]):
+            return None
+        rows = []
+        for _, number, child, one in self._numbered(ident, moment["jobs"]):
+            row = {"id": number, "name": one["name"], "status": one["status"], "allow_failure": one["allow_failure"]}
+            trigger = one["child"] is not None
+            if trigger:
+                row["downstream_pipeline"] = None if child is None else self._shown(child, run, one["child"])
+            if trigger == (what != ["jobs"]):
+                rows.append(row)
+        return self._page(rows, query)
+
+    def _commit(self, rest: list[str], query: dict[str, str]) -> _Reply | None:
+        if len(rest) == 1:
+            moments = (run.moment for run in self._runs.values())
+            found = next((one for one in moments if one is not None and one["sha"] == rest[0]), None)
+            if found is None or found["parents"] is None:
+                return None
+            return _Reply(200, {"id": rest[0], "parent_ids": found["parents"]}, {})
+        if rest[1:] != ["statuses"]:
+            return None
+        run = self._runs.get(rest[0])
+        if run is None or run.moment is None:
+            return self._page([], query)
+        # as GitLab does, this lists the pipeline's own jobs too, under their job ids
+        rows = [{"id": number, "name": one["name"], "status": one["status"], "allow_failure": one["allow_failure"],
+                 "target_url": None} for _, number, _, one in self._numbered(run.id, run.moment["jobs"])]
+        seen: Counter[str] = Counter()
+        for one in run.moment["statuses"]:
+            seen[one["name"]] += 1
+            rows.append({"id": self._id("status", run.sha, one["name"], seen[one["name"]]), "name": one["name"],
+                         "status": one["status"], "allow_failure": one.get("allow_failure", False),
+                         "target_url": one.get("target_url")})
+        return self._page(rows, query)
+
+    def _job(self, rest: list[str]) -> _Reply | None:
+        for pipeline, (_, moment) in self._pipelines().items():
+            for _, number, _, one in self._numbered(pipeline, moment["jobs"]):
+                if str(number) != rest[0]:
+                    continue
+                if rest[1:] == ["trace"]:
+                    log = one["log"]
+                    return _Reply(200, log.encode("utf-8") if isinstance(log, str) else log, {})
+                if not rest[1:]:
+                    return _Reply(200, {"id": number, "name": one["name"], "status": one["status"],
+                                        "pipeline": {"id": pipeline}}, {})
+        return None
+
+    def _retry(self, ident: int, run: _Run, moment: dict) -> _Reply:
+        self.retried.append(ident)
+        for key, _, _, one in self._numbered(ident, moment["jobs"]):
+            if one["status"] in ("failed", "canceled"):
+                del self._ids[key]  # a retried job is a new one
+        if self._retries:
+            run.moments, run.at = self._retries.pop(0), 0
+        return _Reply(201, {"id": ident}, {})
+
+    @staticmethod
+    def _page(rows: list[dict], query: dict[str, str]) -> _Reply:
+        page, size = int(query.get("page", 1)), int(query.get("per_page", 20))
+        more = str(page + 1) if page * size < len(rows) else ""
+        return _Reply(200, rows[(page - 1) * size : page * size], {"x-next-page": more})
 
     def __enter__(self) -> "FakeGitLab":
         fake = self
@@ -135,6 +352,8 @@ class FakeGitLab:
                 with fake._lock:
                     fake._requests.append({"method": self.command, "path": path, "query": query,
                                            "token": "PRIVATE-TOKEN" in self.headers, "body": payload})
+                    if _ONE_JOB.search(path):
+                        fake._one_job.append(f"{self.command} {path}")
                 scripted = fake._take(self.command, path, query, payload)
                 body = scripted.body
                 if body is None:
@@ -175,3 +394,5 @@ class FakeGitLab:
             self._server.server_close()
         if self._thread is not None:
             self._thread.join()
+        if self._one_job:
+            raise AssertionError(f"a request to start or retry a single job: {', '.join(self._one_job)}")
