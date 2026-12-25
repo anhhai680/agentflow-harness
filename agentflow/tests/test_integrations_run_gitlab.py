@@ -519,7 +519,8 @@ code = flow.main(["run", "feature", "--module", "demo", "--dry-run"])
 flow.main(["validate"])
 rows = doctor.run_checks(load_config(repo / ".agentflow" / "config.yaml"), repo)
 assert rows[0].name == "integrations"
-names = ("gitlab_auth", "gitlab_http", "gitlab_text", "gitlab_checks", "forge_gitlab", "tracker_gitlab")
+names = ("gitlab_auth", "gitlab_http", "gitlab_text", "gitlab_checks", "gitlab_pipelines",
+         "forge_gitlab", "tracker_gitlab")
 loaded = [name for name in names if "agentflow." + name in sys.modules]
 print("RESULT", code, loaded)
 """

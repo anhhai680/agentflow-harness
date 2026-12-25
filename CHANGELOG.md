@@ -7,6 +7,19 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.112] - 2026-12-25
+
+### Added
+
+- CI on GitLab: a run watches the merge request's pipeline, fixes failed jobs and marks the merge request ready when CI passed on the pushed commit. It never merges.
+- The stop `ci_manual_job`: a pipeline that waits for a manual job stops the run for a person.
+- `verify.evidence: ci` on GitLab.
+- `doctor`'s `gitlab ci config` row.
+
+### Changed
+
+- A GitLab project with no CI now stops as `ci_failed` after `ci.appear_min`.
+
 ## [3.111] - 2026-12-25
 
 ### Fixed

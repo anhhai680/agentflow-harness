@@ -138,7 +138,7 @@ One `GitLabForge` class serves both switches; only its name and connection diffe
 | `checks` | the MR's `head_pipeline`, then its jobs, plus external commit statuses | See "CI". |
 | `checks_at` | the same, only for a pipeline proven to be for that sha | Feeds `verify.evidence: ci`. |
 | `failed_log` | `GET jobs/:id/trace` | Terminal codes and section markers removed; same tail length as today. |
-| `rerun` | `POST pipelines/:id/retry`, once per pipeline | Retries only failed and cancelled jobs. For a failed child pipeline, the child is retried. |
+| `rerun` | `POST pipelines/:id/retry`, once per pipeline | Retries only failed and cancelled jobs. For a failed child pipeline, the child is retried. Not sent when a manual job the run saw waiting has since failed or been cancelled (D32). |
 | `merge` | `PUT merge_requests/:iid/merge` | See "Merging". |
 | `merged_branches`, `branch_merged` | `GET merge_requests?state=merged` | MRs from forks are left out. |
 | `policies`, `requeue`, `publish_wip` | not used | `None`, or `HostError`, as on GitHub. |
@@ -181,14 +181,20 @@ GitLab computes this in the background, so `UNKNOWN` right after a push is norma
 - **Manual jobs (D9, D13).** When a required manual job is all the pipeline is waiting for, the run stops at once with a
   new stop kind, `ci_manual_job`, that names the job. The kind joins `config.NEVER_RESOLVED`: the runner may try to settle
   a `blocked` stop itself, and no agent can start this job. agentflow never starts a manual job, which may be a
-  deployment. After the person starts it and approves the stop, the watch continues.
+  deployment. After the person starts it and approves the stop, the watch continues. The same stop covers a required
+  manual job that blocks a child pipeline (D33), and an optional one that `verify.ci_checks` names (D34).
 - **Child pipelines (D11).** A job that triggers a child pipeline counts as one check. When it fails, its report holds the
   child's failed job logs, one level deep and only for a child in the same project. Anything else is a link. The list
   comes from `pipelines/:id/trigger_jobs`, or `bridges` on servers older than 19.2.
 - **Tying a pipeline to the pushed commit.** A normal MR or branch pipeline carries the pushed sha. A *merged results*
   pipeline (Premium) tests a temporary merge commit, so its sha may differ. It counts only when that commit's
-  `parent_ids` contain the pushed sha. Otherwise it is never evidence.
-- For `verify.evidence: ci`, a named job must be `success`. A failed job with `allow_failure` doesn't meet it.
+  `parent_ids` contain the pushed sha. Otherwise it is never evidence, and it is ignored with `verify.evidence: local`
+  too (D31).
+- **No pipeline.** An MR with no pipeline and no commit status within `ci.appear_min` stops the run as `ci_failed` (D30).
+  With commit statuses but no pipeline, passing ones pass only after `ci.appear_min`, and a failed one is acted on at
+  once (D36).
+- For `verify.evidence: ci`, a named job must be `success`. A failed job with `allow_failure` doesn't meet it. A commit
+  status never meets a name; only a job or trigger job of the head pipeline does (D35).
 - The `verify.ci_paths` floor gains `.gitlab-ci*.yml`, `.gitlab-ci/**` and `.gitlab/ci/**` on a GitLab forge.
 
 **Merging** (only for a lane in `ci.auto_merge`).
@@ -454,11 +460,14 @@ GitLab's docs don't settle these. The developer provides a scratch project on a 
 here (D19). Check 1 needs GitLab Premium. Each check has a safe fallback, so none blocks L0–L2.
 
 1. **Merged results pipelines:** which sha does the pipeline carry, and can the API read that commit's `parent_ids`?
-   *Fallback:* such a pipeline is never evidence.
+   *Fallback:* such a pipeline is never evidence, unless the API shows the pushed commit among its commit's parents.
 2. **Custom refs:** do push, `ls-remote`, fetch and leased delete work on `refs/agentflow/claims/*`?
    *Fallback:* claim branches.
 3. **Commit statuses:** does the list also hold CI jobs? *Fallback:* rows whose id is a known job are dropped.
 4. **Job logs:** does the trace call ever redirect to object storage? *Fallback:* the report says the log couldn't be read.
+
+**Result (2026-12-25): none of the four was run.** L3 is built on the fallbacks (D29). A check run later can only loosen
+one, and its result is recorded here.
 
 ## Boundaries
 
@@ -543,10 +552,18 @@ here (D19). Check 1 needs GitLab Premium. Each check has a safe fallback, so non
 | D26 | Until L3 the `ci` step doesn't watch CI on GitLab: it marks the MR ready, records `ci_not_watched`, and the MR description tells the reviewer to check the pipeline (developer, 2026-12-24). |
 | D27 | Until L5 `autonomy.residual_findings: issue` is a `validate` error on a GitLab forge; use `human` or `carry` (developer, 2026-12-24). |
 | D28 | The claim rules of section 5 (`backlog.claim_ref: branch`, and `ci.skip` on claim pushes) come with L2, not L5 (developer, 2026-12-24). |
+| D29 | L3 is built on the fallbacks of the checks by hand, which were not run (developer, 2026-12-25). |
+| D30 | From L3 on, an MR with no pipeline and no commit status within `ci.appear_min` stops the run as `ci_failed` and stays a draft. L2 marked it ready (developer, 2026-12-25). |
+| D31 | A pipeline that can't be tied to the pushed commit is ignored in both `verify.evidence` modes (developer, 2026-12-25). |
+| D32 | A pipeline isn't retried when a job the run saw waiting as `manual` in it has since failed or been cancelled. The run stops as `ci_failed` naming the job (developer, 2026-12-25). |
+| D33 | A child pipeline blocked by a required manual job stops the run as `ci_manual_job`, one level deep and in the same project (developer, 2026-12-25). |
+| D34 | With `verify.evidence: ci`, an optional manual job named in `verify.ci_checks` counts as required (developer, 2026-12-25). |
+| D35 | With `verify.evidence: ci`, a commit status never meets a name in `verify.ci_checks`, unlike on GitHub and Azure. It still has to pass before the MR is ready (developer, 2026-12-25). |
+| D36 | An MR with commit statuses but no head pipeline passes only after `ci.appear_min` (developer, 2026-12-25). |
 
 D20–D22 come from the macOS and Windows review on 2026-12-23, after the first approval; the developer approved them the
-same day. D23–D25 answer the idea questions of L1 (`agentflow-issue-279.md`), and
-D26–D28 those of L2 (`agentflow-issue-280.md`).
+same day. D23–D25 answer the idea questions of L1 (`agentflow-issue-279.md`), D26–D28 those of L2
+(`agentflow-issue-280.md`), and D29–D36 those of L3 (`agentflow-issue-281.md`, D35–D36 from its API review).
 
 D3–D19 were put to the developer with a recommendation, and each was accepted (grilling, 2026-12-23).
 

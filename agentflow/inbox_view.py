@@ -45,6 +45,7 @@ _STOP_TITLES = {
     "guard_violation": "A guard stopped {label}",
     "gate_failed": "{label}: gates still fail",
     "ci_failed": "CI failed",
+    "ci_manual_job": "CI waits for a manual job",
     "budget_exceeded": "The budget is reached",
     hitl.ENVIRONMENT: "This machine can't run {label}'s gates",
     "preflight_failed": "Preflight failed",

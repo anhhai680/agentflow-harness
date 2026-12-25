@@ -6,7 +6,8 @@ merge request URL is untrusted input: it is checked against the repository's own
 request, and the URL handed back is built from `origin` and the integer `iid` of a reply, never taken from a reply.
 
 `GitLabForge` does nothing at construction. `origin` and the connection are resolved once, on first use, and the token is
-a local of each call. What pipelines (L3) and merging (L4) need raises a fixed text and never returns a made-up result.
+a local of each call. Pipelines are read and retried, and their logs read, through `gitlab_pipelines`. What merging (L4)
+needs raises a fixed text and never returns a made-up result.
 """
 
 from __future__ import annotations
@@ -18,8 +19,28 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import gitlab_auth, gitlab_checks, gitlab_http, gitlab_text, integrations, integrations_run, layers
-from agentflow.forge import GITLAB, Check, CommitChecks, HostError, MergeState, Policy, PrRef, Remote, Requeue
+from agentflow import (
+    gitlab_auth,
+    gitlab_checks,
+    gitlab_http,
+    gitlab_pipelines,
+    gitlab_text,
+    integrations,
+    integrations_run,
+    layers,
+)
+from agentflow.forge import (
+    GITLAB,
+    Check,
+    CommitChecks,
+    HostError,
+    ManualJob,
+    MergeState,
+    Policy,
+    PrRef,
+    Remote,
+    Requeue,
+)
 
 if TYPE_CHECKING:
     from agentflow.config import Config
@@ -321,22 +342,73 @@ class GitLabForge:
     def publish_wip(self, wt: Path, url: str, title: str) -> None:
         raise HostError(NOT_ON_GITLAB)
 
-    # ------------------------------------------------------------------ pipelines (L3) and merging (L4): not built
+    # ------------------------------------------------------------------ pipelines
+
+    def _calls(self, wt: Path) -> tuple[gitlab_pipelines.Calls, str]:
+        """The requests of `gitlab_pipelines`, bound to the project of `origin`, and that project's web URL. Each
+        request is a session of its own."""
+        remote = self._where()[0]
+        root = ["projects", self._project()]
+
+        def get(path: Sequence[str]) -> object:
+            with self._session() as (conn, token):
+                return gitlab_http.get(conn, token, [*root, *path])
+
+        def pages(path: Sequence[str]) -> list[object]:
+            with self._session() as (conn, token):
+                return gitlab_http.pages(conn, token, [*root, *path])
+
+        def trace(job: int) -> tuple[str, bool]:
+            with self._session() as (conn, token):
+                return gitlab_http.trace(conn, token, [*root, "jobs", str(job), "trace"])
+
+        def retry(pipeline: int) -> None:
+            with self._session() as (conn, token):
+                gitlab_http.send(conn, token, "POST", [*root, "pipelines", str(pipeline), "retry"], {})
+
+        return gitlab_pipelines.Calls(get, pages, trace, retry), self._web_path(remote)
 
     def checks(self, wt: Path, url: str) -> list[Check] | None:
-        raise HostError(integrations.GITLAB_NO_CI)
+        iid = self._iid(url)  # refuses another repository's URL before any token is read
+        calls, project_url = self._calls(wt)
+        return gitlab_pipelines.checks(calls, project_url, iid)
 
     def checks_at(self, wt: Path, sha: str, *, url: str = "") -> CommitChecks:
-        return CommitChecks(None, None)  # "couldn't be read": this method never raises
+        """(None, None) for whatever can't be read: this method never raises."""
+        if not isinstance(sha, str) or _SHA.fullmatch(sha) is None:
+            return CommitChecks(None, None)
+        try:
+            iid = self._iid(url)
+            calls, project_url = self._calls(wt)
+            return gitlab_pipelines.checks_at(calls, project_url, iid, sha.lower())
+        except HostError:
+            return CommitChecks(None, None)
+
+    # ------------------------------------------------------------------ logs and retries
 
     def job_of(self, check: Check) -> str | None:
-        return None
+        """The handle of the check's link when it is one this repository's checks have, else None. No token or
+        request."""
+        try:
+            remote = self._remote()
+        except HostError:
+            return None
+        return gitlab_pipelines.handle(self._web_path(remote), check.link)
 
     def failed_log(self, wt: Path, check: Check) -> str:
-        raise HostError(integrations.GITLAB_NO_CI)
+        """Never raises: what can't be read is one line."""
+        try:
+            calls, project_url = self._calls(wt)
+        except HostError as exc:
+            return gitlab_pipelines.no_log(exc)
+        lines = int(self._cfg.context.gate_output_lines)
+        return gitlab_pipelines.failed_log(calls, project_url, self.job_of(check) or "", check.link, lines)
 
-    def rerun(self, wt: Path, checks: Sequence[Check]) -> None:
-        raise HostError(integrations.GITLAB_NO_CI)
+    def rerun(self, wt: Path, checks: Sequence[Check], *, seen_manual: Sequence[ManualJob] = ()) -> None:
+        calls, project_url = self._calls(wt)
+        gitlab_pipelines.rerun(calls, project_url, checks, seen_manual)
+
+    # ------------------------------------------------------------------ merging (L4): not built
 
     def merge(
         self, wt: Path, url: str, sha: str, method: str, title: str, number: int, trailer: str, *, transition: bool = False

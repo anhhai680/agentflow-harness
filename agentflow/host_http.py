@@ -11,9 +11,10 @@ import http.client
 import json
 import re
 import ssl
+import time
 import urllib.error
 import urllib.request
-from typing import Callable, Iterable
+from typing import Any, Callable, Iterable, TypeVar
 from urllib.parse import quote
 
 from agentflow.forge import HostError
@@ -21,9 +22,12 @@ from agentflow.forge import HostError
 TIMEOUT_S = 30
 DEPTH_MAX = 64
 RETRY_AFTER_MAX_S = 60
+ERROR_BODY_MAX = 64 * 1024  # as much of an error reply as `exchange_end` reads
 
 Fail = Callable[[str], HostError]  # called with "refused" (a followed redirect only), "network" or "tls"
 
+_Read = TypeVar("_Read")
+_PIECE = 64 * 1024
 _RETRY_AFTER = re.compile(r"[0-9]{1,6}")
 _REDACTED = "[redacted]"
 
@@ -104,13 +108,11 @@ def _untrusted(exc: BaseException) -> bool:
     return any(isinstance(item, ssl.SSLCertVerificationError) for item in (exc, getattr(exc, "reason", None)))
 
 
-def exchange(
-    request: urllib.request.Request, cap: int, fail: Fail, *, direct: bool = False
-) -> tuple[int, http.client.HTTPMessage, bytes]:
-    """One round trip: (status, headers, body up to `cap` bytes plus one). `direct` ignores the proxy settings.
-    `fail` gets "refused" for a redirect, "tls" for an untrusted certificate and "network" for any other fault. Every
-    fault is raised from outside the `except` that caught it, so no error carries a chained exception that holds a
-    header or a body."""
+def _round_trip(
+    request: urllib.request.Request, fail: Fail, direct: bool, read: Callable[[Any], _Read]
+) -> tuple[int, http.client.HTTPMessage, _Read]:
+    """The part `exchange` and `exchange_end` share: open, apply `read` to the reply whatever its status, close. A
+    fault of either step is what `fail` returns; `read` raises `OSError` for a reply that was cut short."""
     fault: str | None = None
     reply = None
     try:
@@ -123,12 +125,58 @@ def exchange(
         fault = "tls" if _untrusted(exc) else "network"
     if reply is None:
         raise fail(fault or "network")
-    status, headers, body = 0, None, b""
+    status, headers, result = 0, None, None
     try:
         with reply:
-            status, headers, body = reply.status, reply.headers, reply.read(cap + 1)
-    except (OSError, http.client.HTTPException):
+            status, headers, result = reply.status, reply.headers, read(reply)
+    except (OSError, http.client.HTTPException, ValueError):  # ValueError: a chunk size no read accepts
         fault = "network"
     if fault or headers is None:
         raise fail("network")
-    return status, headers, body
+    return status, headers, result
+
+
+def exchange(
+    request: urllib.request.Request, cap: int, fail: Fail, *, direct: bool = False
+) -> tuple[int, http.client.HTTPMessage, bytes]:
+    """One round trip: (status, headers, body up to `cap` bytes plus one). `direct` ignores the proxy settings.
+    `fail` gets "refused" for a redirect, "tls" for an untrusted certificate and "network" for any other fault. Every
+    fault is raised from outside the `except` that caught it, so no error carries a chained exception that holds a
+    header or a body."""
+    return _round_trip(request, fail, direct, lambda reply: reply.read(cap + 1))
+
+
+def _read_end(reply: Any, keep: int, read_max: int, deadline: float) -> tuple[bytes, bool]:
+    """(the last `keep` bytes of what was read, whether the reply ended by itself). `read1` returns what one wait
+    brought, so the clock and the count are looked at between the waits of a slow sender."""
+    kept = bytearray()
+    total = 0
+    while True:
+        piece = reply.read1(min(_PIECE, read_max + 1 - total))  # one byte more tells whether there is more
+        if not piece:
+            if getattr(reply, "length", None):  # `read1`, unlike a chunked read, is silent about a missing rest
+                raise OSError("the reply was cut short")
+            return bytes(kept), True
+        over = total + len(piece) > read_max
+        kept += piece[: read_max - total]
+        total += len(piece)
+        del kept[: max(0, len(kept) - keep)]
+        if over or time.monotonic() >= deadline:
+            return bytes(kept), False
+
+
+def exchange_end(
+    request: urllib.request.Request, keep: int, read_max: int, seconds: float, fail: Fail, *, direct: bool = False
+) -> tuple[int, http.client.HTTPMessage, bytes, bool]:
+    """`exchange`'s round trip, keeping the end of the reply: (status, headers, the last `keep` bytes, whether the reply
+    ended by itself). Reading stops after `read_max` bytes or `seconds` in all, which is no error. A reply whose status
+    isn't 2xx gives its first `ERROR_BODY_MAX` bytes at most, whatever `keep` and `read_max` are."""
+    deadline = time.monotonic() + seconds
+
+    def read(reply: Any) -> tuple[bytes, bool]:
+        if 200 <= reply.status < 300:
+            return _read_end(reply, keep, read_max, deadline)
+        return _read_end(reply, ERROR_BODY_MAX, ERROR_BODY_MAX, deadline)
+
+    status, headers, (body, ended) = _round_trip(request, fail, direct, read)
+    return status, headers, body, ended

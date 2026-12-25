@@ -57,6 +57,11 @@ class MergeTimeout(HostError):
         self.cancelled = bool(cancelled)
 
 
+class ChecksNotReady(HostError):
+    """`checks` has no pipeline that counts yet and can say why: one line for a person, without a full stop. A plain
+    `HostError` says the host could not be read."""
+
+
 @dataclass(frozen=True)
 class MergeState:
     """What the host says about a pull request's merge state, upper-cased (GitHub's words)."""
@@ -72,6 +77,26 @@ class MergeState:
 
 
 @dataclass(frozen=True)
+class ManualJob:
+    """A CI job that nobody has started and that only a person starts (GitLab)."""
+
+    pipeline: int  # the pipeline that holds the job (the child's, for a job of a child)
+    job: int
+    name: str
+    required: bool  # False when the job has `allow_failure`
+    trigger: str = ""  # the trigger job's name, for a job of a child pipeline
+
+
+class ManualJobFailed(HostError):
+    """A manual job that was seen has failed or was cancelled where a retry would run it again. `message` is the whole
+    text of the stop."""
+
+    def __init__(self, message: str, job: ManualJob) -> None:
+        super().__init__(message)
+        self.job = job
+
+
+@dataclass(frozen=True)
 class Check:
     """One CI check of a pull request. `bucket` is `pass`, `fail`, `pending`, `skipping` or `cancel`; `detail` is set
     only on a check the runner judged itself, never on one the host reported."""
@@ -80,6 +105,9 @@ class Check:
     bucket: str
     link: str = ""
     detail: str = ""
+    manual: tuple[ManualJob, ...] = ()  # manual jobs of this check that nobody has started
+    held: bool = False  # pending, and nothing moves it until a person acts
+    allowed: bool = False  # it failed, and the pipeline allows that (its bucket is `skipping`)
 
 
 class CommitChecks(NamedTuple):
@@ -198,8 +226,10 @@ class Forge(Protocol):
 
     def failed_log(self, wt: Path, check: Check) -> str: ...
 
-    def rerun(self, wt: Path, checks: Sequence[Check]) -> None:
-        """Run the given checks again, each distinct run once, in sorted order."""
+    def rerun(self, wt: Path, checks: Sequence[Check], *, seen_manual: Sequence[ManualJob] = ()) -> None:
+        """Run the given checks again, each distinct run once, in sorted order. `seen_manual` is the manual jobs seen so
+        far: GitLab raises `ManualJobFailed` before retrying when one of them would run again; GitHub and Azure Repos
+        ignore it."""
         ...
 
     def merged_branches(self, wt: Path, limit: int) -> set[str]:

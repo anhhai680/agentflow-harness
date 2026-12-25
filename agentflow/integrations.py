@@ -81,8 +81,7 @@ class Parked:
     line: str  # PARKED_LINE[host], a NO_..._CONNECTION_LINE or NO_GITLAB_CONNECTION_LINE[host], verbatim
 
 
-# What L3 to L5 build (issue-280, C6): shown whole, never matched by a part of the text.
-GITLAB_NO_CI = "Reading GitLab pipelines is not available in this version yet."
+# What L4 and L5 build (issue-280, C6): shown whole, never matched by a part of the text.
 GITLAB_NO_MERGE = "Reading merged GitLab merge requests, and merging one, is not available in this version yet."
 GITLAB_NO_SYNC = "Keeping GitLab merge requests mergeable is not available in this version yet."
 GITLAB_NO_ISSUES = "GitLab issues are not available in this version yet; start the run with --task or --module."

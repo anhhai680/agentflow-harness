@@ -235,7 +235,7 @@ ON_FAIL_VALUES = ("block",)
 CONFORMANCE_FAILED = "conformance_failed"  # the audit at `finish` found an obligation with no evidence (`block` mode)
 RECONCILE_CHANGED = "reconcile_changed_conditions"  # a reconcile edit changed which steps of its phase run
 NEVER_RESOLVED = ("budget_exceeded", "phase_approval", "checkpoint", "condition", "max_rounds", "agent_unavailable",
-                  CONFORMANCE_FAILED, RECONCILE_CHANGED, "preflight_failed", "environment",
+                  CONFORMANCE_FAILED, RECONCILE_CHANGED, "preflight_failed", "environment", "ci_manual_job",
                   "new_advisory", "dependency_review_failed",  # a person accepts a head the dependency review stopped
                   "claim_lost",  # a person decides whose claim the backlog item is
                   "merge_failed",  # a person decides what to do with a PR the auto-merge could not merge

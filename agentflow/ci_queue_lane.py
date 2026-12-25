@@ -1,4 +1,5 @@
-"""Queueing the builds of a draft pull request on Azure Repos (`docs/agentflow-issue-158-proposal.md`, section 4).
+"""The `ci` step's Azure Repos polls: queueing the builds of a draft pull request
+(`docs/agentflow-issue-158-proposal.md`, section 4) and recording the policies that are no check.
 
 Azure runs a branch policy's build for a pull request only on its own schedule, and not at all for a draft, so the
 runner asks for it: at each poll of the `ci` step (`queue_builds`) and once for the early draft (`queue_early`). The
@@ -26,12 +27,28 @@ WIP = "[WIP] "
 
 
 class CIQueueLane:
-    """`queue_builds` and `queue_early` for `lanes.Executor`; relies on its `cfg`, `run`, `worktree`, `_forge`,
-    `_pushed_sha`, `_ci_raise` and `_pr_title`."""
+    """`queue_builds`, `queue_early` and `_record_policies` for `lanes.Executor`; relies on its `cfg`, `run`,
+    `worktree`, `_forge`, `_on_azure`, `_pushed_sha`, `_ci_raise` and `_pr_title`."""
 
     cfg: Config
     run: Run
     worktree: Path
+
+    def _record_policies(self, key: str, url: str) -> None:
+        """Azure Repos only: record the non-check policies (`ci_policies`, no reviewer identity) when their list differs
+        from the last one recorded (none counts as empty, so an empty first list records nothing). A failed read
+        records nothing and never stops the run."""
+        if not self._on_azure():
+            return
+        try:
+            listed = self._forge().policies(self.worktree, url)
+        except HostError:
+            return
+        rows = azure_checks.other_rows(listed or [])
+        last = [e for e in self.run.events.read() if e["type"] == "ci_policies"]
+        before = last[-1].get("policies") if last else []
+        if rows != (before if isinstance(before, list) else []):
+            self.run.emit("ci_policies", key=key, sha=self._pushed_sha(), policies=rows)
 
     def queue_builds(self, key: str, url: str) -> Literal["ok", "stopped"]:
         """One poll's queueing for the sha the runner pushed last. "stopped" only when a human is needed: the host

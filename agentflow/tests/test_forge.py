@@ -2,6 +2,8 @@
 
 import ast
 import dataclasses
+import importlib
+import inspect
 import json
 import subprocess
 import sys
@@ -330,6 +332,40 @@ def test_commit_checks_third_field_defaults():
     assert forge.CommitChecks([], None) == forge.CommitChecks([], None, ())
     assert forge.CommitChecks([], None).unproven == ()
     assert forge.CommitChecks([], None, ("ci",)).unproven == ("ci",)
+
+
+def test_a_check_has_no_manual_job_by_default():
+    check = forge.Check("a", "pass")
+    assert (check.manual, check.held, check.allowed) == ((), False, False)
+
+
+def test_manual_job_defaults_to_the_parent_pipeline():
+    assert forge.ManualJob(1, 2, "deploy", True).trigger == ""
+
+
+def test_the_new_errors_are_host_errors():
+    job = forge.ManualJob(1, 2, "deploy", True)
+    error = forge.ManualJobFailed("text", job)
+    assert isinstance(error, forge.HostError) and str(error) == "text" and error.job is job
+    assert issubclass(forge.ChecksNotReady, forge.HostError)
+
+
+@pytest.mark.parametrize(
+    "module, name",
+    [("forge", "Forge"), ("forge_github", "GitHubForge"), ("forge_azure", "AzureForge"), ("forge_gitlab", "GitLabForge")],
+)
+def test_rerun_takes_seen_manual_as_a_keyword(module, name):
+    cls = getattr(importlib.import_module(f"agentflow.{module}"), name)
+    param = inspect.signature(cls.rerun).parameters["seen_manual"]
+    assert (param.kind, param.default) == (inspect.Parameter.KEYWORD_ONLY, ())
+
+
+def test_github_ignores_seen_manual(tmp_path, gh):
+    host = forge.for_repo(tmp_path)
+    checks = [forge.Check("a", "fail", "https://github.com/o/r/actions/runs/30/job/1")]
+    host.rerun(tmp_path, checks)
+    host.rerun(tmp_path, checks, seen_manual=[forge.ManualJob(30, 1, "a", True)])
+    assert _argv(gh) == [["run", "rerun", "30", "--failed"]] * 2
 
 
 def test_policy_and_requeue_defaults():
