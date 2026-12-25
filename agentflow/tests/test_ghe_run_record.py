@@ -13,7 +13,7 @@ from agentflow import config_trust, flow, ghe_auth, integrations_run
 from agentflow.config_trust import GHE_HOST_MOVED, ConfigUntrusted
 from agentflow.integrations import Hosts
 from agentflow.pipeline import RunOptions, start
-from agentflow.state import Run
+from agentflow.state import Run, runs_root
 
 PARAMS = {"module": "demo"}
 OTHER_ORIGIN = "https://github.other.com/fabrikam/app.git"
@@ -146,3 +146,11 @@ def test_config_trust_run_hosts_accepts_ghe(flow_repo, monkeypatch):
     write_ghe_user()
     run = begin(flow_repo, monkeypatch)
     assert config_trust.run_hosts(run) == Hosts("github_enterprise", "github_enterprise")
+
+
+def test_an_unknown_host_fact_is_refused_and_creates_nothing(repo, cfg):
+    Run.create(cfg, repo, "feature", PARAMS)
+    before = sorted(p.name for p in runs_root(repo).iterdir())
+    with pytest.raises(ValueError, match="not a host fact: forge"):  # it would overwrite an event field
+        Run.create(cfg, repo, "feature", PARAMS, host_facts={"forge": "github"})
+    assert sorted(p.name for p in runs_root(repo).iterdir()) == before

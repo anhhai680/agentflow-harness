@@ -25,6 +25,7 @@ from agentflow import forge, layers, pack, token_store
 if TYPE_CHECKING:
     from agentflow.integrations_gitlab import GitLabConnection
 
+SOURCE_NAMES = ("keychain", "file", "env")
 KEYCHAIN_SERVICE = "agentflow-gitlab"
 TOKEN = re.compile(r"[A-Za-z0-9_.-]{1,512}")  # fullmatch, after one trailing "\n" is dropped; no prefix is checked
 SOURCE = re.compile(r"keychain|file|env:[A-Z_][A-Z0-9_]{0,63}")  # fullmatch
@@ -60,6 +61,13 @@ def token_file(conn: GitLabConnection) -> Path:
     """`<user state root>/secrets/gitlab-<hash>.token`: a `path` holds slashes, so the name is a hash of `account`."""
     digest = hashlib.sha256(account(conn).encode("utf-8")).hexdigest()[:32]
     return pack.user_state_root() / "secrets" / f"gitlab-{digest}.token"
+
+
+def source_name(source: str) -> str:
+    """What an event or a doctor row may print for a source: a `SOURCE_NAMES` member. `env:NAME` is `env`."""
+    if source in ("keychain", "file"):
+        return source
+    return "env" if source.startswith("env:") else "keychain"
 
 
 def source_label(source: str) -> str:

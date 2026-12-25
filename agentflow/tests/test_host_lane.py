@@ -4,13 +4,20 @@ cap slot, and carries on by itself when the switch comes back."""
 from __future__ import annotations
 
 from contextlib import contextmanager
+from dataclasses import replace
 
 import pytest
 
 from agentflow import host_lane, integrations_run, lanes, layers, run_cap
 from agentflow.governor_lane import GovernorLane
 from agentflow.host_lane import HostLane
-from agentflow.integrations import NO_GHE_CONNECTION_LINE, GheConnection, Switches
+from agentflow.integrations import (
+    GITLAB_KINDS,
+    NO_GHE_CONNECTION_LINE,
+    NO_GITLAB_CONNECTION_LINE,
+    GheConnection,
+    Switches,
+)
 from test_agent_step import DONE, KEY, run_step
 
 ON = Switches(github=True, azure_devops=True)
@@ -337,3 +344,43 @@ def test_a_pair_without_ghe_never_asks_for_a_connection(monkeypatch, quick, note
     connections(monkeypatch, AssertionError("no GHE connection is needed"))
     run = FakeRun()
     assert Lane(run).hold_for_hosts("build") is True and run.events == []
+
+
+# --- GitLab: the switch of the run's own kind, and a connection that matches (issue-280, Design §8)
+
+GITLAB_ALL_ON = Switches(True, True, True, True, True)
+
+
+def gitlab_connections(monkeypatch: pytest.MonkeyPatch, *answers) -> list[int]:
+    """`integrations_run.gitlab_connection_for` answers each call from `answers` (the last one forever)."""
+    calls: list[int] = []
+
+    def lookup(repo, cfg):
+        calls.append(1)
+        return answers[min(len(calls), len(answers)) - 1]
+
+    monkeypatch.setattr(integrations_run, "gitlab_connection_for", lookup)
+    return calls
+
+
+@pytest.mark.parametrize("kind", GITLAB_KINDS)
+def test_a_gitlab_run_is_held_while_the_switch_is_off(kind, monkeypatch, quick, notes):
+    sequence(monkeypatch, replace(GITLAB_ALL_ON, **{kind: False}), GITLAB_ALL_ON)
+    gitlab_connections(monkeypatch, object())
+    run = FakeRun({"forge": kind, "tracker": kind})
+    assert Lane(run).hold_for_hosts("build") is True
+    assert run.kinds() == ["run_held", "run_hold_ended"]
+    held = {k: v for k, v in run.events[0][1].items() if k != "until"}
+    assert held == {"key": "build/host", "reason": "host_disabled", "host": kind}
+
+
+@pytest.mark.parametrize("kind", GITLAB_KINDS)
+def test_a_gitlab_run_is_held_without_a_connection(kind, monkeypatch, quick, notes):
+    sequence(monkeypatch, GITLAB_ALL_ON)
+    asked = gitlab_connections(monkeypatch, None, None, object())
+    run = FakeRun({"forge": kind, "tracker": kind})
+    assert Lane(run).hold_for_hosts("build") is True
+    assert run.kinds() == ["run_held", "run_hold_ended"] and len(asked) == 3
+    held = {k: v for k, v in run.events[0][1].items() if k != "until"}
+    assert held == {"key": "build/host", "reason": "host_disabled", "host": kind, "cause": "no_connection"}
+    assert notes == [f"build/host is held: {NO_GITLAB_CONNECTION_LINE[kind]}; it carries on by itself."]

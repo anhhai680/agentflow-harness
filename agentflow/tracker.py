@@ -122,7 +122,7 @@ def for_repo(repo: Path | str, cfg: Config | None = None) -> Tracker:
     None (or a stand-in with no `hosts` or `switches`) means GitHub with the default switches. A host whose switch is
     off raises `integrations.HostOff`; Azure Boards with its switch on is `tracker_azure`'s tracker (issue-160), which
     reads its connection and token only at its first call. Every `HostOff` comes before any import of a host module.
-    There is no GitLab tracker yet: with its switch on, a GitLab repository gets a `HostError` that says so. The
+    GitLab with its switch on is `tracker_gitlab`'s placeholder, which calls nothing until GitLab issues are built. The
     GitHub Enterprise branch reads `origin` and the user file, never a token, and raises `HostError` when no connection
     serves the repository; the other branches run no process and read no file. `integrations` is imported here because
     it imports `forge`, which this module imports."""
@@ -145,7 +145,9 @@ def for_repo(repo: Path | str, cfg: Config | None = None) -> Tracker:
     if hosts.tracker in integrations.GITLAB_KINDS:  # before the fall-through: `gh` never stands in for GitLab
         if not getattr(switches, hosts.tracker):
             raise integrations.HostOff(hosts.tracker)
-        raise HostError(integrations.GITLAB_NOT_AVAILABLE)
+        from agentflow import tracker_gitlab
+
+        return tracker_gitlab.UnbuiltGitLabTracker(hosts.tracker)
     if not switches.github:
         raise integrations.HostOff("github")
     from agentflow import tracker_github

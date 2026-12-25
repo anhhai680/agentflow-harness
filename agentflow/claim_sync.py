@@ -454,8 +454,9 @@ def release_run(cfg: Config, run: Run, reason: str) -> None:
     """Release the run's claim (a leased delete on the sha it holds) and record `claim_released` with `reason`.
     Never raises: a failure is `claim_release_failed`, tried again by `release_merged` (the Board's refresh, a CI
     watch, an archive), since an ended run gets no further `sync`. A claim another clone holds now is not the run's
-    to delete: it is recorded as `claim_lost`, and stays. A run on a GitHub `origin` while GitHub is off does not
-    push: the release is owed (`host_write_pending`) and the sweep does it once GitHub is on."""
+    to delete: it is recorded as `claim_lost`, and stays. A run whose forge is off (`github_off`, `ghe_off`,
+    `gitlab_off`) does not push: the release is owed (`host_write_pending`) and the sweep does it once the host is
+    on."""
     row = _row(run.refresh())
     if row is None or row.get("released"):
         return
@@ -468,6 +469,11 @@ def release_run(cfg: Config, run: Run, reason: str) -> None:
         return
     if integrations_run.ghe_off(cfg, run.repo, run):
         integrations_run.owe(run, "github_enterprise", "claim_release", item, reason=reason)
+        return
+    if integrations_run.gitlab_off(cfg, run.repo, run):
+        from agentflow import config_trust  # here: it imports config, which imports this module's callers
+
+        integrations_run.owe(run, config_trust.run_hosts(run).forge, "claim_release", item, reason=reason)
         return
     held = _run_claim(run, row)
     repo = Path(run.repo)
@@ -593,7 +599,8 @@ def release_merged(cfg: Config, repo: Path, fetch: bool = False) -> list[str]:
     try:
         repo = Path(repo)
         git_on = (backlog_path(cfg.work_source) is not None and not integrations_run.github_off(cfg)
-                  and not integrations_run.ghe_off(cfg, repo))  # no push while off
+                  and not integrations_run.ghe_off(cfg, repo)
+                  and not integrations_run.gitlab_off(cfg, repo))  # no push while off
         if not git_on and cfg.hosts.tracker != "azure_boards":
             return released
         runs = _candidates(repo)

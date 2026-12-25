@@ -81,16 +81,24 @@ class Parked:
     line: str  # PARKED_LINE[host], a NO_..._CONNECTION_LINE or NO_GITLAB_CONNECTION_LINE[host], verbatim
 
 
-GITLAB_NOT_AVAILABLE = "GitLab runs are not available in this version yet."  # in every GitLab line until L2
+# What L3 to L5 build (issue-280, C6): shown whole, never matched by a part of the text.
+GITLAB_NO_CI = "Reading GitLab pipelines is not available in this version yet."
+GITLAB_NO_MERGE = "Reading merged GitLab merge requests, and merging one, is not available in this version yet."
+GITLAB_NO_SYNC = "Keeping GitLab merge requests mergeable is not available in this version yet."
+GITLAB_NO_ISSUES = "GitLab issues are not available in this version yet; start the run with --task or --module."
+GITLAB_NO_FINDINGS = "Filing findings as GitLab issues is not available in this version yet; use `human` or `carry`."
+GITLAB_HOST_MOVED = ("{run} started on GitLab host {host}, and origin is not on that host now; a run never changes host. "
+                     "Put origin back, or cancel the run and start a new one.")
+GITLAB_NO_CONFIG = "This run's config could not be loaded, so its GitLab connection is unknown; nothing was sent."
 
 # The only texts for these cases (C8), used by validate, doctor, run, queue, the dashboard and init.
 PARKED_LINE: dict[str, str] = {
     "github": "This repository uses GitHub (off). Turn it on in Your settings → Integrations.",
     "azure_devops": "This repository uses Azure DevOps (off). Turn it on in Your settings → Integrations.",
     "github_enterprise": "This repository uses GitHub Enterprise (off). Turn it on in Your settings → Integrations.",
-    "gitlab": f"This repository uses GitLab (off). Set gitlab.enabled: true in your user config. {GITLAB_NOT_AVAILABLE}",
+    "gitlab": "This repository uses GitLab (off). Set gitlab.enabled: true in your user config.",
     "gitlab_enterprise": ("This repository uses GitLab Enterprise (off). Set gitlab_enterprise.enabled: true in your "
-                          f"user config. {GITLAB_NOT_AVAILABLE}"),
+                          "user config."),
 }
 NO_CONNECTION_LINE = (
     "Azure DevOps is on, but no connection matches this repository. Add one in Your settings → Integrations."
@@ -101,9 +109,9 @@ NO_GHE_CONNECTION_LINE = (
 )
 NO_GITLAB_CONNECTION_LINE: dict[str, str] = {
     "gitlab": ("GitLab is on, but no connection matches this repository. Add one under gitlab.connections in your "
-               f"user config. {GITLAB_NOT_AVAILABLE}"),
+               "user config."),
     "gitlab_enterprise": ("GitLab Enterprise is on, but no connection matches this repository. Add one under "
-                          f"gitlab_enterprise.connections in your user config. {GITLAB_NOT_AVAILABLE}"),
+                          "gitlab_enterprise.connections in your user config."),
 }
 BOTH_OFF = "At least one integration must stay on."
 AZURE_VULN_LANE = "the vuln lane needs GitHub (Dependabot and its advisories); remove vuln from lanes on Azure Repos."

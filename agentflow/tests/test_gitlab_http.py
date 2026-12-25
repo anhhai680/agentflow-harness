@@ -1,4 +1,5 @@
-"""`gitlab_http`: the one HTTPS client for GitLab, read-only, against `fake_gitlab` (issue-279, C6 and Design §7).
+"""`gitlab_http`: the one HTTPS client for GitLab, against `fake_gitlab` (issue-279, C6 and Design §7; its writes are
+issue-280, C2).
 
 It runs on Windows too: it needs a loopback server and nothing else.
 """
@@ -12,7 +13,7 @@ import urllib.error
 
 import pytest
 
-from agentflow import gitlab_http, host_http
+from agentflow import gitlab_http, gitlab_text, host_http
 from agentflow.gitlab_http import GitLabError
 from agentflow.integrations_gitlab import GitLabConnection
 from agentflow.tests import fake_gitlab
@@ -77,7 +78,7 @@ def test_the_contract():
 def test_a_call(fake):
     fake.reply("GET", PROJECT, 200, {"id": 7})
     assert get(["projects", "fabrikam/platform"], query={"a": "b c"}) == {"id": 7}
-    assert fake.requests == [{"method": "GET", "path": PROJECT, "query": "a=b%20c", "token": True}]
+    assert fake.requests == [{"method": "GET", "path": PROJECT, "query": "a=b%20c", "token": True, "body": None}]
 
 
 @pytest.mark.parametrize("conn", [CONN, GitLabConnection(0, "gitlab_enterprise", "gitlab.contoso.com", "fabrikam",
@@ -311,5 +312,95 @@ def test_a_reply_that_echoes_the_token_is_redacted(fake):
     assert gitlab_http.redact(f"a {SENTINEL} b", SENTINEL) == "a [redacted] b"
 
 
-def test_there_is_no_way_to_write():
+def test_send_is_the_only_way_to_write():
     assert not {"post", "put", "patch", "delete", "request"} & {name.lower() for name in vars(gitlab_http)}
+    assert callable(gitlab_http.send)
+    assert gitlab_http.PLAIN_FIELDS == ("source_branch", "target_branch")
+
+
+MRS = ["projects", "fabrikam/platform", "merge_requests"]
+MRS_PATH = PROJECT + "/merge_requests"
+
+
+def send(method="POST", body=None):
+    return gitlab_http.send(CONN, SENTINEL, method, MRS, {"squash": True} if body is None else body)
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT"])
+def test_send(fake, method):
+    fake.reply(method, MRS_PATH, 201, {"iid": 4})
+    assert send(method, {"squash": True, "milestone_id": 7}) == {"iid": 4}
+    assert fake.requests == [{"method": method, "path": MRS_PATH, "query": "", "token": True,
+                              "body": {"squash": True, "milestone_id": 7}}]
+
+
+def test_send_headers(monkeypatch):
+    monkeypatch.delenv("AGENTFLOW_GITLAB_BASE", raising=False)
+    seen = record(monkeypatch)
+    send()
+    [(request, _)] = seen
+    assert {name.lower(): value for name, value in request.header_items()} == {
+        "private-token": SENTINEL, "accept": "application/json", "user-agent": "agentflow",
+        "content-type": "application/json"}
+
+
+@pytest.mark.parametrize("status", [200, 204])
+def test_send_returns_none_for_an_empty_reply(fake, status):
+    fake.reply("PUT", MRS_PATH, status)
+    assert send("PUT") is None
+
+
+def test_send_keeps_the_text(fake):
+    fake.reply("POST", MRS_PATH, 201, {})
+    send(body={"description": gitlab_text.safe("é 🎉\r\nb"), "source_branch": "flow/é", "target_branch": "main"})
+    assert fake.requests[0]["body"] == {"description": "é 🎉\r\nb", "source_branch": "flow/é", "target_branch": "main"}
+
+
+@pytest.mark.parametrize("value", ["raw", None, 1.5, {"a": 1}, ["x"], b"x"])
+def test_send_refuses_other_values_before_any_request(fake, value):
+    with pytest.raises(ValueError) as caught:
+        gitlab_http.send(CONN, SENTINEL, "POST", MRS, {"description": value})
+    assert "description" in str(caught.value) and repr(value) not in str(caught.value) and fake.requests == []
+
+
+@pytest.mark.parametrize("method", ["GET", "DELETE", "post"])
+def test_send_refuses_other_methods_before_any_request(fake, method):
+    with pytest.raises(ValueError):
+        send(method)
+    assert fake.requests == []
+
+
+def test_send_retries_a_429_once_with_the_same_body(fake, monkeypatch):
+    waited = sleeps(monkeypatch)
+    fake.reply("POST", MRS_PATH, 429, {}, {"Retry-After": "2"})
+    fake.reply("POST", MRS_PATH, 201, {"iid": 4})
+    assert send() == {"iid": 4}
+    assert waited == [2] and [r["body"] for r in fake.requests] == [{"squash": True}, {"squash": True}]
+
+
+@pytest.mark.parametrize("status, kind", [(500, "server"), (409, "conflict")])
+def test_send_is_not_repeated_after_an_error(fake, status, kind):
+    fake.reply("POST", MRS_PATH, status, {}, {"Retry-After": "0"})
+    error = error_of(send)
+    assert (error.kind, error.status) == (kind, status)
+    assert len(fake.requests) == 1
+
+
+def test_send_is_not_repeated_after_a_network_fault(monkeypatch):
+    opened: list = []
+
+    def fails(request, timeout):
+        opened.append(request)
+        raise urllib.error.URLError(OSError("reset"))
+
+    monkeypatch.setattr(host_http, "_opener", lambda direct: types.SimpleNamespace(open=fails))
+    assert error_of(send).kind == "network"
+    assert len(opened) == 1
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_send_never_follows_a_redirect(fake, status):
+    with FakeGitLab() as elsewhere:
+        fake.reply("POST", MRS_PATH, status, None, {"Location": elsewhere.url + "stolen"})
+        assert error_of(send).kind == "moved"
+        assert len(fake.requests) == 1 and elsewhere.requests == []

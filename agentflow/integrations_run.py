@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 import os
 import subprocess
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -23,6 +24,7 @@ from agentflow.integrations_gitlab import GitLabConnection
 if TYPE_CHECKING:
     from agentflow.config import Config
     from agentflow.state import Run
+    from agentflow.tracker import Tracker
 
 _ORIGINS: dict[Path, str | None] = {}  # the `origin` URL of each repository path asked about, None for no origin
 _GIT_TIMEOUT_S = 10
@@ -160,13 +162,15 @@ def parked(cfg: Config, repo: Path) -> Parked | None:
     return found if isinstance(found, Parked) else None
 
 
-def start_line(cfg: Config, repo: Path) -> str | None:
-    """The line that refuses a start for `repo`, or None: `parked`'s line, whatever its host, else
-    `GITLAB_NOT_AVAILABLE` for a GitLab pair, which has no runs yet. It raises what `parked` raises."""
+def start_line(cfg: Config, repo: Path, params: Mapping[str, object] | None = None) -> str | None:
+    """The line that refuses a start for `repo`, or None: `parked`'s line, whatever its host, else `GITLAB_NO_ISSUES`
+    for a GitLab pair whose `params` name an `issue`, which it cannot read yet. It raises what `parked` raises."""
     found = parked(cfg, repo)
     if found is not None:
         return found.line
-    return integrations.GITLAB_NOT_AVAILABLE if cfg.hosts.forge in integrations.GITLAB_KINDS else None
+    if cfg.hosts.forge in integrations.GITLAB_KINDS and (params or {}).get("issue") not in (None, ""):
+        return integrations.GITLAB_NO_ISSUES
+    return None
 
 
 # --------------------------------------------------------------------------- owed writes (a host that is off)
@@ -233,6 +237,28 @@ def ghe_off(cfg: Config, repo: Path, run: Run | None = None) -> bool:
         return True
 
 
+def gitlab_off(cfg: Config, repo: Path, run: Run | None = None) -> bool:
+    """`ghe_off` for a GitLab forge (the `run`'s recorded pair, else `cfg`'s): its writes are owed when `cfg`'s switch
+    for the pair's kind is off, or when no connection of the user file serves `repo`'s `origin`
+    (`gitlab_connection_for`, read live). A user file that cannot be read counts as off. It reads no token."""
+    if run is not None:
+        from agentflow import config_trust  # here: it imports config, which imports this module
+
+        hosts = config_trust.run_hosts(run)
+    else:
+        hosts = getattr(cfg, "hosts", integrations.GITHUB_ONLY)
+    if hosts.forge not in integrations.GITLAB_KINDS:
+        return False
+    if not getattr(getattr(cfg, "switches", integrations.DEFAULT_SWITCHES), hosts.forge):
+        return True
+    pinned = copy.copy(cfg)
+    pinned.hosts = hosts
+    try:
+        return gitlab_connection_for(Path(repo), pinned) is None
+    except layers.LayerError:
+        return True
+
+
 def owe(run: Run, host: str, what: str, target: str, **extra: str) -> None:
     """Record `host_write_pending` for a write to `host` that is off, once: a write already owed (no later
     `host_write_done`) is not recorded again. Raises nothing the event log does not."""
@@ -241,6 +267,16 @@ def owe(run: Run, host: str, what: str, target: str, **extra: str) -> None:
         return
     run.emit("host_write_pending", host=host, what=what, target=target, **extra)
     _touch_mark(Path(run.repo))
+
+
+def tracker_unbuilt(run: Run, host: Tracker, what: str) -> bool:
+    """True when `host` writes nothing yet (its class sets `unbuilt`), so the caller skips the write named `what`. The
+    first skip of a run is recorded as `tracker_unsupported`; later ones are not."""
+    if not getattr(host, "unbuilt", False):
+        return False
+    if not any(e.get("type") == "tracker_unsupported" for e in run.events.read()):
+        run.emit("tracker_unsupported", tracker=host.name, what=what)
+    return True
 
 
 def _mark_path(repo: Path) -> Path:
@@ -311,10 +347,12 @@ def _do(cfg: Config, run: Run, event: dict) -> None:
         label = str(event.get("label") or cfg.issues.in_progress_label)
         from agentflow import config_trust  # here: it imports config, which imports this module
 
-        github = copy.copy(cfg)
-        # the write is the host it was owed to whatever the pack names now: GitHub Enterprise on the run's own pair
-        github.hosts = config_trust.run_hosts(run) if event.get("host") == integrations.GHE else integrations.GITHUB_ONLY
-        tracker.for_repo(run.repo, github).remove_label(run.repo, target, label)
+        owed_to = copy.copy(cfg)
+        # the write is the host it was owed to whatever the pack names now: GitHub Enterprise and GitLab on the run's
+        # own pair
+        own_pair = event.get("host") in (integrations.GHE, *integrations.GITLAB_KINDS)
+        owed_to.hosts = config_trust.run_hosts(run) if own_pair else integrations.GITHUB_ONLY
+        tracker.for_repo(run.repo, owed_to).remove_label(run.repo, target, label)
         if not any(e.get("type") == "issue_released" for e in run.events.read()):
             run.emit("issue_released", issue=target, label=label)
     else:
@@ -333,7 +371,8 @@ def _settle(cfg: Config, repo: Path, on: Switches) -> tuple[int, bool]:
         for event in integrations.pending(run.events.read()):
             host = event.get("host")
             if (host not in integrations.HOSTS or not getattr(on, str(host))
-                    or (host == integrations.GHE and ghe_off(live, run.repo, run))):  # no connection: no attempt
+                    or (host == integrations.GHE and ghe_off(live, run.repo, run))  # no connection: no attempt
+                    or (host in integrations.GITLAB_KINDS and gitlab_off(live, run.repo, run))):
                 owed = True
                 continue
             key = (host, event.get("what"), event.get("target"))

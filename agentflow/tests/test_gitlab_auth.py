@@ -226,6 +226,11 @@ def test_without_a_home_directory_the_file_source_raises_its_own_error(monkeypat
     assert err.kind == "missing" and err.fix
 
 
+def test_source_name():
+    assert gitlab_auth.SOURCE_NAMES == ("keychain", "file", "env")
+    assert [gitlab_auth.source_name(s) for s in ("keychain", "file", "env:GL_PAT")] == ["keychain", "file", "env"]
+
+
 def test_source_label_repeats_no_bad_value():
     assert gitlab_auth.source_label("keychain") == "the keychain (agentflow-gitlab)"
     assert gitlab_auth.source_label("file") == "the token file"

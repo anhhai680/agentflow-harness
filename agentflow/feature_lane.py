@@ -101,7 +101,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from agentflow import (backlog_file, backlog_writes, carry, constraint, cross_review, finding_issues, forge, overlays,
-                       park, pin_lane, precedent, route, sizing, sources, tracker, verification, vuln, waves)
+                       park, pin_lane, pr_ci_lines, precedent, route, sizing, sources, tracker, verification, vuln, waves)
 from agentflow.autonomy import (
     AUTO_BY, FORBIDDEN, GUARD_KIND, PRECEDENT_BY, Resolver, as_finding, blocking_of, finding_line, queues)
 from agentflow.commit_checks import foreign_commits, runner_head
@@ -1709,10 +1709,6 @@ def _sync_lines(events: list[dict]) -> list[str]:
     return lines
 
 
-def _ci_lines(events: list[dict]) -> list[str]:
-    return [f"- round {e.get('round')}: {e.get('note')}" for e in events if e["type"] == "ci_round"]
-
-
 def _issue_link(state: dict, run_id: str, key: str, finding: dict) -> str:
     """` ([#N](url))` for a finding filed as a GitHub issue (`residual_findings: issue`), ` (filed as [AB#N](url))` for
     one filed as an Azure Boards work item, "" for one that is not. Only a URL that is an issue's or a work item's own
@@ -1964,7 +1960,7 @@ def render_pr_body(run: Run, plan: str | None = None, *, early: bool = False, cf
         _section("Precedents applied", _precedent_lines(events)) if _precedent_lines(events) else None,
         _section("Stops the runner settled", _runner_settled(events)),
         _section("Merge from the target branch", _sync_lines(events)) if _sync_lines(events) else None,
-        _section("CI", _ci_lines(events)),
+        _section("CI", pr_ci_lines.ci_lines(events)),
         _section("Findings left open", _open_findings(state, events, run.id)),
         PR_FOOTER,
     ]
