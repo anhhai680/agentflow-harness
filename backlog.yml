@@ -660,3 +660,29 @@ items:
     title: "GitHub issue #281"
     status: done
     issue: 281
+  - id: settings-coverage
+    title: "Settings coverage: every config key is on the Settings page, and CI fails the PR that forgets one"
+    lane: feature
+    status: ready
+    spec: docs/specs/agentflow-settings-coverage.md
+    notes: "Read-only rows and the catch-all, one group per host (GitHub, Azure DevOps, GitLab), the stricter test_invariants.py checks. Plan and review with security-and-hardening: the dashboard sends more than today."
+  - id: connect-hosts-h1
+    title: "Connect hosts H1: say which repositories need a connection"
+    lane: feature
+    status: ready
+    spec: docs/specs/agentflow-connect-hosts.md
+    notes: "Spec Rollout H1: host_setup.py, the Integrations list, the doctor warning for an unconfigured Enterprise host, linked badges."
+  - id: connect-hosts-h2
+    title: "Connect hosts H2: connect GitHub Enterprise with one form and one button"
+    lane: feature
+    status: ready
+    spec: docs/specs/agentflow-connect-hosts.md
+    depends_on: [connect-hosts-h1]
+    notes: "Spec Rollout H2: host_connect.py, POST /api/user-config/connect, the failure texts. Try it by hand on a real Enterprise Server before it ships. Plan and review with security-and-hardening and security-auditor (tokens)."
+  - id: connect-hosts-h3
+    title: "Connect hosts H3: connect Azure DevOps by token or Azure CLI sign-in"
+    lane: feature
+    status: ready
+    spec: docs/specs/agentflow-connect-hosts.md
+    depends_on: [connect-hosts-h2]
+    notes: "Spec Rollout H3: the Azure sign-in choice, checks and defaults. Try it by hand on a real organization before it ships. Plan and review with security-and-hardening and security-auditor (tokens). GitLab follows in issue #284."

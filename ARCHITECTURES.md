@@ -844,7 +844,7 @@ uvx ruff@0.17.4 check .
 |---|---|
 | add an import | keep it stdlib or `pyyaml`; no third-party dependency |
 | touch any engine file | keep project names out (`test_portability.py`) |
-| add or change a config key | add a Settings field or `_PROTECTED_KEYS` entry, the `validate` checks, a `test_config_edit.py` case and a playbook §14 line, all in the same change |
+| add or change a config key | add a Settings field or `_PROTECTED_KEYS` entry, the `validate` checks, a `test_config_edit.py` case and a playbook §14 line, all in the same change; the spec's "Settings page" section decides the field first (CLAUDE.md, "Invariants") |
 | drop or reword text in `agentflow/prompts/*.md` | add a `Retired` entry to `pack_fix.py` |
 | change user-visible behaviour | add a line under `## [Unreleased]` in `CHANGELOG.md` |
 | change guards, agents, config_trust, safeio, workspace, pack, layers, detect, init, pack_fix or brief | plan and review it with the `security-and-hardening` skill and the `security-auditor` agent |
