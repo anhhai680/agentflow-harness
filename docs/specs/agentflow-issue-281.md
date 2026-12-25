@@ -8,7 +8,7 @@ Module `issue-281`, from GitHub issue #281. It is slice **L3** of the approved [
 ("the GitLab spec": §4 "CI", §8, "Checks by hand", and D9–D11, D13, D19, D26). That spec settles what is built. This one
 settles how L3 fits the code at `3cd69f2f`, where the line numbers come from. D1–D6 are the answers to the six idea
 questions, D7–D11 were taken as settled with them, and D12–D30 are derived from the issue, the GitLab spec and the code.
-D31–D37 come from the API review, which left two questions open.
+D31–D37 come from the API review, and D38–D39 are the developer's answers to the two questions it left open.
 
 In short:
 
@@ -17,7 +17,7 @@ In short:
 - A pipeline counts only when the API proves that it tested the commit the runner pushed. Anything else is ignored.
 - When only a required manual job is left, the run stops as `ci_manual_job` and names the job. agentflow never starts a
   manual job, and never retries a pipeline when that could start one again.
-- `verify.evidence: ci` works on GitLab.
+- `verify.evidence: ci` works on GitLab. Only a job of the MR's pipeline can meet a name, never a commit status (D38).
 - A GitLab project with no CI used to end with a ready MR. It now stops as `ci_failed` (D2).
 - Merging (L4) and issues (L5) are still refused.
 
@@ -117,7 +117,7 @@ it:
 | The MR | Result |
 |---|---|
 | a tied head pipeline | one check per job, trigger job and commit status, then the `pipeline` check if Design §2 asks for it |
-| no head pipeline, some commit statuses | the statuses' checks (Q2 asks when they may pass) |
+| no head pipeline, some commit statuses | the statuses' checks; passing ones pass only after `ci.appear_min` (D39) |
 | neither | `None`; the stop is "GitLab reported no pipeline for `<url>` after `<n>` minutes. If the project has one, check that the token's role may see pipelines." |
 | a pipeline that doesn't count | `ChecksNotReady` |
 | anything that can't be read, or has the wrong shape | another `HostError` |
@@ -125,14 +125,14 @@ it:
 A name has its unprintable characters removed and is cut to 200 characters, as `ci_evidence` does. Every comparison of
 names uses that form. A name that is empty after that is a wrong shape.
 
-**C4. `Forge.checks_at(wt, sha, *, url="") -> CommitChecks` on GitLab** never raises. `statuses` is always `[]` or None:
-the commit statuses are rows of `check_runs` (Design §8).
+**C4. `Forge.checks_at(wt, sha, *, url="") -> CommitChecks` on GitLab** never raises. `statuses` is always `[]` or None,
+and the commit statuses are not rows of `check_runs` either (D38, Design §8). `checks_at` doesn't read them.
 
 | Case | Result |
 |---|---|
-| the MR's `sha` is `sha`, and its head pipeline is tied | `(rows, [])` |
-| the MR's `sha` is `sha`, and there is no head pipeline | the commit statuses' rows, or `([], [])` |
-| the head pipeline isn't tied, or the MR's `sha` is another commit | `([], [], ("pipeline <id>",))`, with no status rows |
+| the MR's `sha` is `sha`, and its head pipeline is tied | `(rows, [])`: one row per job and trigger job |
+| the MR's `sha` is `sha`, and there is no head pipeline | `([], [])` |
+| the head pipeline isn't tied, or the MR's `sha` is another commit | `([], [], ("pipeline <id>",))` |
 | the same, with no head pipeline | `([], [])` |
 | `sha` or `url` isn't usable (nothing is requested), or any read fails | `(None, None)`, which `judge` reads as pending |
 
@@ -250,6 +250,7 @@ value:
 | `_seen_manual() -> tuple[ManualJob, ...]` | every job of the run's `ci_manual_seen` events |
 | `_manual_wait(key, url, checks) -> Literal["no", "again", "stopped"]` | cases 2 and 3 of Design §4: `again` on the first poll that shows one, `stopped` once the stop is raised |
 | `_note_allowed(key, checks) -> None` | writes `ci_allowed_failures` |
+| `_awaits_pipeline(checks, waited_min) -> bool` | D39: True when `job_of` knows none of the checks and `waited_min` is below `ci.appear_min`; `_wait` then doesn't pass yet |
 
 **What this changes in L2's contracts** (`agentflow-issue-280.md`):
 
@@ -310,6 +311,11 @@ network error while reading the commit stays a plain `HostError`.
 `skipped` and no jobs, which `[ci skip]` causes, is the same, with that as its reason. GitLab hides `head_pipeline` from a
 token that can't view pipelines, so the stop also says to check the token's role.
 
+**Statuses but no pipeline** (D39). The statuses are then the checks. A failed one is acted on at once. Passing ones count
+as not settled until `ci.appear_min`, measured from the start of each wait, so a pipeline that appears late is still
+watched. A project that uses only outside tools waits that long on each push, and then passes. `ci_lane` tells this case
+without a new `Check` field: `job_of` knows none of the checks (C12).
+
 An MR that conflicts with its target may get no pipeline, or may still show the pipeline of an older push. The existing
 conflict path of `_wait` handles both: `ChecksNotReady` doesn't skip it (C2).
 
@@ -331,8 +337,9 @@ One check per job, named like the job, in the GitLab spec's buckets:
   child isn't an unstarted job: it shows its child's status, and Design §4 looks into the child.
 - **Commit statuses** of the pushed commit follow the same table. A row whose id is a known job is dropped. So is a row
   whose status is none of `pending`, `running`, `success`, `failed`, `canceled` and `skipped`. Next to a head
-  pipeline, a status left from another pipeline of the same commit can only hold the MR back in `checks`, never pass it. Q1
-  asks what it means for `verify.evidence: ci`, and Q2 what statuses mean without a head pipeline.
+  pipeline, a status left from another pipeline of the same commit can only hold the MR back in `checks`, never pass it. A
+  status never meets a name in `verify.ci_checks` (D38). Without a head pipeline, passing statuses pass only after
+  `ci.appear_min` (D39).
 - **Same name twice:** each row counts. All must pass.
 - **The `pipeline` check.** The pipeline's own status is a second opinion. If every row is good but the pipeline is neither
   `success` nor `skipped`, one more check named `pipeline` carries the pipeline's bucket. A pipeline with no rows at all
@@ -349,7 +356,7 @@ Every link is built from `origin` and integer ids:
 | a job | `<project>/-/jobs/<id>` |
 | a trigger job | `<project>/-/pipelines/<parent id>#trigger-<job id>` |
 | `pipeline` | `<project>/-/pipelines/<id>` |
-| a commit status | its `target_url`, only if it is plain `https`, printable and at most 500 characters |
+| a commit status | its `target_url`, only if it is plain `https`, printable, at most 500 characters and not a link `job_of` reads |
 
 The evidence path rebuilds a `Check` from its name and link alone, so the link has to say which log to read. `ci_evidence`
 cuts a link at 200 characters, and a cut link could name another job. So `checks_at` leaves a longer link out, and the
@@ -444,7 +451,7 @@ so the loop ends.
 
 ### 8. Evidence from CI
 
-`checks_at` returns one row per job for `ci_evidence.judge`, which stays as it is:
+`checks_at` returns one row per job and trigger job for `ci_evidence.judge`, which stays as it is:
 
 | GitLab status | `status` | `conclusion` |
 |---|---|---|
@@ -452,7 +459,10 @@ so the loop ends.
 | `failed`, `canceled`, `skipped` | `completed` | the same word, which never passes |
 | anything else | the same word | none, so it is pending |
 
-- The app is `gitlab-ci`. Commit statuses go into the same list with the app `status` (but see Q1).
+- The app is `gitlab-ci`.
+- Commit statuses are not rows (D38): only a job or trigger job of the head pipeline can meet a name. Statuses still have
+  to pass before the MR is ready. A pack that names an outside tool's check gets `ci_evidence_missing`, and the full local
+  run stands in for it. This differs from GitHub and Azure, and can be loosened after check 3.
 - A pack names a job exactly as GitLab shows it, so a parallel job is `test 1/3`.
 - A failed job with `allow_failure` is `failed` here, so it never meets the evidence (D7).
 - An untied pipeline ends as `ci_evidence_missing` with its number in `unproven`. The existing full local run then stands
@@ -554,6 +564,8 @@ are in the pack yet**.
 | A job name carries Markdown or a quick action into the MR | inline code with backticks removed, one line, then `gitlab_text` |
 | A pipeline in another project is read or retried | every path starts with this project; a child has to be found in it first |
 | An odd or cut reply reads as "passed" | unknown statuses are `pending`, wrong shapes are errors, and the pipeline's own status must agree |
+| A result from another pipeline, or from an outside tool, is taken as evidence | only jobs and trigger jobs of the head pipeline meet a name (D38) |
+| A quick outside status readies the MR before its pipeline shows | passing statuses without a head pipeline wait for `ci.appear_min` (D39) |
 
 ## Commands
 
@@ -614,6 +626,10 @@ def bucket(status: object, allow_failure: bool) -> str:
       the target branch's commit, which is a parent too.
 - [ ] An MR that conflicts and still shows an older push's pipeline takes the conflict path, not a `ci_failed` stop.
 - [ ] An MR with no pipeline and no commit status stops the run as `ci_failed` after `ci.appear_min` and stays a draft.
+- [ ] An MR with passing commit statuses and no head pipeline is marked ready only after `ci.appear_min`, and a pipeline
+      that appears before then is watched. A failed status is acted on at once.
+- [ ] With `verify.evidence: ci`, a commit status never meets a name in `verify.ci_checks`: a pack that names only an
+      outside tool's check gets `ci_evidence_missing` and the full local run.
 - [ ] A pipeline that failed with no jobs gives one failed check, `pipeline`, whose report is GitLab's YAML error.
 - [ ] A pipeline waiting only for a required manual job stops the run as `ci_manual_job` and names the job. The runner
       never settles it, with every `autonomy` setting that would settle a `blocked` stop, even when the pack lists the kind
@@ -647,7 +663,7 @@ None was run before this slice (D1), so L3 uses each fallback. A later check can
 |---|---|
 | 1. Merged results: which sha, and are `parent_ids` readable? | decides at run time: it counts only when the API shows the pushed commit as a parent |
 | 2. Custom refs for claims | nothing; claim branches stay (L5) |
-| 3. Does the status list hold CI jobs? | drops each row whose id is a known job |
+| 3. Does the status list hold CI jobs? | drops each row whose id is a known job, and never takes a status as evidence (D38) |
 | 4. Does the trace call redirect? | says the log couldn't be read, and links the job |
 
 ## For a person to do
@@ -746,32 +762,23 @@ trigger job have when the blocked pipeline is a child?
 | D36 | The reader gets one function to retry a pipeline, not a general write, and paths below this project only. | It then can't start a job or reach another project (D8, D20). |
 | D37 | A log that runs into a limit gives what was read, and says that its end is missing. | Part of a log is more use than an error. |
 
+**Answers to the API review's questions** (developer, 2026-12-25). Both come from the same gap: check 3 wasn't run, so
+agentflow can't tell a commit status that an outside tool posted from a job of another pipeline for the same commit.
+
+| # | Decision | Why |
+|---|---|---|
+| D38 | On GitLab a commit status never meets a name in `verify.ci_checks`. Only a job or trigger job of the head pipeline does. Statuses still have to pass before the MR is ready. | Otherwise a result from the wrong pipeline could be taken as evidence (D9). The cost is one full local run when a pack names an outside tool's check. It can be loosened after check 3. |
+| D39 | An MR with commit statuses but no head pipeline passes only after `ci.appear_min`. A failed status is acted on at once. | A passing status can arrive before GitLab shows the pipeline. A project with only outside tools can still finish. |
+
 ## Open Questions
 
-The checks by hand and the security paths are tasks for a person, not open decisions. The API review left two questions.
-Both come from the same gap: check 3 wasn't run, so agentflow can't tell a commit status that an outside tool posted from a
-job of another pipeline for the same commit.
+None. The checks by hand and the security paths are tasks for a person, not open decisions.
 
-1. **Q1 — May a commit status meet a name in `verify.ci_checks`?** Design §8 puts statuses into the evidence, but D9 says
-   that only the head pipeline counts. If the head pipeline has no job `test` and an older pipeline of the same commit had
-   one, its status could meet the name.
-   - **A (recommended): no.** Only a job or trigger job of the head pipeline meets a name. Statuses still have to pass
-     before the MR is ready. A pack that names an outside tool's check gets `ci_evidence_missing`, and the full local run
-     stands in for it. `checks_at` then returns no status rows. It can be loosened after check 3.
-   - B: yes, as on GitHub and Azure. An outside tool can be named, and a job of another pipeline for the same commit can meet
-     a name.
-2. **Q2 — When may an MR with commit statuses but no head pipeline pass?** D2 stops an MR that has neither. It doesn't say
-   what happens when an outside tool posts a passing status seconds after the push, before GitLab shows the pipeline, or
-   when the token can't see pipelines.
-   - **A (recommended): only after `ci.appear_min`.** Until then the statuses count as "not settled yet", so a pipeline that
-     appears late is still watched. A project that uses only outside tools waits that long, 5 minutes by default, on each
-     push. A failed status is acted on at once. `ci_lane` can tell the case without a new field: `job_of` knows none of
-     the checks.
-   - B: as soon as all of them pass, as on GitHub. An MR can then be marked ready before its pipeline has started.
-   - C: never. The run stops as `ci_failed` after `ci.appear_min`, so a project that has only outside tools can't finish a
-     run on GitLab.
+**Resolved (2026-12-25, API review, each as recommended)**
+
+- **Q1 — Commit statuses as evidence.** No status meets a name in `verify.ci_checks`; only jobs and trigger jobs of the head pipeline do (D38; C4, Design §2 and §8).
+- **Q2 — Statuses without a head pipeline.** Passing statuses pass only after `ci.appear_min`; a failed one is acted on at once (D39; C3, C12, Design §1 and §2).
 
 ## Next step
 
-The answers to Q1 and Q2 go into C3, C4, Design §2 and §8. After a person's approval of this spec: `writing-plans` with
-`security-and-hardening` (lane: feature).
+After a person's approval of this spec: `writing-plans` with `security-and-hardening` (lane: feature).

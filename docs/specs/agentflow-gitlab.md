@@ -191,7 +191,10 @@ GitLab computes this in the background, so `UNKNOWN` right after a push is norma
   `parent_ids` contain the pushed sha. Otherwise it is never evidence, and it is ignored with `verify.evidence: local`
   too (D31).
 - **No pipeline.** An MR with no pipeline and no commit status within `ci.appear_min` stops the run as `ci_failed` (D30).
-- For `verify.evidence: ci`, a named job must be `success`. A failed job with `allow_failure` doesn't meet it.
+  With commit statuses but no pipeline, passing ones pass only after `ci.appear_min`, and a failed one is acted on at
+  once (D36).
+- For `verify.evidence: ci`, a named job must be `success`. A failed job with `allow_failure` doesn't meet it. A commit
+  status never meets a name; only a job or trigger job of the head pipeline does (D35).
 - The `verify.ci_paths` floor gains `.gitlab-ci*.yml`, `.gitlab-ci/**` and `.gitlab/ci/**` on a GitLab forge.
 
 **Merging** (only for a lane in `ci.auto_merge`).
@@ -555,10 +558,12 @@ one, and its result is recorded here.
 | D32 | A pipeline isn't retried when a job the run saw waiting as `manual` in it has since failed or been cancelled. The run stops as `ci_failed` naming the job (developer, 2026-12-25). |
 | D33 | A child pipeline blocked by a required manual job stops the run as `ci_manual_job`, one level deep and in the same project (developer, 2026-12-25). |
 | D34 | With `verify.evidence: ci`, an optional manual job named in `verify.ci_checks` counts as required (developer, 2026-12-25). |
+| D35 | With `verify.evidence: ci`, a commit status never meets a name in `verify.ci_checks`, unlike on GitHub and Azure. It still has to pass before the MR is ready (developer, 2026-12-25). |
+| D36 | An MR with commit statuses but no head pipeline passes only after `ci.appear_min` (developer, 2026-12-25). |
 
 D20–D22 come from the macOS and Windows review on 2026-12-23, after the first approval; the developer approved them the
 same day. D23–D25 answer the idea questions of L1 (`agentflow-issue-279.md`), D26–D28 those of L2
-(`agentflow-issue-280.md`), and D29–D34 those of L3 (`agentflow-issue-281.md`).
+(`agentflow-issue-280.md`), and D29–D36 those of L3 (`agentflow-issue-281.md`, D35–D36 from its API review).
 
 D3–D19 were put to the developer with a recommendation, and each was accepted (grilling, 2026-12-23).
 
