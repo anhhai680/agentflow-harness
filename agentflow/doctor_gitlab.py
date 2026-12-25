@@ -17,7 +17,6 @@ from agentflow import (
     forge,
     git_auth,
     git_network,
-    gitlab_merge,
     gitops,
     integrations,
     integrations_run,
@@ -251,7 +250,7 @@ def gitlab_git_row(repo: Path, conn: GitLabConnection) -> Check:
 def gitlab_merge_row(cfg: Config, conn: GitLabConnection, token: str, project: str) -> Check:
     """`gitlab merge settings`: can the runner merge this project's merge requests with `ci.merge_method`? It reads the
     project, writes nothing and never fails. It can't see whether the token may merge into the target."""
-    from agentflow import gitlab_http
+    from agentflow import gitlab_http, gitlab_merge  # both load gitlab_text: never while GitLab is off
 
     name = "gitlab merge settings"
     method = auto_merge.method(cfg)

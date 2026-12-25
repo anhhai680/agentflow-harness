@@ -9,8 +9,8 @@ import re
 from collections.abc import Mapping
 from typing import NamedTuple
 
+from agentflow import gitlab_text
 from agentflow.auto_merge import MERGE_METHODS
-from agentflow.gitlab_text import Safe, safe
 
 
 class Misfit(NamedTuple):
@@ -88,15 +88,16 @@ def merge_message(title: str, number: int, trailer: str) -> str:
     return f"{subject}\n\n{trailer}" if trailer else subject
 
 
-def merge_body(project: Mapping[str, object], method: str, sha: str, message: str) -> dict[str, Safe | bool]:
+def merge_body(project: Mapping[str, object], method: str, sha: str,
+               message: str) -> dict[str, gitlab_text.Safe | bool]:
     """The merge call's whole body (Design §3), for a project and a method that fit."""
-    body: dict[str, Safe | bool] = {
-        "sha": safe(sha.lower()), "should_remove_source_branch": False, "squash": method == "squash"}
+    body: dict[str, gitlab_text.Safe | bool] = {
+        "sha": gitlab_text.safe(sha.lower()), "should_remove_source_branch": False, "squash": method == "squash"}
     # with `ff` GitLab makes no merge commit, so a squash has only its own message
     if method == "merge" or (method == "squash" and project["merge_method"] != "ff"):
-        body["merge_commit_message"] = safe(message)
+        body["merge_commit_message"] = gitlab_text.safe(message)
     if method == "squash":
-        body["squash_commit_message"] = safe(message)
+        body["squash_commit_message"] = gitlab_text.safe(message)
     return body
 
 
