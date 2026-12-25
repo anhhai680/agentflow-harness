@@ -100,6 +100,8 @@ def test_a_gitlab_run_with_a_file_token_finishes(flow_repo, monkeypatch):
         assert status == "done", run.state["waiting"]
         [mr] = served.mrs
         assert mr["draft"] is False and mr["state"] == "opened"
+        assert len([e for e in run.events.read() if e["type"] == "ci_watching"]) == 1
+        assert any(r["path"].endswith("/jobs") for r in served.requests)  # its passing pipeline was read
 
 
 def test_shell_command_uses_git_for_windows_sh(tmp_path):

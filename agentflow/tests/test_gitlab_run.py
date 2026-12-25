@@ -222,10 +222,44 @@ def authed_remote(flow, monkeypatch):
         yield
 
 
+WATCHED = [gitlab_fixture.TOKEN_ENV, "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"]
+
+
+def watch_agent_env(monkeypatch) -> None:
+    """Have the fake agent record each of `WATCHED` that is set in its environment."""
+    monkeypatch.setenv("AGENTFLOW_FAKE_ENV", ",".join(["PATH", *WATCHED]))
+
+
+def assert_no_token(flow, run, served, argvs: list[list[str]], *, token_files: list[Path]) -> None:
+    """The token is in no file but `token_files`, and in no commit, argv, event, request, agent or gate environment."""
+    state_root = Path(os.environ["XDG_STATE_HOME"])
+    holders = [path for root in (state_root, flow.root, flow.origin) for path in root.rglob("*")
+               if path.is_file() and holds_token(path.read_bytes().decode("utf-8", "replace"))]
+    assert holders == token_files
+    assert not holds_token(run_git(flow.origin, "log", "--all", "-p"))  # objects are compressed on disk
+    assert any("PATH=" in text for text in state_files())  # the `env` gate ran and its log is among these files
+    assert argvs and not holds_token(*argvs)
+    events = run.events.read()
+    assert events and not holds_token(json.dumps(events, default=str))
+    requests = [(r["path"], r["query"], r["body"]) for r in served.requests]
+    assert requests and not holds_token(*requests)
+
+    calls = flow.calls()
+    assert calls
+    for call in calls:
+        assert not holds_token(json.dumps(call, default=str))
+        assert "PATH" in call["env"] and not set(WATCHED) & set(call["env"])
+    logs = [path for path in state_root.rglob("envdump.log") if path.is_file()]
+    assert logs
+    for log in logs:
+        names = {line.split("=", 1)[0] for line in log.read_text(encoding="utf-8", errors="replace").splitlines()}
+        assert "PATH" in names and gitlab_fixture.TOKEN_ENV not in names
+        assert not [name for name in names if name.startswith(GIT_VARS)]
+
+
 @pytest.mark.parametrize("case", ["env", "file", "seam"])
 def test_a_run_leaks_no_token(flow_repo, monkeypatch, served, case):
-    watched = [gitlab_fixture.TOKEN_ENV, "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"]
-    monkeypatch.setenv("AGENTFLOW_FAKE_ENV", ",".join(["PATH", *watched]))  # the fake agent records these if set
+    watch_agent_env(monkeypatch)
     argvs: list[list[str]] = []
     if case == "file":
         with _recording(monkeypatch, argvs):
@@ -238,30 +272,8 @@ def test_a_run_leaks_no_token(flow_repo, monkeypatch, served, case):
     assert status == "done", run.state["waiting"]
     assert_ready(served)
 
-    state_root = Path(os.environ["XDG_STATE_HOME"])
-    holders = [path for root in (state_root, flow_repo.root, flow_repo.origin) for path in root.rglob("*")
-               if path.is_file() and holds_token(path.read_bytes().decode("utf-8", "replace"))]
-    token_files = [gitlab_auth.token_file(integrations_run.gitlab_connection_for(flow_repo.root, flow_repo.cfg))]
-    assert holders == (token_files if case == "file" else [])
-    assert not holds_token(run_git(flow_repo.origin, "log", "--all", "-p"))  # objects are compressed on disk
-    assert any("PATH=" in text for text in state_files())  # the `env` gate ran and its log is among these files
-    assert argvs and not holds_token(*argvs)
-    events = run.events.read()
-    assert events and not holds_token(json.dumps(events, default=str))
-    requests = [(r["path"], r["query"], r["body"]) for r in served.requests]
-    assert requests and not holds_token(*requests)
-
-    calls = flow_repo.calls()
-    assert calls
-    for call in calls:
-        assert not holds_token(json.dumps(call, default=str))
-        assert "PATH" in call["env"] and not set(watched) & set(call["env"])
-    logs = [path for path in state_root.rglob("envdump.log") if path.is_file()]
-    assert logs
-    for log in logs:
-        names = {line.split("=", 1)[0] for line in log.read_text(encoding="utf-8", errors="replace").splitlines()}
-        assert "PATH" in names and gitlab_fixture.TOKEN_ENV not in names
-        assert not [name for name in names if name.startswith(GIT_VARS)]
+    files = [gitlab_auth.token_file(integrations_run.gitlab_connection_for(flow_repo.root, flow_repo.cfg))]
+    assert_no_token(flow_repo, run, served, argvs, token_files=files if case == "file" else [])
 
 
 def test_a_run_calls_no_gh(flow_repo, monkeypatch, served):

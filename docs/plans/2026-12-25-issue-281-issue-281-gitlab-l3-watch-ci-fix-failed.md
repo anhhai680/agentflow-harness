@@ -599,7 +599,7 @@ In `test_gitlab_ci_run.py`, all with `verify.evidence: ci`:
 **Interfaces:**
 - Consumes: everything above. Produces nothing new.
 
-- [ ] **Step 1: Write the proofs**
+- [x] **Step 1: Write the proofs**
 
 - `test_a_ci_run_leaks_no_token`: extend `test_a_run_leaks_no_token`'s checks to a run with a failed job whose log prints the token, a fix, and a retry. The sentinel is in no log file, event, argv, prompt, request path or body, nor in the environment of the fake agent or a gate.
 - `test_a_ci_run_calls_no_gh`: the same run, with the recording `gh`.
@@ -607,20 +607,20 @@ In `test_gitlab_ci_run.py`, all with `verify.evidence: ci`:
 - `test_absent_when_off` also expects `gitlab_pipelines` not to be loaded.
 - `test_windows_e2e.py`: the GitLab run ends `done` after a passing pipeline, with one `ci_watching`. It is skipped here, so only CI's `windows` job proves it; say so in the step's result.
 
-- [ ] **Step 2: Run them.** pytest `test_gitlab_ci_run.py test_gitlab_run.py test_integrations_run_gitlab.py test_windows_e2e.py`. Expected: PASS, the Windows tests skipped. A failure is a bug in an earlier task: fix it there.
-- [ ] **Step 3: Update the docs**
+- [x] **Step 2: Run them.** pytest `test_gitlab_ci_run.py test_gitlab_run.py test_integrations_run_gitlab.py test_windows_e2e.py`. Expected: PASS, the Windows tests skipped. A failure is a bug in an earlier task: fix it there.
+- [x] **Step 3: Update the docs**
   - **Feature map**, entry `gitlab` (the id stays): the run watches the pipeline, fixes failures, stops for a manual job, and never merges; the eighth doctor row; code links to `gitlab_pipelines.py` and `ci_gitlab_lane.py`.
   - **Playbook §12:** remove the "did not watch CI" row (:733), and "leave `verify.evidence` at `local`" (:732). New rows: `ci_manual_job` and what to do; "no pipeline" with the token's role; a pipeline that isn't tied; passing outside statuses that wait for `ci.appear_min`; an object-storage log. The retry's two gaps: a manual job started before the run first saw it, and one that fails just before the retry. Line :745 says that merging and issues come later.
   - **Playbook §14:** `verify.evidence` and `verify.ci_checks` on GitLab (a job's exact name, such as `test 1/3`; never an outside status), the GitLab floor of `verify.ci_paths`, and what `ci.appear_min` means there. Correct :966 and :968 where they say CI isn't read.
   - **`ARCHITECTURES.md`:** the two new modules, and the CI step on GitLab. `CLAUDE.md` doesn't change: no seam rule does.
   - **`docs/large-files.md`:** the counts of files this change made shorter.
   - `docs/plans/` and the specs of issues 279 and 280 are records: leave them.
-- [ ] **Step 4: Changelog and version.** Under `## [Unreleased]`:
+- [x] **Step 4: Changelog and version.** Under `## [Unreleased]`:
   - Added: CI on GitLab: a run watches the merge request's pipeline, fixes failed jobs and marks the MR ready when CI passed on the pushed commit. The stop `ci_manual_job`. `verify.evidence: ci` on GitLab. `doctor`'s `gitlab ci config` row.
   - Changed: a GitLab project with no CI now stops as `ci_failed` after `ci.appear_min`.
 
   Then follow `CLAUDE.md` "Changelog and versions": the next free number, at least **3.111**, in `pyproject.toml` and `pack.py`. Check `git show origin/main:pyproject.toml` first.
-- [ ] **Step 5: Run the final checks.** These existing files must pass and have no edit: `git diff --stat 5bffa4f8 --` with the files of the third line prints nothing.
+- [x] **Step 5: Run the final checks.** These existing files must pass and have no edit: `git diff --stat 5bffa4f8 --` with the files of the third line prints nothing.
 
 ```bash
 uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gitlab_checks.py agentflow/tests/test_gitlab_pipelines.py agentflow/tests/test_gitlab_ci_run.py agentflow/tests/test_gitlab_run.py agentflow/tests/test_forge_gitlab.py agentflow/tests/test_gitlab_http.py agentflow/tests/test_ci_manual_stop.py --import-mode=prepend -q
@@ -633,4 +633,4 @@ git diff --stat 5bffa4f8 -- agentflow/tests/fixtures  # empty
 git diff --numstat 5bffa4f8                           # no file over 1,000 lines grew, none crossed it
 ```
 
-- [ ] **Step 6: Name what is left for a person** in the step's result summary, for the MR's description: the security paths for `overlays.security.when_paths` (spec "For a person to do"), and that none of the checks by hand was run, so each fallback is in use.
+- [x] **Step 6: Name what is left for a person** in the step's result summary, for the MR's description: the security paths for `overlays.security.when_paths` (spec "For a person to do"), and that none of the checks by hand was run, so each fallback is in use.

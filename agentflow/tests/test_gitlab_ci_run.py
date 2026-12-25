@@ -17,7 +17,17 @@ from conftest import land_on_origin, run_git
 from fake_gitlab import FakeGitLab, _Reply, job, state
 from test_azure_repos_run import to_ship
 from test_ci import change, go
-from test_gitlab_run import KINDS, Died, assert_ready, before_ci, quick_lines
+from test_git_auth import _recording
+from test_gitlab_run import (
+    ENV_GATE,
+    KINDS,
+    Died,
+    assert_no_token,
+    assert_ready,
+    before_ci,
+    quick_lines,
+    watch_agent_env,
+)
 
 from agentflow import ci_evidence, ci_lane
 from agentflow.ci_gitlab_lane import host_name, job_word, none_yet
@@ -138,6 +148,16 @@ def test_no_pipeline_stops_the_run(flow_repo, monkeypatch, served):
     summary = assert_stopped(flow_repo, run, served)
     assert (f"GitLab reported no pipeline for {MR_URL} after 2 minutes. If the project has one, check that the token's "
             "role may see pipelines.") in summary
+
+
+def test_a_skipped_pipeline_stops_with_its_own_reason(flow_repo, monkeypatch, served):
+    watched(flow_repo, monkeypatch, served)
+    served.plan(state(status="skipped"))
+    run, _ = to_ship(flow_repo)
+    summary = assert_stopped(flow_repo, run, served)
+    pipeline = served._view(served.mrs[0])["head_pipeline"]["id"]
+    assert f"GitLab's pipeline {pipeline} was skipped and has no jobs after 2 minutes." in summary
+    assert "reported no pipeline" not in summary and "token's role" not in summary
 
 
 def test_an_untied_pipeline_never_makes_it_ready(flow_repo, monkeypatch, served):
@@ -746,3 +766,57 @@ def test_a_fix_can_not_edit_the_ci_files(flow_repo, monkeypatch, served):
     assert not flow_repo.events(run, "ci_round")
     assert branch_head(flow_repo, served) == pushed_shas(flow_repo, run)[-1]
     assert served.mrs[0]["draft"] is True
+
+
+# -- proofs over one whole run: a failed job, a fix and a retry (Design "Security") -----------------------------------
+
+ELSEWHERE = "https://elsewhere.invalid/other/project"
+PROJECT_PATH = "/api/v4/projects/fabrikam%2Fplatform%2Fapi/"
+
+
+def fixed_then_retried(flow, monkeypatch, served, *, patch: dict | None = None) -> Run:
+    """A run to its ready MR past two failed pipelines: a fix is pushed for the first, the second is retried. Each has
+    a job whose log prints the token, a child pipeline of another project and a commit status that links elsewhere."""
+    watched(flow, monkeypatch, served, patch=patch)
+    shown, pipelines = served._shown, served._pipelines
+    monkeypatch.setattr(served, "_shown", lambda *args: {**shown(*args), "web_url": ELSEWHERE, "project_id": 99})
+    # this project has no pipeline by a child's id
+    monkeypatch.setattr(served, "_pipelines",
+                        lambda: {ident: found for ident, found in pipelines().items() if found[1] is found[0].moment})
+    failed = state(job("test", "failed", log=f"boom: token {gitlab_fixture.SENTINEL} refused"),
+                   job("deploy", "failed", child=state(job("unit", "failed", log="child boom"))),
+                   statuses=[{**job("outside", "failed"), "target_url": f"{ELSEWHERE}/-/jobs/7"}])
+    served.plan(failed)
+    served.plan(failed)
+    served.after_retry(state(job("test"), job("deploy", child={})))
+    run, status = to_ship(flow, {FIX: [change()], "ship/ci/fix-2": [NOTHING]})
+    assert status == "done", run.state["waiting"]
+    assert [e["action"] for e in flow.events(run, "ci_round")] == ["fix", "rerun"]
+    assert served.retried
+    assert_ready(served)
+    return run
+
+
+def test_a_ci_run_leaks_no_token(flow_repo, monkeypatch, served):
+    watch_agent_env(monkeypatch)
+    argvs: list[list[str]] = []
+    with _recording(monkeypatch, argvs):
+        run = fixed_then_retried(flow_repo, monkeypatch, served, patch=ENV_GATE)
+    assert "boom: token [redacted] refused" in fix_prompt(flow_repo)  # the log did reach the session
+    assert_no_token(flow_repo, run, served, argvs, token_files=[])
+
+
+def test_a_ci_run_calls_no_gh(flow_repo, monkeypatch, served):
+    fixed_then_retried(flow_repo, monkeypatch, served)
+    log = gitlab_fixture.gh_log(flow_repo)
+    assert not log.exists(), log.read_text(encoding="utf-8")
+    subprocess.run(["sh", "-c", "gh probe"], check=False)  # the recorder does record
+    assert log.read_text(encoding="utf-8") == "gh probe\n"
+
+
+def test_a_ci_run_stays_in_its_project(flow_repo, monkeypatch, served):
+    fixed_then_retried(flow_repo, monkeypatch, served)
+    paths = [r["path"] for r in served.requests]
+    assert [p for p in paths if p != "/api/v4/user" and not p.startswith(PROJECT_PATH)] == []
+    assert any(p.endswith("/trace") for p in paths) and any(p.endswith("/retry") for p in paths)
+    assert f"{ELSEWHERE}/-/jobs/7" in fix_prompt(flow_repo)  # the link was read, and only shown
