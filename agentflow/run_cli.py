@@ -12,6 +12,7 @@ import shutil
 import signal
 import sys
 
+from agentflow import accept_cli
 from agentflow.cli_context import _by, _find_repo, _human_errors, _load_cfg
 
 
@@ -80,6 +81,8 @@ def cmd_answer(args: argparse.Namespace) -> int:
 
     try:
         run = find_run(_find_repo(), args.run)
+        if not accept_cli.settle(run, args):
+            return 1
         waiting = pending_item(run, args.key)
         if waiting is None:
             raise NotWaiting(f"{run.id} is not waiting for answers" + (f" on {args.key!r}" if args.key else ""))
@@ -115,6 +118,7 @@ def add_answer(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
     ans.add_argument("--key", help="answer a parked step's questions (default: what the run waits on)")
     ans.add_argument("--record", action="store_true",
                      help="write the answers into the spec as a decision (a spec_gap answer always is)")
+    accept_cli.add_flags(ans)
     _continue_flags(ans)
     ans.set_defaults(func=cmd_answer)
     return ans
@@ -182,6 +186,8 @@ def cmd_approve(args: argparse.Namespace) -> int:
                 cfg = None  # the run's own soft budget instead; continuing reports the config error
         if args.constraint:  # its refusals read the pack's constraint gates; a config error is reported, not skipped
             cfg = _run_cfg(run, args)
+        if not accept_cli.settle(run, args, cfg):  # accepted commits are recorded before the approval
+            return 1
         approve(run, args.target, _by(args), budget=args.budget, hold=args.no_continue, note=args.note,
                 budget_step=cfg.defaults.run_budget_usd if cfg is not None else None,
                 constraint=args.constraint, cfg=cfg)
@@ -203,6 +209,7 @@ def add_approve(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
     app.add_argument("--constraint", action="store_true",
                      help="lift a constraint gate (guardrails.constraint_override) as a person: the runner writes the "
                           "override commit with your name in the pack's human-only trailer")
+    accept_cli.add_flags(app)
     _continue_flags(app)
     app.set_defaults(func=cmd_approve)
     return app
@@ -214,6 +221,8 @@ def cmd_reject(args: argparse.Namespace) -> int:
 
     try:
         run = find_run(_find_repo(), args.run)
+        if not accept_cli.settle(run, args):
+            return 1
         reject(run, args.target, _by(args), args.note)
         if run.refresh()["status"] == "cancelled":  # a pr_sync record: ended, the pull request left alone
             print(f"rejected {args.target} for {run.id}: the record ended; its pull request is left alone until a "
@@ -232,6 +241,7 @@ def add_reject(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
     rej.add_argument("target")
     rej.add_argument("--note", required=True, help="what to change")
     rej.add_argument("--by", help="who is rejecting (default: the current user)")
+    accept_cli.add_flags(rej)
     _continue_flags(rej)
     rej.set_defaults(func=cmd_reject)
     return rej
@@ -453,6 +463,8 @@ def cmd_resume(args: argparse.Namespace) -> int:
     try:
         run = find_run(_find_repo(), args.run)
         refuse_retro(run)
+        if not accept_cli.settle(run, args):
+            return 1
         if args.mark_done:
             mark_done(run, _by(args))
         return _continue(run, args, recorded=False)
@@ -467,6 +479,7 @@ def add_resume(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
     res.add_argument("--mark-done", action="store_true",
                      help="on a ready run: skip the remaining phases and go straight to the last one, which opens the draft PR")
     res.add_argument("--by", help="who is marking the run done (default: the current user)")
+    accept_cli.add_flags(res)
     res.add_argument("--detach", action="store_true", help="continue in the background")
     res.add_argument("--config", help="path to a config.yaml (default: the one the run started with)")
     res.set_defaults(func=cmd_resume)
@@ -491,6 +504,8 @@ def cmd_retry(args: argparse.Namespace) -> int:
 
     try:
         run = find_run(_find_repo(), args.run)
+        if not accept_cli.settle(run, args):
+            return 1
         key = retry(run, args.key, _by(args), reason=args.reason)
         print(f"retrying {key} for {run.id}.")
         return _continue(run, args)
@@ -505,6 +520,7 @@ def add_retry(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
     ret.add_argument("key", nargs="?", help="the step key to retry (default: the run's failed step)")
     ret.add_argument("--by", help="who is retrying (default: the current user)")
     ret.add_argument("--reason", metavar="TEXT", help="why the step is retried; recorded for the run's lessons")
+    accept_cli.add_flags(ret)
     _continue_flags(ret)
     ret.set_defaults(func=cmd_retry)
     return ret

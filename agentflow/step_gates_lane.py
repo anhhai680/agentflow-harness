@@ -46,6 +46,7 @@ class StepGates:
     _gate_report: Callable[[list[GateResult]], str]
     _ci_tier: Callable[[Step, str], dict | None]
     _test_edges: Callable[[Sequence[str], Sequence[str]], list[tuple[str, str]]]
+    _accepted_unfinished: Callable[[str], list[dict]]
 
     def _failed_gates(self, sr: StepRun) -> list[GateResult] | None:
         """The step's gates, then its doc checks (`checks:`, on the diff since the step started); the failed ones.
@@ -144,7 +145,9 @@ class StepGates:
 
     def _gate_tier(self, sr: StepRun, tree: str) -> dict:
         """`run_gates_reusing`'s `tier` and `changed` for the step: at `gate_tier: affected`, the paths that differ
-        between the commit the step started on and `tree`. A step with no start commit runs the full tier.
+        between the commit the step started on and `tree`, and the paths of the commits a person had accepted while the
+        step was unfinished (the start commit can hold them, so the comparison alone would leave their tests out). A step
+        with no start commit runs the full tier.
 
         With `verify.evidence: ci`, the verify step runs at the affected tier too: its paths are everything the run
         changed since its fork commit, plus the test files its pinned snapshot says import them. A gate with no
@@ -156,7 +159,9 @@ class StepGates:
         ci_tier = None if fix_paths else self._ci_tier(sr.step, sr.key)
         tier = gate_tier.choose(fix_paths, ci_tier, sr.step.gate_tier, sr.start_head)
         if tier is None:
-            return {"tier": "affected", "changed": changed_paths(self.worktree, sr.start_head, tree)}
+            changed = set(changed_paths(self.worktree, sr.start_head, tree))
+            changed.update(p for e in self._accepted_unfinished(sr.key) for p in e.get("paths") or [])
+            return {"tier": "affected", "changed": sorted(changed)}
         return tier
 
     def _ci_verifies(self, key: str) -> bool:

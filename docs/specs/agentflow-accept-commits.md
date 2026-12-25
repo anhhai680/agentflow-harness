@@ -133,6 +133,7 @@ stops as `guard_violation`, whose text says "Revert or fix the files yourself" a
 - **Evidence goes stale.** An acceptance is a code change in `conformance`, never one its own step covers. The
   "covered" rule must not apply to it: in the first prototype it did, and a commit accepted at `ship` was pushed with no
   new verify or review. The runner reruns the finished verify and review steps it makes stale, with no conformance stop.
+  A review step skipped earlier has its condition decided again after an acceptance.
   Where the runner settles phase approvals, that asks a person nothing more. Where a person approves phases, each rerun
   phase asks again (two more approvals in the prototype).
 - **Swept-up work.** If the commit took the step's unfinished work, the step still runs its gates and finishes. It

@@ -64,7 +64,7 @@ from agentflow.autonomy import (
 )
 from agentflow import (
     auto_merge, backlog_writes, claim_sync, claims_boards, constraint, doubt, finding_issues, git_auth, governor, graph_pin, integrations, integrations_run, layers, overlays, pack, platform_run, preflight, route_lane, run_env, safeio, slots, speculation,
-    work_source, worktree_cleanup_run, cross_review, vuln_start, vuln_batch,
+    work_source, worktree_cleanup_run, cross_review, vuln_start, vuln_batch, accept,
 )
 from agentflow.commit_checks import runner_head
 from agentflow.conditions import Ctx, evaluate, fmt, make_ctx
@@ -480,12 +480,12 @@ class _Loop:
             return self.status()
         self.record_env()
         self.tell_speculative()
+        accept.rerun_stale(run, self.cfg)  # before a phase is walked: what a person's commit made stale runs again
         names = list(self.cfg.phases)
         first = self.opts.from_phase or names[0]
         if self.cfg.preflight.enabled and self.preflight(f"{first}/{preflight.PREFLIGHT_STEP}"):
             return "waiting_human"
-        # A triage in the log is checked whatever the pack says now; off with none builds nothing: today's run.
-        history = route_lane.triage_history(run.events.read(), first)
+        history = route_lane.triage_history(run.events.read(), first)  # checked whatever the pack says now
         if self.cfg.route.mode in ("observe", "on") or history:
             executor = self.executor()
             if executor.route_due():
@@ -909,10 +909,8 @@ class _Loop:
 
 
 def retried(events: list[dict], phase: str) -> bool:
-    """Whether a human retried a step of `phase` (`agentflow retry`) since the phase was last approved: an approved
-    phase is then walked once more and settled again, so the step's run is real evidence and a phase that needs a
-    human asks again. Event order decides it, never a step row: a retried key the walk does not visit (a task that
-    already committed) would otherwise keep the phase reopening. The new `phase_approved` ends it."""
+    """Whether a step of `phase` was retried (`agentflow retry`, or the runner) since its last approval, so it is walked
+    and settled again. Event order decides it, never a step row: a skipped key would keep the phase reopening."""
     prefix = f"{phase}/"
     retry = max((e["seq"] for e in events if e.get("type") == "step_retry" and str(e.get("key") or "").startswith(prefix)),
                 default=0)
