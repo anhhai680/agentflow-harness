@@ -103,4 +103,5 @@ jobs:
           agentflow/tests/test_hardening.py::test_gate_times_out_and_its_group_is_killed
           agentflow/tests/test_keepawake.py::test_set_thread_execution_state_really_works
           agentflow/tests/test_windows_e2e.py
+          agentflow/tests/test_output_encoding.py
           --import-mode=prepend -q -rs

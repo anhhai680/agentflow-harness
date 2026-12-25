@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.111] - 2026-12-25
+
+### Fixed
+
+- On Windows, `agentflow explain` and `run --dry-run` no longer stop with `UnicodeEncodeError` when their output is piped or redirected. Every `agentflow` command now writes UTF-8 to stdout and stderr, even where `PYTHONIOENCODING` names another encoding.
+
 ## [3.110] - 2026-12-24
 
 ### Added

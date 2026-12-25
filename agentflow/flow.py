@@ -705,6 +705,11 @@ def cmd_workspace_list(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        # Redirected on Windows, a stream opens in a legacy code page with no ✓ or ⏸ (issue #292). `errors` is named
+        # because passing only `encoding` resets it to strict, and a lone surrogate would still crash.
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     args = build_parser().parse_args(argv)
     if args.chdir and not getattr(args, "all_repos", False):
         try:
