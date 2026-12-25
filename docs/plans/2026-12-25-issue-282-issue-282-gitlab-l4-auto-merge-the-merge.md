@@ -437,12 +437,12 @@ MERGE_LATE = "{url} did not complete within {minutes} minutes: {host} may still 
 **Interfaces:**
 - Consumes: everything above. Produces nothing new.
 
-- [ ] **Step 1: Write the proofs** in `test_gitlab_merge_run.py`
+- [x] **Step 1: Write the proofs** in `test_gitlab_merge_run.py`
   - `test_a_merging_run_leaks_no_token`: `assert_no_token` of `test_gitlab_run.py` holds after a run that was refused once with a 401 whose body repeats the token, then approved and merged.
   - `test_a_merging_run_stays_in_its_project`: every request path is `/api/v4/user`, this project or below it, though the MR's `web_url` names another host.
   - `test_nothing_from_a_reply_is_shown`: `settings["merge_method"] = "SECRET-WORDS"`, and a 405 with that text as its message. It is in no event and no stop.
-- [ ] **Step 2: Run them.** pytest `test_gitlab_merge_run.py`. Expected: PASS. A failure is a bug in an earlier task: fix it there.
-- [ ] **Step 3: Update the docs**
+- [x] **Step 2: Run them.** pytest `test_gitlab_merge_run.py`. Expected: PASS. A failure is a bug in an earlier task: fix it there.
+- [x] **Step 3: Update the docs**
   - **Playbook §8 "Auto-merge":** rows for `project_settings` and `merge_train` in the reasons table, and a paragraph "On GitLab" after "On Azure Repos": the merge call pinned to the pushed commit; the settings table of Design §2; an MR set to squash is left with `merge` or `rebase`; servers below 15.6 never merge; a branch rule's own squash option isn't checked (D5). Then the revert rate: an MR a person squashed under GitLab's default template (`%{title}`) isn't found, so the lane may stay at `revert_rate`. The remedy is a squash commit template whose subject is `%{title} (%{local_reference})`: `%{local_reference}` prints `!123`, while `%{reference}` prints the whole project path and isn't matched. (Read on 2026-12-25 in GitLab's "Commit message templates" page.) Say that none of this was tried on a real GitLab.
   - **Playbook §8 "Keeping ready PRs mergeable" and "Worktree cleanup after merge":** they cover GitLab; a run whose forge isn't the pack's keeps its tree.
   - **Playbook §12:** a row for `merge_failed` with the 401 text (the role, in the protected branch settings) and one for a timed-out merge ("may still finish it": look at the MR before you approve). In the rows at :732 and "GitLab runs: the pack lines" (:749), drop "leave `ci.auto_merge` and `ci.keep_mergeable` empty" and "Merging … come later".
@@ -450,12 +450,12 @@ MERGE_LATE = "{url} did not complete within {minutes} minutes: {host} may still 
   - **Feature map**, entry `gitlab` (the id stays): merging for a listed lane, `sync-prs`, cleanup, the ninth doctor row, a code link to `gitlab_merge.py`. Only issues come later.
   - **`ARCHITECTURES.md`:** `gitlab_merge.py` in the module map, "merging is refused" goes, `_settled_on_gitlab`, the ship step and the cleanup on GitLab. `CLAUDE.md` doesn't change: no seam rule does.
   - `docs/plans/` and the specs of issues 279–281 are records: leave them. `agentflow-gitlab.md` was updated with the spec.
-- [ ] **Step 4: Changelog and version.** Under `## [Unreleased]`:
+- [x] **Step 4: Changelog and version.** Under `## [Unreleased]`:
   - Added: auto-merge on GitLab for a lane `ci.auto_merge` lists, pinned to the pushed commit; `sync-prs`, worktree cleanup and the merged conditions on GitLab; the skip reasons `project_settings` and `merge_train`; `doctor`'s `gitlab merge settings` row.
   - Changed: `validate` accepts `ci.auto_merge` and `ci.keep_mergeable` on a GitLab forge.
 
   Then follow `CLAUDE.md` "Changelog and versions": the next free number, at least **3.113**, in `pyproject.toml` and `pack.py`. Check `git show origin/main:pyproject.toml` first.
-- [ ] **Step 5: Run the final checks.** The files of the third command have no edit: `git diff --stat 63c50809 --` with them prints nothing.
+- [x] **Step 5: Run the final checks.** The files of the third command have no edit: `git diff --stat 63c50809 --` with them prints nothing.
 
 ```bash
 uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gitlab_merge.py agentflow/tests/test_gitlab_merge_run.py agentflow/tests/test_gitlab_pr_sync_run.py agentflow/tests/test_gitlab_commands.py agentflow/tests/test_forge_gitlab.py --import-mode=prepend -q
@@ -469,4 +469,4 @@ git diff --stat 63c50809 -- agentflow/tests/fixtures  # empty
 git diff --numstat 63c50809                           # no file over 1,000 lines grew, none crossed it
 ```
 
-- [ ] **Step 6: Name what is left for a person** in the step's result summary, for the PR's description: the security paths for `overlays.security.when_paths` (spec "For a person to do"), and that none of the five checks by hand was run, so auto-merge on GitLab rests on the fake server's tests.
+- [x] **Step 6: Name what is left for a person** in the step's result summary, for the PR's description: the security paths for `overlays.security.when_paths` (spec "For a person to do"), and that none of the five checks by hand was run, so auto-merge on GitLab rests on the fake server's tests.

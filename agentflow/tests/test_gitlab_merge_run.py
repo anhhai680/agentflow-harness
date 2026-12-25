@@ -14,6 +14,8 @@ from fake_gitlab import FakeGitLab
 from test_azure_merge_run import after_ready
 from test_azure_repos_run import to_ship
 from test_ci import go
+from test_git_auth import _recording
+from test_gitlab_run import ENV_GATE, assert_no_token, watch_agent_env
 
 from agentflow import ci_gitlab_lane, ci_lane, forge_gitlab, gitlab_http, overlays, run_control
 from agentflow.forge_gitlab import GitLabForge
@@ -550,3 +552,49 @@ def test_a_conflict(flow_repo, monkeypatch, served, tmp_path):
     run, status = to_ship(flow_repo, on_start=started.append)
     assert status == "done", run.state["waiting"]
     assert_synced_then_merged(flow_repo, served, run, heads, "conflicts")
+
+
+# --------------------------------------------------------------------------- the token and GitLab's words
+
+
+def test_a_merging_run_leaks_no_token(flow_repo, monkeypatch, served):
+    watch_agent_env(monkeypatch)
+    prepare(flow_repo, monkeypatch, served, patch=ENV_GATE)
+    served.on_merge(401, body={"message": f"401 Unauthorized: {gitlab_fixture.SENTINEL}"}, reads=())
+    argvs: list[list[str]] = []
+    with _recording(monkeypatch, argvs):
+        run, status = to_ship(flow_repo)
+        assert status == "waiting_human" and run.state["waiting"]["kind"] == "merge_failed", run.state["waiting"]
+        approve(run, run.state["waiting"]["key"], by="me")
+        assert go(flow_repo, run) == "done", run.state["waiting"]
+    assert flow_repo.events(run, "pr_merged") and len(merges(served)) == 2
+    assert_no_token(flow_repo, run, served, argvs, token_files=[])
+
+
+def test_a_merging_run_stays_in_its_project(flow_repo, monkeypatch, served):
+    prepare(flow_repo, monkeypatch, served)
+    run, status = to_ship(flow_repo)
+    assert status == "done", run.state["waiting"]
+    assert flow_repo.events(run, "pr_merged")
+    assert served.mrs[0]["web_url"].startswith("https://elsewhere.invalid/other/")
+    paths = [r["path"] for r in served.requests]
+    assert f"{PROJECT_PATH}/merge_requests/1/merge" in paths
+    assert [p for p in paths if p not in ("/api/v4/user", PROJECT_PATH) and not p.startswith(f"{PROJECT_PATH}/")] == []
+
+
+def test_nothing_from_a_reply_is_shown(flow_repo, monkeypatch, served):
+    prepare(flow_repo, monkeypatch, served)
+    # The first settings read fits, so the merge is called and refused; every later read, and the refusal, carry words.
+    served.reply("GET", PROJECT_PATH, 200, dict(served.settings))
+    served.reply("GET", PROJECT_PATH, 200, {**served.settings, "merge_method": "SECRET-WORDS"})
+    served.on_merge(405, body={"message": "SECRET-WORDS"}, reads=())
+    run, status = to_ship(flow_repo)
+    assert status == "waiting_human"
+    stop = run.state["waiting"]
+    assert stop["kind"] == "merge_failed" and forge_gitlab.NOT_NOW in stop["summary"]
+    assert "SECRET-WORDS" not in str(stop)
+    approve(run, stop["key"], by="me")
+    assert go(flow_repo, run) == "done", run.state["waiting"]
+    assert skipped(flow_repo, run)[0] == "unknown"
+    assert len(merges(served)) == 1
+    assert "SECRET-WORDS" not in str(run.events.read())
