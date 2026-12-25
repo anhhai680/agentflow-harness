@@ -8,10 +8,11 @@ import shlex
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
+from agentflow.config import Config, Step
 from agentflow.hitl import clean_fact
 
 __all__ = ["Commit", "Found", "command", "content_problem", "escaped", "listing", "open_wave", "person_name",
-           "person_problem"]
+           "person_problem", "stale_steps"]
 
 
 @dataclass(frozen=True)
@@ -100,6 +101,36 @@ def open_wave(events: Sequence[Mapping]) -> str | None:
         elif event["type"] in ("wave_finished", "wave_dissolved"):
             opened.pop(str(event.get("key")), None)
     return next(iter(opened), None)
+
+
+def _every(steps: Sequence[Step]) -> list[Step]:
+    return [found for step in steps for found in (step, *_every(step.steps))]
+
+
+def stale_steps(cfg: Config, steps: Mapping[str, Mapping], events: Sequence[Mapping]) -> list[str]:
+    """The keys of `steps` (the run's step rows), in the run's order, that the last acceptance made stale: done, last
+    finished before it and not retried since. Only a `finish` step and a step some obligation needs count, and of the
+    latter only the run's last key, as in `conformance.missing_steps`."""
+    accepted = max((e["seq"] for e in events if e["type"] == "commits_accepted"), default=0)
+    if not accepted:
+        return []
+    configured = _every([step for phase in cfg.phases.values() for step in phase.steps])
+    needed = set()
+    for item in (item for obligation in cfg.policy.obligations.values() for item in obligation.require):
+        if item.kind == "step":
+            needed.add(item.arg)
+        elif (item.kind, item.arg) == ("proof", "verify"):
+            needed.add("verify")
+        elif (item.kind, item.arg) == ("expect", "red_then_green"):
+            needed.update(step.id for step in configured if step.expect == "green")
+    finishes = {step.id for step in configured if step.type == "finish"}
+    last = {key.split("/")[-1]: key for key in steps}
+    wanted = {key for step_id, key in last.items() if step_id in needed}
+    wanted |= {key for key in steps if key.split("/")[-1] in finishes}
+    finished = {e.get("key"): e["seq"] for e in events if e["type"] == "step_finished"}
+    retried = {e.get("key") for e in events if e["type"] == "step_retry" and e["seq"] > accepted}
+    return [key for key, row in steps.items() if key in wanted and row.get("status") == "done"
+            and finished.get(key, accepted) < accepted and key not in retried]
 
 
 def content_problem(found: Found, rejected: Mapping[str, str], scanner: Sequence[str]) -> str:

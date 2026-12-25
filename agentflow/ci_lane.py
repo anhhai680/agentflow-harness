@@ -234,11 +234,12 @@ class CILane(CIUnwatchedLane):
         return shas[-1] if shas else ""
 
     def _stale_head(self, url: str) -> str:
-        """Why the checks cannot be read yet ("" when they can): for an early draft, and for a pull request the
-        auto-merge synced (`auto_merge_synced`) or the watch synced because it conflicted (`ci_synced`). GitHub's head
-        for it must be the sha the runner pushed last, or its checks may still be an older push's, and a pass for that
-        head never counts."""
-        if not self._early and not any(e["type"] in ("auto_merge_synced", "ci_synced") for e in self.run.events.read()):
+        """Why the checks cannot be read yet ("" when they can): for an early draft, and for a pull request `finish`
+        updated after a person's commits were accepted (`commits_accepted`), the auto-merge synced (`auto_merge_synced`)
+        or the watch synced because it conflicted (`ci_synced`). GitHub's head for it must be the sha the runner pushed
+        last, or its checks may still be an older push's, and a pass for that head never counts."""
+        pushed_again = ("commits_accepted", "auto_merge_synced", "ci_synced")
+        if not self._early and not any(e["type"] in pushed_again for e in self.run.events.read()):
             return ""
         want = self._pushed_sha()
         if not want:  # `_finish_took` guarantees one for a real early PR: none is never read as a match

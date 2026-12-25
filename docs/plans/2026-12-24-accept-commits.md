@@ -227,7 +227,7 @@ A step key is stale when all hold:
 
 A `finish` step is stale by rules 2 and 3 alone.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 | Test | Asserts |
 |---|---|
@@ -238,13 +238,13 @@ A `finish` step is stale by rules 2 and 3 alone.
 | `test_a_commit_accepted_at_a_ci_stop_reaches_the_pull_request` | `ci_failed` stop, hand fix, accept: `pr_updated.sha` contains the fix, one `gh pr create` in total, `ci` then reads the new sha |
 | `test_accepted_during_build_retries_nothing` | no `step_retry` by the runner |
 
-- [ ] **Step 2: Run them.** `PYTEST agentflow/tests/test_accept_flow.py`. Expected: FAIL.
+- [x] **Step 2: Run them.** `PYTEST agentflow/tests/test_accept_flow.py`. Expected: FAIL.
 
-- [ ] **Step 3: Implement.** In `run_finish`, `opened` counts only pull request events newer than the last acceptance, and `early` also takes a `pr_opened` older than it, so the existing "push and update" branch handles it. Keep both files' line counts level.
+- [x] **Step 3: Implement.** In `run_finish`, `opened` counts only pull request events newer than the last acceptance, and `early` also takes a `pr_opened` older than it, so the existing "push and update" branch handles it. Keep both files' line counts level.
 
-- [ ] **Step 4: Run** the new file, and in parallel `test_conformance.py`, `test_ci.py`, `test_feature_lane.py`, `test_autonomy.py`. Expected: PASS. Then ruff, the gate and the numstat check.
+- [x] **Step 4: Run** the new file, and in parallel `test_conformance.py`, `test_ci.py`, `test_feature_lane.py`, `test_autonomy.py`. Expected: PASS. Then ruff, the gate and the numstat check.
 
-- [ ] **Step 5: Commit** "Verify and review again after a person's commit is accepted".
+- [x] **Step 5: Commit** "Verify and review again after a person's commit is accepted".
 
 ---
 

@@ -28,7 +28,7 @@ from agentflow.run_control import live_agents
 from agentflow.sources import parse_plan_text
 from agentflow.state import ENGINE_PIPELINES, Run
 
-__all__ = ["Refused", "accept", "find", "holds_any", "offer", "refuse_unaccepted"]
+__all__ = ["Refused", "accept", "find", "holds_any", "offer", "refuse_unaccepted", "rerun_stale"]
 
 
 class Refused(hitl.NotWaiting):
@@ -182,6 +182,16 @@ def holds_any(run: Run) -> bool:
         return bool(unrecorded(run, *spot))
     except GitError:
         return False
+
+
+def rerun_stale(run: Run, cfg: Config) -> None:
+    """Retry, as the runner, each finished step an accepted commit made stale (`accept_rules.stale_steps`). Not while a
+    phase approval waits: an approval given after the retry settles its phase again, and the step would never rerun."""
+    run.refresh()
+    if (run.state.get("waiting") or {}).get("kind") == "phase_approval":
+        return
+    for key in accept_rules.stale_steps(cfg, run.state["steps"], run.events.read()):
+        run.emit("step_retry", by="runner", key=key, reason="a person's commit was accepted")
 
 
 def _shown(text: str) -> str:
