@@ -203,7 +203,7 @@ Also `test_the_gitlab_floor_matches`, through `ci_paths_changed` or the matcher 
 ### Task 4: The stop kind and the two events
 
 **Depends on:** none
-**Parallel group:** A
+**Parallel group:** B
 
 **Spec:** C7, C8, "Size limits".
 
