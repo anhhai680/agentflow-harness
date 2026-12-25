@@ -8,6 +8,7 @@ Module `issue-281`, from GitHub issue #281. It is slice **L3** of the approved [
 ("the GitLab spec": §4 "CI", §8, "Checks by hand", and D9–D11, D13, D19, D26). That spec settles what is built. This one
 settles how L3 fits the code at `3cd69f2f`, where the line numbers come from. D1–D6 are the answers to the six idea
 questions, D7–D11 were taken as settled with them, and D12–D30 are derived from the issue, the GitLab spec and the code.
+D31–D37 come from the API review, which left two questions open.
 
 In short:
 
@@ -90,60 +91,200 @@ held: bool = False                  # pending, and nothing moves it until a pers
 allowed: bool = False               # it failed, and the pipeline allows that (its bucket is `skipping`)
 ```
 
+`ManualJob` stands before `Check` in `forge.py`. A trigger job that is itself manual is a `ManualJob` of the parent
+pipeline, with `trigger=""`. A trigger's check carries its blocked child's unstarted manual jobs, required or not. GitHub
+and Azure never set the three fields.
+
 **C2. `forge.ChecksNotReady(HostError)`.** `checks` raises it when there is no pipeline that counts yet and there is a
-reason to give. The text is one line for a person. `_wait` treats it as "no checks yet", on the `ci.appear_min` clock. A
-plain `HostError` keeps its meaning: the host couldn't be read, which says nothing about the code.
+reason to give. The text is one line for a person, without a full stop. A plain `HostError` keeps its meaning: the host
+couldn't be read, which says nothing about the code.
 
-**C3. `Forge.checks(wt, url)` on GitLab** returns the checks of the MR's head pipeline if it is tied to the MR's head
-commit (Design §1), `None` when there is neither a pipeline nor a commit status, and raises otherwise.
+`_wait` catches it before `HostError` and treats it as "no checks yet":
 
-**C4. `Forge.checks_at(wt, sha, url=…)` on GitLab** never raises. It returns the same jobs for exactly `sha`, or
-`CommitChecks(None, None)` when they can't be read. A pipeline that isn't tied to `sha` gives no rows, and is named in
-`unproven`.
+- It runs on the `ci.appear_min` clock, and the stop is `<reason> after <n> minutes.`
+- The conflict path still runs first. A conflicting MR may still show the pipeline of an older push, so the reason must not
+  hide the conflict, as a stale head does today.
+- During the `ci.watch_max_h` watch it is no verdict, and its text is the reason the last stop gives.
 
-**C5. `Forge.rerun(wt, checks, *, seen_manual=())`.** `seen_manual` is a sequence of `ManualJob`. GitHub and Azure accept
-and ignore it. On GitLab, when one of those jobs has failed or was cancelled in a pipeline that would be retried, it
-raises `forge.ManualJobFailed(HostError)`, naming the job, **before any POST**.
+| Reason | When |
+|---|---|
+| `GitLab's pipeline <id> did not test the pushed commit <12 characters of the sha>` | the pipeline isn't tied (Design §1) |
+| `GitLab's pipeline <id> was skipped and has no jobs` | `[ci skip]` |
 
-**C6. `job_of` and `failed_log` on GitLab.** `job_of` recognises only links agentflow built for this repository. It makes
-no request, and its result is safe in a file name. `failed_log` never raises: a log that can't be read is one line,
-`(GitLab could not give this log: …)`.
+**C3. `Forge.checks(wt, url) -> list[Check] | None` on GitLab**, for the MR's head commit as this call's own MR read gives
+it:
 
-**C7. The stop kind `ci_manual_job`.** It joins `config.NEVER_RESOLVED`. Its text names each manual job, and the trigger
-job for one in a child pipeline. Approving it starts the watch again with fresh rounds.
+| The MR | Result |
+|---|---|
+| a tied head pipeline | one check per job, trigger job and commit status, then the `pipeline` check if Design §2 asks for it |
+| no head pipeline, some commit statuses | the statuses' checks (Q2 asks when they may pass) |
+| neither | `None`; the stop is "GitLab reported no pipeline for `<url>` after `<n>` minutes. If the project has one, check that the token's role may see pipelines." |
+| a pipeline that doesn't count | `ChecksNotReady` |
+| anything that can't be read, or has the wrong shape | another `HostError` |
 
-**C8. Two events.**
+A name has its unprintable characters removed and is cut to 200 characters, as `ci_evidence` does. Every comparison of
+names uses that form. A name that is empty after that is a wrong shape.
+
+**C4. `Forge.checks_at(wt, sha, *, url="") -> CommitChecks` on GitLab** never raises. `statuses` is always `[]` or None:
+the commit statuses are rows of `check_runs` (Design §8).
+
+| Case | Result |
+|---|---|
+| the MR's `sha` is `sha`, and its head pipeline is tied | `(rows, [])` |
+| the MR's `sha` is `sha`, and there is no head pipeline | the commit statuses' rows, or `([], [])` |
+| the head pipeline isn't tied, or the MR's `sha` is another commit | `([], [], ("pipeline <id>",))`, with no status rows |
+| the same, with no head pipeline | `([], [])` |
+| `sha` or `url` isn't usable (nothing is requested), or any read fails | `(None, None)`, which `judge` reads as pending |
+
+- **The MR's `sha` has to be `sha`.** The parent check alone isn't enough: a merged results commit also has the *target*
+  branch's commit as a parent, so the MR's pipeline would count as the target's.
+- A row is `{"id", "name", "status", "conclusion", "app", "url"}`. The `pipeline` check has no row here.
+- `url` is the link of Design §3, or `""` when that is longer than 200 characters. `ci_evidence` cuts at 200, and a cut
+  link could name another job.
+
+**C5. `Forge.rerun(wt, checks, *, seen_manual: Sequence[ManualJob] = ()) -> None`.** GitHub and Azure accept and ignore
+`seen_manual`. `ci_lane` passes it only when it holds a job, so the call for the other hosts doesn't change.
+
+- On GitLab only the checks' links are read, because the evidence path rebuilds a check without its other fields. A link
+  `job_of` doesn't know is skipped. With nothing to retry it returns without a request.
+- When a seen job has failed or was cancelled in a pipeline that would be retried, it raises
+  `ManualJobFailed` **before any POST**. So it does when the seen job is the trigger of a child that would be retried.
+- The retries go out one per pipeline: children first, then by ascending id. If one fails, the earlier ones stay sent, the
+  error is raised and none is repeated.
+
+```python
+class ManualJobFailed(HostError):       # forge.py
+    def __init__(self, message: str, job: ManualJob) -> None: ...   # `message` is the stop's whole text (Design §7)
+```
+
+**C6. `job_of(check) -> str | None` and `failed_log(wt, check) -> str` on GitLab.** Neither raises.
+
+- `job_of` makes no request and reads only `check.link`. It answers for exactly the links of Design §3 that agentflow
+  builds for this repository, and None for any other:
+
+| Link of | `job_of` | `failed_log` |
+|---|---|---|
+| a job | `<id>` | the end of its log |
+| a trigger job | `trigger-<job id>` | the child's failed jobs (Design §6) |
+| `pipeline` | `pipeline-<id>` | GitLab's YAML error, or `(GitLab gives no reason for this pipeline's status.)` |
+
+- A log that can't be read is one line, `(GitLab could not give this log: <text>)`. The text is the client's own, or for a
+  redirect `GitLab keeps this log in object storage, which agentflow does not read: <job link>`.
+- A log whose end wasn't read starts with the line `(This log was cut: its end is missing.)`.
+
+**C7. The stop kind `ci_manual_job`.** It joins `config.NEVER_RESOLVED`, **and is raised with `human_only=True`**.
+`NEVER_RESOLVED` alone only makes `validate` refuse the kind in `autonomy.resolve_kinds`; the mark is what the runner reads.
+
+- Its `key` is the `ci` step's. It has no questions, so `agentflow approve` clears it and starts the watch again with fresh
+  rounds.
+- Its text names each manual job, the trigger job for one in a child pipeline, and the link of each pipeline that waits
+  (Design §4).
+- The inbox title is "CI waits for a manual job".
+
+**C8. Two events.** Both get a row in `state.REQUIRED` with all their fields, and no handler.
 
 | Event | Fields | Written |
 |---|---|---|
-| `ci_manual_seen` | `key`, `pipeline`, `jobs` (a list of `{id, name, required, trigger}`) | when a poll shows an unstarted manual job the log doesn't hold yet |
-| `ci_allowed_failures` | `key`, `sha`, `jobs` (names) | when the checks pass and some job was allowed to fail, once per `sha` |
+| `ci_manual_seen` | `key`, `pipeline` (int), `jobs`: a list of `{"id": int, "name": str, "required": bool, "trigger": str}` | when a poll shows an unstarted manual job the log doesn't hold yet: one event per pipeline, with the new jobs only |
+| `ci_allowed_failures` | `key`, `sha`, `jobs`: sorted names, each once | when the checks pass and the names differ from the last event's; no event counts as an empty list |
 
-**C9. The `verify.ci_paths` floor.** `ci_evidence.effective_ci_paths(paths, host)` adds `.gitlab-ci*.yml`,
-`.gitlab-ci/**` and `.gitlab/ci/**` when `host` is `gitlab` or `gitlab_enterprise`. A pack can't remove them.
+- A seen job is known by `pipeline` and `name`. `pipeline` is the one that holds the job, so the child's for a child's job.
+  The event is written before the poll's verdict, so every stop comes after it.
+- `ci_allowed_failures` may hold an empty `jobs`: a later push or retry has no such failure any more. The MR description
+  shows the last event only, and nothing when its list is empty. It is written before the description is.
 
-**C10. `gitlab_http.trace(…)`** reads one job log as text and returns its end, at most 1 MiB, with the token redacted. A
-redirect is an error, never followed.
+**C9. The `verify.ci_paths` floor.** `ci_evidence.GITLAB_CI_PATHS_FLOOR = (".gitlab-ci*.yml", ".gitlab-ci/**",
+".gitlab/ci/**")`. `effective_ci_paths(pack_paths, host)` keeps its signature and adds it after `CI_PATHS_FLOOR` when `host`
+is `gitlab` or `gitlab_enterprise`. A pack can't remove it. `*` doesn't cross a `/`, so the first pattern matches in the
+repository's root only.
 
-**C11. The doctor row `gitlab ci config`** (Design §10).
+**C10. `gitlab_http.trace`**, the only read that isn't JSON:
+
+```python
+TRACE_READ_MAX = 64 * 1024 * 1024
+TRACE_KEEP = 1024 * 1024
+TRACE_SECONDS = 120
+
+def trace(conn: GitLabConnection, token: str, path: Sequence[str]) -> tuple[str, bool]: ...
+# host_http.py: the same round trip as `exchange`, but it keeps the end of the reply
+def exchange_end(request, keep: int, read_max: int, seconds: float, fail: Fail, *, direct: bool = False
+                 ) -> tuple[int, http.client.HTTPMessage, bytes, bool]: ...
+```
+
+- It returns the last `TRACE_KEEP` bytes of the log as text, and whether its end was reached. The end wasn't reached when
+  `TRACE_READ_MAX` or `TRACE_SECONDS` ran out first; that is no error. An empty log is `("", True)`.
+- Bytes that aren't UTF-8 are replaced. The token is redacted before the text is cut to `TRACE_KEEP`.
+- Path rules, the host check, the single retry on a 429 and the errors are those of `get`. No kind is added.
+- A redirect is `GitLabError("moved")`, as for any project read, and is never followed. Only `failed_log` reads that as
+  object storage: a project that really moved has already failed the MR read before it.
+
+**C11. The doctor row `gitlab ci config`**: `doctor_gitlab.gitlab_ci_row(cfg: Config, conn: GitLabConnection, token: str,
+project: str) -> Check`, after `gitlab git auth`. It never fails, only `ok` or `warn` (Design §10).
+
+**C12. Inside the module.** `gitlab_pipelines.py` gets four functions, all bound to this repository's project:
+
+```python
+class Calls(NamedTuple):
+    get: Callable[[Sequence[str]], object]            # a path below projects/<project>
+    pages: Callable[[Sequence[str]], list[object]]
+    trace: Callable[[int], tuple[str, bool]]          # a job id
+    retry: Callable[[int], None]                      # a pipeline id; the only write
+
+def checks(calls: Calls, project_url: str, iid: int) -> list[Check] | None: ...
+def checks_at(calls: Calls, project_url: str, iid: int, sha: str) -> CommitChecks: ...    # raises; the forge catches
+def failed_log(calls: Calls, project_url: str, handle: str, link: str, lines: int) -> str: ...
+def rerun(calls: Calls, project_url: str, checks: Sequence[Check], seen: Sequence[ManualJob]) -> None: ...
+```
+
+- So it can't name another project, and there is no function through which it could start a single job.
+- It doesn't import `gitlab_http`, not even for types: the seam test counts such an import too. It tells a 404 by the
+  error's `kind`, read with a default.
+- `project_url` is the forge's own `https://<host>/<path>`, built from `origin`. `lines` is `context.gate_output_lines`.
+
+`ci_gitlab_lane.CIGitLabLane` is a mixin of `CILane`. On another host each method does nothing and answers with its empty
+value:
+
+| Method | Does |
+|---|---|
+| `_note_manual(key, checks) -> None` | writes `ci_manual_seen` |
+| `_seen_manual() -> tuple[ManualJob, ...]` | every job of the run's `ci_manual_seen` events |
+| `_manual_wait(key, url, checks) -> Literal["no", "again", "stopped"]` | cases 2 and 3 of Design §4: `again` on the first poll that shows one, `stopped` once the stop is raised |
+| `_note_allowed(key, checks) -> None` | writes `ci_allowed_failures` |
+
+**What this changes in L2's contracts** (`agentflow-issue-280.md`):
+
+| L2 | Now |
+|---|---|
+| C4's rows for `checks`, `checks_at`, `job_of`, `failed_log` and `rerun` | C3–C6 here |
+| C6's `GITLAB_NO_CI` | deleted; the other texts stay |
+| C7's `ci_lines` | keeps its signature; adds the allowed failures, and drops the "did not watch" line after a later `ci_watching` |
+| C8's error for `verify.evidence` | gone; the other four stay |
+
+No other spec's "Contracts this module needs" names `issue-281` (checked 2026-12-25). L4–L7 have no spec yet.
 
 ### Contracts this module needs
 
 - From L2: `forge_gitlab`'s URL check, project path and MR read; `gitlab_http.get`, `send` and `pages`; `pr_head`,
   `mark_ready` and `pr_mergeable`.
 - From the CI code: `ci_lane`'s watch, fix and evidence loop; `ci_evidence.judge`; `hitl.raise_hitl`.
-- From GitLab, REST v4 on the run's own project:
+- From GitLab, REST v4 on the run's own project. Lists are read with `pages`:
 
-| Request | For |
-|---|---|
-| `GET merge_requests/:iid` | the head commit and the head pipeline |
-| `GET repository/commits/:sha` | `parent_ids`, when the pipeline's commit isn't the pushed one |
-| `GET pipelines/:id` | the YAML error, and whether a child is in this project |
-| `GET pipelines/:id/jobs` | the jobs |
-| `GET pipelines/:id/trigger_jobs`, or `bridges` after a 404 | the trigger jobs and their children |
-| `GET repository/commits/:sha/statuses` | results that outside tools posted |
-| `GET jobs/:id` and `GET jobs/:id/trace` | the pipeline a job is in, and its log |
-| `POST pipelines/:id/retry` | the retry; the only write L3 adds |
+| Request | For | Read from the reply |
+|---|---|---|
+| `GET merge_requests/:iid` | the head commit and the head pipeline | `iid`, `sha`, `head_pipeline` (null, or its `id`, `sha`, `status`) |
+| `GET repository/commits/:sha` | the parents, when the pipeline's commit isn't the pushed one | `parent_ids` |
+| `GET pipelines/:id` | the YAML error, and whether a child is in this project | `id`, `status`, `yaml_errors` |
+| `GET pipelines/:id/jobs` | the jobs | `id`, `name`, `status`, `allow_failure` |
+| `GET pipelines/:id/trigger_jobs`, or `bridges` after a 404 | the trigger jobs and their children | the same, and `downstream_pipeline` (null, or its `id`) |
+| `GET repository/commits/:sha/statuses` | results that outside tools posted | `id`, `name`, `status`, `allow_failure`, `target_url` |
+| `GET jobs/:id` | the pipeline a job is in, for a retry | `id`, `pipeline.id` |
+| `GET jobs/:id/trace` | the log | text (C10) |
+| `POST pipelines/:id/retry`, with `{}` | the retry; the only write L3 adds | nothing |
+| `GET projects/:id`, by `doctor` only | the CI file's path | `ci_config_path` |
+
+A field that is missing or has the wrong type is a wrong shape, with these exceptions. An `allow_failure` that isn't `true`
+counts as false, so the job is required. A `yaml_errors` or `target_url` that isn't usable text counts as absent. An `id` is
+a positive integer, never a boolean, a `sha` is 40 hex characters, and an object asked for by id must carry that id.
 
 ## Design
 
@@ -162,14 +303,15 @@ with a reason such as "GitLab's pipeline 4711 did not test the pushed commit 1a2
 `ci.appear_min` stops as `ci_failed` with that reason. This holds for `verify.evidence: local` and `ci` alike (D3). A
 network error while reading the commit stays a plain `HostError`.
 
-`checks_at` applies the same rule to the `sha` it is given.
+`checks_at` applies the same rule to the `sha` it is given, and that `sha` has to be the MR's own (C4).
 
 **No pipeline.** When `head_pipeline` is null, the commit's statuses are read. If there are none either, `checks` returns
 `None`, and after `ci.appear_min` the run stops with "GitLab reported no pipeline for" and the MR's URL (D2). A pipeline with the status
 `skipped` and no jobs, which `[ci skip]` causes, is the same, with that as its reason. GitLab hides `head_pipeline` from a
 token that can't view pipelines, so the stop also says to check the token's role.
 
-An MR that conflicts with its target may get no pipeline. The existing conflict path of `_wait` handles that unchanged.
+An MR that conflicts with its target may get no pipeline, or may still show the pipeline of an older push. The existing
+conflict path of `_wait` handles both: `ChecksNotReady` doesn't skip it (C2).
 
 ### 2. From jobs to checks
 
@@ -188,8 +330,9 @@ One check per job, named like the job, in the GitLab spec's buckets:
   once, so the child's result doesn't count, as in GitLab itself. A trigger with the status `manual` that already has a
   child isn't an unstarted job: it shows its child's status, and Design §4 looks into the child.
 - **Commit statuses** of the pushed commit follow the same table. A row whose id is a known job is dropped. So is a row
-  whose status is none of `pending`, `running`, `success`, `failed`, `canceled` and `skipped`. A status left from another
-  pipeline of the same commit can only hold the MR back, never pass it.
+  whose status is none of `pending`, `running`, `success`, `failed`, `canceled` and `skipped`. Next to a head
+  pipeline, a status left from another pipeline of the same commit can only hold the MR back in `checks`, never pass it. Q1
+  asks what it means for `verify.evidence: ci`, and Q2 what statuses mean without a head pipeline.
 - **Same name twice:** each row counts. All must pass.
 - **The `pipeline` check.** The pipeline's own status is a second opinion. If every row is good but the pipeline is neither
   `success` nor `skipped`, one more check named `pipeline` carries the pipeline's bucket. A pipeline with no rows at all
@@ -209,8 +352,8 @@ Every link is built from `origin` and integer ids:
 | a commit status | its `target_url`, only if it is plain `https`, printable and at most 500 characters |
 
 The evidence path rebuilds a `Check` from its name and link alone, so the link has to say which log to read. `ci_evidence`
-cuts a link at 200 characters. For a project whose path is longer than that allows, the report gives the job's name without
-its log. A commit status is never something `job_of` recognises, and its link is shown but never requested.
+cuts a link at 200 characters, and a cut link could name another job. So `checks_at` leaves a longer link out, and the
+report then gives the job's name without its log. A commit status is never something `job_of` recognises, and its link is shown but never requested.
 
 ### 4. Manual jobs
 
@@ -240,7 +383,8 @@ Two polls in a row must agree before the stop. GitLab updates a pipeline's statu
 
 **The stop** reads, for example: "The pipeline waits for the manual job `deploy-review`, which agentflow never starts.
 Start it in GitLab, then approve this stop." It carries the pipeline's link. `hitl.py` gets matching text for the ways on.
-Approving without starting the job stops the run again. The runner never settles the stop, whatever `autonomy` says.
+Approving without starting the job stops the run again. The runner never settles the stop, whatever `autonomy` says,
+because it is raised with `human_only=True` (C7).
 
 ### 5. The fix loop
 
@@ -257,8 +401,8 @@ any other.
 ### 6. Logs
 
 **A job.** `GET jobs/:id/trace` returns plain text. The client reads it to its end or to 64 MiB, whichever comes first,
-and keeps the last 1 MiB, because the failure is at the end. If a log is longer than 64 MiB, the report says it was cut.
-The whole read has a time limit, because the client's own limit covers only a single wait. The token is redacted before the
+and keeps the last 1 MiB, because the failure is at the end. The whole read has a limit of 120 seconds, because the client's own limit covers only a single wait. When either limit is
+reached before the log's end, the report says that the end is missing (C6). The token is redacted before the
 text is cut, so no part of it is left at the edge. A pure function then cleans it in one pass: it removes colour and cursor
 codes, GitLab's `section_start` and `section_end` markers, text overwritten by a carriage return, and other control
 characters.
@@ -270,8 +414,8 @@ characters.
 - the jobs share `context.gate_output_lines` evenly, because `_report` keeps only the last lines of the whole text;
 - for a child in another project, or a trigger with no child: one line with the parent pipeline's link.
 
-**Object storage** (D1, check 4). If the trace call answers with a redirect, the report says "GitLab keeps this log in
-object storage, which agentflow does not read" and gives the job's link. The redirect isn't followed, with or without the
+**Object storage** (D1, check 4). If the trace call answers with a redirect, the report is C6's fixed line with the job's
+link. The redirect isn't followed, with or without the
 token.
 
 A log is written by the repository's own code, so it is untrusted. It reaches the fix session in the same place and with the
@@ -289,7 +433,7 @@ When a fix session changes nothing, `_rerun` retries, within `ci.rerun_rounds`:
 3. `POST pipelines/:id/retry` once per pipeline, children first.
 
 `ManualJobFailed` becomes a `ci_failed` stop (D4): "The manual job `deploy-review` failed after a person started it.
-Retrying the pipeline could start it again, so agentflow did not." Any other error is the existing `blocked` stop.
+Retrying the pipeline could start it again, so agentflow did not." For a cancelled job the text says "was cancelled". Any other error is the existing `blocked` stop.
 
 The seen jobs come from the `ci_manual_seen` events, so they outlive a restart of the runner. Two gaps remain, and both are
 documented in the playbook. A manual job started before the run first saw it can't be recognised. And a manual job that
@@ -308,13 +452,13 @@ so the loop ends.
 | `failed`, `canceled`, `skipped` | `completed` | the same word, which never passes |
 | anything else | the same word | none, so it is pending |
 
-- The app is `gitlab-ci`. Commit statuses go into the same list with the app `status`.
+- The app is `gitlab-ci`. Commit statuses go into the same list with the app `status` (but see Q1).
 - A pack names a job exactly as GitLab shows it, so a parallel job is `test 1/3`.
 - A failed job with `allow_failure` is `failed` here, so it never meets the evidence (D7).
 - An untied pipeline ends as `ci_evidence_missing` with its number in `unproven`. The existing full local run then stands
   in for it, as on Azure.
-- `ci_target.target_red_note` asks for checks of the target branch's commit. The MR's pipeline isn't tied to that commit,
-  so on GitLab the note is empty.
+- `ci_target.target_red_note` asks for checks of the target branch's commit. That is never the MR's own `sha`, so on GitLab
+  the note is empty, for a merged results pipeline too (C4).
 
 ### 9. Ready, and never merged
 
@@ -340,9 +484,10 @@ so the loop ends.
 | a path the patterns cover | ok |
 | another path in this repository | warns: "add it to `verify.ci_paths`" |
 | a file in another project, or a URL | ok, with "outside this repository": no change here can alter it |
-| can't be read | warns, with the client's text |
+| can't be read, or the reply has no such field | warns, with the client's text or "couldn't read the CI file setting" |
 
-The path is repository text, so it is cleaned and cut before it is printed.
+"Empty" is null or `""`. A path with an `@` is in another project, and one that starts with `http://` or `https://` is a
+URL. The path is repository text, so it is cleaned and cut before it is printed.
 
 ### 11. Modules
 
@@ -399,7 +544,7 @@ are in the pack yet**.
 
 | Threat | Mitigation |
 |---|---|
-| agentflow starts a deployment | no call to `play`, and none to a single job's `retry`; no pipeline retry after a seen manual job failed; the stop is in `NEVER_RESOLVED` |
+| agentflow starts a deployment | no call to `play`, and none to a single job's `retry`; the reader has no function for either (C12); no pipeline retry after a seen manual job failed; the stop is raised for a person only (C7) |
 | The result of an older push passes the MR | the head and the pipeline are both tied to the pushed commit, in both evidence modes |
 | A job log tells the fix session what to do | it is framed as untrusted output, as today; guards, gates and the forbidden CI paths still bind the session |
 | A log is huge, sent very slowly, or built to make cleaning slow | 64 MiB read, 1 MiB kept, a limit on the whole read, one linear pass |
@@ -429,7 +574,7 @@ change. The full suite runs in CI only.
 - **New, tests** (in `agentflow/tests/`): `test_gitlab_pipelines.py`, `test_gitlab_ci_run.py`.
 - **Deleted:** `ci_unwatched_lane.py`.
 - **Edited, code:** `forge.py`, `forge_gitlab.py`, `forge_github.py` and `forge_azure.py` (the ignored keyword only),
-  `gitlab_checks.py`, `gitlab_http.py`, `host_http.py` (only if reading the end of a reply belongs there), `ci_lane.py`,
+  `gitlab_checks.py`, `gitlab_http.py`, `host_http.py` (`exchange_end`, C10), `ci_lane.py`,
   `ci_evidence.py`, `pr_ci_lines.py`, `config.py`, `config_validate_gitlab.py`, `integrations.py`, `doctor_gitlab.py`,
   `hitl.py`, `inbox_view.py`, `state.py`, and `pack.py` (the version only).
 - **Edited, other:** `pyproject.toml`, the tests in Design §12 and the docs in Design §13.
@@ -465,11 +610,14 @@ def bucket(status: object, allow_failure: bool) -> str:
       `verify.ci_checks`, it doesn't meet the evidence.
 - [ ] A pipeline that can't be tied to the pushed commit never satisfies `verify.evidence: ci`, and never makes an MR ready
       with `verify.evidence: local`. The stop gives the reason.
-- [ ] A merged results pipeline whose commit has the pushed commit as a parent counts.
+- [ ] A merged results pipeline whose commit has the pushed commit as a parent counts for that commit, and gives no rows for
+      the target branch's commit, which is a parent too.
+- [ ] An MR that conflicts and still shows an older push's pipeline takes the conflict path, not a `ci_failed` stop.
 - [ ] An MR with no pipeline and no commit status stops the run as `ci_failed` after `ci.appear_min` and stays a draft.
 - [ ] A pipeline that failed with no jobs gives one failed check, `pipeline`, whose report is GitLab's YAML error.
 - [ ] A pipeline waiting only for a required manual job stops the run as `ci_manual_job` and names the job. The runner
-      never settles it, with every `autonomy` setting that would settle a `blocked` stop.
+      never settles it, with every `autonomy` setting that would settle a `blocked` stop, even when the pack lists the kind
+      in `autonomy.resolve_kinds` and was never validated.
 - [ ] After a person starts that job and approves the stop, the run goes on to a ready MR.
 - [ ] The same stop is raised for a required manual job in a child pipeline, naming both jobs, and for an optional manual
       job named in `verify.ci_checks` with `verify.evidence: ci`.
@@ -586,11 +734,44 @@ trigger job have when the blocked pipeline is a child?
 | D29 | A CI file outside the repository is `ok` in `doctor`. | No path in `verify.ci_paths` could cover it, so a warning could never be cleared. |
 | D30 | A pipeline skipped by `[ci skip]` counts as no pipeline. | Nothing was tested. |
 
+**From the API review** (2026-12-25). These follow from the decisions above and the code; none changes one of them.
+
+| # | Decision | Why |
+|---|---|---|
+| D31 | The `ci_manual_job` stop is raised with `human_only=True`, besides joining `NEVER_RESOLVED`. | Only `validate` reads `NEVER_RESOLVED`. A pack that lists the kind and skips `validate` would let the runner settle the stop (D8). |
+| D32 | `checks_at` answers only for the MR's own `sha`. | A merged results commit has the target's commit as a parent too, so the target would get the MR's results. |
+| D33 | A pipeline that isn't tied doesn't hide a conflict. | A conflicting MR may keep showing the pipeline of an older push. |
+| D34 | `ci_allowed_failures` is written when the list changes, and may be empty. | Written once per `sha`, it would keep naming a job that has passed since. |
+| D35 | A link over 200 characters is left out of the evidence. | A cut job id is the id of another job. |
+| D36 | The reader gets one function to retry a pipeline, not a general write, and paths below this project only. | It then can't start a job or reach another project (D8, D20). |
+| D37 | A log that runs into a limit gives what was read, and says that its end is missing. | Part of a log is more use than an error. |
+
 ## Open Questions
 
-None. The checks by hand and the security paths are tasks for a person, not open decisions.
+The checks by hand and the security paths are tasks for a person, not open decisions. The API review left two questions.
+Both come from the same gap: check 3 wasn't run, so agentflow can't tell a commit status that an outside tool posted from a
+job of another pipeline for the same commit.
+
+1. **Q1 — May a commit status meet a name in `verify.ci_checks`?** Design §8 puts statuses into the evidence, but D9 says
+   that only the head pipeline counts. If the head pipeline has no job `test` and an older pipeline of the same commit had
+   one, its status could meet the name.
+   - **A (recommended): no.** Only a job or trigger job of the head pipeline meets a name. Statuses still have to pass
+     before the MR is ready. A pack that names an outside tool's check gets `ci_evidence_missing`, and the full local run
+     stands in for it. `checks_at` then returns no status rows. It can be loosened after check 3.
+   - B: yes, as on GitHub and Azure. An outside tool can be named, and a job of another pipeline for the same commit can meet
+     a name.
+2. **Q2 — When may an MR with commit statuses but no head pipeline pass?** D2 stops an MR that has neither. It doesn't say
+   what happens when an outside tool posts a passing status seconds after the push, before GitLab shows the pipeline, or
+   when the token can't see pipelines.
+   - **A (recommended): only after `ci.appear_min`.** Until then the statuses count as "not settled yet", so a pipeline that
+     appears late is still watched. A project that uses only outside tools waits that long, 5 minutes by default, on each
+     push. A failed status is acted on at once. `ci_lane` can tell the case without a new field: `job_of` knows none of
+     the checks.
+   - B: as soon as all of them pass, as on GitHub. An MR can then be marked ready before its pipeline has started.
+   - C: never. The run stops as `ci_failed` after `ci.appear_min`, so a project that has only outside tools can't finish a
+     run on GitLab.
 
 ## Next step
 
-After a person's approval of this spec: `api-and-interface-design` for C1–C11, then `writing-plans` with
+The answers to Q1 and Q2 go into C3, C4, Design §2 and §8. After a person's approval of this spec: `writing-plans` with
 `security-and-hardening` (lane: feature).
