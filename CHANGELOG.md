@@ -9,6 +9,9 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [3.111] - 2026-12-25
 
+### Fixed
+
+- On Windows, `agentflow explain` and `run --dry-run` no longer stop with `UnicodeEncodeError` when their output is piped or redirected. Every `agentflow` command now writes UTF-8 to stdout and stderr, even where `PYTHONIOENCODING` names another encoding.
 ### Added
 
 - A spec for accepting a person's own commits, so a hand fix unblocks a run, and the plan for its first part (`docs/specs/agentflow-accept-commits.md`, backlog item `accept-commits`; not built yet).
