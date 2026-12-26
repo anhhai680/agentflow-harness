@@ -172,23 +172,30 @@ def _ghe_seam_scope() -> str | None:
     return _seam("AGENTFLOW_GHE_GIT_BASE")
 
 
+def ghe_header(hostname: str, token: str) -> dict[str, str]:
+    """The variables that give one `git` subprocess `token` for the GitHub Enterprise host `hostname`, after the
+    runner's own `GIT_CONFIG_*` entries. It reads no user file. Raises `GitError` for a `GIT_CONFIG_COUNT` git itself
+    would refuse."""
+    index = _next_index()
+    return _header_env(token, index, _ghe_seam_scope() or f"https://{hostname}/")
+
+
 def _ghe_env(url: str) -> dict[str, str]:
     """The GitHub Enterprise branch: an `https` remote on a connection's host and organization, that connection's
-    `git_auth` being `token`, the runner's `GIT_CONFIG_COUNT`, then the token."""
+    `git_auth` being `token`, the token, then its header."""
     try:
         conn = _ghe_connection(url)
     except layers.LayerError as exc:
         raise _git_error(str(exc)) from exc
     if conn is None or conn.git_auth != "token":
         return {}
-    index = _next_index()
     from agentflow import ghe_auth  # here: with GitHub Enterprise off, nothing of it loads and no token is read
 
     try:
         token = ghe_auth.token(conn)
     except ghe_auth.GhEnterpriseAuthError as exc:
         raise _git_error(f"{exc} {exc.fix}") from exc
-    return _header_env(token, index, _ghe_seam_scope() or f"https://{conn.hostname}/")
+    return ghe_header(conn.hostname, token)
 
 
 def ghe_source(repo: Path) -> str | None:

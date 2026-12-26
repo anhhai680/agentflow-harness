@@ -94,16 +94,16 @@ def connect_git_row(repo: Path, conn: GheConnection, token: str) -> Check: ...
 | `ghe scopes` | Add what is missing on the token page, then press Connect again. Your token is still in the field. | `open_token_page` |
 | `ghe git auth` | The host accepted the token but git did not. Check that the token may read this repository, or let your git credential manager sign in, under Advanced. | – |
 
-- [ ] **Step 1: Write the failing tests** in `test_connect_checks.py`:
+- [x] **Step 1: Write the failing tests** in `test_connect_checks.py`:
   - `test_each_failure_has_its_fix`: the table above, row by row, exact text and action.
   - `test_a_fine_grained_token_is_probed_on_an_unsaved_host` (Review Focus 1): an empty user file; the fake `gh` log holds the three `repos/fabrikam/api…` calls, and a failing one gives a `fail` row.
   - `test_git_row_sends_the_pasted_token_with_no_user_file` and `test_git_row_with_the_credential_manager_sends_no_header`, with the local git server of `test_doctor_ghe_git.py`.
   - `test_a_refused_git_row_is_redacted`: neither the token nor its base64 is in the `Check`.
   - `test_the_header_goes_to_the_host_only`: the one key is `http.https://github.contoso.com/.extraheader`.
-- [ ] **Step 2: Run them.** `PYTEST agentflow/tests/test_connect_checks.py`. Expected: FAIL, `connect_fix` is missing.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** `PYTEST` on the new file, `test_doctor_ghe.py`, `test_doctor_ghe_git.py`, `test_git_auth_ghe.py` and `test_host_seams.py`, then the gate and ruff. Expected: PASS, with no existing assertion changed.
-- [ ] **Step 5: Commit** "Let the GitHub Enterprise checks run before a connection is saved".
+- [x] **Step 2: Run them.** `PYTEST agentflow/tests/test_connect_checks.py`. Expected: FAIL, `connect_fix` is missing.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** `PYTEST` on the new file, `test_doctor_ghe.py`, `test_doctor_ghe_git.py`, `test_git_auth_ghe.py` and `test_host_seams.py`, then the gate and ruff. Expected: PASS, with no existing assertion changed.
+- [x] **Step 5: Commit** "Let the GitHub Enterprise checks run before a connection is saved".
 
 ### Task 2: Check, store, save, undo
 

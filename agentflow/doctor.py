@@ -473,11 +473,10 @@ def ghe_valid_row(conn: integrations.GheConnection, token: str) -> Check:
     ghe_auth.drop_cached(conn)
     kind = ghe_checks.refusal_kind(output)
     if kind == "tls":
-        return Check(name, "fail", "the host's TLS certificate is not trusted", "add the host's CA certificate to the "
+        return Check(name, "fail", ghe_checks.TLS_DETAIL, "add the host's CA certificate to the "
                      "system trust store; agentflow has no switch to skip verification")
     if kind == "auth":
-        return Check(name, "fail", "the host refused the token (expired, revoked or made for another host)",
-                     f"make a new token on {conn.hostname} and store it again")
+        return Check(name, "fail", ghe_checks.AUTH_DETAIL, f"make a new token on {conn.hostname} and store it again")
     return Check(name, "fail", _last_line(output) or f"exit {code}",
                  "check the network and the hostname, then run doctor again")
 
@@ -519,8 +518,8 @@ def ghe_scope_rows(conn: integrations.GheConnection, token: str, repo: Path | No
             return [Check(name, "ok", f"classic token with the {', '.join(scopes) or 'no'} scopes")]
         return [Check(name, "fail", f"missing the {scope} scope", "make a classic token with the repo scope (and "
                       "workflow, for a repository with .github/workflows) and store it again") for scope in missing]
-    remote = forge.Remote.parse(integrations_run._origin_url(repo), integrations_run.enterprise_hosts())
-    if remote is None or not remote.owner or not remote.name:
+    url, hosts = integrations_run._origin_url(repo), integrations_run.enterprise_hosts()
+    if (remote := forge.Remote.parse(url, hosts | {conn.hostname})) is None or not remote.owner or not remote.name:
         return [Check(name, "warn", "origin names no repository to probe", "set origin to the repository's URL")]
     base = f"repos/{remote.owner}/{remote.name}"
     failed = [what for what, tail in _GHE_PROBES if _ghe_gh(conn, token, [base + tail], repo)[0] != 0]
