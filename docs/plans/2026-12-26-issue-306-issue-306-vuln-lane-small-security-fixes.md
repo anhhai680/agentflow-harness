@@ -282,7 +282,7 @@ def workspace_problem(resolutions: Mapping[str, object], head: Mapping[str, str]
 
 `copies` is `unchanged(...)`. `targets` maps each npm target's package to its exact target version (`""` when the triage names none). Both `*_problem` functions return a reason, `""` for none.
 
-- [ ] **Step 1: Write the failing tests of the reader**
+- [x] **Step 1: Write the failing tests of the reader**
 
 ```python
 @pytest.mark.parametrize("text, found", [
@@ -295,7 +295,7 @@ def test_overrides_keep_their_written_text(text, found):
 ```
 
   `test_refused`, one case each: an alias; an anchor; a merge key; an explicit tag (`!!python/object/apply:os.system`); a duplicate key in `overrides`; a duplicate key in another mapping; nesting of 21; two documents; not UTF-8; `MAX_BYTES + 1` bytes; a list as the document; `overrides` as a list; a mapping as a value; a null value; 2,001 entries; a key of 257 characters; a value of 257 characters; broken YAML. Each raises `WorkspaceFileError`, and a marker string `SECRET-9f` in the file is not in `str(exc)`. `test_the_limits_are_inclusive`: exactly 1 MiB, nesting of 20, 2,000 entries and 256 characters pass.
-- [ ] **Step 2: Write the failing tests of the rules**
+- [x] **Step 2: Write the failing tests of the rules**
 
 ```python
 def test_problems():
@@ -307,10 +307,10 @@ def test_problems():
   - `foreign_change`: another package's override added, removed, changed; a target's own is allowed.
   - `check` with `copies={"b": "2.0.0"}`: adding `"b": "2.0.0"` passes; adding `"b": "3.0.0"`, adding `"c"`, and **removing** `"b"` are refused.
   - `override_problem` (npm): a new `overrides.lodash` with no `resolutions`, and with another version, is refused; an unchanged entry with no `resolutions` passes; an unchanged entry that differs from `resolutions` is refused; an entry of another package is ignored.
-- [ ] **Step 3: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_workspace_pins.py --import-mode=prepend -q`. Expected: FAIL, no module `workspace_pins`.
-- [ ] **Step 4: Implement.** Check the size and decode first. Then walk `yaml.parse(text, Loader=yaml.SafeLoader)` with an explicit stack and build only the text of the top-level `overrides` scalars from the events, so nothing is constructed. A value must be a plain or quoted scalar with no explicit tag; an unquoted `null`, `~` or empty value is refused. Catch `yaml.YAMLError`, `RecursionError` and `ValueError`. In `_judge`, the exemption is one more reason to `continue` when `before` differs from `now`, `now` exists, its label is `_label("resolutions", key)` for a key of `copies`, and the values are equal. Which package an override key names comes from `_sole` and `_names`; a key like `a>b` names no target alone, so it counts as another package's.
-- [ ] **Step 5: Run them again with** `agentflow/tests/test_transitive_pin.py agentflow/tests/test_vuln_batch_pins.py`. Expected: PASS with no edit to the existing tests.
-- [ ] **Step 6: The gate step.**
+- [x] **Step 3: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_workspace_pins.py --import-mode=prepend -q`. Expected: FAIL, no module `workspace_pins`.
+- [x] **Step 4: Implement.** Check the size and decode first. Then walk `yaml.parse(text, Loader=yaml.SafeLoader)` with an explicit stack and build only the text of the top-level `overrides` scalars from the events, so nothing is constructed. A value must be a plain or quoted scalar with no explicit tag; an unquoted `null`, `~` or empty value is refused. Catch `yaml.YAMLError`, `RecursionError` and `ValueError`. In `_judge`, the exemption is one more reason to `continue` when `before` differs from `now`, `now` exists, its label is `_label("resolutions", key)` for a key of `copies`, and the values are equal. Which package an override key names comes from `_sole` and `_names`; a key like `a>b` names no target alone, so it counts as another package's.
+- [x] **Step 5: Run them again with** `agentflow/tests/test_transitive_pin.py agentflow/tests/test_vuln_batch_pins.py`. Expected: PASS with no edit to the existing tests.
+- [x] **Step 6: The gate step.**
 
 ---
 

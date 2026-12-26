@@ -1,4 +1,5 @@
-"""The rules of the `resolutions` pin for a transitive npm patch bump, and for a consolidation of major lines.
+"""The rules of the `resolutions` pin for a transitive npm patch bump, and for a consolidation of major lines, and the
+two folder rules that keep `resolutions` in step with `overrides` and with pnpm-workspace.yaml.
 
 Pure: it reads no file, clock, git or `gh`; the caller passes manifest texts, triage facts and events in. No function
 raises on repository, alert or triage text. A manifest that cannot be judged, or a workspace pattern that cannot be
@@ -16,9 +17,11 @@ import json
 import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 
 from agentflow.guards import path_matches
 from agentflow.vuln_bump import assess, parse_version
+from agentflow.workspace_pins import problems
 
 REQUIRED, OPTIONAL, SHAPE = "required", "optional", "shape"  # PinRule.mode; `optional` is the spec's "not required"
 OK, REFUSED, CANNOT_RUN = "ok", "refused", "cannot_run"  # Verdict.status
@@ -34,6 +37,7 @@ _LEADING = re.compile(r"(?:\./|/)*")
 _MAX_VERSION_CHARS = 64
 _MAX_QUOTE_CHARS = 64
 _MAX_FIELDS = 20
+_MAX_NAMED = 10  # workspace overrides named in one reason, before a count
 _MAX_LABEL_CHARS = 256
 _MAX_NESTED_LABEL_CHARS = 1024  # bounds how deep, and how large in memory, a walk of `overrides` can get
 _MAX_PATTERN_CHARS = 256
@@ -278,8 +282,9 @@ def _compare(rule: PinRule, label: str, entry: _Entry, before: _Entry | None) ->
 
 
 def _judge(rule: PinRule, head: dict[str, _Entry], base: dict[str, _Entry], wanted: tuple[str, ...],
-           also: Collection[str]) -> tuple[str, str] | None:
+           also: Collection[str], copies: Mapping[str, str]) -> tuple[str, str] | None:
     """The first failure as (status, reason), or None."""
+    copied = {_label("resolutions", key): value for key, value in copies.items()}
     mine = {label: entry for label, entry in head.items() if rule.package in entry.names}
     for label, entry in mine.items():
         if not _is_exact(entry.value):
@@ -298,6 +303,8 @@ def _judge(rule: PinRule, head: dict[str, _Entry], base: dict[str, _Entry], want
         entry = now or before
         if set(entry.names) == {rule.package} or entry.sole in also or (now and before and now.raw == before.raw):
             continue
+        if now and label in copied and now.value == copied[label]:
+            continue  # a copy of an override the workspace file already had
         change = "added" if before is None else "removed" if now is None else "changed"
         return REFUSED, f"{label[:_MAX_LABEL_CHARS]} was {change}: its key names, or may name, another package"
     if rule.mode == REQUIRED and not any(label in mine for label in wanted):
@@ -306,10 +313,11 @@ def _judge(rule: PinRule, head: dict[str, _Entry], base: dict[str, _Entry], want
 
 
 def check(rule: PinRule, head_manifest_text: str | None, base_manifest_text: str | None,
-          also: Collection[str] = ()) -> Verdict:
+          also: Collection[str] = (), copies: Mapping[str, str] = MappingProxyType({})) -> Verdict:
     """Whether the manifest to be pushed (`head`) holds the pin `rule` asks for, compared with the merge base's.
     `also` names the other targets of the same manifest: an entry whose key names only one of them is not another
-    package's. It is not judged here, so each of them needs its own `check` of this manifest."""
+    package's. It is not judged here, so each of them needs its own `check` of this manifest. `copies` are the
+    overrides pnpm-workspace.yaml holds unchanged since the merge base: `resolutions` may repeat one, key and value."""
     base = _load(base_manifest_text)
     if base is None:
         return Verdict(CANNOT_RUN, "package.json at the merge base is missing or cannot be read")
@@ -323,9 +331,67 @@ def check(rule: PinRule, head_manifest_text: str | None, base_manifest_text: str
     mine = sorted((label for label, entry in head.entries.items() if rule.package in entry.names),
                   key=lambda label: label not in wanted)
     first = head.entries[mine[0]].value if mine else None
-    status, reason = _judge(rule, head.entries, base.entries, wanted, also) or (OK, "")
+    status, reason = _judge(rule, head.entries, base.entries, wanted, also, copies) or (OK, "")
     return Verdict(status, reason, tuple(label[:_MAX_LABEL_CHARS] for label in mine[:_MAX_FIELDS]),
                    first if _is_exact(first) else "")
+
+
+# --------------------------------------------------------------------------- the folder rules
+
+
+def resolutions_of(manifest_text: str | None) -> dict[str, object] | None:
+    """A package.json's `resolutions`, {} when it has none; None: the manifest can't be read."""
+    manifest = _load(manifest_text)
+    return None if manifest is None else manifest.data.get("resolutions", {})
+
+
+def _shown(entry: _Entry) -> str:
+    return (entry.raw if entry.value is None else repr(entry.value))[:_MAX_QUOTE_CHARS]
+
+
+def override_problem(head_text: str | None, base_text: str | None, targets: Mapping[str, str]) -> str:
+    """Why npm's `overrides` and `resolutions` disagree about a target, or "". A new or changed override of a target
+    needs `resolutions` to hold it too; wherever both do, the versions are equal."""
+    head, base = _load(head_text), _load(base_text)
+    if head is None:
+        return "package.json is missing or cannot be read"
+    before = base.entries if base else {}  # no readable base: every entry is new
+    for label, entry in head.entries.items():
+        if not label.startswith("overrides["):
+            continue
+        same_key = "resolutions" + label.removeprefix("overrides")  # only a flat override can have one
+        for package in (name for name in entry.names if name in targets):
+            others = [same_key] if same_key in head.entries else [
+                at for at, other in head.entries.items() if at.startswith("resolutions[") and package in other.names]
+            for at in others:
+                if head.entries[at].raw != entry.raw:
+                    return (f"{label[:_MAX_LABEL_CHARS]} is {_shown(entry)}, "
+                            f"and {at[:_MAX_LABEL_CHARS]} is {_shown(head.entries[at])}")
+            if not others and (label not in before or before[label].raw != entry.raw):
+                return (f"{label[:_MAX_LABEL_CHARS]} is new or changed, and resolutions has no entry for "
+                        f"{repr(package)[:_MAX_QUOTE_CHARS]}")
+    return ""
+
+
+def workspace_problem(resolutions: Mapping[str, object], head: Mapping[str, str], targets: Mapping[str, str]) -> str:
+    """Why `resolutions` does not stand in for the workspace file's overrides (`head`), or "". An empty `resolutions`
+    stands in for nothing: pnpm then reads the workspace file."""
+    if not resolutions:
+        return ""
+    for key, value in head.items():
+        for package in (name for name in _names(key) if name in targets):
+            override = f"pnpm-workspace.yaml: the override {repr(key)[:_MAX_QUOTE_CHARS]}"
+            if not targets[package]:
+                return f"{override} names a target, and the triage names no exact target version"
+            if value != targets[package]:  # `resolutions` is held to the same value below
+                return (f"{override} is {repr(value)[:_MAX_QUOTE_CHARS]}, "
+                        f"not the target {repr(targets[package])[:_MAX_QUOTE_CHARS]}")
+    found = problems(head, resolutions)
+    if not found:
+        return ""
+    more = f"; and {len(found) - _MAX_NAMED} more" if len(found) > _MAX_NAMED else ""
+    return ("resolutions does not hold every override of pnpm-workspace.yaml: "
+            f"{'; '.join(found[:_MAX_NAMED])}{more}")
 
 
 # --------------------------------------------------------------------------- workspaces and events
