@@ -154,6 +154,10 @@ def no_log(why: object) -> str:
     return f"(GitLab could not give this log: {why})"
 
 
+class _Unread(Exception):
+    """A read that gave no log. Its text is what a report shows in the log's place."""
+
+
 def _parent(link: str) -> int:
     """The pipeline of a trigger job's link."""
     return int(link.rpartition("#")[0].rpartition("/")[2])
@@ -173,35 +177,44 @@ def _last(rows: list[str], count: int) -> list[str]:
 
 def _job_log(calls: Calls, job: int, link: str, lines: int, *, whole: bool) -> str:
     """The cleaned end of a job's log in at most `lines` lines; with `whole`, a log that was read to its end is not cut.
-    A cut log's note is one of those lines, so that it stays when only the last `lines` of a report are kept."""
+    A cut log's note is one of those lines, so that it stays when only the last `lines` of a report are kept.
+    `_Unread` for a log that can't be read or is blank."""
     try:
         text, ended = calls.trace(job)
     except HostError as error:
         if getattr(error, "kind", "") != "moved":  # the project answered, so a redirect here leads to the stored log
-            return no_log(error)
-        return no_log(f"GitLab keeps this log in object storage, which agentflow does not read: {link}")
+            raise _Unread(no_log(error)) from None
+        why = f"GitLab keeps this log in object storage, which agentflow does not read: {link}"
+        raise _Unread(no_log(why)) from None
     text = gitlab_checks.clean_log(text)
-    if ended and whole:
-        return text
     note = [] if ended else [_CUT]
-    return "\n".join(note + _last(text.splitlines(), max(lines - len(note), 0)))
+    shown = text if ended and whole else "\n".join(note + _last(text.splitlines(), max(lines - len(note), 0)))
+    if not text.strip():
+        raise _Unread(shown)
+    return shown
 
 
-def _child_logs(calls: Calls, project_url: str, job: int, link: str, lines: int) -> str:
-    """The logs of the failed jobs of a trigger job's child, one level deep, sharing `lines` evenly."""
+def _child_logs(calls: Calls, project_url: str, job: int, link: str, lines: int, *, partial: bool) -> str:
+    """The logs of the failed jobs of a trigger job's child, one level deep, sharing `lines` evenly. With `partial`, a
+    job's log that can't be read is one line in its section; without it, that is `_Unread`."""
     parent = _parent(link)
     _, child = _trigger(calls, project_url, parent, job)
     if child is None:
         see = gitlab_checks.pipeline_link(project_url, parent)
-        return f"(agentflow reads no log of this child pipeline; see the pipeline: {see})"
+        raise _Unread(f"(agentflow reads no log of this child pipeline; see the pipeline: {see})")
     failed = [one for one in child.jobs if one.status == "failed" and not one.allow_failure][:_CHILD_LOGS_MAX]
     if not failed:
-        return f"(No job of the child pipeline failed: {gitlab_checks.pipeline_link(project_url, child.id)})"
+        raise _Unread(f"(No job of the child pipeline failed: {gitlab_checks.pipeline_link(project_url, child.id)})")
     share = max(lines // len(failed) - 1, 0)  # one line of each share is its heading
     parts = []
     for one in failed:
         parts.append(f"## {one.name}")
-        log = _job_log(calls, one.id, one.link, share, whole=False)
+        try:
+            log = _job_log(calls, one.id, one.link, share, whole=False)
+        except _Unread as unread:
+            if not partial:
+                raise
+            log = str(unread)
         if log:
             parts.append(log)
     return "\n".join(parts)
@@ -212,22 +225,39 @@ def _yaml_error(calls: Calls, pipeline: int) -> str:
     gitlab_checks.parse_pipeline(reply, wanted=pipeline)
     errors = reply.get("yaml_errors")
     text = gitlab_checks.clean_log(errors).strip() if isinstance(errors, str) else ""
-    return text or "(GitLab gives no reason for this pipeline's status.)"
+    if not text:
+        raise _Unread("(GitLab gives no reason for this pipeline's status.)")
+    return text
+
+
+def _read_log(calls: Calls, project_url: str, handle: str, link: str, lines: int, *, partial: bool) -> str:
+    """The log of a failed check, from its `handle` and `link`; `_Unread` or `HostError` when there is none to give."""
+    kind, _, number = handle.rpartition("-")
+    if not number:
+        raise _Unread(no_log("agentflow knows no log for this check"))
+    if kind == "trigger":
+        return _child_logs(calls, project_url, int(number), link, lines, partial=partial)
+    if kind == "pipeline":
+        return _yaml_error(calls, int(number))
+    return _job_log(calls, int(number), link, lines, whole=True)
 
 
 def failed_log(calls: Calls, project_url: str, handle: str, link: str, lines: int) -> str:
-    """The log of a failed check, from its `handle` and `link`. It never raises: what can't be read is one line."""
-    kind, _, number = handle.rpartition("-")
-    if not number:
-        return no_log("agentflow knows no log for this check")
+    """The log of a failed check. It never raises: what can't be read is one line."""
     try:
-        if kind == "trigger":
-            return _child_logs(calls, project_url, int(number), link, lines)
-        if kind == "pipeline":
-            return _yaml_error(calls, int(number))
-        return _job_log(calls, int(number), link, lines, whole=True)
+        return _read_log(calls, project_url, handle, link, lines, partial=True)
+    except _Unread as unread:
+        return str(unread)
     except HostError as error:
         return no_log(error)
+
+
+def early_log(calls: Calls, project_url: str, handle: str, link: str, lines: int) -> str | None:
+    """`failed_log`'s text, or None when any part of it can't be read or is blank. It never raises."""
+    try:
+        return _read_log(calls, project_url, handle, link, lines, partial=False)
+    except (_Unread, HostError):
+        return None
 
 
 # -- the retry --------------------------------------------------------------------------------------------------------

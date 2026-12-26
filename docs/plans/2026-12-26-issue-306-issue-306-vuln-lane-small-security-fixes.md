@@ -653,15 +653,15 @@ def early_log(self, wt: Path, check: Check) -> str | None:
     """The failed check's log while other checks still run, or None when it can't be read yet. Never raises."""
 ```
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - GitHub: the stand-in answers `gh api repos/{owner}/{repo}/actions/jobs/222/logs` from `FAKE_GH_JOB_LOG` and exits 1 without it. Text gives the text; exit 1 from both reads, an empty or blank log, a check with no job link, and a link whose job id isn't digits give `None`. A link such as `…/job/222/../../x` runs no command. The log is cut as `failed_log`'s is.
   - GitHub Enterprise: the call carries the connection's `GH_HOST`.
   - Azure and GitLab: a readable log gives its text; the "unavailable" text their `failed_log` returns on an error gives `None`; a `HostError` gives `None`.
   - `test_every_forge_has_it`: each forge class defines `early_log`.
-- [ ] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_forge_early_log.py --import-mode=prepend -q`. Expected: FAIL, no `early_log`.
-- [ ] **Step 3: Implement.** GitHub reuses `job_of` for the id and `_gh` for the call. When REST gives nothing, it tries the read `failed_log` uses (`gh run view --job … --log-failed`), which works once that job's workflow run has finished. For Azure and GitLab, split the read that can say "unavailable" from the text that reports it, so `early_log` never compares message strings. `forge_azure.py` has 58 lines of room.
-- [ ] **Step 4: Run them again with** `agentflow/tests/test_forge.py agentflow/tests/test_forge_gitlab.py agentflow/tests/test_host_seams.py`, then `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_forge_azure.py --import-mode=prepend -q -k log`. Expected: PASS.
-- [ ] **Step 5: The gate step.**
+- [x] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_forge_early_log.py --import-mode=prepend -q`. Expected: FAIL, no `early_log`.
+- [x] **Step 3: Implement.** GitHub reuses `job_of` for the id and `_gh` for the call. When REST gives nothing, it tries the read `failed_log` uses (`gh run view --job … --log-failed`), which works once that job's workflow run has finished. For Azure and GitLab, split the read that can say "unavailable" from the text that reports it, so `early_log` never compares message strings. `forge_azure.py` has 58 lines of room.
+- [x] **Step 4: Run them again with** `agentflow/tests/test_forge.py agentflow/tests/test_forge_gitlab.py agentflow/tests/test_host_seams.py`, then `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_forge_azure.py --import-mode=prepend -q -k log`. Expected: PASS.
+- [x] **Step 5: The gate step.**
 
 ---
 
