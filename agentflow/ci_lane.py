@@ -79,7 +79,6 @@ from agentflow.gitops import (GitError, base_contained, changed_since, delete_re
                               merge_base, only_target_merged_since, push, remote_branch_sha)
 from agentflow.guards import changed_paths, snapshot
 from agentflow.hitl import EVENT_EXTRA_MAX, notify_run, raise_hitl
-from agentflow.issue_status import link
 from agentflow.sync_lane import DEFAULT_ROUNDS, MERGEABLE_TRIES
 from agentflow.vuln import REVIEW_STOPS, code_change_paths, review_dependencies
 from agentflow.vuln_policy import merge_code_paths
@@ -128,7 +127,7 @@ class CILane(CIGitLabLane):
             return self._ci_stop(key, "There is no pull request to watch: `finish` has not opened one.")
         url = str(opened[-1]["url"])
         self._early = bool(opened[-1].get("early"))
-        link(self.run, self.cfg)  # a link that failed at `finish` gets another try; a no-op once `issue_linked` is logged
+        self.link_issue()  # a link that failed at `finish` gets another try; a no-op once `issue_linked` is logged
         ready = [i for i, e in enumerate(events) if e["type"] == "pr_marked_ready"]
         lane = str(self.run.state.get("pipeline") or "")
         merges = auto_merge.listed(self.cfg, lane)
@@ -140,7 +139,7 @@ class CILane(CIGitLabLane):
         first = True
 
         def again() -> None:
-            link(self.run, self.cfg)  # and again on every later round, until GitHub lists the link
+            self.link_issue()  # and again on every later round, until GitHub lists the link
 
         while True:
             if not first:

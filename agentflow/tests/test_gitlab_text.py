@@ -8,9 +8,10 @@ from pathlib import Path
 import pytest
 
 from agentflow import gitlab_text
+from agentflow.gitlab_text import Safe, label, labels
 
 ENGINE = Path(__file__).resolve().parent.parent
-SENDERS = {"forge_gitlab.py"}
+SENDERS = {"forge_gitlab.py", "tracker_gitlab.py"}
 
 
 @pytest.mark.parametrize("text, wanted", [
@@ -67,7 +68,31 @@ def test_a_slice_or_join_is_a_plain_str():
         assert type(made) is str
 
 
-# -- only this module makes safe text, and only the forge sends it ----------------------------------------------------
+@pytest.mark.parametrize("name", ["bug", "/close", "status::in progress", "Đang làm", "agentflow:in-progress"])
+def test_a_label_is_sent_as_it_is(name):
+    assert label(name) == name and type(label(name)) is Safe
+
+
+@pytest.mark.parametrize("name", [
+    "", "a,SECRET", "a\nSECRET", "a\rSECRET", "a\x00SECRET", "a\x7fSECRET", "a\u2028SECRET", "a\u2029SECRET", None, 7,
+])
+def test_a_label_gitlab_would_split_is_refused(name):
+    for call in (lambda: label(name), lambda: labels(["ok", name])):
+        with pytest.raises(ValueError) as err:
+            call()
+        assert "SECRET" not in str(err.value)
+
+
+def test_labels_are_joined():
+    assert labels(["/a", "b c"]) == "/a,b c" and type(labels(["/a"])) is Safe
+
+
+def test_no_labels_are_refused():
+    with pytest.raises(ValueError):
+        labels([])
+
+
+# -- only this module makes safe text, and only the forge and the tracker send it -------------------------------------
 
 
 def _name(node: ast.expr) -> str:

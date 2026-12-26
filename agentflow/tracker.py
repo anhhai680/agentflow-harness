@@ -102,8 +102,10 @@ class Tracker(Protocol):
     def comment(self, repo: Path, number: str, body_file: Path) -> None: ...
 
     def link_pr(self, repo: Path, number: str, url: str) -> str:
-        """Link the pull request to the issue: `keyword` when its body already did, else `api`. Besides `HostError` it
-        raises `ValueError` (an odd reply, a bad node id, a link the host does not list) or `RecursionError`."""
+        """Link the pull request to the issue: `keyword` when its body already did, else `api`, or `mention` on a host
+        that lists the issue among those the merge does not close. Besides `HostError` (also while the host is still
+        preparing the pull request) it raises `ValueError` (an odd reply, a bad node id, a link the host does not list)
+        or `RecursionError`."""
         ...
 
     def file_finding(self, repo: Path, filing: Filing) -> Filed:
@@ -122,10 +124,10 @@ def for_repo(repo: Path | str, cfg: Config | None = None) -> Tracker:
     None (or a stand-in with no `hosts` or `switches`) means GitHub with the default switches. A host whose switch is
     off raises `integrations.HostOff`; Azure Boards with its switch on is `tracker_azure`'s tracker (issue-160), which
     reads its connection and token only at its first call. Every `HostOff` comes before any import of a host module.
-    GitLab with its switch on is `tracker_gitlab`'s placeholder, which calls nothing until GitLab issues are built. The
-    GitHub Enterprise branch reads `origin` and the user file, never a token, and raises `HostError` when no connection
-    serves the repository; the other branches run no process and read no file. `integrations` is imported here because
-    it imports `forge`, which this module imports."""
+    GitLab with its switch on is `tracker_gitlab`'s tracker (issue-283), which reads `origin`, its connection and token
+    only at a call. The GitHub Enterprise branch reads `origin` and the user file, never a token, and raises `HostError`
+    when no connection serves the repository; the other branches run no process and read no file. `integrations` is
+    imported here because it imports `forge`, which this module imports."""
     from agentflow import integrations
 
     hosts = getattr(cfg, "hosts", integrations.GITHUB_ONLY)
@@ -147,7 +149,7 @@ def for_repo(repo: Path | str, cfg: Config | None = None) -> Tracker:
             raise integrations.HostOff(hosts.tracker)
         from agentflow import tracker_gitlab
 
-        return tracker_gitlab.UnbuiltGitLabTracker(hosts.tracker)
+        return tracker_gitlab.tracker_for(Path(repo), cfg)
     if not switches.github:
         raise integrations.HostOff("github")
     from agentflow import tracker_github

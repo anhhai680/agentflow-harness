@@ -43,20 +43,8 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal
 
 from agentflow import (
-    alert_cards,
-    backlog_file,
-    boards_sync,
-    claim_sync,
-    claims,
-    claims_boards,
-    finished,
-    integrations_run,
-    intake,
-    module_queue,
-    sources,
-    tracker,
-    vuln,
-    work_source,
+    alert_cards, backlog_file, boards_sync, claim_sync, claims, claims_boards, finished, integrations_run, intake,
+    module_queue, sources, tracker, vuln, work_source,
 )
 from agentflow.alert_cards import alerts_on as _alerts_on, reason_of as _reason, synced as _synced_alerts
 from agentflow.backlog_file import BacklogItem
@@ -65,6 +53,13 @@ from agentflow.config import check_lane
 from agentflow.events import EventLog, nfc
 from agentflow.forge import HostError
 from agentflow.gitops import commit_at, fetch_remote_branch, sync_branch
+from agentflow.issue_cards import (  # `X as X`: moved there, and only tests still reach it through `backlog`
+    GITHUB_HOST, ISSUE_REF_URL as ISSUE_REF_URL, ISSUE_URL as ISSUE_URL, ISSUES_MAX, LABEL_MAX as LABEL_MAX,
+    REF_URL_MAX as REF_URL_MAX, REFS_MAX as REFS_MAX, REPO_MAX as REPO_MAX, REPO_NAME as REPO_NAME, TITLE_MAX,
+    UNKNOWN_BAD as UNKNOWN_BAD, UNKNOWN_CACHE, UNKNOWN_GITLAB, UNKNOWN_OLD_GH, UNKNOWN_TRUNCATED as UNKNOWN_TRUNCATED,
+    IssueHost, _cached_card, _clean_title, _fold, _here, _label_names, _one_line, _parse_issues, _parse_refs, host_for,
+    host_name, with_blockers,
+)
 from agentflow.state import TERMINAL, Run, list_runs, runs_root
 from agentflow.views import lane_first_phase, lane_phases
 
@@ -72,7 +67,6 @@ if TYPE_CHECKING:
     from agentflow.config import Config
 
 TEXT_MAX = 16 * 1024
-LABEL_MAX = 80
 BY = "dashboard"
 LOG_NAME = "backlog.jsonl"
 STATE_NAME = "backlog_state.json"
@@ -85,23 +79,11 @@ INTERRUPTED = ("interrupted: the dashboard stopped while this card was starting.
 
 ISSUE_MODULE = "issue-{number}"  # the module of an issue-backed run in the module lane: never from the issue's text
 ISSUE_RESPONSIBILITY = "GitHub issue #{number}"  # its capability-map row's responsibility, fixed text too
-ISSUES_MAX = 100  # the most synced issues the Backlog shows
 ALL_ISSUES = "*"  # an `issues.sync_label` that syncs every open issue, whatever its labels
-TITLE_MAX = 200
-REFS_MAX = 100  # more nodes than this, or a `totalCount` above the nodes kept, is an incomplete list
-REF_URL_MAX = 512
-ISSUE_URL = re.compile(r"https://[A-Za-z0-9.-]+(?::\d{1,5})?/[\w.-]+/[\w.-]+/issues/(\d+)")
-ISSUE_REF_URL = re.compile(r"https://[A-Za-z0-9.-]+(?::\d{1,5})?/([\w.-]+/[\w.-]+)/issues/(\d+)", re.ASCII)
-REPO_NAME = re.compile(r"[\w.-]+/[\w.-]+", re.ASCII)
-REPO_MAX = 200
-# why an issue's blocked-by / blocking lists are not known: the only words a cached `deps_note` may carry
-UNKNOWN_OLD_GH = "update gh"
-UNKNOWN_CACHE = "refresh the board to read them"
-UNKNOWN_TRUNCATED = "the list is longer than GitHub returned"
-UNKNOWN_BAD = "a blocker could not be read"
-UNKNOWN_REASONS = (UNKNOWN_OLD_GH, UNKNOWN_CACHE, UNKNOWN_TRUNCATED, UNKNOWN_BAD)
-TAKEN = ("carries the in-progress label, but no run on this machine is working on it: someone else may be. "
+TAKEN =("carries the in-progress label, but no run on this machine is working on it: someone else may be. "
          "Remove the label on GitHub to free it")
+TAKEN_GITLAB = TAKEN.replace("GitHub", "GitLab")
+ISSUE_RESPONSIBILITY_GITLAB = "GitLab issue #{number}"  # ISSUE_RESPONSIBILITY's GitLab wording
 TAKEN_BOARDS = ("carries the in-progress tag, but no run on this machine is working on it: someone else may be. "
                 "Remove the tag on Azure Boards to free it")  # TAKEN's Boards wording (claims off)
 ISSUE_RESPONSIBILITY_BOARDS = "Azure Boards work item AB#{number}"  # ISSUE_RESPONSIBILITY's Boards wording
@@ -260,11 +242,6 @@ def _text(value: Any, name: str) -> str:
     if len(text) > TEXT_MAX:
         raise Invalid(f"{name} must be at most {TEXT_MAX} characters")
     return text
-
-
-def _one_line(text: str, limit: int = LABEL_MAX) -> str:
-    line = " ".join(text.split())
-    return line if len(line) <= limit else line[: limit - 1] + "…"
 
 
 def _live_runs(runs: list[Run]) -> list[Run]:
@@ -480,130 +457,6 @@ def _save_state(repo: Path, **changes: Any) -> None:
 # --------------------------------------------------------------------------- synced GitHub issues
 
 
-def _fold(name: str) -> str:
-    """A label name as GitHub compares it: without case (NFC first, as `intake.is_epic` does)."""
-    return nfc(name).casefold()
-
-
-def _clean_title(value: Any) -> str:
-    """An issue title fit to show: printable, one line, at most `TITLE_MAX` characters. It is only ever shown."""
-    if not isinstance(value, str):
-        return ""
-    return _one_line("".join(ch if ch.isprintable() else " " for ch in nfc(value)), TITLE_MAX)
-
-
-def _here(url: str) -> str | None:
-    """The `owner/repo` of a synced issue's own URL, or None when it is not an issue URL."""
-    match = ISSUE_REF_URL.fullmatch(url) if isinstance(url, str) and len(url) <= REF_URL_MAX else None
-    return match.group(1) if match else None
-
-
-def _parse_refs(field: Any, here: str | None) -> tuple[list[dict], str]:
-    """A `blockedBy` / `blocking` value as refs `{number, state, repo}` and why the list is not known ("" when
-    it is complete). `repo` is None for an issue of `here` (compared without case), else its `owner/repo`. The
-    reply is untrusted: only a number, a state word and a repo name are kept, never a title or any other text, and
-    a node that cannot be read makes the whole list unknown (the good nodes are still returned)."""
-    if not isinstance(field, dict):
-        return [], UNKNOWN_BAD
-    nodes, total = field.get("nodes"), field.get("totalCount")
-    if not isinstance(nodes, list) or isinstance(total, bool) or not isinstance(total, int) or total < 0:
-        return [], UNKNOWN_BAD
-    refs: list[dict] = []
-    bad = False
-    for node in nodes[:REFS_MAX]:
-        number = node.get("number") if isinstance(node, dict) else None
-        url = node.get("url") if isinstance(node, dict) else None
-        match = ISSUE_REF_URL.fullmatch(url) if isinstance(url, str) and len(url) <= REF_URL_MAX else None
-        if (isinstance(number, bool) or not isinstance(number, int) or number <= 0 or match is None
-                or match.group(2) != str(number)):
-            bad = True
-            continue
-        try:
-            ident = intake.issue_number(str(number))
-        except ValueError:
-            bad = True
-            continue
-        repo = match.group(1)
-        state = node.get("state")
-        refs.append({"number": ident, "state": "closed" if isinstance(state, str) and state.upper() == "CLOSED" else "open",
-                     "repo": None if here is not None and repo.casefold() == here.casefold() else repo})
-    if bad:
-        return refs, UNKNOWN_BAD
-    return refs, UNKNOWN_TRUNCATED if len(nodes) > REFS_MAX or total > len(refs) else ""
-
-
-def _cached_refs(value: Any) -> list[dict] | None:
-    """A cached ref list, checked again as untrusted input (the cache file can be edited): each ref has exactly
-    the shape `_parse_refs` writes, or the whole list is None."""
-    if not isinstance(value, list) or len(value) > REFS_MAX:
-        return None
-    out: list[dict] = []
-    for ref in value:
-        if not (isinstance(ref, dict) and set(ref) == {"number", "state", "repo"}):
-            return None
-        number, state, repo = ref["number"], ref["state"], ref["repo"]
-        if not isinstance(number, str) or state not in ("open", "closed"):
-            return None
-        try:
-            if intake.issue_number(number) != number:
-                return None
-        except ValueError:
-            return None
-        if repo is not None and not (isinstance(repo, str) and len(repo) <= REPO_MAX and REPO_NAME.fullmatch(repo)):
-            return None
-        out.append({"number": number, "state": state, "repo": repo})
-    return out
-
-
-def _parse_issues(cfg: Config, reply: Any, *, with_deps: bool = True) -> list[dict]:
-    """`gh issue list`'s reply as `{number, title, lane, in_progress, url, blocked_by, blocks, deps_complete,
-    deps_note}` entries. Label names are compared and then dropped; an entry with no usable number or no lane is
-    left out. With `with_deps` False (an old `gh` was asked without the relationship fields) every entry has no
-    refs and its lists are unknown. A reply that is not a list is a `ValueError`."""
-    if not isinstance(reply, list):
-        raise ValueError("gh issue list printed no list")
-    pol = cfg.issues
-    by_label = [(_fold(name), lane) for name, lane in pol.lane_labels.items() if lane in cfg.lanes]
-    fallback = pol.sync_lane if pol.sync_lane in cfg.lanes else None
-    taken = _fold(pol.in_progress_label) if pol.in_progress_label else None
-    out: list[dict] = []
-    seen: set[str] = set()
-    for entry in reply:
-        if len(out) >= ISSUES_MAX:
-            break
-        if not isinstance(entry, dict):
-            continue
-        number = entry.get("number")
-        if isinstance(number, bool) or not isinstance(number, int) or number <= 0:
-            continue
-        try:
-            ident = intake.issue_number(str(number))
-        except ValueError:
-            continue
-        if ident in seen:
-            continue
-        labels = entry.get("labels")
-        names = {_fold(label["name"]) for label in (labels if isinstance(labels, list) else [])
-                 if isinstance(label, dict) and isinstance(label.get("name"), str)}
-        lane = next((lane for name, lane in by_label if name in names), fallback)
-        if lane is None:
-            continue
-        url = entry.get("url")
-        match = ISSUE_URL.fullmatch(url) if isinstance(url, str) else None
-        seen.add(ident)
-        url = url if match and match.group(1) == ident else ""
-        if with_deps:
-            blocked_by, why_by = _parse_refs(entry.get("blockedBy"), _here(url))
-            blocks, why_blocks = _parse_refs(entry.get("blocking"), _here(url))
-            why = UNKNOWN_BAD if UNKNOWN_BAD in (why_by, why_blocks) else why_by or why_blocks
-        else:
-            blocked_by, blocks, why = [], [], UNKNOWN_OLD_GH
-        out.append({"number": ident, "title": _clean_title(entry.get("title")), "lane": lane,
-                    "in_progress": taken is not None and taken in names, "url": url,
-                    "blocked_by": blocked_by, "blocks": blocks, "deps_complete": not why, "deps_note": why})
-    return out
-
-
 def _synced_words(label: str) -> str:
     """How the board names the synced set: open issues `labelled 'x'`, or no words for `*` (every open issue)."""
     return "" if label == ALL_ISSUES else f" labelled {label!r}"
@@ -657,8 +510,8 @@ def leaves_text(cfg: Config, number: str) -> str:
         return f"AB#{number} leaves Backlog when it is closed or loses the {tag!r} tag on Azure Boards"
     label = cfg.issues.sync_label
     if label == ALL_ISSUES:
-        return f"issue #{number} leaves Backlog when it is closed on GitHub"
-    return f"issue #{number} leaves Backlog when it is closed or loses the {label!r} label on GitHub"
+        return f"issue #{number} leaves Backlog when it is closed on {host_name(cfg)}"
+    return f"issue #{number} leaves Backlog when it is closed or loses the {label!r} label on {host_name(cfg)}"
 
 
 def _boards_reason(exc: BaseException) -> str:
@@ -709,23 +562,28 @@ def sync_issues(cfg: Config, repo: Path) -> str:
         if _load_state(repo).get("issues_label"):
             _save_state(repo, issues=[], issues_label="", issues_note="")
         return ""
+    host = host_for(cfg, repo)
     try:
-        reply, old_gh = tracker.for_repo(repo, cfg).open_issues(repo, None if label == ALL_ISSUES else label, ISSUES_MAX)
-        issues = _parse_issues(cfg, reply, with_deps=not old_gh)
+        source = tracker.for_repo(repo, cfg)
+        reply, old_gh = source.open_issues(repo, None if label == ALL_ISSUES else label, ISSUES_MAX)
+        issues = _parse_issues(cfg, reply, with_deps=not old_gh, host=host)
+        if hasattr(source, "read_blockers"):  # GitLab: a card's blockers are a request of their own
+            issues = with_blockers(source, issues, _synced(cfg, _load_state(repo), host), host, datetime.now(UTC))
     except (HostError, OSError, ValueError, TypeError, RecursionError) as exc:  # RecursionError: absurdly nested JSON
-        note = f"GitHub issues not updated: {_reason(exc)}"
+        note = f"{host.name} issues not updated: {_reason(exc)}"
         _save_state(repo, issues_note=note)
         return note
     notes = [f"only the first {ISSUES_MAX} open issues{_synced_words(label)} are shown"] if len(reply) >= ISSUES_MAX else []
     if old_gh:
         notes.append(f"issue dependencies not read: {UNKNOWN_OLD_GH}")
+    notes += [UNKNOWN_GITLAB] if any(issue["deps_note"] == UNKNOWN_GITLAB for issue in issues) else []
     note = "; ".join(notes)
     _save_state(repo, issues=issues, issues_label=label, issues_note=note,
                 issues_at=datetime.now(UTC).isoformat(timespec="seconds"))
     return note
 
 
-def _synced(cfg: Config, state: dict) -> list[dict]:
+def _synced(cfg: Config, state: dict, host: IssueHost = GITHUB_HOST) -> list[dict]:
     """The cached issues, while they were read for the current `issues.sync_label` (on Azure Boards, for the current
     filter: `boards_sync.cache_key`) and their lane still exists. Every field is checked again as untrusted input."""
     boards = _boards(cfg)
@@ -743,14 +601,8 @@ def _synced(cfg: Config, state: dict) -> list[dict]:
         if boards:
             match = boards_sync.WEB_URL.fullmatch(url) if isinstance(url, str) and len(url) <= boards_sync.URL_MAX else None
         else:
-            match = ISSUE_URL.fullmatch(url) if isinstance(url, str) else None
-        blocked_by, blocks = _cached_refs(entry.get("blocked_by")), _cached_refs(entry.get("blocks"))
-        complete = blocked_by is not None and blocks is not None and entry.get("deps_complete") is True
-        cached_note = entry.get("deps_note")
-        checked = {**entry, "url": url if match and match.group(1) == entry["number"] else "",
-                   "title": _clean_title(entry.get("title")), "blocked_by": blocked_by or [], "blocks": blocks or [],
-                   "deps_complete": complete,
-                   "deps_note": "" if complete else cached_note if cached_note in UNKNOWN_REASONS else UNKNOWN_CACHE}
+            match = host.own.fullmatch(url) if isinstance(url, str) else None
+        checked = _cached_card(entry, match, host)
         if boards:
             claim = entry.get("claim")
             checked["epic"] = entry.get("epic") is True
@@ -819,8 +671,7 @@ def _issue_run_params(cfg: Config, lane: str, number: str, pic: dict) -> tuple[d
             raise Refused(f"module {module} already has a run or is done")
         return params, None
     if work_source.kind(cfg) in ("capability_map", "backlog"):
-        text = ISSUE_RESPONSIBILITY_BOARDS if pic.get("boards") else ISSUE_RESPONSIBILITY
-        return params, {"module": module, "responsibility": text.format(number=number), "deps": []}
+        return params, {"module": module, "responsibility": pic["responsibility"].format(number=number), "deps": []}
     return params, None
 
 
@@ -868,9 +719,9 @@ def _taken_now_boards(cfg: Config, repo: Path, number: str) -> str | None:
 
 
 def _taken_now(cfg: Config, repo: Path, number: str) -> str | None:
-    """Why issue `number` can't start, asked of GitHub at the moment of starting (the board's list can be a minute
+    """Why issue `number` can't start, asked of its host at the moment of starting (the board's list can be a minute
     old): it was closed, someone put the in-progress label on it, or an issue it runs after is not done. None when
-    it is free or GitHub can't say (a failed call: the cached decision stands). An old `gh` with no `blockedBy` is
+    it is free or the host can't say (a failed call: the cached decision stands). An old `gh` with no `blockedBy` is
     asked once more for the state and labels alone, and the cached decision on the blockers stands. On Azure Boards
     it asks the work item itself (`_taken_now_boards`)."""
     if _boards(cfg):
@@ -880,25 +731,22 @@ def _taken_now(cfg: Config, repo: Path, number: str) -> str | None:
     try:
         reply, old_gh = tracker.for_repo(repo, cfg).issue_status_facts(repo, number)
     except (HostError, OSError, ValueError, RecursionError):
-        return None  # the run's own intake asks GitHub again and stops on a real failure
+        return None  # the run's own intake asks the host again and stops on a real failure
     if not isinstance(reply, dict):
         return None
     if str(reply.get("state") or "OPEN").upper() == "CLOSED":
-        return f"issue #{number} was closed on GitHub"
-    labels = reply.get("labels")
-    taken = _fold(cfg.issues.in_progress_label) if cfg.issues.in_progress_label else None
-    if taken and isinstance(labels, list) and any(
-            isinstance(label, dict) and isinstance(label.get("name"), str) and _fold(label["name"]) == taken
-            for label in labels):
-        return f"issue #{number} {TAKEN}"
+        return f"issue #{number} was closed on {host_name(cfg)}"
+    marker = cfg.issues.in_progress_label
+    if marker and _fold(marker) in _label_names(reply.get("labels")):
+        return f"issue #{number} {TAKEN_GITLAB if host_name(cfg) == 'GitLab' else TAKEN}"
     if old_gh:
         return None
-    state = _load_state(repo)
-    synced = _synced(cfg, state)
+    host = host_for(cfg, repo)
+    synced = _synced(cfg, _load_state(repo), host)
     # this repository is the one in the issue's own cached url, else in any synced issue's: all are of this one
     urls = [i["url"] for i in synced if i["number"] == number] + [i["url"] for i in synced]
-    here = next((found for found in map(_here, urls) if found), None)
-    refs, note = _parse_refs(reply.get("blockedBy"), here)
+    here = next((found for found in (_here(url, host) for url in urls) if found), None)
+    refs, note = _parse_refs(reply.get("blockedBy"), here, host)
     if note:
         return f"issue #{number}: its dependencies could not be read: {note}"
     waiting = _waiting_on(repo, refs)
@@ -916,7 +764,7 @@ def _refuse_taken(number: str, pic: dict) -> None:
     if entry is not None and entry.get("in_progress") and not any(
             str((r.state.get("params") or {}).get("issue") or "") == number for r in _live_runs(pic["runs"])):
         if not pic.get("boards"):
-            raise Refused(f"issue #{number} {TAKEN}")
+            raise Refused(f"issue #{number} {pic['taken']}")
         if pic.get("claims_on"):
             raise Refused(claims_boards.held_text(number, entry.get("claim") or boards_sync.UNKNOWN_CLAIM))
         raise Refused(f"AB#{number} {TAKEN_BOARDS}")
@@ -1038,12 +886,12 @@ def _claim_detail(fields: dict) -> str:
 
 
 def _taken_card(cfg: Config, entry: dict | None, now: datetime) -> tuple[str, dict]:
-    """`(note, extra keys)` of a synced issue's card that someone else holds. GitHub: `TAKEN`. Azure Boards with
+    """`(note, extra keys)` of a synced issue's card that someone else holds: `TAKEN`, `TAKEN_GITLAB`. Azure Boards with
     claims off: `TAKEN_BOARDS` (the tag is a plain marker). With claims on, the tag is a claim: the cached progress
     comment's owner, run, phase and update time, its age and whether it is stale (never, with no readable time),
     or the unknown owner when the entry has no claim. `age_s` and `stale` are computed here, never cached."""
     if not _boards(cfg):
-        return TAKEN, {}
+        return TAKEN_GITLAB if host_name(cfg) == "GitLab" else TAKEN, {}
     if not cfg.backlog.claims:
         return TAKEN_BOARDS, {}
     claim = (entry or {}).get("claim") or boards_sync.UNKNOWN_CLAIM
@@ -1087,11 +935,13 @@ def _picture(cfg: Config, repo: Path) -> dict:
     book = Backlog.load(repo)
     state = _load_state(repo)
     merged = {k: v for k, v in (state.get("merged") or {}).items() if isinstance(k, str)}
-    pic = {"runs": runs, "nodes": nodes, "entries": entries, "book": book, "state": state,
+    taken, responsibility = ((TAKEN_GITLAB, ISSUE_RESPONSIBILITY_GITLAB) if host_name(cfg) == "GitLab" else
+                             (TAKEN, ISSUE_RESPONSIBILITY_BOARDS if _boards(cfg) else ISSUE_RESPONSIBILITY))
+    pic = {"runs": runs, "nodes": nodes, "entries": entries, "book": book, "state": state, "taken": taken,
            "claims": _cached_claims(cfg, state), "boards": _boards(cfg), "claims_on": bool(cfg.backlog.claims),
-           "issues": _synced(cfg, state), "file_items": {i.id: i for i in file_items},
+           "issues": _synced(cfg, state, host_for(cfg, repo)), "file_items": {i.id: i for i in file_items},
            "dropped": [{"id": i.id, "title": i.title} for i in file_items if i.status == "dropped"],
-           "file_note": _file_note(problems), "backlog_sha256": digest}
+           "file_note": _file_note(problems), "backlog_sha256": digest, "responsibility": responsibility}
     pic.update(alert_cards.picture(cfg, runs, _synced_alerts(cfg, state), state.get("alert_prs")))
     issues = []
     for entry in pic["issues"]:
@@ -1846,7 +1696,7 @@ def add_issue_item(cfg: Config, repo: Path, number: str, sha: str) -> str:
         if claim is not None:
             raise Refused(f"{item_id} is claimed by {claim.by or 'another machine'}: its run appends the item")
         title = _clean_title(entry.get("title"))[: backlog_file.TITLE_MAX].strip()
-        responsibility = (ISSUE_RESPONSIBILITY_BOARDS if pic["boards"] else ISSUE_RESPONSIBILITY).format(number=number)
+        responsibility = pic["responsibility"].format(number=number)
         item = BacklogItem(id=item_id, deps=[], title=title or responsibility,
                            lane=entry["lane"], status="backlog", spec="", issue=int(number), notes="")
         return backlog_file.append_item(path, item, expect_sha=sha)
@@ -2157,7 +2007,7 @@ def _recheck_after(cfg: Config, repo: Path) -> dict[str, bool | None]:
             elif target is not None and target.run_id:
                 wanted.add(target.run_id)
     state = _load_state(repo)
-    for entry in _synced(cfg, state):  # also the blockers of a form card's issue: it is in the same list
+    for entry in _synced(cfg, state, host_for(cfg, repo)):  # also a form card's issue's blockers: it is in this list
         wanted |= _blocker_runs(entry, runs)
     previous = state.get("merged") or {}
     result: dict[str, bool | None] = {k: v for k, v in previous.items() if v is True}

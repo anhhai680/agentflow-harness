@@ -1,11 +1,14 @@
 """A loopback GitLab for the tests (issue-279), in the manner of `fake_ado.py`.
 
 It answers what `reply` scripted and, after `serve`, the calls of one project from its stores: the merge requests of
-`mrs` (issue-280, C4) and the pipelines that `plan` and `head_of` make (issue-281, "Contracts this module needs").
+`mrs` (issue-280, C4), the pipelines that `plan` and `head_of` make (issue-281, "Contracts this module needs") and the
+issues, links and labels of `issues`, `links` and `labels` (issue-283, "Contracts this module needs").
 Anything else is a 404. It records each request, with whether a token came and never its value.
 
 No test may start or retry a single job: a request for that fails the `with` block when it is left. So does a request
-for a rebase, and a merge call that isn't pinned to a sha, would remove the source branch or holds another field.
+for a rebase, and a merge call that isn't pinned to a sha, would remove the source branch or holds another field. So does
+a request that deletes an issue, changes a state (`state_event`), edits an issue beyond its labels, or sends a `title`,
+`description` or `body` with a line that starts with `/`.
 """
 
 from __future__ import annotations
@@ -24,6 +27,10 @@ from urllib.parse import parse_qsl, quote
 _ONE_JOB = re.compile(r"/jobs/[^/]+/(?:play|retry)\Z")
 _MERGE_CALL = re.compile(r"/merge_requests/[^/]+/merge\Z")
 _MERGE_FIELDS = {"sha", "should_remove_source_branch", "squash", "merge_commit_message", "squash_commit_message"}
+_AN_ISSUE = re.compile(r"/projects/[^/]+/issues/[^/]+")
+_LABEL_FIELDS = {"add_labels", "remove_labels"}
+_TEXT_FIELDS = ("title", "description", "body")
+_PREPARED_AT = "2026-01-01T00:00:00Z"
 _THE_MR = object()  # `on_merge`'s default body
 _ACTIVE = ("running", "pending", "preparing", "waiting_for_resource", "scheduled")
 
@@ -49,10 +56,18 @@ def state(*jobs: dict, status: str = "", statuses: Sequence[dict] = (), sha: str
             "parents": None if parents is None else list(parents), "yaml_errors": yaml_errors}
 
 
-def _forbidden(path: str, sent: Any) -> bool:
+def _forbidden(method: str, path: str, sent: Any) -> bool:
     """True for a request no test may make."""
-    if path.endswith("/rebase"):
+    if path.endswith("/rebase") or (method == "DELETE" and _AN_ISSUE.search(path)):
         return True
+    if isinstance(sent, dict):
+        if "state_event" in sent:
+            return True
+        if method == "PUT" and _AN_ISSUE.fullmatch(path.removeprefix("/api/v4")) and set(sent) - _LABEL_FIELDS:
+            return True
+        texts = [sent[key] for key in _TEXT_FIELDS if isinstance(sent.get(key), str)]
+        if any(line.startswith("/") for text in texts for line in text.splitlines()):
+            return True
     if not _MERGE_CALL.search(path):
         return False
     return not (isinstance(sent, dict) and "sha" in sent and sent.get("should_remove_source_branch") is False
@@ -108,6 +123,11 @@ class FakeGitLab:
         self._thread: threading.Thread | None = None
         self.port = 0
         self.mrs: list[dict[str, Any]] = []
+        self.issues: list[dict[str, Any]] = []
+        self.links: dict[int, list[dict[str, Any]]] = {}  # by an issue's `iid`
+        self.labels: list[dict[str, Any]] = []
+        self.closes: list[dict[str, Any]] | None = None  # None: what each `Closes #N` of the MR's description names
+        self.unprepared = 0  # how many more reads of one MR show `prepared_at: null`
         self._served: tuple[str, int, int] | None = None
         # a branch's head, which an MR's `sha` then follows. Without it, that is "a" * 40 and nothing is made up.
         self.head_of: Callable[[str], str] | None = None
@@ -168,6 +188,20 @@ class FakeGitLab:
             self.mrs.append(mr)
         return mr
 
+    def add_issue(self, iid: int, **change: object) -> dict[str, Any]:
+        """An entry of `issues` in the served project, open, of type `issue` and not confidential, with `change` laid
+        over it."""
+        with self._lock:
+            return self._new_issue(iid, change)
+
+    def _new_issue(self, iid: int, change: Mapping[str, object]) -> dict[str, Any]:
+        project_id = 11 if self._served is None else self._served[2]
+        issue = {"id": 2000 + iid, "iid": iid, "project_id": project_id, "title": f"Issue {iid}", "description": "",
+                 "state": "opened", "issue_type": "issue", "confidential": False, "labels": [], "notes": [],
+                 "web_url": f"https://elsewhere.invalid/other/-/issues/{iid}", **change}
+        self.issues.append(issue)
+        return issue
+
     @property
     def url(self) -> str:
         return f"http://127.0.0.1:{self.port}/"
@@ -211,6 +245,10 @@ class FakeGitLab:
         if path[: len(root)].lower() != root.lower():
             return None
         area, *rest = path[len(root):].split("/")
+        if area == "issues":
+            return self._issues(method, rest, query, sent)
+        if area == "labels" and not rest and method == "POST":
+            return self._create_label(sent)
         if area != "merge_requests":
             return self._ci(method, area, rest, query)
         if not rest:
@@ -225,6 +263,8 @@ class FakeGitLab:
             return _Reply(201, {"id": len(mr["notes"]), "body": sent["body"]}, {})
         if rest[1:] == ["merge"] and method == "PUT":
             return self._merge(mr, sent)
+        if rest[1:] == ["closes_issues"] and method == "GET":
+            return self._page(self._closes(mr, project_id), query)
         if rest[1:] or method not in ("GET", "PUT"):
             return None
         states = self._states.get(mr["iid"])
@@ -234,7 +274,90 @@ class FakeGitLab:
             mr.update(sent)
             if "title" in sent:
                 mr["draft"] = sent["title"].startswith("Draft:")
-        return _Reply(200, self._view(mr), {})
+        view = self._view(mr)
+        if method == "GET" and self.unprepared:
+            self.unprepared -= 1
+            view["prepared_at"] = None
+        return _Reply(200, view, {})
+
+    # ------------------------------------------------------------------ issues
+
+    def _closes(self, mr: dict[str, Any], project_id: int) -> list[dict[str, Any]]:
+        if self.closes is not None:
+            return self.closes
+        named = {int(number) for number in re.findall(r"\bCloses #([0-9]+)", mr.get("description") or "")}
+        return [self._issue_view(issue) for issue in self.issues
+                if issue["iid"] in named and issue["project_id"] == project_id]
+
+    @staticmethod
+    def _issue_view(issue: dict[str, Any]) -> dict[str, Any]:
+        view = {key: value for key, value in issue.items() if key != "notes"}
+        view["labels"] = list(issue["labels"])
+        return view
+
+    def _issues(self, method: str, rest: list[str], query: dict[str, str], sent: Any) -> _Reply | None:
+        """The issue requests (called under the lock); an unknown `iid` is None, so a 404."""
+        if not rest:
+            if method == "GET":
+                return self._issue_list(query)
+            return self._create_issue(sent) if method == "POST" else None
+        issue = next((one for one in self.issues if str(one["iid"]) == rest[0]), None)
+        if issue is None:
+            return None
+        what = rest[1:]
+        if what == ["notes"] and method == "POST":
+            issue["notes"].append(sent["body"])
+            return _Reply(201, {"id": len(issue["notes"]), "body": sent["body"]}, {})
+        if what == ["links"]:
+            if method == "GET":
+                return self._page(self.links.get(issue["iid"], []), query)
+            return self._create_link(issue, sent) if method == "POST" else None
+        if what or method not in ("GET", "PUT"):
+            return None
+        if method == "PUT":
+            self._relabel(issue, sent)
+        return _Reply(200, self._issue_view(issue), {})
+
+    def _issue_list(self, query: dict[str, str]) -> _Reply:
+        wanted = set(query["labels"].split(",")) if "labels" in query else set()
+        found = [
+            self._issue_view(one) for one in self.issues
+            if all(one[key] == query[key] for key in ("state", "issue_type") if key in query)
+            and ("confidential" not in query or one["confidential"] is (query["confidential"] == "true"))
+            and wanted <= set(one["labels"])
+        ]
+        if query.get("sort") == "desc":
+            found.sort(key=lambda one: one["iid"], reverse=True)
+        return self._page(found, query)
+
+    def _create_issue(self, sent: dict[str, Any]) -> _Reply:
+        iid = max((one["iid"] for one in self.issues), default=0) + 1
+        issue = self._new_issue(iid, {"title": sent["title"], "description": sent.get("description")})
+        self._relabel(issue, {"add_labels": sent.get("labels", "")})
+        return _Reply(201, self._issue_view(issue), {})
+
+    def _relabel(self, issue: dict[str, Any], sent: dict[str, Any]) -> None:
+        """`add_labels` creates a label the project doesn't have, as GitLab does."""
+        gone = sent.get("remove_labels", "").split(",")
+        issue["labels"] = [name for name in issue["labels"] if name not in gone]
+        for name in filter(None, sent.get("add_labels", "").split(",")):
+            if name not in issue["labels"]:
+                issue["labels"].append(name)
+            if not any(label["name"] == name for label in self.labels):
+                self.labels.append({"name": name})
+
+    def _create_label(self, sent: dict[str, Any]) -> _Reply:
+        if any(label["name"] == sent["name"] for label in self.labels):
+            return _Reply(409, {"message": "Label already exists"}, {})
+        self.labels.append(dict(sent))
+        return _Reply(201, self.labels[-1], {})
+
+    def _create_link(self, issue: dict[str, Any], sent: dict[str, Any]) -> _Reply | None:
+        target = next((one for one in self.issues if one["iid"] == sent["target_issue_iid"]), None)
+        if target is None:
+            return None
+        self.links.setdefault(issue["iid"], []).append({**self._issue_view(target), "link_type": sent["link_type"]})
+        return _Reply(201, {}, {})
 
     def _merge(self, mr: dict[str, Any], sent: dict[str, Any]) -> _Reply:
         view = self._view(mr)
@@ -281,7 +404,8 @@ class FakeGitLab:
             mr["sha"] = self.head_of(mr["source_branch"])
         option = self._squash_option()
         squash = option == "always" or (option != "never" and mr.get("squash", False))
-        view = {"detailed_merge_status": "draft_status" if mr["draft"] else "mergeable", "squash_on_merge": squash, **mr}
+        view = {"detailed_merge_status": "draft_status" if mr["draft"] else "mergeable", "squash_on_merge": squash,
+                "prepared_at": _PREPARED_AT, **mr}
         run = self._run(view["sha"])
         if run is not None:
             view["head_pipeline"] = self._shown(run.id, run, run.moment) if _is_pipeline(run.moment) else None
@@ -429,7 +553,7 @@ class FakeGitLab:
                                            "token": "PRIVATE-TOKEN" in self.headers, "body": payload})
                     if _ONE_JOB.search(path):
                         fake._one_job.append(f"{self.command} {path}")
-                    if _forbidden(path, payload):
+                    if _forbidden(self.command, path, payload):
                         fake._forbidden.append(f"{self.command} {path}")
                 scripted = fake._take(self.command, path, query, payload)
                 body = scripted.body
@@ -474,4 +598,4 @@ class FakeGitLab:
         if self._one_job:
             raise AssertionError(f"a request to start or retry a single job: {', '.join(self._one_job)}")
         if self._forbidden:
-            raise AssertionError(f"a rebase, or a merge call that may not be sent: {', '.join(self._forbidden)}")
+            raise AssertionError(f"a request that may not be sent: {', '.join(self._forbidden)}")

@@ -157,7 +157,14 @@ def test_an_owed_label_never_reaches_gh(kind, cflow, monkeypatch, gh):
     at_origin(monkeypatch, ORIGINS[kind])
     write_gitlab_user(kind)
     gh.unlink(missing_ok=True)
-    assert integrations_run.settle_pending(cfg, root) == 1
+    with FakeGitLab() as served:
+        for name, value in fake_gitlab.env(served).items():
+            monkeypatch.setenv(name, value)
+        served.serve("fabrikam/app")
+        issue = served.add_issue(7, labels=[LABEL])
+        assert integrations_run.settle_pending(cfg, root) == 1
+        assert [(r["method"], r["body"]) for r in served.requests] == [("PUT", {"remove_labels": LABEL})]
+        assert issue["labels"] == []
     [done] = of_type(run, "host_write_done")
     assert (done["host"], done["what"], done["target"]) == (kind, "issue_label_remove", "7")
     assert calls(gh) == []

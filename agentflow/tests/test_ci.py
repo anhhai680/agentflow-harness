@@ -413,7 +413,7 @@ def test_the_refreshed_body_keeps_the_issue_line(flow_repo, gh, monkeypatch):
 
 def test_a_link_that_failed_at_finish_is_tried_again_each_ci_round_until_it_holds(flow_repo, gh, monkeypatch):
     """The PR must land in the issue's Development section: a failed link is retried while the run waits on CI."""
-    from agentflow import issue_status
+    from agentflow import issue_link_lane, issue_status
 
     monkeypatch.setenv("FAKE_GH_ISSUE", json.dumps({"title": "Login breaks", "body": "b", "url": "u", "labels": [],
                                                     "id": "I_fake7"}))
@@ -421,12 +421,14 @@ def test_a_link_that_failed_at_finish_is_tried_again_each_ci_round_until_it_hold
     tries: list[int] = []
 
     def link(run, cfg=None):
-        tries.append(len(tries))
-        if len(tries) == 2:
-            monkeypatch.delenv("FAKE_GH_FAIL_ON")
+        finished = any(e["type"] == "step_finished" and e["key"].endswith("/finish") for e in run.events.read())
+        if finished:  # `finish` links through the same name; only the `ci` step's tries are counted
+            tries.append(len(tries))
+            if len(tries) == 2:
+                monkeypatch.delenv("FAKE_GH_FAIL_ON")
         issue_status.link(run, cfg)
 
-    monkeypatch.setattr(ci_lane, "link", link)
+    monkeypatch.setattr(issue_link_lane, "link", link)
     gh.play(FAIL, PASS)
     flow_repo.configure(AT_FINISH, autopilot=True)
     flow_repo.script({RED: [GOOD_TEST], "build/fix": [FIXED]})

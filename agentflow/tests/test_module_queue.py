@@ -3,12 +3,14 @@ claimed item or an idea, and starts nothing when `origin` can't be read."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from fake_ado import FakeAdo
 from test_azure_boards_run import boards_repo
 from test_backlog import ClaimBoard
 
-from agentflow import module_queue
+from agentflow import module_queue, tracker
 from agentflow.module_queue import QueueState, queue_tick
 
 QUEUE_YML = """version: 1
@@ -205,6 +207,12 @@ def test_issue_is_closed_boards_texts(flow_repo, ado, monkeypatch):
     assert module_queue.issue_is_closed(cfg, root, "42") == (False, "")
     monkeypatch.setattr(tracker_azure.AzureTracker, "issue_state", lambda self, repo, number: {"state": 1})
     assert module_queue.issue_is_closed(cfg, root, "42") == (None, "Azure Boards gave no state for AB#42")
+
+
+def test_issue_is_closed_github_text_with_no_state(flow_repo, monkeypatch):
+    stateless = SimpleNamespace(issue_state=lambda repo, number: {})
+    monkeypatch.setattr(tracker, "for_repo", lambda repo, cfg: stateless)
+    assert module_queue.issue_is_closed(flow_repo.cfg, flow_repo.root, "42") == (None, "gh gave no state for issue #42")
 
 
 def test_issue_is_closed_boards_failed_read_is_the_kind(flow_repo, ado, monkeypatch):

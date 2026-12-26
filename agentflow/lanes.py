@@ -52,6 +52,7 @@ from agentflow.gates import GateResult
 from agentflow.gitops import git_state_changes, head
 from agentflow.governor_lane import GovernorLane
 from agentflow.host_lane import HostLane
+from agentflow.issue_link_lane import IssueLinkLane
 from agentflow.graph_lane import GraphLane
 from agentflow.guards import Violation, changed_paths, check_step, snapshot
 from agentflow.hitl import ResultError, StepResult, clean_fact, notify_run, raise_hitl, read_result
@@ -94,7 +95,7 @@ def footer_next(text: str) -> str | None:
 
 class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane, CIQueueLane, FindingIssueLane, SizingLane,
                RouteLane, GovernorLane, HostLane, GraphLane, PrecedentLane, ProofLane, cross_review_lane.CrossReviewLane, pin_lane.PinLane,
-               StepPrompts, StepBrief, step_gates_lane.StepGates, StepOutput):
+               StepPrompts, StepBrief, step_gates_lane.StepGates, StepOutput, IssueLinkLane):
     """Runs a run's steps: `run_steps`/`run_step` (control flow, in `flow_control`), plan tasks and
     `finish` (in `feature_lane`), test expectations and fix-looping gate steps (in `bug_eval`) and the
     agent step lifecycle here. `dry_run` prints each agent's command line and calls nothing."""
