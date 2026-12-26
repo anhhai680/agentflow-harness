@@ -299,17 +299,25 @@ function parkedLine() {
   return board && typeof board.parked === "string" && board.parked ? board.parked : null;
 }
 
-// The banner above the columns: the server's fixed line, as text.
+// The banner above the columns: the server's fixed line, as text, and a link to Integrations when the line names it.
 function parkedNote(line) {
-  return typeof line === "string" && line ? el("div", { id: "parked-note", class: "muted parked-note", role: "status", text: line }) : null;
+  if (typeof line !== "string" || !line) return null;
+  const href = typeof integrationsHref === "function" ? integrationsHref(line) : null;  // a node test loads this file alone
+  return el("div", { id: "parked-note", class: "muted parked-note", role: "status", text: line, "data-href": href },
+    href ? [" ", el("a", { href: href, text: "Open Integrations" })] : []);
 }
 
+// The banner is redrawn only when its line or its address changed: a board refresh must not take the focus off the link.
 function showParkedNote(line) {
   const box = $("parked-note");
   if (!line) { if (box) box.hidden = true; return; }
-  if (!box) { $("columns").before(parkedNote(line)); return; }
+  const note = parkedNote(line);
+  if (!box) { $("columns").before(note); return; }
   box.hidden = false;
-  box.textContent = line;
+  const href = note.getAttribute("data-href");
+  if (box.textContent === note.textContent && box.getAttribute("data-href") === href) return;
+  box.replaceChildren(...note.childNodes);
+  if (href) box.setAttribute("data-href", href); else box.removeAttribute("data-href");
 }
 
 // The hosts line above the Board's columns: one badge per host the selected repository uses, or nothing (hidden).

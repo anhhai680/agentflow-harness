@@ -1,0 +1,162 @@
+"""Which repositories need a connection (connect-hosts H1): the name of a host agentflow doesn't know, and the rows
+Integrations lists.
+
+This module is pure: it reads no file, clock or process. An `origin` can hold a password, so only a checked hostname
+and organization come out of it.
+"""
+
+from __future__ import annotations
+
+import re
+import urllib.parse
+from collections.abc import Iterable
+from dataclasses import dataclass
+
+from agentflow import forge, integrations, integrations_gitlab
+
+_BUILT_IN = ("github.com", "gitlab.com", "dev.azure.com", "visualstudio.com")  # and every name under them
+_NAME = re.compile(r"[a-z0-9_-]+(?:\.[a-z0-9_-]+)+")
+_NAME_MAX = 253
+_FIXED_HOSTNAMES = {"azure_devops": "dev.azure.com", "gitlab": "gitlab.com"}
+
+
+@dataclass(frozen=True)
+class UnknownHost:
+    hostname: str  # lower-cased
+    organization: str  # the owner, or the GitLab group path; "" when not connectable
+    kind: str | None  # "github_enterprise" | "gitlab_enterprise", guessed from the name; None = can't tell
+    connectable: bool  # False: agentflow can't use this form of address, or no parser accepts its names
+
+
+@dataclass(frozen=True)
+class SetupRepo:
+    name: str
+    remote: forge.Remote | None  # origin, parsed with the known hosts
+    unknown: UnknownHost | None
+    forge_set: bool  # the merged config's forge.host is not "auto"
+    parked: integrations.Parked | None
+
+
+def _accepts(kind: str, hostname: str, organization: str) -> bool:
+    """Does `kind`'s connection parser take these names?"""
+    if kind == "azure_devops":
+        return bool(integrations.parse_connections([{"url": f"https://dev.azure.com/{organization}"}])[0])
+    if kind == "github_enterprise":
+        entry = {"hostname": hostname, "organization": organization, "token": "keychain"}
+        return bool(integrations.parse_ghe_connections([entry])[0])
+    entry = {"path": organization, "token": "keychain"}
+    if kind == "gitlab_enterprise":
+        entry["hostname"] = hostname
+    return bool(integrations_gitlab.parse_connections(kind, [entry])[0])
+
+
+def _hostname(url: str) -> str | None:
+    """The lower-cased host name `url` names, or None: a path, a `file://` URL, or anything that is not a host name."""
+    if "://" in url:
+        try:
+            parts = urllib.parse.urlsplit(url)
+        except ValueError:
+            return None
+        if parts.scheme.lower() == "file":
+            return None
+        authority, rest = parts.netloc, parts.path + parts.query + parts.fragment
+    else:  # the scp form, `[user@]host:path`; with a "/" before the ":" it is a path
+        authority, colon, rest = url.partition(":")
+        if not colon or "/" in authority:
+            return None
+    if "@" in rest:  # a password holding ":", "/", "?" or "#" ends the address early, so this "host" may be part of it
+        return None
+    host = authority.rpartition("@")[2].partition(":")[0]
+    if not host.isascii() or len(host) > _NAME_MAX:  # ASCII first: lower() turns a Kelvin sign into a plain "k"
+        return None
+    host = host.lower()
+    return host if _NAME.fullmatch(host) else None
+
+
+def _is_alias(host: str) -> bool:
+    """A last label that is no top-level domain, such as `github.com-work`: an SSH alias."""
+    last = host.rpartition(".")[2]
+    return not (last.isalpha() or last.startswith("xn--"))
+
+
+def _guess(host: str) -> str | None:
+    if host.startswith("github.") or host.endswith(".ghe.com"):
+        return forge.GITHUB_ENTERPRISE
+    if host.startswith("gitlab."):
+        return forge.GITLAB_ENTERPRISE
+    return None
+
+
+def unknown_host(url: object, enterprise_hosts: frozenset[str] = frozenset(),
+                 gitlab_hosts: frozenset[str] = frozenset()) -> UnknownHost | None:
+    """The host of `url` when agentflow doesn't know it, else None: a URL `Remote.parse` recognises, a known or built-in
+    host, an alias (a name with no dot among them) or a value with no host name. It never raises."""
+    if not isinstance(url, str) or forge.Remote.parse(url, enterprise_hosts, gitlab_hosts) is not None:
+        return None
+    host = _hostname(url)
+    if host is None or _is_alias(host) or host in {name.lower() for name in enterprise_hosts | gitlab_hosts}:
+        return None
+    if any(host == name or host.endswith(f".{name}") for name in _BUILT_IN):
+        return None
+    named = frozenset({host})
+    for kind, remote in ((forge.GITHUB_ENTERPRISE, forge.Remote.parse(url, named)),
+                         (forge.GITLAB_ENTERPRISE, forge.Remote.parse(url, gitlab_hosts=named))):
+        if remote is not None and _accepts(kind, host, remote.owner):
+            return UnknownHost(host, remote.owner, _guess(host), True)
+    return UnknownHost(host, "", _guess(host), False)
+
+
+def _checked(kind: str, hostname: str, organization: str) -> tuple[str, str]:
+    """The two names as they may leave the server: "" for one that `kind`'s connection parser refuses."""
+    if kind in _FIXED_HOSTNAMES:
+        hostname = _FIXED_HOSTNAMES[kind]
+    elif not _accepts(kind, hostname, "name"):
+        hostname = ""
+    if not _accepts(kind, "host.invalid", organization):
+        organization = ""
+    return hostname, organization
+
+
+def _parked_entry(repo: SetupRepo) -> tuple[str, str, str, str] | None:
+    """(kind, hostname, organization, state) of the host `repo` is parked on; None for none, or for GitHub, which needs
+    no connection."""
+    if repo.parked is None or repo.parked.host == "github":
+        return None
+    kind = repo.parked.host
+    state = "off" if repo.parked.line == integrations.PARKED_LINE[kind] else "no_connection"
+    hostname = organization = ""
+    remote_host = forge.AZURE_REPOS if kind == "azure_devops" else kind
+    if repo.remote is not None and repo.remote.host == remote_host:
+        hostname = repo.remote.hostname
+        organization = repo.remote.org if kind == "azure_devops" else repo.remote.owner
+    elif repo.forge_set and repo.unknown is not None and kind != "azure_devops":  # its owner is no Azure organization
+        hostname, organization = repo.unknown.hostname, repo.unknown.organization
+    return (kind, *_checked(kind, hostname, organization), state)
+
+
+def _unknown_entry(repo: SetupRepo) -> tuple[str | None, str, str, str] | None:
+    """(kind, hostname, organization, state) of `repo`'s unknown host, when a connection could serve it."""
+    found = repo.unknown
+    if found is None or not found.connectable or repo.forge_set:
+        return None
+    hostname, organization = found.hostname, found.organization
+    if found.kind is not None:  # a name that says nothing has passed either parser already
+        hostname, organization = _checked(found.kind, hostname, organization)
+    return found.kind, hostname, organization, "unknown_host"
+
+
+def setup_rows(repos: Iterable[SetupRepo]) -> list[dict]:
+    """One `{"kind", "hostname", "organization", "repos", "state"}` per kind, hostname, organization (compared without
+    case) and state, in first-seen order. `state` is `off`, `no_connection` or `unknown_host`."""
+    rows: dict[tuple[str | None, str, str, str], dict] = {}
+    for repo in repos:
+        for entry in (_parked_entry(repo), _unknown_entry(repo)):
+            if entry is None:
+                continue
+            kind, hostname, organization, state = entry
+            row = rows.setdefault((kind, hostname, organization.casefold(), state), {
+                "kind": kind, "hostname": hostname, "organization": organization, "repos": [], "state": state})
+            row["repos"].append(repo.name)
+    for row in rows.values():
+        row["repos"].sort()
+    return list(rows.values())

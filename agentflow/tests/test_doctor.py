@@ -54,7 +54,7 @@ def _git(cwd: Path, *args: str) -> None:
 @pytest.fixture
 def repo(tmp_path: Path, bindir: Path) -> Path:
     _git(tmp_path, "init", "-q", "-b", "main")
-    _git(tmp_path, "remote", "add", "origin", "https://example.invalid/r.git")
+    _git(tmp_path, "remote", "add", "origin", "/nonexistent/r.git")  # names no host, so no unknown-host warning
     return tmp_path
 
 
