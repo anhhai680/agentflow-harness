@@ -201,12 +201,12 @@ What it does, copying the prototype's layout and words:
 - The switch stays. `_GHE_ON_REFUSAL` becomes "Connect a host first: press Connect in Your settings → Integrations".
 - `gheSaveSplit`, `gheReapply`, `gheSwitched`, `gheRequest`'s token action, `heldGhe` and `openGheForm` go. The Azure panel doesn't change.
 
-- [ ] **Step 1: Write the failing tests** in `test_dashboard_js_ghe.py`, replacing those of the old panel: `test_lines_while_on_and_off`, `test_check_again_sends_no_token`, `test_replace_opens_the_form_for_that_connection`, `test_env_has_no_replace`, `test_remove_asks_first_and_posts_the_hash` (kept), `test_a_broken_entry_is_shown`, `test_turning_it_off_is_one_save`.
-- [ ] **Step 2: Run them.** Expected: FAIL.
-- [ ] **Step 3: Implement,** then search the repository for each removed name and for `ghe_settings.js`: no use is left outside `docs/plans/` and the changelog.
-- [ ] **Step 4: Run** `PYTEST` on `test_dashboard_js_ghe.py`, `test_dashboard_js_keychain.py`, `test_dashboard_js_connect.py`, `test_dashboard_js_connect_form.py`, `test_dashboard_js.py -k "settings or integrations"`, `test_config_edit.py -k ghe`, `test_ghe_docs.py` and `test_packaging.py`, then the gate and ruff. Expected: PASS.
-- [ ] **Step 5: Look at it in a browser** with a temporary user file and throwaway repositories on invented hosts, the fake `gh` first on `PATH`: light, dark, 600 px, keyboard only. Compare it with the prototype. Use none of the user's own files, and stop only that dashboard.
-- [ ] **Step 6: Commit** "Show each GitHub Enterprise connection on one line".
+- [x] **Step 1: Write the failing tests** in `test_dashboard_js_ghe.py`, replacing those of the old panel: `test_lines_while_on_and_off`, `test_check_again_sends_no_token`, `test_replace_opens_the_form_for_that_connection`, `test_env_has_no_replace`, `test_remove_asks_first_and_posts_the_hash` (kept), `test_a_broken_entry_is_shown`, `test_turning_it_off_is_one_save`.
+- [x] **Step 2: Run them.** Expected: FAIL.
+- [x] **Step 3: Implement,** then search the repository for each removed name and for `ghe_settings.js`: no use is left outside `docs/plans/` and the changelog.
+- [x] **Step 4: Run** `PYTEST` on `test_dashboard_js_ghe.py`, `test_dashboard_js_keychain.py`, `test_dashboard_js_connect.py`, `test_dashboard_js_connect_form.py`, `test_dashboard_js.py -k "settings or integrations"`, `test_config_edit.py -k ghe`, `test_ghe_docs.py` and `test_packaging.py`, then the gate and ruff. Expected: PASS.
+- [x] **Step 5: Look at it in a browser** with a temporary user file and throwaway repositories on invented hosts, the fake `gh` first on `PATH`: light, dark, 600 px, keyboard only. Compare it with the prototype. Use none of the user's own files, and stop only that dashboard.
+- [x] **Step 6: Commit** "Show each GitHub Enterprise connection on one line".
 
 ### Task 6: Docs, review, a real host and the version
 

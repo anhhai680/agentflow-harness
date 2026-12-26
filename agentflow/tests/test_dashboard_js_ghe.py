@@ -37,18 +37,22 @@ def test_ghe_parked_badges():
                    "needs an Azure DevOps connection"]
 
 
-# ---- the Integrations panel: the GitHub Enterprise connections (E4, section 6)
+# ---- the saved connections: one line each (connect-hosts H2, section 5)
 UI = [str(Path(__file__).parent / "fixtures" / "js" / "_ghe_dom_stub.js"), "repos.js", "folder_picker.js", "settings.js",
-      "user_settings.js", "ghe_settings.js"]
+      "user_settings.js", "connect.js"]
 EL = ("el = (tag, p, ...c) => { const n = {tag, p: p || {}, c: c.flat().filter((x) => x), on: {}, value: p && p.value !== undefined ? p.value : '',"
       " addEventListener(t, f) { n.on[t] = f; }, append(...k) { n.c.push(...k.flat().filter((x) => x)); },"
       " replaceChildren(...k) { n.c = k.flat().filter((x) => x); }, remove() {}, focus() {}, classList: {toggle() {}}};"
       " Object.defineProperty(n, 'innerHTML', {set() { throw new Error('innerHTML written'); }, enumerable: false}); return n; };"
       " globalThis.Node = Object; var toasts = []; toast = (t) => { toasts.push(t); }; renderSettingsPage = () => {};"
-      " var updated = 0; var scope = userSettings;")
+      " var opened = []; openConnect = (start) => { opened.push(start); };"
+      " var press = async (node, label) => { const find = (n) => (n.p && (n.p['aria-label'] === label || n.p.text === label) && n.p.onclick)"
+      " ? n : (n.c || []).reduce((found, k) => found || (typeof k === 'object' ? find(k) : null), null);"
+      " find(node).p.onclick(); for (let i = 0; i < 20; i++) await null; };"
+      " var scope = userSettings;")
 HOST, ORG = "github.contoso.com", "fabrikam"
 CONN = {"index": 0, "hostname": HOST, "organization": ORG, "token": "keychain", "git_auth": "token", "stored": True,
-        "checked_at": "2026-12-09T10:00:00+00:00", "scopes": ["repo"]}
+        "checked_at": "2026-12-09T10:00:00+00:00", "scopes": ["repo"], "repos": ["billing", "portal"]}
 SAVED = [{"hostname": HOST, "organization": ORG, "token": "keychain"}]
 ON_FIELD = {"key": ["github_enterprise", "enabled"], "label": "GitHub Enterprise", "kind": "bool", "target": "user",
             "present": False, "value": None, "optional": True}
@@ -56,6 +60,7 @@ GHE_FIELD = {"key": ["github_enterprise", "connections"], "label": "GitHub Enter
              "fields": ["hostname", "organization", "token", "git_auth"], "max": 8, "value": SAVED, "present": True,
              "source": "user", "optional": True, "target": "user"}
 EMPTY_FIELD = {**GHE_FIELD, "value": [], "present": False}
+ENV_CONN = {**CONN, "token": "env:MY_PAT", "stored": False, "checked_at": None, "scopes": None, "repos": []}
 
 
 def ghe_data(enabled: bool, conns=(CONN,)) -> dict:
@@ -64,149 +69,154 @@ def ghe_data(enabled: bool, conns=(CONN,)) -> dict:
                              "github_enterprise": {"enabled": enabled, "connections": list(conns) if enabled else []}}}
 
 
+def field_of(*records) -> dict:
+    return {**GHE_FIELD, "value": list(records)}
+
+
 def tags(node, tag):
     return [n for n in walk([node]) if n["tag"] == tag]
 
 
 def draw(data, field, setup=""):
-    return js(UI, EL + "userSettings.data = args.data; " + setup + " gheRecordsInput(args.field, 'f', scope)",
+    return js(UI, EL + "userSettings.data = args.data; " + setup + " gheLinesInput(args.field, 'f')",
               {"data": data, "field": field})
-
-
-def labels(node):
-    return [n["p"].get("aria-label") for n in walk([node]) if n["tag"] in ("input", "select")]
 
 
 def texts(node):
     return [n["p"]["text"] for n in walk([node]) if "text" in n["p"]]
 
 
-def test_ghe_pure_helpers():
+def lines_of(node):
+    return [n for n in walk([node]) if n["p"].get("class") == "conn-row"]
+
+
+def buttons(node):
+    return [b["p"]["text"] for b in tags(node, "button")]
+
+
+def test_what_a_line_says_about_the_token():
     line = "gheLine(args)"
-    assert js(UI, line, CONN) == "a token is stored, last checked 2026-12-09, repo scope OK"
+    assert js(UI, line, CONN) == "a token is stored in the keychain, last checked 2026-12-09, repo scope OK"
+    assert js(UI, line, {**CONN, "token": "file", "checked_at": None, "scopes": None}) == "a token is stored in an owner-only file"
     assert js(UI, line, {**CONN, "stored": False, "checked_at": None, "scopes": None}) == "no token stored"
-    assert js(UI, line, {**CONN, "scopes": []}) == "a token is stored, last checked 2026-12-09, missing the repo scope"
-    assert js(UI, line, {**CONN, "checked_at": None, "scopes": None}) == "a token is stored"
-    assert js(UI, line, {**CONN, "token": "env:MY_PAT", "stored": False, "checked_at": None, "scopes": None}) == \
-        "the token is read from the environment variable MY_PAT"
-    find = "gheStatusFor(args.data, args.i, args.host, args.org)"
-    data = ghe_data(True)
-    assert js(UI, find, {"data": data, "i": 0, "host": "GitHub.Contoso.com", "org": "FABRIKAM"})["index"] == 0
-    assert js(UI, find, {"data": data, "i": 1, "host": HOST, "org": ORG}) is None  # the same pair at another position
-    assert js(UI, find, {"data": data, "i": 0, "host": HOST, "org": "other"}) is None
-    assert js(UI, find, {"data": ghe_data(False), "i": 0, "host": HOST, "org": ORG}) is None
-    rec = "gheRecord(args.orig, args.host, args.org, args.source, args.env, args.auth)"
-    base = {"orig": {}, "host": HOST, "org": ORG, "source": "keychain", "env": "", "auth": "token"}
-    assert js(UI, rec, base) == {"hostname": HOST, "organization": ORG, "token": "keychain"}
-    assert js(UI, rec, {**base, "source": "env", "env": "MY_PAT"})["token"] == "env:MY_PAT"
-    assert js(UI, rec, {**base, "auth": "credential_manager"})["git_auth"] == "credential_manager"
-    assert js(UI, rec, {**base, "orig": {"git_auth": "token", "extra": 1}}) == \
-        {"hostname": HOST, "organization": ORG, "token": "keychain", "git_auth": "token", "extra": 1}
-    split = "gheSaveSplit(new Map(args.edits.map((e) => [keyId(e.key), e])))"
-    conn_edit = {"key": ["github_enterprise", "connections"], "value": SAVED}
-    on_edit = {"key": ["github_enterprise", "enabled"], "value": True}
-    other = {"key": ["backlog", "claim_stale_h"], "value": 5}
-    assert js(UI, split, {"edits": [conn_edit, other]}) is None
-    assert js(UI, split, {"edits": [on_edit]}) is None
-    assert js(UI, split, {"edits": [{**on_edit, "value": False}, conn_edit]}) is None
-    assert js(UI, split, {"edits": [conn_edit, on_edit, other]}) == {"changes": [conn_edit, other], "held": on_edit}
+    assert js(UI, line, {**CONN, "scopes": []}).endswith("last checked 2026-12-09, missing the repo scope")
+    assert js(UI, line, ENV_CONN) == "the token is read from the environment variable MY_PAT"
 
 
-def test_ghe_panel_off_note():
+def test_lines_while_on_and_off():
+    second = {"hostname": HOST, "organization": "tailspin", "token": "file"}
+    other = {**CONN, "index": 1, "organization": "tailspin", "token": "file", "repos": []}
+    field = field_of(SAVED[0], second)
+    on = draw(ghe_data(True, [CONN, other]), field)
+    assert not tags(on, "input") and not tags(on, "select")  # nothing is typed here any more
+    first, last = lines_of(on)
+    assert texts(first)[:3] == [f"{HOST} / {ORG}", "Serves billing, portal",
+                                "a token is stored in the keychain, last checked 2026-12-09, repo scope OK"]
+    assert not [t for t in texts(last) if t.startswith("Serves")]
+    assert buttons(first) == ["Check again", "Replace token", "Remove"]
+    assert buttons(on)[-1] == "+ Connect another host"
+
+    off = draw(ghe_data(False), field)
+    first, last = lines_of(off)
+    assert texts(first)[:2] == [f"{HOST} / {ORG}", "the token is kept in the keychain; GitHub Enterprise is off"]
+    assert "the token is kept in an owner-only file; GitHub Enterprise is off" in texts(last)
+    assert buttons(first) == ["Replace token", "Remove"]  # a check reads the stored token: only while on
+    assert buttons(off)[-1] == "+ Connect another host"
+
+
+def test_no_connection_yet_still_offers_to_connect():
     node = draw(ghe_data(False), EMPTY_FIELD)
-    assert not tags(node, "input") and not tags(node, "button") and not tags(node, "select")
-    assert texts(node) == ["GitHub Enterprise is off. Turn it on above to add a connection."]
+    assert not lines_of(node) and "No connection yet." in texts(node)
+    assert buttons(node) == ["+ Connect another host"]
 
 
-def test_ghe_panel_opens_on_the_switch_edit():
-    got = js(UI, EL + """userSettings.data = args.data; const ghe = args.field;
-      const on = fieldInput(args.on, 'on', scope, 'on');
-      const before = gheRecordsInput(ghe, 'f', scope).c.length;  // the switch is still unset: the note
-      on.value = 'true'; on.on.change();
-      const node = gheRecordsInput(ghe, 'f', scope);
-      const find = (label) => { const out = []; const go = (n) => { if (n.p && n.p['aria-label'] === label) out.push(n); (n.c || []).forEach(go); };
-        go(node); return out; };
-      find('GitHub Enterprise hostname')[0].value = 'github.contoso.com'; find('GitHub Enterprise hostname')[0].on.input();
-      find('Organization (or user)')[0].value = 'fabrikam'; find('Organization (or user)')[0].on.input();
-      const again = gheRecordsInput(ghe, 'f', scope);
-      [node, [...scope.edits.values()].filter((e) => e.key[1] === 'connections'), userSettings.openGheForm, again.c.length]""",
-             {"data": ghe_data(False, []), "field": EMPTY_FIELD, "on": ON_FIELD})
-    node, edits, flag, again = got
-    assert labels(node) == ["GitHub Enterprise hostname", "Organization (or user)", "Token source", "Git sign-in", "Personal access token"]
-    assert edits == [{"key": ["github_enterprise", "connections"],
-                      "value": [{"hostname": HOST, "organization": ORG, "token": "keychain"}]}]
-    assert flag is False  # the blank row opens once
+def test_connect_another_host_opens_an_empty_form():
+    got = js_async(UI, EL + """userSettings.data = args.data; const node = gheLinesInput(args.field, 'f');
+      (async () => { await press(node, '+ Connect another host'); return opened; })()""", {"data": ghe_data(True), "field": GHE_FIELD})
+    assert got == [None]
 
 
-def test_ghe_saved_row_is_read_only_and_offers_actions():
-    node = draw(ghe_data(True), GHE_FIELD)
-    named = {n["p"]["aria-label"]: n for n in tags(node, "input") if "aria-label" in n["p"]}
-    assert named["GitHub Enterprise hostname"]["p"]["disabled"] is True
-    assert named["Organization (or user)"]["p"]["disabled"] is True
-    assert [b["p"]["text"] for b in tags(node, "button")] == ["Test connection", "Save token", "Remove", "+ Add a connection"]
-    assert "a token is stored, last checked 2026-12-09, repo scope OK" in texts(node)
-    env = {**CONN, "token": "env:MY_PAT", "stored": False, "checked_at": None, "scopes": None}
-    env_node = draw(ghe_data(True, [env]), {**GHE_FIELD, "value": [{**SAVED[0], "token": "env:MY_PAT"}]})
-    assert [b["p"]["text"] for b in tags(env_node, "button")] == ["Test connection", "Remove", "+ Add a connection"]
-    assert "the token is read from the environment variable MY_PAT" in texts(env_node)
-    assert "Variable name" in labels(env_node)
-    assert "Variable name" not in labels(node)  # shown only for the environment source
+def test_check_again_sends_no_token():
+    got = js_async(UI, EL + """userSettings.data = args.data; var seen = []; var reread = 0; refreshIntegrations = async () => { reread++; };
+      api = async (path, body) => { seen.push([path, body]); return {ok: true, checks: [{name: 'ghe token', status: 'ok', detail: '<b>x</b>'}]}; };
+      const node = gheLinesInput(args.field, 'f');
+      (async () => { await press(node, 'Check again');
+        return [seen, reread, node, gheLinesInput(args.field, 'f'), toasts]; })()""", {"data": ghe_data(True), "field": GHE_FIELD})
+    seen, reread, node, again, toasts = got
+    assert seen == [["/api/user-config/ghe/test", {"hostname": HOST, "organization": ORG}]]
+    assert reread == 1 and toasts == ["The connection passed"]
+    assert "ghe token: <b>x</b>" in texts(node) and "ghe token: <b>x</b>" in texts(again)  # kept across a redraw
 
 
-TURN_ON = "userSettings.edits.set(keyId(['github_enterprise', 'enabled']), {key: ['github_enterprise', 'enabled'], value: true});"
+def test_a_refused_check_says_why():
+    got = js_async(UI, EL + """userSettings.data = args.data; api = async () => { throw new Error('no such connection'); };
+      const node = gheLinesInput(args.field, 'f');
+      (async () => { await press(node, 'Check again'); return node; })()""", {"data": ghe_data(True), "field": GHE_FIELD})
+    assert "no such connection" in texts(got)
 
 
-def test_ghe_saved_row_while_off_says_to_paste_a_token():
-    node = draw(ghe_data(False), GHE_FIELD, TURN_ON)  # drawn: the edit turns the switch on
-    assert "Saved; paste a token and press Save token." in texts(node)
-    env = draw(ghe_data(False), {**GHE_FIELD, "value": [{**SAVED[0], "token": "env:MY_PAT"}]}, TURN_ON)
-    assert "This token is read from the environment; turn GitHub Enterprise on in your user config." in texts(env)
+@pytest.mark.parametrize("enabled", [True, False])
+def test_replace_opens_the_form_for_that_connection(enabled):
+    got = js_async(UI, EL + """userSettings.data = args.data; const node = gheLinesInput(args.field, 'f');
+      (async () => { await press(node, 'Replace token'); return opened; })()""", {"data": ghe_data(enabled), "field": GHE_FIELD})
+    (start,) = got
+    assert (start["hostname"], start["organization"], start["token"]) == (HOST, ORG, "keychain")
+    assert "state" not in start  # what tells the form a saved connection from a repository row
 
 
-def test_ghe_request_clears_the_pat_and_shows_rows():
-    got = js_async(UI, EL + """userSettings.data = args.data; var seen = []; refreshIntegrations = async () => {};
-      api = async (path, body) => { seen.push([path, body]);
-        return {ok: true, checks: [{name: 'ghe token', status: 'ok', detail: '<b>x</b>'}]}; };
-      (async () => {
-        const node = gheRecordsInput(args.field, 'f', scope);
-        const find = (fn) => { const out = []; const go = (n) => { if (fn(n)) out.push(n); (n.c || []).forEach(go); }; go(node); return out; };
-        const pat = find((n) => n.p && n.p['aria-label'] === 'Personal access token')[0];
-        const press = async (text) => { find((n) => n.p && n.p.text === text)[0].p.onclick(); for (let i = 0; i < 10; i++) await null; };
-        await press('Save token'); const nothing = seen.length; const line = find((n) => n.p && n.p.text === 'Paste a token first.').length;
-        pat.value = 'abcdefghijklmnopqrstuvwxyz12'; await press('Test connection');
-        return [seen, pat.value, nothing, line, find((n) => n.p && n.p.text === 'ghe token: <b>x</b>').length,
-                [...userSettings.gheShown.keys()]]; })()""",
-                   {"data": ghe_data(True), "field": GHE_FIELD})
-    seen, pat, nothing, line, rows, keys = got
-    assert seen == [["/api/user-config/ghe/test", {"hostname": HOST, "organization": ORG, "pat": "abcdefghijklmnopqrstuvwxyz12"}]]
-    assert pat == "" and nothing == 0 and line == 1 and rows == 1
-    assert keys == [f"{HOST}/{ORG}"]
+@pytest.mark.parametrize("enabled", [True, False])
+def test_env_has_no_replace(enabled):
+    node = draw(ghe_data(enabled, [ENV_CONN]), field_of({**SAVED[0], "token": "env:MY_PAT"}))
+    assert "Replace token" not in buttons(node) and "Remove" in buttons(node)
+    assert [t for t in texts(node) if "environment variable MY_PAT" in t]
 
 
-def test_ghe_test_without_a_pat_sends_none():
-    got = js_async(UI, EL + """userSettings.data = args.data; var seen = []; refreshIntegrations = async () => {};
-      api = async (path, body) => { seen.push([path, body]); return {ok: true, checks: []}; };
-      (async () => {
-        const node = gheRecordsInput(args.field, 'f', scope);
-        const test = (function find(n) { if (n.p && n.p.text === 'Test connection') return n; for (const k of n.c || []) { const f = find(k); if (f) return f; } return null; })(node);
-        test.p.onclick(); for (let i = 0; i < 10; i++) await null; return seen; })()""",
-                   {"data": ghe_data(True), "field": GHE_FIELD})
-    assert got == [["/api/user-config/ghe/test", {"hostname": HOST, "organization": ORG}]]
+@pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.parametrize("broken", [
+    {"hostname": HOST, "organization": "two words", "token": "keychain"},
+    {"hostname": HOST, "organization": "tailspin", "token": "ask-me"},
+    {"hostname": HOST, "organization": "tailspin"},
+    {"hostname": "github.com", "organization": "tailspin", "token": "file"},
+    {"hostname": HOST, "organization": "tailspin", "token": "file", "git_auth": "ssh"},
+    {"hostname": HOST, "organization": "tailspin", "token": "file", "extra": 1},
+    {"hostname": HOST.upper(), "organization": ORG.upper(), "token": "file"},  # repeats the first
+    "not a mapping",
+])
+def test_a_broken_entry_is_shown(enabled, broken):
+    node = draw(ghe_data(enabled), field_of(SAVED[0], broken))  # the server lists only the first
+    good, bad = lines_of(node)
+    assert "Replace token" in buttons(good)
+    assert not tags(bad, "button")
+    assert [t for t in texts(bad) if "edit your user file by hand" in t]
+    name = f"{broken['hostname']} / {broken['organization']}" if isinstance(broken, dict) else "Entry 2"
+    assert texts(bad)[0] == name
 
 
-def test_ghe_remove_asks_first_and_posts_the_hash():
+def test_a_value_that_is_no_list_is_shown():
+    node = draw(ghe_data(True, []), {**GHE_FIELD, "value": "oops"})
+    assert [t for t in texts(node) if "edit your user file by hand" in t]
+
+
+def test_a_read_only_field_changes_nothing():
+    node = draw(ghe_data(True), {**GHE_FIELD, "readonly": True})
+    assert {b["p"]["text"]: bool(b["p"].get("disabled")) for b in tags(node, "button")} == {
+        "Check again": False, "Replace token": True, "Remove": True, "+ Connect another host": True}
+
+
+def test_remove_asks_first_and_posts_the_hash():
     got = js_async(UI, EL + """userSettings.data = args.data; var seen = []; var ok = null; var shown = null; var after = 0; var conflict = null;
       dialog = (title, body, onOk, label) => { shown = [title, label]; ok = onOk; };
       afterUserSave = async () => { after++; };
       conflictDialog = (who, message) => { conflict = [who, message]; };
       var answer = {ok: true, token_forgotten: true};
       api = async (path, body) => { seen.push([path, body]); if (answer.fail) { const e = new Error(answer.fail); e.status = 409; throw e; } return answer; };
+      const node = gheLinesInput(args.field, 'f');
       (async () => {
-        removeGheConnection(args.conn); const asked = seen.length; const before = after; const result = await ok();
+        await press(node, 'Remove'); const asked = seen.length; const before = after; const result = await ok();
         answer = {fail: 'the file changed'}; const stale = await ok();
         answer = {fail: 'Turn GitHub Enterprise off first, or add another connection.'}; const last = await ok();
         return [shown, asked, before, result, after, seen[0], stale, conflict, last, toasts]; })()""",
-                   {"data": ghe_data(True), "conn": CONN})
+                   {"data": ghe_data(True), "field": GHE_FIELD})
     shown, asked, before, result, after, first, stale, conflict, last, toasts = got
     assert shown == ["Remove this connection?", "Remove"] and asked == 0 and before == 0
     assert result is True and after == 1
@@ -215,50 +225,30 @@ def test_ghe_remove_asks_first_and_posts_the_hash():
     assert last is False and toasts[-1] == "Not removed: Turn GitHub Enterprise off first, or add another connection."
 
 
-def test_ghe_labels_are_text():
-    text = (ENGINE / "dashboard_ui" / "ghe_settings.js").read_text()
+def test_labels_are_text():
+    text = (ENGINE / "dashboard_ui" / "connect.js").read_text()
     for banned in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "console."):
         assert banned not in text, banned
-    hostile = {**CONN, "hostname": "<img src=x>", "organization": "<b>o</b>"}
-    field = {**GHE_FIELD, "value": [{"hostname": "<img src=x>", "organization": "<b>o</b>", "token": "keychain"}]}
-    node = draw(ghe_data(True, [hostile]), field)  # the stub's innerHTML throws, so a write would fail here
-    assert "a token is stored, last checked 2026-12-09, repo scope OK" in texts(node)
-    assert all(n["tag"] in ("div", "input", "select", "option", "button", "span") for n in walk([node]))
-    values = [n["value"] for n in tags(node, "input") if n["p"].get("aria-label") == "GitHub Enterprise hostname"]
-    assert values == ["<img src=x>"]  # a value, never markup
+    hostile = {"hostname": "<img src=x>", "organization": "<b>o</b>", "token": "keychain"}
+    node = draw(ghe_data(True, []), field_of(hostile))  # the stub's innerHTML throws, so a write would fail here
+    assert "<img src=x> / <b>o</b>" in texts(node)
+    assert all(n["tag"] in ("div", "b", "button", "span") for n in walk([node]))
 
 
-def test_held_turn_on():
+def test_turning_it_off_is_one_save():
     got = js_async(UI, EL + """userSettings.data = args.data; var seen = []; var ok = null;
       invalidEdits = () => []; issueKeys = () => new Map(); repoChanges = () => []; diffNode = () => null;
       dialog = (title, body, onOk) => { ok = onOk; }; afterUserSave = async () => { userSettings.edits.clear(); };
       api = async (path, body) => { seen.push([path, body]); return {changed: true, ok: true, issues: []}; };
-      for (const e of args.edits) userSettings.edits.set(keyId(e.key), e);
-      (async () => {
-        await reviewUserSettings(); const held = userSettings.heldGhe; await ok();
-        return [seen, held, [...userSettings.edits.values()], toasts, userSettings.heldGhe]; })()""",
-                   {"data": ghe_data(False, []), "edits": [
-                       {"key": ["github_enterprise", "enabled"], "value": True},
-                       {"key": ["github_enterprise", "connections"], "value": SAVED}]})
-    seen, held, edits, toasts, after = got
-    changes = [{"key": ["github_enterprise", "connections"], "value": SAVED}]
-    assert seen == [["/api/user-config/preview", {"base_sha256": "a" * 64, "changes": changes}],
-                    ["/api/user-config/save", {"base_sha256": "a" * 64, "changes": changes}]]
-    assert held == {"key": ["github_enterprise", "enabled"], "value": True}
-    assert edits == [held] and after is None  # the switch edit is back, to be saved on its own
-    assert toasts == ["Connections saved. Store a token with Save token, then save again to turn GitHub Enterprise on."]
-
-
-def test_a_plain_turn_on_is_one_save():
-    got = js_async(UI, EL + """userSettings.data = args.data; var seen = []; var ok = null;
-      invalidEdits = () => []; issueKeys = () => new Map(); repoChanges = () => []; diffNode = () => null;
-      dialog = (title, body, onOk) => { ok = onOk; }; afterUserSave = async () => { userSettings.edits.clear(); };
-      api = async (path, body) => { seen.push([path, body]); return {changed: true, ok: true, issues: []}; };
-      userSettings.edits.set(keyId(args.edit.key), args.edit);
-      (async () => { await reviewUserSettings(); await ok(); return [seen.map((s) => s[1].changes), userSettings.edits.size, toasts]; })()""",
-                   {"data": ghe_data(False, []), "edit": {"key": ["github_enterprise", "enabled"], "value": True}})
-    assert got[0] == [[{"key": ["github_enterprise", "enabled"], "value": True}]] * 2
-    assert got[1] == 0 and got[2] == ["Saved to your user config"]
+      const toggle = fieldInput(args.on, 'on', scope, 'on'); toggle.value = 'false'; toggle.on.change();
+      const kept = lines(gheLinesInput(args.field, 'f'));
+      function lines(n) { return (n.p && n.p.class === 'conn-row' ? 1 : 0) + (n.c || []).reduce((sum, k) => sum + (typeof k === 'object' ? lines(k) : 0), 0); }
+      (async () => { await reviewUserSettings(); await ok(); return [seen, userSettings.edits.size, toasts, kept]; })()""",
+                   {"data": ghe_data(True), "on": {**ON_FIELD, "present": True, "value": True}, "field": GHE_FIELD})
+    seen, left, toasts, kept = got
+    body = {"base_sha256": "a" * 64, "changes": [{"key": ["github_enterprise", "enabled"], "value": False}]}
+    assert seen == [["/api/user-config/preview", body], ["/api/user-config/save", body]]
+    assert left == 0 and toasts == ["Saved to your user config"] and kept == 1
 
 
 def test_switches_include_github_enterprise():

@@ -17,9 +17,9 @@ Developers report that setup is hard. The causes below come from reading the cod
 | # | What happens today | Where |
 |---|---|---|
 | 1 | **Nothing says that setup is missing.** A repository on an Enterprise host that no connection names is read as github.com: `doctor` prints `ok integrations forge github, tracker github`. | `Remote.parse` knows only configured hosts |
-| 2 | **Two "Review and save" rounds around a token.** GitHub Enterprise saves the connection, then needs Save token, then a second save for the switch. Azure needs the switch saved before its form appears. | `gheSaveSplit`, `recordsInput` |
+| 2 | **Two "Review and save" rounds around a token.** GitHub Enterprise saves the connection, then needs Save token, then a second save for the switch. Azure needs the switch saved before its form appears. | the GitHub Enterprise panel, `recordsInput` |
 | 3 | **Test connection throws the token away.** The field is cleared after every request, and a passing test stores nothing, so the developer pastes it again for Save token. | `gheRequest`, `azureRequest` |
-| 4 | **The form asks for what agentflow can read.** Hostname, organization and URL are typed by hand, though `origin` holds them. | `gheRecordsInput` |
+| 4 | **The form asks for what agentflow can read.** Hostname, organization and URL are typed by hand, though `origin` holds them. | the GitHub Enterprise panel |
 | 5 | **It asks for choices most people can't judge:** `keychain`, `file` or `env:NAME`, and `token`, `pat` or `credential_manager`. | both panels |
 | 6 | **It doesn't say how to make the token.** The scopes and the page to create it are only in the playbook. | playbook §19, §20 |
 | 7 | **A passing test isn't enough to run.** It doesn't try git, and an Azure connection for a whole organization skips the scope checks. The push fails later. | `_ghe_rows`, `_rows` |
@@ -219,7 +219,7 @@ No config key is added, renamed or removed. `github_enterprise.enabled`, `github
 | `agentflow/host_setup.py` (new) | which hosts need connecting. Pure. |
 | `agentflow/host_connect.py` (new) | check, store, save, undo; one adapter per host |
 | `agentflow/dashboard_ui/connect.js` (new) | the list, the form and the connection lines |
-| `user_settings.js`, `ghe_settings.js` | their panels give way to `connect.js` |
+| `user_settings.js`, the GitHub Enterprise panel | their panels give way to `connect.js` |
 | `agentflow/dashboard.py` | two route lines; it may not grow, so code moves out |
 | `agentflow/doctor.py`, `integrations_view.py`, `repos.js` | the warning, `setup`, linked badges |
 | playbook §12, §19, §20, `docs/feature-map.md`, `CHANGELOG.md` | the new flow; hand setup stays documented for machines with no browser |

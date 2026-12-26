@@ -212,6 +212,8 @@ dialog .row > * { flex: 1; }
 #connect details label { display: block; margin: 8px 0; font-weight: 400; }
 #connect .conchecks { list-style: none; margin: 12px 0 6px; padding: 0; }
 #connect .conchecks li { margin: 4px 0; }
+.ghe-lines .conn-row + .conn-row { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
+.ghe-lines .conn-rows + * { margin-top: 10px; }
 #toast { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 6px 12px; border-radius: 6px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 4; }
 #toast.show { opacity: .95; }
 .attach { display: flex; gap: 6px; align-items: center; }

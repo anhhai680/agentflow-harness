@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from conftest import NODE, js
 from test_dashboard_js import AZ_CONN, AZ_EL, AZ_URL, CONN_FIELD, USER_UI, _user_data
-from test_dashboard_js_ghe import EL, EMPTY_FIELD, GHE_FIELD, UI, ghe_data, tags, texts
+from test_dashboard_js_ghe import EL, GHE_FIELD, SAVED, UI, ghe_data, tags, texts
 
 from agentflow import integrations, integrations_view, token_store
 
@@ -26,9 +26,9 @@ def azure(keychain, field=CONN_FIELD, conns=(AZ_CONN,), after="node"):
               {"data": on(_user_data(True, conns), keychain), "field": field})
 
 
-def ghe(keychain, field=GHE_FIELD, setup=""):
-    return js(UI, EL + "userSettings.data = args.data; " + setup + " gheRecordsInput(args.field, 'f', scope)",
-              {"data": on(ghe_data(True), keychain), "field": field})
+def ghe(keychain, enabled=True, field=GHE_FIELD):
+    return js(UI, EL + "userSettings.data = args.data; gheLinesInput(args.field, 'f')",
+              {"data": on(ghe_data(enabled), keychain), "field": field})
 
 
 def by_label(node, tag, label):
@@ -75,19 +75,10 @@ def test_a_new_azure_row_never_falls_back_to_a_missing_keychain(keychain, saved)
     assert filled == [[saved]]
 
 
-def test_ghe_offers_only_the_sources_that_work():
-    new = "userSettings.openGheForm = true;"
-    select = by_label(ghe(False, EMPTY_FIELD, new), "select", "Token source")
-    assert [o["p"]["value"] for o in tags(select, "option")] == ["file", "env"] and select["value"] == "file"
-    for keychain in (None, True):
-        select = by_label(ghe(keychain, EMPTY_FIELD, new), "select", "Token source")
-        assert [o["p"]["value"] for o in tags(select, "option")] == ["keychain", "file", "env"] and select["value"] == "keychain"
-
-
-def test_a_saved_ghe_connection_on_the_keychain_is_shown_as_it_is():
-    node = ghe(False)
-    select = by_label(node, "select", "Token source")
-    assert select["value"] == "keychain"  # never shown as `file`, which would hide what the user file says
-    assert [o["p"]["text"] for o in tags(select, "option")] == ["keychain (not supported here)", "file", "env"]
-    assert [t for t in texts(node) if "no keychain" in t and "file or env" in t]
-    assert not [t for t in texts(ghe(True)) if "no keychain" in t]
+@pytest.mark.parametrize("enabled", [True, False])
+def test_a_saved_ghe_connection_on_the_keychain_says_it_does_not_work(enabled):
+    assert not [t for t in texts(ghe(True, enabled)) if "no keychain" in t]
+    assert not [t for t in texts(ghe(None, enabled)) if "no keychain" in t]
+    (line,) = [t for t in texts(ghe(False, enabled)) if "no keychain" in t]
+    assert "press Replace token" in line
+    assert not [t for t in texts(ghe(False, enabled, {**GHE_FIELD, "value": [{**SAVED[0], "token": "file"}]})) if "no keychain" in t]

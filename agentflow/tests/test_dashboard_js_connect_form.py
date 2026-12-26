@@ -12,7 +12,7 @@ pytestmark = pytest.mark.skipif(NODE is None, reason="node is not installed")
 
 STUB = str(Path(__file__).parent / "fixtures" / "js" / "_settings_stub.js")
 VIEWS_STUB = str(Path(__file__).parent / "fixtures" / "js" / "_views_stub.js")
-PAGE = [VIEWS_STUB, STUB, "repos.js", "run.js", "folder_picker.js", "settings.js", "user_settings.js", "ghe_settings.js",
+PAGE = [VIEWS_STUB, STUB, "repos.js", "run.js", "folder_picker.js", "settings.js", "user_settings.js",
         "connect_form.js", "connect.js", "settings_rows.js", "settings_page.js", "board.js"]
 HOST, TOKEN = "github.contoso.com", "ghp_example"
 URL = f"https://{HOST}/fabrikam/api.git"

@@ -287,8 +287,8 @@ subprocess only. `redact` and `explain` learn the GHE key, and a rejected token 
   whether the switch is on or off (D16; with it off, Test connection takes only a pasted `pat`). Test
   connection runs server-side `gh api --hostname <h> /user` and `gh api --hostname <h> orgs/<org>` with the token
   env, and reads `X-OAuth-Scopes` for a classic token.
-- **Turning it on from the dashboard is all-or-nothing.** The section's Save with the switch on is refused ("Add a
-  connection and pass Test connection first") unless at least one connection is complete and its token has passed
+- **Turning it on from the dashboard is all-or-nothing.** The section's Save with the switch on is refused ("Connect
+  a host first: press Connect in Your settings → Integrations", as connect-hosts H2 words it) unless at least one connection is complete and its token has passed
   Test connection, or a stored token for it already passed. An `env:NAME` connection can log neither while the
   switch is off, so for it the save looks at the variable once, as part of the act of turning on (the one exception
   to D16's "no token source is read while off"): NAME must be set to a token-shaped value. Only that it is set and
@@ -554,8 +554,8 @@ def ghe_version_row(conn: GheConnection, token: str) -> Check | None: ...   # No
 #                            "stored": bool, "checked_at": str | None, "scopes": list[str] | None}
 #     connections is [] while GHE is off; only valid connections are listed (as the Azure list).
 #   GET /api/info  integrations gains "github_enterprise": bool.
-#   The user save with github_enterprise.enabled true is refused (400, "Add a connection and pass Test connection
-#   first") unless a valid connection's newest set line is ghe_token_replaced, or its newest test line is
+#   The user save with github_enterprise.enabled true is refused (400, "Connect a host first: press Connect in Your
+#   settings → Integrations") unless a valid connection's newest set line is ghe_token_replaced, or its newest test line is
 #   ghe_connection_tested with ok true, and no later ghe_token_removed.
 ```
 
@@ -615,8 +615,8 @@ The full suite runs in CI (the `test` check), not locally.
 | `agentflow/tests/` | `test_ghe_auth.py` (new) plus cases in the existing host, switch, config-edit and dashboard-JS tests; `tests/bin/gh` records `GH_HOST` and whether `GH_ENTERPRISE_TOKEN` is set (never its value) |
 | `docs/` | playbook §14 lines, a new playbook §20 "GitHub Enterprise", a `github-enterprise` feature-map entry, `CHANGELOG.md`, `ARCHITECTURES.md` §5 module map |
 
-No new module may go past 1,000 lines. `ghe_auth.py` should be about 300 lines, and the panel JS goes in a new
-`dashboard_ui/ghe_settings.js` if `user_settings.js` would pass the limit.
+No new module may go past 1,000 lines. `ghe_auth.py` should be about 300 lines, and the panel JS went in its
+own file, since replaced by `dashboard_ui/connect.js` (`agentflow-connect-hosts.md`).
 
 ## Code style
 
