@@ -700,5 +700,5 @@ items:
     plan: docs/plans/2026-12-26-issue-283-issue-283-gitlab-l5-add-the-tracker-so-g.md
     spec: docs/specs/agentflow-issue-283.md
     title: "GitHub issue #283"
-    status: ready
+    status: done
     issue: 283
