@@ -307,7 +307,7 @@ def test_the_vuln_triage_entries_are_retired(pack_repo_python):
 
 def test_the_vuln_triage_consolidation_entry_is_retired(pack_repo_python):
     entry = next(e for e in pack_fix.RETIRED if e.id == "vuln_triage-consolidate-majors")
-    assert (entry.file, entry.retired_in) == ("vuln_triage.md", "3.116")
+    assert (entry.file, entry.retired_in) == ("vuln_triage.md", "3.117")
     assert entry.new in engine("vuln_triage.md")
     old = engine("vuln_triage.md").replace(entry.new, entry.old)
     put(pack_repo_python, "vuln_triage.md", old)

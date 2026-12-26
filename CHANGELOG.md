@@ -7,11 +7,21 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
-## [3.116] - 2026-12-26
+## [3.117] - 2026-12-26
 
 ### Fixed
 
 - Vuln lane: a transitive npm package vulnerable in several locked major lines no longer stops at a pin check it could never pass. The triage consolidates it on the highest patched version with one `resolutions` pin, which the runner now requires on the major path. Run `agentflow validate --fix` if your pack overrides `vuln_triage.md` (issue #299).
+
+## [3.116] - 2026-12-26
+
+### Added
+
+- Your settings → Integrations lists the repositories that need a connection, found from each `origin` with no host contacted, with a **Set up** link; a parked Board's banner and the repository picker's "needs …" text lead there.
+
+### Changed
+
+- `doctor`'s `integrations` row warns for an `origin` on a host agentflow doesn't know, which is still treated as github.com.
 
 ## [3.115] - 2026-12-26
 

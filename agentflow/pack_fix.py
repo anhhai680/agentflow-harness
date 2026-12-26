@@ -314,7 +314,7 @@ RETIRED: tuple[Retired, ...] = (
     Retired(
         id="vuln_triage-consolidate-majors",
         file="vuln_triage.md",
-        retired_in="3.116",
+        retired_in="3.117",
         detect="one resolutions entry forces every copy to one version (kind boundary)",
         old="in more than one major line: one resolutions entry forces every copy to one version (kind boundary).",
         new=('in more than one major line: one resolutions entry forces every copy to one version, and the '

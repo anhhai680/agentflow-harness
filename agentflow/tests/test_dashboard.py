@@ -485,7 +485,7 @@ def test_the_page_shell_loads_user_settings_after_settings(dash):
     assert tags[tags.index("folder_picker.js") + 1] == "settings.js"  # fieldInput hands its path lists to it
     assert tags[tags.index("settings.js") + 1] == "user_settings.js"
     assert tags[tags.index("user_settings.js") + 1] == "ghe_settings.js"
-    assert tags[tags.index("ghe_settings.js") + 1] == "settings_page.js"
+    assert tags[tags.index("ghe_settings.js") + 1:][:2] == ["connect.js", "settings_page.js"]
     for node in ('id="set-scope-you"', 'id="set-scope-repo"', 'id="set-repo-name"', 'id="set-count-you"', 'id="set-count-repo"',
                  'id="scope-you"', 'id="scope-repo"', 'id="user-path"', 'id="settings-path"', 'id="user-prompt"', 'id="set-nav"',
                  'id="set-body"', 'id="settings-text"', 'id="set-foot"', 'id="set-foot-status"', 'id="set-foot-other"',

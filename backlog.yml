@@ -677,7 +677,7 @@ items:
     plan: docs/plans/2026-12-25-connect-hosts-h1.md
     title: "Connect hosts H1: say which repositories need a connection"
     lane: feature
-    status: ready
+    status: done
     spec: docs/specs/agentflow-connect-hosts.md
     notes: "Spec Rollout H1: host_setup.py, the Integrations list, the doctor warning for an unconfigured Enterprise host, linked badges."
   - id: connect-hosts-h2

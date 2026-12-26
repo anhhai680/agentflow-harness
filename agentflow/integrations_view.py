@@ -5,14 +5,15 @@
 object comes out. It never reads a keychain or a token file, and no token, header or reply body is in what it builds:
 a connection's `stored`, `checked_at` and `scopes` are the newest `integrations.log` line's facts about its
 organization. The log is untrusted input (a file in the user's state folder): `read_log` skips a line that does not
-parse, and `user_status` takes only values of the shapes it expects.
+parse, and `user_status` takes only values of the shapes it expects. `live_status` gathers what `user_status` takes and
+adds `setup`, the repositories that need a connection (connect-hosts H1); it reads no token either.
 """
 
 from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -105,6 +106,40 @@ def user_status(switches: Switches, connections: object, log_lines: Sequence[dic
             "azure_devops": {"enabled": switches.azure_devops, "connections": found},
             "github_enterprise": ghe_status.status(switches.github_enterprise, ghe_connections, log_lines),
             "keychain": keychain}
+
+
+def _setup(repos: Iterable[tuple[str, Path, Config | None]]) -> list[dict]:
+    """The rows of the repositories that need a connection (`host_setup.setup_rows`). A repository whose config did not
+    load or whose folder cannot be read is left out, and hides no other."""
+    from agentflow import host_setup, integrations_run
+
+    found = []
+    for name, repo, cfg in repos:
+        try:
+            if cfg is not None and repo.is_dir():
+                found.append(integrations_run.setup_repo(name, repo, cfg))
+        except Exception:  # a hostile pack or folder, or a user file that cannot be read (then every repository raises)
+            continue
+    return host_setup.setup_rows(found)
+
+
+def live_status(on: Switches, repos: Iterable[tuple[str, Path, Config | None]]) -> dict:
+    """`GET /api/user-config`'s `integrations` object: `user_status` of the switches `on` and the connections now, the
+    newest facts of `integrations.log` and, with GitHub on, one bounded `gh auth status` (nothing from `gh` with it
+    off), plus `setup`, the rows of `repos` (name, folder, config). With a user file that cannot be read there are no
+    connections and `setup` is empty."""
+    from agentflow import doctor, layers, token_store
+
+    try:
+        settings = layers.load_user_settings()
+        connections = settings.azure_devops.get("connections")
+        ghe_connections = settings.github_enterprise.get("connections")
+    except layers.LayerError:
+        connections = ghe_connections = None
+    gh = doctor.gh_sign_in(Path.home()) if on.github else None
+    log = read_log() if on.azure_devops or on.github_enterprise else []
+    status = user_status(on, connections, log, gh, ghe_connections, token_store.keychain_tool() is not None)
+    return {**status, "setup": _setup(repos)}
 
 
 # --------------------------------------------------------------------------- part 2: the Azure routes (C7)

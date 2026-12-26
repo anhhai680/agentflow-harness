@@ -1527,7 +1527,7 @@ def test_a_rescan_that_adds_a_second_repository_refetches_the_inbox_tagged():
 # ---- the Settings page's addresses and remembered places (SU2)
 SETTINGS_STUB = str(Path(__file__).parent / "fixtures" / "js" / "_settings_stub.js")
 SP = [SETTINGS_STUB, "settings_page.js"]
-PAGE = [VIEWS_STUB, SETTINGS_STUB, "repos.js", "run.js", "folder_picker.js", "settings.js", "user_settings.js", "ghe_settings.js", "settings_page.js"]
+PAGE = [VIEWS_STUB, SETTINGS_STUB, "repos.js", "run.js", "folder_picker.js", "settings.js", "user_settings.js", "ghe_settings.js", "connect.js", "settings_page.js"]
 
 
 def test_a_settings_route_parses_and_formats_both_ways():
