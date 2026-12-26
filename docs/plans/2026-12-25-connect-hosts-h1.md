@@ -131,11 +131,11 @@ In `integrations_check`, after the parked case and only when `forge_set` is fals
 
 A repository with no config is skipped. One that raises is skipped alone (Review Focus 4). A user file that can't be read gives `setup: []`.
 
-- [ ] **Step 1: Write the failing tests** in `test_dashboard_setup.py`: `test_setup_lists_each_state` (off, no_connection, unknown_host; exact rows), `test_setup_reads_no_token_and_adds_no_gh_call` (the fake `gh` log is `[["auth", "status"]]` and the fake keychain log is absent), `test_a_password_in_origin_is_not_in_the_reply` (searches the raw body), `test_a_new_connection_clears_the_row_at_once` (Review Focus 3), `test_one_broken_repository_hides_no_other`, `test_an_unreadable_user_file_gives_an_empty_list`.
-- [ ] **Step 2: Run them.** Expected: FAIL, `KeyError: 'setup'`.
-- [ ] **Step 3: Move and extend.** Check that `wc -l agentflow/dashboard.py` is 1,887 or less.
-- [ ] **Step 4: Run** `PYTEST` on `test_dashboard_setup.py`, `test_dashboard_ghe.py`, `test_ghe_status.py`, `test_host_seams.py` and `test_dashboard.py -k "user_config or integrations or info"`, then the gate and ruff. Expected: PASS.
-- [ ] **Step 5: Commit** "Give the dashboard the repositories that need a connection".
+- [x] **Step 1: Write the failing tests** in `test_dashboard_setup.py`: `test_setup_lists_each_state` (off, no_connection, unknown_host; exact rows), `test_setup_reads_no_token_and_adds_no_gh_call` (the fake `gh` log is `[["auth", "status"]]` and the fake keychain log is absent), `test_a_password_in_origin_is_not_in_the_reply` (searches the raw body), `test_a_new_connection_clears_the_row_at_once` (Review Focus 3), `test_one_broken_repository_hides_no_other`, `test_an_unreadable_user_file_gives_an_empty_list`.
+- [x] **Step 2: Run them.** Expected: FAIL, `KeyError: 'setup'`.
+- [x] **Step 3: Move and extend.** Check that `wc -l agentflow/dashboard.py` is 1,887 or less.
+- [x] **Step 4: Run** `PYTEST` on `test_dashboard_setup.py`, `test_dashboard_ghe.py`, `test_ghe_status.py`, `test_host_seams.py` and `test_dashboard.py -k "user_config or integrations or info"`, then the gate and ruff. Expected: PASS.
+- [x] **Step 5: Commit** "Give the dashboard the repositories that need a connection".
 
 ### Task 4: The list and its links
 

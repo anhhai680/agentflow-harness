@@ -71,8 +71,8 @@ Routes:
 - `GET /api/user-config` (Your settings: the user file's path, hash and allow-listed fields, `config_edit.
   user_form_fields`, plus `rescans`, whether a workspace change takes effect at once, and `repos`, each workspace
   repository's `{id, name, path, saved}` with `path` written as the user file writes it, and `integrations`, the
-  switches, the `gh` sign-in state (only with GitHub on) and each Azure DevOps connection's facts from
-  `integrations.log`: `integrations_view.user_status`), `POST /api/user-config/preview`
+  switches, the `gh` sign-in state (only with GitHub on), `setup` and each Azure DevOps connection's facts from
+  `integrations.log`: `integrations_view.live_status`), `POST /api/user-config/preview`
   (which also answers `repos_added` and `repos_dropped`, the repositories a `workspace` scan key adds and drops)
   and `POST /api/user-config/save` with `base_sha256` and `changes` (form changes only: a body with `text` is a 400),
   and `GET /api/user-config/folders?path=~/...[&stat=1][&depth=N]` (the folder picker: the folders of one folder
@@ -180,7 +180,7 @@ from agentflow import (
     preflight,
     repo_context,
     repo_set,
-    reverts_run, token_store,
+    reverts_run,
     worktree_cleanup_run,
 )
 from agentflow.artifacts import (
@@ -820,19 +820,11 @@ def _board_hosts(data: dict, ctx: RepoContext) -> dict:
     return data
 
 
-def _user_integrations() -> dict:
-    """`GET /api/user-config`'s `integrations` object: the switches and connections now, the newest facts of
-    `integrations.log` and, with GitHub on, one bounded `gh auth status` (nothing from `gh` with it off)."""
-    on = live_switches()
-    try:
-        settings = layers.load_user_settings()
-        connections = settings.azure_devops.get("connections")
-        ghe_connections = settings.github_enterprise.get("connections")
-    except layers.LayerError:
-        connections = ghe_connections = None
-    gh = doctor.gh_sign_in(Path.home()) if on.github else None
-    log = integrations_view.read_log() if on.azure_devops or on.github_enterprise else []
-    return integrations_view.user_status(on, connections, log, gh, ghe_connections, token_store.keychain_tool() is not None)
+def _integrations(server: DashboardServer, snap: Snapshot) -> dict:
+    """`integrations_view.live_status` of `snap`'s repositories, each config first loaded again if the user file changed."""
+    for ctx in snap.repos.values():
+        server.fresh(ctx)  # `setup` reads each repository's forge from its config
+    return integrations_view.live_status(live_switches(), [(c.name, c.repo, c.cfg) for c in snap.repos.values()])
 
 
 def _refresh(snap: Snapshot, ctx: RepoContext) -> None:
@@ -1090,7 +1082,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._ctx = None
                 if self.command == "GET" and path == USER_ROUTES[0]:
                     self._json(200, {**config_edit.user_form_fields(), "rescans": self.server.workspace,
-                                     "repos": user_repos(snap), "integrations": _user_integrations()})
+                                     "repos": user_repos(snap), "integrations": _integrations(self.server, snap)})
                 elif self.command == "GET" and path == USER_FOLDERS:
                     self._user_folders(parse_qs(parts.query, keep_blank_values=True, errors="surrogateescape"))
                 elif self.command == "POST" and path not in (USER_ROUTES[0], USER_FOLDERS):
