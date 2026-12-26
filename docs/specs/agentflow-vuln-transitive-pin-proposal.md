@@ -336,6 +336,7 @@ plan and review it with `security-and-hardening` and the `security-auditor` agen
 
 The spec of the build, [`agentflow-issue-266.md`](agentflow-issue-266.md), records the answers to the questions this
 proposal left open and the places where the code corrects it (D2–D24). **Where the two differ, that spec wins.**
+Issue 299 changed D2 and D3 there: a consolidation of several locked major lines is a major bump that requires the pin.
 
 ## Open Questions
 

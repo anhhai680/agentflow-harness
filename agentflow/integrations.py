@@ -51,6 +51,11 @@ def hub_on(hosts: Hosts, switches: Switches) -> bool:
     return switches.github_enterprise if hosts.forge == "github_enterprise" else switches.github
 
 
+def issue_cards_on(hosts: Hosts, switches: Switches) -> bool:
+    """Whether a repository's issues may become cards: on a GitLab forge that kind's switch, elsewhere `hub_on`."""
+    return getattr(switches, hosts.forge) if hosts.forge in GITLAB_KINDS else hub_on(hosts, switches)
+
+
 @dataclass(frozen=True)
 class Connection:
     index: int  # its position in azure_devops.connections (messages name it)
@@ -81,12 +86,18 @@ class Parked:
     line: str  # PARKED_LINE[host], a NO_..._CONNECTION_LINE or NO_GITLAB_CONNECTION_LINE[host], verbatim
 
 
-# What is not built for GitLab yet (issue-280, C6): shown whole, never matched by a part of the text.
-GITLAB_NO_ISSUES = "GitLab issues are not available in this version yet; start the run with --task or --module."
-GITLAB_NO_FINDINGS = "Filing findings as GitLab issues is not available in this version yet; use `human` or `carry`."
+# What a run on a GitLab host is told (issue-280, C6): shown whole, never matched by a part of the text.
 GITLAB_HOST_MOVED = ("{run} started on GitLab host {host}, and origin is not on that host now; a run never changes host. "
                      "Put origin back, or cancel the run and start a new one.")
 GITLAB_NO_CONFIG = "This run's config could not be loaded, so its GitLab connection is unknown; nothing was sent."
+# The fixed texts of GitLab issues (issue-283, C9), shown whole too. None holds a word of an issue.
+GITLAB_CONFIDENTIAL = ("Issue #{number} is confidential. agentflow does not start or publish a run from a confidential "
+                       "issue.")
+GITLAB_ISSUE_NOT_FOUND = "Issue #{number} was not found in this GitLab project. Epics can't start a run."
+GITLAB_BAD_LABEL = "That label can't be sent to GitLab: a label is one line without a comma."
+GITLAB_MR_PREPARING = "GitLab is still preparing the merge request."
+GITLAB_NOT_PUSHED = "The run's branch was not pushed: {reason}"
+GITLAB_WONT_CLOSE = "Merging this merge request won't close issue #{number}. Someone has to close it by hand."
 
 # The only texts for these cases (C8), used by validate, doctor, run, queue, the dashboard and init.
 PARKED_LINE: dict[str, str] = {

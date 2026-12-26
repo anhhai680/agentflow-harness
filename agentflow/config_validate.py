@@ -77,8 +77,9 @@ def validate(cfg: Config, repo: Path) -> list[Issue]:
     v.memory()
     v.graph()
     v.verify()
-    if hub_on:  # off: no issue cards, no Dependabot sync, no vuln lane (`integrations` notes it)
+    if hub_on or cfg.hosts.forge in integrations.GITLAB_KINDS:  # GitLab's issues are cards, whatever the switches say
         v.issue_policy()
+    if hub_on:  # off: no Dependabot sync, no vuln lane (`integrations` notes it)
         v.vuln()
     v.preflight()
     v.watchdog()

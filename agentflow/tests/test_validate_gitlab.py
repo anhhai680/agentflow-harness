@@ -1,5 +1,5 @@
 """GitLab L1, Design §5: what `validate` says about the two GitLab blocks, a parked GitLab repository, the pair
-and the all-off rule."""
+and the all-off rule; issue-283, Design 9: the labels, filed findings and the note on a GitLab forge."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -8,7 +8,8 @@ import pytest
 import yaml
 from conftest import run_git, user_config_file
 
-from agentflow import integrations, integrations_run, layers, token_store
+from agentflow import config_edit, config_validate, integrations, integrations_run, layers, token_store
+from agentflow.config import load_config
 from agentflow.config_validate import validate
 
 NEEDS_ONE = {
@@ -156,8 +157,6 @@ def test_a_right_pair_is_no_error(flow_repo, monkeypatch, kind):
 
 BACKLOG = {"work_source": {"kind": "backlog", "path": "backlog.yml"}}  # claims on and `claim_ref: refs` by default
 LATER = [
-    ("autonomy.residual_findings", {"autonomy": {"residual_findings": "issue"}},
-     "must be human or carry on a GitLab forge: filing findings as GitLab issues is not available in this version yet"),
     ("backlog.claim_ref", BACKLOG,
      "must be branch on a GitLab forge: GitLab does not document that it keeps refs/agentflow/claims over git"),
 ]
@@ -192,29 +191,53 @@ def test_the_same_settings_are_fine_on_github(flow_repo, path, patch, message):
     assert message not in [text for _, _, text in issues(flow_repo, patch)]
 
 
+def engine_workflow(data: dict) -> None:  # only such a pack gets the engine's `autonomy` block, so its default
+    for key in layers.WORKFLOW_KEYS:
+        data.pop(key, None)
+
+
+@pytest.mark.parametrize("from_default", [False, True])
+@pytest.mark.parametrize("on", [True, False])
 @pytest.mark.parametrize("kind", KINDS)
-def test_the_default_residual_findings_is_an_error(flow_repo, monkeypatch, kind):
-    def engine_workflow(data: dict) -> None:  # only such a pack gets the engine's `autonomy` block, so its default
-        for key in layers.WORKFLOW_KEYS:
-            data.pop(key, None)
-
+def test_residual_findings_issue_is_valid(flow_repo, monkeypatch, kind, on, from_default):
     patch = on_gitlab(flow_repo, monkeypatch, kind)
-    user(**{kind: {"enabled": True, "connections": [GOOD[kind]]}})
-    cfg = flow_repo.configure(patch, edit=engine_workflow)
-    assert "residual_findings" not in Path(cfg.path).read_text(encoding="utf-8")  # the key isn't in the pack
+    user(**{kind: {"enabled": on, "connections": [GOOD[kind]]}})
+    if from_default:
+        cfg = flow_repo.configure(patch, edit=engine_workflow)
+        assert "residual_findings" not in Path(cfg.path).read_text(encoding="utf-8")  # the key isn't in the pack
+    else:
+        cfg = flow_repo.configure({**patch, "autonomy": {"residual_findings": "issue"}})
+    assert cfg.autonomy["residual_findings"] == "issue"
     found = [(i.level, i.path, i.message) for i in validate(cfg, flow_repo.root)]
-    path, _, message = LATER[0]
-    assert errors_at(found, path) == [("error", path, message)]
+    assert errors_at(found, "autonomy.residual_findings") == []
 
 
-@pytest.mark.parametrize("mode", ["human", "carry"])
+@pytest.mark.parametrize("mode", ["human", "carry", "issue"])
 @pytest.mark.parametrize("kind", KINDS)
 def test_a_gitlab_pack_with_the_two_lines_is_clean(flow_repo, monkeypatch, kind, mode):
     patch = {**on_gitlab(flow_repo, monkeypatch, kind), **BACKLOG, "autonomy": {"residual_findings": mode},
              "backlog": {"claim_ref": "branch"}}
     user(**{kind: {"enabled": True, "connections": [GOOD[kind]]}})
     found = issues(flow_repo, patch)
-    assert [issue for path in LATER_PATHS for issue in errors_at(found, path)] == []
+    paths = [*LATER_PATHS, "autonomy.residual_findings"]
+    assert [issue for path in paths for issue in errors_at(found, path)] == []
+
+
+@pytest.mark.parametrize("on", [True, False])
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_page_saves_issue_on_a_gitlab_pack(flow_repo, monkeypatch, kind, on):
+    patch = {**on_gitlab(flow_repo, monkeypatch, kind), "autonomy": {"residual_findings": "human"}}
+    user(**{kind: {"enabled": on, "connections": [GOOD[kind]]}})
+    path = Path(flow_repo.configure(patch).path)
+    _, sha = config_edit.read(path)
+    change = {"key": ["autonomy", "residual_findings"], "value": "issue"}
+    proposal = config_edit.propose(path, sha, changes=[change], repo=flow_repo.root)
+    if not on:  # a parked repository saves nothing: its own line is then the only error
+        assert [i.path for i in proposal.errors] == [f"{kind}.enabled"]
+        return
+    assert proposal.errors == []
+    config_edit.save(path, proposal)
+    assert load_config(path).autonomy["residual_findings"] == "issue"
 
 
 @pytest.mark.parametrize("on", [True, False])
@@ -261,3 +284,73 @@ def test_the_vuln_lane_is_refused(flow_repo, monkeypatch, kind):
                                    "GitLab forge."),
     ):
         assert found.count(("error", path, message)) == 1, (path, at(found, path))
+
+
+# --------------------------------------------------------------------------- the issue keys (issue-283, Design 9)
+
+
+@pytest.mark.parametrize("path, block", [
+    ("issues.in_progress_label", {"in_progress_label": "doing,now"}),
+    ("issues.sync_label", {"sync_label": "ready,now"}),
+    ("issues.lane_labels.bug,ui", {"lane_labels": {"bug,ui": "bug"}}),
+    ("issues.epic_labels", {"epic_labels": ["epic", "big,rock"]}),
+])
+@pytest.mark.parametrize("on", [True, False])
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_label_gitlab_cannot_take(flow_repo, monkeypatch, kind, on, path, block):
+    patch = {**on_gitlab(flow_repo, monkeypatch, kind), "issues": block}
+    user(**{kind: {"enabled": on, "connections": [GOOD[kind]]}})
+    found = errors_at(issues(flow_repo, patch), path)
+    assert len(found) == 1 and "comma" in found[0][2], found
+
+
+@pytest.mark.parametrize("word, refused", [("None", True), ("none", True), ("Any", True), ("ANY", True),
+                                           ("anything", False)])
+@pytest.mark.parametrize("on", [True, False])
+@pytest.mark.parametrize("kind", KINDS)
+def test_words_gitlab_reads_as_a_filter(flow_repo, monkeypatch, kind, on, word, refused):
+    patch = {**on_gitlab(flow_repo, monkeypatch, kind), "issues": {"sync_label": word}}
+    user(**{kind: {"enabled": on, "connections": [GOOD[kind]]}})
+    found = errors_at(issues(flow_repo, patch), "issues.sync_label")
+    assert len(found) == int(refused), found
+    assert all("any label" in message for _, _, message in found)
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_github_keeps_its_rules(flow_repo, on):
+    user(github=on)
+    found = issues(flow_repo, {"issues": {"epic_labels": ["big,rock"], "sync_label": "Any"}})
+    assert errors_at(found, "issues.epic_labels") == errors_at(found, "issues.sync_label") == []
+
+
+def notes_at(found: list[tuple[str, str, str]], path: str) -> list[str]:
+    return [message for level, _, message in at(found, path) if level == "note"]
+
+
+@pytest.mark.parametrize("on", [True, False])
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_note_when_github_is_off(flow_repo, monkeypatch, kind, on):
+    patch = on_gitlab(flow_repo, monkeypatch, kind)
+    user(github=False, **{kind: {"enabled": on, "connections": [GOOD[kind]]}})
+    [note] = notes_at(issues(flow_repo, patch), "github.enabled")
+    assert "issues." not in note and "findings" not in note
+    assert "`vuln.*`" in note
+
+
+def test_the_note_on_github_is_unchanged(flow_repo):
+    user(github=False)
+    assert notes_at(issues(flow_repo), "github.enabled") == [
+        "GitHub is off: the vuln lane, GitHub issue cards, the Dependabot sync and residual findings filed as GitHub "
+        "issues are off here, so `issues.*` and `vuln.*` are not checked."]
+
+
+@pytest.mark.parametrize("on", [True, False])
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_vuln_keys_stay_unchecked_on_gitlab(flow_repo, monkeypatch, kind, on):
+    calls = []
+    monkeypatch.setattr(config_validate._Validator, "vuln", lambda self: calls.append(self.cfg.hosts.forge))
+    user(**{kind: {"enabled": on, "connections": [GOOD[kind]]}})
+    issues(flow_repo)  # the GitHub pack first, so the spy is known to be in place
+    assert calls == ["github"]
+    issues(flow_repo, on_gitlab(flow_repo, monkeypatch, kind))
+    assert calls == ["github"]

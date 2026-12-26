@@ -480,6 +480,12 @@ one, and its result is recorded here.
 by hand": the settings reply on Free and Premium, one merge per method, a merge-train project, how squash behaves, and a
 token that may not merge. A result is recorded here.
 
+### Checks by hand (L5)
+
+**None was run (2026-12-26).** L5 is built on the fake server's tests, and claims stay on branches because check 2 above was
+not run. The list is in `agentflow-issue-283.md`, "Checks by hand": which issue types the API returns, a confidential issue the
+token may not read, when `closes_issues` is complete, labels, and the roles a token needs. A result is recorded here.
+
 ## Boundaries
 
 - **Always:**
@@ -579,11 +585,15 @@ token that may not merge. A result is recorded here.
 | D42 | Only an MR merged into `project.fork_from` counts as merged, as on Azure (developer, 2026-12-25). |
 | D43 | L4 ships on the fake server's tests, with its checks by hand listed as not run (developer, 2026-12-25). |
 | D44 | GitLab ignores `squash: false`, so with `ci.merge_method: merge` or `rebase` an MR that GitLab would squash isn't merged. It is left ready with a `project_settings` skip, and nothing is written to the MR to turn squash off. This narrows the table in section 4 (developer, 2026-12-25). |
+| D45 | When merging the MR won't close the issue (D15), one line in the MR description says so and that someone has to close it by hand. Nothing extra is posted on the issue (developer, 2026-12-26). |
+| D46 | `--issue N` accepts any type GitLab's issues API returns for that number, unless it is confidential. A number it doesn't return, such as an epic's, gets a clear "not found" error. Cards are type `issue` only (developer, 2026-12-26). |
+| D47 | A card's blockers are read at most once every 10 minutes. A card marked unknown is tried again at the next refresh, and a start still checks the current state. The interval is fixed, with no setting (developer, 2026-12-26). |
+| D48 | An issue's confidentiality is checked once more right before the run's branch is first pushed. If it is confidential, or GitLab can't be read, the run stops as `blocked` with nothing pushed, and a retry checks again. There is no check after that push (developer, 2026-12-26). |
 
 D20–D22 come from the macOS and Windows review on 2026-12-23, after the first approval; the developer approved them the
 same day. D23–D25 answer the idea questions of L1 (`agentflow-issue-279.md`), D26–D28 those of L2
-(`agentflow-issue-280.md`), D29–D36 those of L3 (`agentflow-issue-281.md`, D35–D36 from its API review), and D37–D44 those of
-L4 (`agentflow-issue-282.md`, which records D44 as its D32).
+(`agentflow-issue-280.md`), D29–D36 those of L3 (`agentflow-issue-281.md`, D35–D36 from its API review), D37–D44 those of
+L4 (`agentflow-issue-282.md`, which records D44 as its D32), and D45–D48 those of L5 (`agentflow-issue-283.md`).
 
 D3–D19 were put to the developer with a recommendation, and each was accepted (grilling, 2026-12-23).
 

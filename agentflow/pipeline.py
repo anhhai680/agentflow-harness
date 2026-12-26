@@ -158,7 +158,7 @@ def _free_branch(repo: Path, name: str) -> str:
 
 class StartRefused(Exception):
     """A run, dry run or explain was refused before anything existed: `line` is the one fixed sentence to print
-    (a parked or no-connection line of `integrations`, or `GITLAB_NO_ISSUES`). The CLI exits 2."""
+    (a parked or no-connection line of `integrations`). The CLI exits 2."""
 
     def __init__(self, line: str) -> None:
         super().__init__(line)
@@ -167,10 +167,10 @@ class StartRefused(Exception):
 
 def start_refusal(cfg: Config, repo: Path, params: dict) -> str | None:
     """Why a run for `repo` may not start now, or None. A repository whose host is off or has no connection is
-    parked, and a GitLab one cannot start from an issue yet (`integrations_run.start_line`, which reads `params`). It
-    fails closed: a user file that cannot be read refuses the start with the reason. Pure of side effects."""
+    parked (`integrations_run.start_line`), whatever `params` name. It fails closed: a user file that cannot be read
+    refuses the start with the reason. Pure of side effects."""
     try:
-        line = integrations_run.start_line(cfg, repo, params)
+        line = integrations_run.start_line(cfg, repo)
     except layers.LayerError as exc:
         return str(exc)
     return line if line is not None else platform_run.sh_refusal()

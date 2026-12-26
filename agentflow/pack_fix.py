@@ -311,6 +311,22 @@ RETIRED: tuple[Retired, ...] = (
         old="A pin in `resolutions` names the alert's package at the triage's target version.",
         new="A pin in `resolutions` names a package the alert file lists, at its target version in the triage.",
     ),
+    Retired(
+        id="vuln_triage-consolidate-majors",
+        file="vuln_triage.md",
+        retired_in="3.117",
+        detect="one resolutions entry forces every copy to one version (kind boundary)",
+        old="in more than one major line: one resolutions entry forces every copy to one version (kind boundary).",
+        new=('in more than one major line: one resolutions entry forces every copy to one version, and the '
+             'runner accepts no pin per line. When more than one of those lines is vulnerable, this is not a '
+             'stop: consolidate every copy on the highest patched version with one bare resolutions entry, '
+             'never below a version the lockfile holds. When only one is vulnerable, ask (kind boundary) and '
+             'offer only what the runner can accept: consolidate the same way, or leave this package to a '
+             'person and change nothing for it (with more than one target, its `skip`). A consolidation '
+             'records one exact `target_version`, `"bump": "major"`, `"method": "override"`, every locked '
+             'version in `locked_versions`, and in `notes` which parents are forced across a major, and its '
+             'entry is required although the bump is major.'),
+    ),
 )
 
 
