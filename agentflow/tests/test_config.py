@@ -874,7 +874,7 @@ INHERITED = {
     "python": {"issues.lane_labels.agentflow:review-finding": _FINDING_LABEL,
                "retro_step": _RETRO_STEP, "policy": _POLICY, "agents.claude.read_only_roles": _READ_ONLY,
                "agents.claude.max_turns_by_role": _CAPS, "agents.claude.session_budget_usd": _CAPS,
-               "agents.claude.bash_output_chars": _CAPS, "hitl.park_kinds": _PARK, "hitl.digest": _DIGEST},
+               "agents.claude.bash_output_chars": _CAPS, "hitl.park_kinds": _PARK, "hitl.digest": _DIGEST, "hitl.record_decisions.boundary": "the engine's default for a boundary answer: a pack states it only to change it"},
     "node": {
         "issues.lane_labels.agentflow:review-finding": _FINDING_LABEL,
         "policy": _POLICY,
@@ -892,7 +892,7 @@ INHERITED = {
                   "retro_step": _RETRO_STEP, "policy": _POLICY, "watchdog.no_progress_min": _WATCHDOG,
                   "agents.claude.read_only_roles": _READ_ONLY, "agents.claude.max_turns_by_role": _CAPS,
                   "agents.claude.session_budget_usd": _CAPS, "agents.claude.bash_output_chars": _CAPS,
-                  "hitl.park_kinds": _PARK, "hitl.digest": _DIGEST},
+                  "hitl.park_kinds": _PARK, "hitl.digest": _DIGEST, "hitl.record_decisions.boundary": "the engine's default for a boundary answer: a pack states it only to change it"},
 }
 # The keys of `defaults`, `context`, `effort` and `recovery` that load_config requires (no code fallback). The engine
 # defaults hold the values the engine's minimum fixture pack (`node`) writes for them.

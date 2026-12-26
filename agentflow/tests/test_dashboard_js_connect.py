@@ -10,7 +10,7 @@ from agentflow import integrations
 STUB = str(Path(__file__).parent / "fixtures" / "js" / "_settings_stub.js")
 VIEWS_STUB = str(Path(__file__).parent / "fixtures" / "js" / "_views_stub.js")
 PAGE = [VIEWS_STUB, STUB, "repos.js", "run.js", "folder_picker.js", "settings.js", "user_settings.js", "ghe_settings.js",
-        "connect.js", "settings_page.js", "board.js"]
+        "connect.js", "settings_rows.js", "settings_page.js", "board.js"]
 TITLE = "Repositories that need a connection"
 EMPTY = "✓ No repository in your workspace needs a connection."
 LINK_LINE = integrations.PARKED_LINE["github_enterprise"]

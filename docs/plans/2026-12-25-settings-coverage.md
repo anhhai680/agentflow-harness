@@ -61,15 +61,15 @@
 
 **Interfaces — produces:** the default map `hitl.record_decisions` in `defaults/config.yaml`, with the entries `DEFAULT_RECORD` has today. The field in Human in the loop: label "Where each kind of answer is recorded", `{"kind": "map", "value_kind": "enum", "options": ["record_step", "commit_body"]}`. `DEFAULT_RECORD` goes, and its reader uses the merged config.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_the_default_is_what_it_was`: a pack without the key gives `spec_gap: record_step`, and `commit_body` for `ambiguity`, `review_dispute` and every other entry of the old constant.
   - `test_a_pack_entry_changes_only_itself`: `{ambiguity: record_step}` keeps the other defaults.
   - `test_validate_warns_about_another_value`: `{ambiguity: nowhere}` gives one `warning` at `hitl.record_decisions.ambiguity` that names both allowed values; the two allowed values give none.
   - `test_the_form_has_the_field`: also for a pack that writes no `hitl` block; saving one entry writes a file that loads.
-- [ ] **Step 2: Run them.** Expected: FAIL, the key is not in the defaults or the form.
-- [ ] **Step 3: Implement.** Neither `feature_lane.py` nor `config_edit.py` may be longer than before.
-- [ ] **Step 4: Run** `PYTEST` on the new file, `test_config_edit.py`, `test_config_validate.py`, the test files that name `record_decisions` (`grep -l`), then the gate and ruff. Expected: PASS, and `git diff --stat agentflow/tests/fixtures/explain` is empty.
-- [ ] **Step 5: Commit** "Make hitl.record_decisions a form field".
+- [x] **Step 2: Run them.** Expected: FAIL, the key is not in the defaults or the form.
+- [x] **Step 3: Implement.** Neither `feature_lane.py` nor `config_edit.py` may be longer than before.
+- [x] **Step 4: Run** `PYTEST` on the new file, `test_config_edit.py`, `test_config_validate.py`, the test files that name `record_decisions` (`grep -l`), then the gate and ruff. Expected: PASS, and `git diff --stat agentflow/tests/fixtures/explain` is empty.
+- [x] **Step 5: Commit** "Make hitl.record_decisions a form field".
 
 ### Task 2: One decision per key, checked in CI
 
@@ -111,16 +111,16 @@ The table names families. Where the scan knows the names below one (`project`, `
 
 `known_keys` joins the spec's five sources (§7). The tuple table is `BACKLOG_KEYS: dashboard.backlog`, `BACKLOG_POLICY_KEYS: backlog`, `PHASE_KEYS` and `APPROVAL_PHASE_KEYS: phases.*`, `PHASE_APPROVAL_KEYS: phase_approval`, `AUTONOMY_KEYS: autonomy`, `CI_KEYS: ci`, `PARALLEL_KEYS: parallel`, `SLOTS_KEYS: slots`, `QUEUE_KEYS: queue`, `USAGE_KEYS: usage`, `CONSTRAINT_KEYS: guardrails.constraint_override`, `SKILLS_MAP_KEYS: skills.map`. For `PREFLIGHT_KEYS`, `WATCHDOG_KEYS`, `AFFECTED_KEYS` and `CARRY_KEYS`, take the block from the error path their check prints. Exempt, because their keys sit inside one shown value: `STEP_KEYS`, `PRICE_KEYS`, `ROUTE_PROFILE_KEYS`. Entries of an `OPEN_MAPS` map count as one key, as today.
 
-- [ ] **Step 1: Write the failing tests.** In `test_invariants.py`, `test_every_config_key_has_a_settings_decision`, `test_locked_entries_match_protection` and `test_locked_entries_are_specific` replace `test_every_config_key_is_editable_or_protected`, its helpers and the `settings_gaps` read, with the assertions and the message in the spec's §7. In `test_config_keys.py`:
+- [x] **Step 1: Write the failing tests.** In `test_invariants.py`, `test_every_config_key_has_a_settings_decision`, `test_locked_entries_match_protection` and `test_locked_entries_are_specific` replace `test_every_config_key_is_editable_or_protected`, its helpers and the `settings_gaps` read, with the assertions and the message in the spec's §7. In `test_config_keys.py`:
   - `test_decision_matches_one_segment`: `agents.*.command` matches `agents.x.command`, not `agents.x.y.command`; a key below an entry takes that entry; the longest entry wins.
   - `test_the_guard_bites`: a made-up key under each of `project`, `verify`, `policy`, `guardrails`, `agents.claude`, `ci` and `hitl` is reported.
   - `test_an_unlisted_key_tuple_is_reported`: a source text with `NEW_KEYS = ("a",)` fails, naming the tuple.
   - `test_each_source_is_read`: one known key from each of the five sources, with its source's name.
   - `test_the_message_says_what_to_do`: the exact text for `verify.retry_flaky`.
-- [ ] **Step 2: Run them.** Expected: FAIL, no module `config_keys`.
-- [ ] **Step 3: Implement** the scan, then fill `LOCKED` until the decision test passes. A key that could safely be a field is still `Locked` here: making it editable needs its own spec.
-- [ ] **Step 4: Run** `PYTEST` on `test_config_keys.py`, then the gate and ruff. Expected: PASS, and `test_invariants.py` stays under 1,000 lines.
-- [ ] **Step 5: Commit** "Require a Settings decision for every config key".
+- [x] **Step 2: Run them.** Expected: FAIL, no module `config_keys`.
+- [x] **Step 3: Implement** the scan, then fill `LOCKED` until the decision test passes. A key that could safely be a field is still `Locked` here: making it editable needs its own spec.
+- [x] **Step 4: Run** `PYTEST` on `test_config_keys.py`, then the gate and ruff. Expected: PASS, and `test_invariants.py` stays under 1,000 lines.
+- [x] **Step 5: Commit** "Require a Settings decision for every config key".
 
 ### Task 3: The server sends every key
 
@@ -142,7 +142,7 @@ A row has the shape in the spec's §2, with `source` one of `engine`, `starter:<
 
 `form_fields` keeps a field whose parent is absent: `value` is `None` and `source` is `unset`. When the pack owns its workflow and doesn't write the field's `WORKFLOW_KEYS` block, `_field_index` marks it `readonly` ("this pack writes its own phases and has no `<block>` block; add one in config.yaml"), so `propose` refuses it as well.
 
-- [ ] **Step 1: Write the failing tests** in `test_config_rows.py`:
+- [x] **Step 1: Write the failing tests** in `test_config_rows.py`:
   - `test_every_effective_key_is_a_field_or_a_row`: for both fixture packs and a pack with only gates, every leaf of the merged config outside the personal blocks. The same check on the fixture packs is `test_every_config_key_is_on_the_page` in `test_invariants.py`.
   - `test_an_undecided_key_is_in_other_settings` (Review Focus 3): `ci.pol_s` is there with `decided: False`, and that section is last.
   - `test_an_unset_locked_key_has_a_row`: `state` is `unset`; an entry with `*` gives none.
@@ -153,10 +153,10 @@ A row has the shape in the spec's §2, with `source` one of `engine`, `starter:<
   - `test_absent_parents_keep_their_fields`: the five `dashboard.agents.*` and `dashboard.backlog.*` fields of a pack with only gates; saving `dashboard.agents.idle_warn_min` writes a file that loads.
   - `test_route_mode_is_read_only_without_its_block`: with the exact reason, and `propose` raises `Refused`.
   - `test_no_row_can_be_saved`: `propose` raises `Refused` for every row key of the `python` fixture pack.
-- [ ] **Step 2: Run them.** Expected: FAIL, no module `config_rows`.
-- [ ] **Step 3: Implement.** `config_edit.py` may end this task longer only if Task 4's move is done first; otherwise move the group code now.
-- [ ] **Step 4: Run** `PYTEST` on the new file and every `test_config_edit*.py`, then the gate and ruff. Expected: PASS.
-- [ ] **Step 5: Commit** "Send every config key to the Settings page".
+- [x] **Step 2: Run them.** Expected: FAIL, no module `config_rows`.
+- [x] **Step 3: Implement.** `config_edit.py` may end this task longer only if Task 4's move is done first; otherwise move the group code now.
+- [x] **Step 4: Run** `PYTEST` on the new file and every `test_config_edit*.py`, then the gate and ruff. Expected: PASS.
+- [x] **Step 5: Commit** "Send every config key to the Settings page".
 
 ### Task 4: One group per host
 
@@ -171,17 +171,17 @@ def used(hosts: Hosts) -> frozenset[str]: ...                           # of "gi
 
 `form_fields(path, *, boards=False, hosts=GITHUB_ONLY)`. Group ids in order: `host` (Hosts, CI), `github` (Issues, Vulnerabilities), `azure` (Azure Boards), `gitlab` (Issues), between `memory` and `dashboard`. `github_enterprise` counts as `github`, and `gitlab_enterprise` as `gitlab`. The three host groups are always returned; an empty one has a section with no fields or rows, so the page has somewhere to say why. The new sections of Task 2's table join their groups: Project in Runs, and Gates and proof with Guardrails and policy in a new group, `gates` ("Gates and guardrails"), after Runs.
 
-- [ ] **Step 1: Write the failing tests** in `test_config_groups.py`, over GitHub, Azure DevOps, GitLab and GitHub with Azure Boards (Review Focus 4):
+- [x] **Step 1: Write the failing tests** in `test_config_groups.py`, over GitHub, Azure DevOps, GitLab and GitHub with Azure Boards (Review Focus 4):
   - `test_no_key_is_listed_twice_or_lost`: the same set of keys for all four.
   - `test_each_host_has_its_own_group`: no `azure_boards.*` key outside `azure`; no `ci.*`, `forge.*` or `tracker.*` key in a host's group.
   - `test_issues_follow_the_tracker`: Issues is in `gitlab` on GitLab, else in `github`; `issues.sync_lane` is in Azure Boards when that is the tracker.
   - `test_used_groups`: `{github}`, `{azure}`, `{gitlab}`, `{github, azure}`, and both Enterprise kinds.
   - `test_section_ids_are_unchanged`: `ci`, `issues`, `vulnerabilities`, `azure-boards`.
   - `test_a_group_holds_at_most_30_fields`: for all four.
-- [ ] **Step 2: Run them.** Expected: FAIL, no module `config_groups`.
-- [ ] **Step 3: Move and extend.** Check `wc -l`: `config_edit.py` at most 1,615, `dashboard.py` at most 1,887.
-- [ ] **Step 4: Run** `PYTEST` on the new file, every `test_config_edit*.py`, `test_config_rows.py` and `test_dashboard.py -k config`, then the gate and ruff. Expected: PASS.
-- [ ] **Step 5: Commit** "Give each host its own Settings group".
+- [x] **Step 2: Run them.** Expected: FAIL, no module `config_groups`.
+- [x] **Step 3: Move and extend.** Check `wc -l`: `config_edit.py` at most 1,615, `dashboard.py` at most 1,887.
+- [x] **Step 4: Run** `PYTEST` on the new file, every `test_config_edit*.py`, `test_config_rows.py` and `test_dashboard.py -k config`, then the gate and ruff. Expected: PASS.
+- [x] **Step 5: Commit** "Give each host its own Settings group".
 
 ### Task 5: The page
 
@@ -195,20 +195,20 @@ def used(hosts: Hosts) -> frozenset[str]: ...                           # of "gi
 
 What changes: rows sit under "Read-only here (n)". Search, *Set in this pack* and the counts include them. The **Read-only** filter joins the others. A group with `used: false` says "not used" in place of its count. `#/settings/repo/protected` opens the filter. `protectedRows` and `protectedNode` go, with `protected`, `protected_sources` and `PROTECTED` on the server. Copy follows the prototype word for word.
 
-- [ ] **Step 1: Write the failing tests:** `test_a_row_is_drawn_as_text` (`<img onerror>` in a value, a label and a block), `test_each_row_state` (set, unset, hidden, undecided), `test_the_read_only_filter_lists_only_rows`, `test_search_finds_a_row_by_value_key_and_label` with hidden rows found by key and label only, `test_the_old_protected_address_opens_the_filter`, `test_counts_include_rows`, `test_an_unused_host_says_so`, `test_the_load_error_banner`, `test_a_reply_without_rows_still_draws` (Review Focus 5), `test_groups_still_collapse`.
-- [ ] **Step 2: Run them.** Expected: FAIL, `settings_rows.js` is missing.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** `PYTEST` on the new file, `test_dashboard_js.py -k settings`, `test_dashboard_js_ghe.py`, `test_config_rows.py` and every `test_config_edit*.py`, then the gate and ruff. Expected: PASS.
-- [ ] **Step 5: Look at it.** Run `bin/agentflow dashboard` from the branch on a spare port and compare it with the prototype in light, dark and at 600 px. Stop only that process.
-- [ ] **Step 6: Commit** "Show every config key on the Settings page".
+- [x] **Step 1: Write the failing tests:** `test_a_row_is_drawn_as_text` (`<img onerror>` in a value, a label and a block), `test_each_row_state` (set, unset, hidden, undecided), `test_the_read_only_filter_lists_only_rows`, `test_search_finds_a_row_by_value_key_and_label` with hidden rows found by key and label only, `test_the_old_protected_address_opens_the_filter`, `test_counts_include_rows`, `test_an_unused_host_says_so`, `test_the_load_error_banner`, `test_a_reply_without_rows_still_draws` (Review Focus 5), `test_groups_still_collapse`.
+- [x] **Step 2: Run them.** Expected: FAIL, `settings_rows.js` is missing.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** `PYTEST` on the new file, `test_dashboard_js.py -k settings`, `test_dashboard_js_ghe.py`, `test_config_rows.py` and every `test_config_edit*.py`, then the gate and ruff. Expected: PASS.
+- [x] **Step 5: Look at it.** Run `bin/agentflow dashboard` from the branch on a spare port and compare it with the prototype in light, dark and at 600 px. Stop only that process.
+- [x] **Step 6: Commit** "Show every config key on the Settings page".
 
 ### Task 6: Docs, review and version
 
 **Files:** Modify `CLAUDE.md`, `ARCHITECTURES.md`, `docs/agentflow-playbook.md` (§14, §17), `docs/feature-map.md`, `docs/large-files.md` (recount), `docs/specs/agentflow-dashboard-settings-proposal.md` and `agentflow-invariant-checks.md` (fold the outcome in), `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py`.
 
-- [ ] **Step 1: Docs.** The `CLAUDE.md` rule names a `LOCKED` entry instead of a bare `_PROTECTED_KEYS` one, and drops the three gaps that no longer exist (protection passes silently, only the defaults are read, a field with no parent is dropped).
-- [ ] **Step 2: Check the success criteria** of the spec one by one. For the first, compare `bin/agentflow config show --effective` with both responses for this repository.
-- [ ] **Step 3: Review** the whole branch with the `security-auditor` agent, on what the two routes send and what `propose` accepts. Fix findings with a failing test first.
-- [ ] **Step 4: Version.** Take the next number not on `main`, in `pyproject.toml` and `pack.py`, with its changelog entry.
-- [ ] **Step 5: Run** `PYTEST` on `test_packaging.py`, `test_feature_map.py`, `test_dev_guards.py`, the gate, ruff and `bin/agentflow validate`. Expected: PASS, `0 warnings`.
-- [ ] **Step 6: Commit** "Document settings coverage". Open the PR only when asked; CI runs the full suite.
+- [x] **Step 1: Docs.** The `CLAUDE.md` rule names a `LOCKED` entry instead of a bare `_PROTECTED_KEYS` one, and drops the three gaps that no longer exist (protection passes silently, only the defaults are read, a field with no parent is dropped).
+- [x] **Step 2: Check the success criteria** of the spec one by one. For the first, compare `bin/agentflow config show --effective` with both responses for this repository.
+- [x] **Step 3: Review** the whole branch with the `security-auditor` agent, on what the two routes send and what `propose` accepts. Fix findings with a failing test first.
+- [x] **Step 4: Version.** Take the next number not on `main`, in `pyproject.toml` and `pack.py`, with its changelog entry.
+- [x] **Step 5: Run** `PYTEST` on `test_packaging.py`, `test_feature_map.py`, `test_dev_guards.py`, the gate, ruff and `bin/agentflow validate`. Expected: PASS, `0 warnings`.
+- [x] **Step 6: Commit** "Document settings coverage". Open the PR only when asked; CI runs the full suite.

@@ -54,7 +54,8 @@ def _boards_fields(path: Path) -> list[dict]:
 
 
 def _titles(form: dict) -> list[str]:
-    return [s["title"] for s in form["sections"]]
+    """The sections that hold a field: one the repository has no use for keeps only its read-only rows."""
+    return [s["title"] for s in form["sections"] if s["fields"]]
 
 
 def test_only_project_and_in_progress_tag_stay_protected():
@@ -66,9 +67,9 @@ def test_boards_section_follows_the_flag(boards_pack):
     on, off = config_edit.form_fields(boards_pack, boards=True), config_edit.form_fields(boards_pack)
     assert "Azure Boards" in _titles(on) and "Azure Boards" not in _titles(off)
     assert [f["key"][1] for f in _boards_fields(boards_pack)] == list(BOARDS_FIELDS)
-    assert _titles(on).index("Azure Boards") == _titles(on).index("Issues") + 1
-    assert [k for k in on["protected"] if k.startswith("azure_boards.")] == [
-        "azure_boards.project", "azure_boards.in_progress_tag"]
+    assert {s["title"]: s["group"] for s in on["sections"]}["Azure Boards"] == "azure"
+    assert sorted(r["key"][1] for s in on["sections"] for r in s["rows"] if r["key"][0] == "azure_boards") == [
+        "in_progress_tag", "project"]
 
 
 def test_the_section_note_and_labels(boards_pack):
@@ -167,7 +168,7 @@ def _make_boards(path: Path) -> None:
 def _form_titles(dash) -> list[str]:
     status, _, body = dash.get("/api/config")
     assert status == 200
-    return [s["title"] for s in payload(body)["sections"]]
+    return [s["title"] for s in payload(body)["sections"] if s["fields"]]
 
 
 def test_dashboard_settings_shows_the_section_only_on_a_boards_repository(dash):

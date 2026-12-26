@@ -8,7 +8,7 @@ Two ways in, both through `propose` (check, nothing written) and `save` (check, 
 - the YAML tab sends the whole `text`.
 
 Either way the new text must parse, load (`load_config`) and validate (`validate` + `settings_coverage`, as
-`agentflow validate` does) with no errors, and leave the protected settings (`PROTECTED`) exactly as they were.
+`agentflow validate` does) with no errors, and leave the protected settings (`_PROTECTED_KEYS`) exactly as they were.
 Those decide which shell commands the runner runs and what fences its agents in (gates, guardrails, conditions,
 an agent's command line, the environment of every session), so a dashboard token never becomes a way to change
 them: they are changed in the file, in git, where a pull request shows it. A form edit is also checked to parse
@@ -40,7 +40,6 @@ import errno
 import hashlib
 import math
 import os
-import re
 import stat
 import tempfile
 import threading
@@ -52,7 +51,7 @@ from typing import Any
 import yaml
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
-from agentflow import integrations, layers, platform_compat, repo_set, safeio
+from agentflow import config_groups, config_keys, config_rows, integrations, layers, platform_compat, repo_set, safeio
 from agentflow.auto_merge import MERGE_METHODS
 from agentflow.config import (
     CACHE_TTLS, CLAIM_REFS, CLAIM_STALE_H_MAX, KNOWN_EFFORT_LEVELS, PRICE_KEYS, QUESTION_KINDS, RESIDUAL_MODES, ROUTE_MODES, Config,
@@ -80,12 +79,6 @@ _PROTECTED_KEYS = (  # top-level blocks and dotted keys: commands, fences, and p
     "ci.auto_merge", "ci.keep_mergeable", "ci.max_revert_rate", "ci.auto_merge_exclude", "verify", "forge.host", "tracker.kind", "azure_boards.project",
     "azure_boards.in_progress_tag", "github.token", "lanes", "gitlab.enabled", "gitlab.connections",
     "gitlab_enterprise.enabled", "gitlab_enterprise.connections",
-)
-PROTECTED = (
-    *_PROTECTED_KEYS,
-    "agents.<name> (all but enabled, models, max_turns, prices, cache_ttl, lean, user_settings, read_only_roles, "
-    "max_turns_by_role, session_budget_usd, bash_output_chars)",
-    "phases.<name> (all but needs_approval, resolve, model, agent)",
 )
 _LOCK = threading.Lock()
 
@@ -266,8 +259,7 @@ _SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str, dict]]]] = [
         (("ci", "fix_rounds"), "Fix rounds", _INT),
         (("ci", "sync_rounds"), "Sync rounds", _INT),
         (("ci", "rerun_rounds"), "Rerun rounds", _INT),
-        (("ci", "watch_max_h"), "Watch pending checks after the timeout for (h, 0 = stop)",
-         {"kind": "number", "min": 0, "max": 720}),
+        (("ci", "watch_max_h"), "Watch pending checks after the timeout for (h, 0 = stop)", {"kind": "number", "min": 0, "max": 720}),
         (("ci", "early_pr_after"), "Open the draft PR after phase (unset = after verify, or at finish with no verify phase; empty = at finish)",
          {"kind": "text", "allow_empty": True}),
         (("ci", "merge_method"), "Auto-merge method", {"kind": "enum", "options": list(MERGE_METHODS)}),
@@ -277,6 +269,7 @@ _SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str, dict]]]] = [
         (("hitl", "park_independent"), "Park a stopped task and go on", {"kind": "bool"}),
         (("hitl", "park_kinds"), "Stops that park a task", {"kind": "list"}),
         (("hitl", "digest"), "One digest line instead of a notification per stop", {"kind": "bool"}),
+        (("hitl", "record_decisions"), "Where each kind of answer is recorded", {"kind": "map", "value_kind": "enum", "options": ["record_step", "commit_body"]}),
     ]),
     ("Dashboard", "The page reads these at once; a new port needs a dashboard restart.", [
         (("dashboard", "port"), "Port (restart)", {"kind": "int", "min": 0, "max": 65535}),
@@ -292,8 +285,7 @@ _SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str, dict]]]] = [
         (("dashboard", "backlog", "sync_base"), "Fast-forward the base branch", {"kind": "bool"}),
         (("dashboard", "backlog", "module_lane"), "Lane for map modules", {"kind": "enum", "options": "@lanes"}),
         (("dashboard", "backlog", "lane_labels"), "Lane labels", {"kind": "map", "value_kind": "text"}),
-        (("backlog", "ignore_specs"), "Spec files that are not backlog items (globs under the specs folder)",
-         {"kind": "list"}),
+        (("backlog", "ignore_specs"), "Spec files that are not backlog items (globs under the specs folder)", {"kind": "list"}),
         (("backlog", "claims"), "Claim an item on origin when a run starts it (on an Azure Boards tracker, a run "
          "from a work item claims it on the work item)", {"kind": "bool"}),
         (("backlog", "claim_ref"), "Where a claim lives on origin (it must be branch on an Azure Repos forge)", {"kind": "enum", "options": list(CLAIM_REFS)}),
@@ -314,8 +306,7 @@ _BOARDS_SECTION: tuple[str, str, list[tuple[tuple[str, ...], str, dict]]] = (
         (("azure_boards", "type_lanes"), "Lane by work item type", {"kind": "map", "value_kind": "text"}),
         (("azure_boards", "tag_lanes"), "Lane by work item tag (beats the type's)", {"kind": "map", "value_kind": "text"}),
         (("azure_boards", "epic_types"), "Epic types (these get a mention, never a close)", {"kind": "list"}),
-        (("azure_boards", "state_on_start"), "State a work item moves to when a run starts (empty = leave it)",
-         _BOARDS_TEXT),
+        (("azure_boards", "state_on_start"), "State a work item moves to when a run starts (empty = leave it)", _BOARDS_TEXT),
         (("azure_boards", "complete_on_merge"), "A merged PR completes the work item", {"kind": "bool"}),
         (("azure_boards", "finding_type"), "Work item type a residual review finding is filed as", {"kind": "text"}),
     ])
@@ -331,68 +322,34 @@ def _is_reference(key: tuple[str, ...], value: Any) -> bool:
     return isinstance(value, str) and value.startswith("@") and value not in _LITERAL_AT.get(".".join(key), ())
 
 
-# (group id, title, the section titles it holds, in display order). Every `Agent: <name>` section joins "agents" ahead of
-# its listed ones and `Phases` joins "approvals" first (`_group_of`), because neither title is fixed.
-_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
-    ("runs", "Runs", ("Run defaults", "Recovery", "Environment")),
-    ("agents", "Agents and models", ("Effort", "Context")),
-    ("approvals", "Approvals and autonomy", ("Autonomy",)),
-    ("hitl", "Human in the loop", ("Human in the loop",)),
-    ("throughput", "Throughput", ("Parallel build", "Several runs at once", "Usage window", "Route")),
-    ("memory", "Memory and graph", ("Memory", "Knowledge graph")),
-    ("github", "GitHub", ("Issues", "Azure Boards", "CI", "Vulnerabilities")),
-    ("dashboard", "Dashboard and backlog", ("Dashboard", "Backlog")),
-)
-_USER_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
-    ("workspace", "Workspace", ("Workspace", "Across repositories")),
-    ("runs", "Runs", ("Budgets", "Usage window", "Reminders", "Power")),
-    ("models", "Models", ("Models",)),
-    ("dashboard", "Dashboard", ("Dashboard",)),
-    ("integrations", "Integrations", ("Integrations",)),
-)
-_RESERVED_IDS = frozenset({"protected", "yaml"})  # the page's own tabs
-_NOT_ID = re.compile(r"[^a-z0-9]+")
+_BOARDS_ELSEWHERE = "This repository's tracker is not Azure Boards, so it has no effect here."
+_BOARDS_OFF = "Azure DevOps is switched off, so it has no effect here."
 
 
-def section_id(title: str) -> str:
-    """A section's id: its title lowercased, each run of characters outside `[a-z0-9]` turned into `-`, the `-` at
-    both ends stripped (`Agent: my_agent` -> `agent-my-agent`). Making ids unique is `_arrange`'s job."""
-    return _NOT_ID.sub("-", title.lower()).strip("-")
+def _boards_rows(tracker: str) -> list[config_keys.Locked]:
+    """The Azure Boards fields as read-only entries, for while that section is off."""
+    why = _BOARDS_OFF if tracker == "azure_boards" else _BOARDS_ELSEWHERE
+    title, _, rows = _BOARDS_SECTION
+    return [config_keys.Locked(".".join(key), title, label, why, change="yaml") for key, label, _ in rows]
 
 
-def _group_of(title: str, groups: Sequence[tuple[str, str, tuple[str, ...]]]) -> tuple[str, int]:
-    """The id of the group that holds the section `title` and its rank there. `Agent: <name>` heads "agents" and
-    `Phases` heads "approvals" (rank -1, so a stable sort keeps the agents in catalog order). A title no group
-    names is a bug (`KeyError`)."""
-    ids = {gid for gid, _, _ in groups}
-    if title.startswith("Agent: ") and "agents" in ids:
-        return "agents", -1
-    if title == "Phases" and "approvals" in ids:
-        return "approvals", -1
-    for gid, _, titles in groups:
-        if title in titles:
-            return gid, titles.index(title)
-    raise KeyError(title)
-
-
-def _arrange(sections: list[dict], groups: Sequence[tuple[str, str, tuple[str, ...]]]) -> tuple[list[dict], list[dict]]:
-    """`sections` in display order (by group, then rank, then catalog order), each stamped with its `group` and a
-    unique `id` (`section_id`, then `-2`, `-3` ... in display order when it is taken or reserved), and the groups
-    that hold a section as `{"id", "title"}`. One call is one namespace."""
-    order = {gid: i for i, (gid, _, _) in enumerate(groups)}
-    ranked = sorted(((*_group_of(s["title"], groups), s) for s in sections), key=lambda item: (order[item[0]], item[1]))
-    taken = set(_RESERVED_IDS)
-    arranged = []
-    for gid, _, section in ranked:
-        base = section_id(section["title"])
-        sid, n = base, 1
-        while sid in taken:
-            n += 1
-            sid = f"{base}-{n}"
-        taken.add(sid)
-        arranged.append({**section, "group": gid, "id": sid})
-    held = {s["group"] for s in arranged}
-    return arranged, [{"id": gid, "title": title} for gid, title, _ in groups if gid in held]
+def _form_item(lay: _Layers, key: tuple[str, ...], fdef: dict) -> dict:
+    """One field of the repository's page: its definition, value and where that comes from."""
+    parent_ok, _ = _get(lay.merged, key[:-1])
+    _, value = _get(lay.merged, key)
+    item = {**fdef, "value": value, "present": _get(lay.project, key)[0],
+            "source": _source(lay, key) if parent_ok else "unset", "help": lay.comments.get(key, "")}
+    below_has, below_value = _get(lay.below, key)
+    if item["present"] and below_has:  # the pack's line overrides a lower layer: say what it overrides
+        item["inherited"], item["inherited_source"] = below_value, _below_source(lay, key)
+    if "user" in _under(lay.origins, key):  # D14: the pack's own answer, for "over this pack's N"
+        item["pack_value"] = _get(lay.without_user, key)[1] if lay.without_user is not None else None
+    if item["kind"] in ("map", "table") and any(_RANK.get(o, 1) < _RANK["project"] for o in _under(lay.origins, key)):
+        item["help"] = f"{item['help'].rstrip('.')}. {_INHERITED_ENTRY}" if item["help"] else _INHERITED_ENTRY
+    if not item.get("readonly") and _is_reference(key, value):
+        item["readonly"] = "a reference to another key; change it in the YAML tab"
+    item["target"] = "project"
+    return item
 
 
 def _get(data: Any, key: tuple[str, ...]) -> tuple[bool, Any]:
@@ -412,9 +369,11 @@ class _Layers:
     origins: dict[tuple[str, ...], str]            # each leaf of `merged`: its layer (`Config.layer_origins`)
     below: dict = field(default_factory=dict)      # the layers below the project merged, as they apply to it
     user_path: Path | None = None                  # the user's own file, when it sets anything
-    comments: dict[tuple[str, ...], str] = field(default_factory=dict)  # each key's line comment, any layer's
+    comments: dict[tuple[str, ...], str] = field(default_factory=dict)  # each key's line comment, never the user's
     below_origins: dict[tuple[str, ...], str] = field(default_factory=dict)  # each leaf of `below`: its layer
     without_user: dict | None = None               # engine + starter + pack merged, no user file (when one sets keys)
+    load_error: str | None = None                  # why the pack does not load, without the user file
+    tracker: str = ""                              # the loaded pack's issue tracker
 
 
 _RANK = {"engine": 0, "project": 2, "user": 3}  # a starter (`starter:<name>`) sits between the engine and the pack
@@ -434,8 +393,9 @@ def _layers(path: Path, text: str) -> _Layers:
     except ConfigError:
         try:  # a user file that does not load against this pack: the engine and the pack still do
             cfg = load_config(path, user=False)
-        except ConfigError:
-            return _Layers(project, project, {key: "project" for key in layers.leaf_keys(project)}, comments=comments)
+        except ConfigError as exc:  # said without the user file, so no message quotes a personal value
+            return _Layers(project, project, dict.fromkeys(layers.leaf_keys(project), "project"), comments=comments,
+                           load_error=str(exc))
     stack = layers.base_layers(cfg.merged.get("starter"))  # the engine defaults, then the pack's starter
     below, below_origins = layers.merge(stack)
     if layers.owns_workflow(project):  # the pack writes the whole workflow: none of the engine's applies to it
@@ -449,16 +409,12 @@ def _layers(path: Path, text: str) -> _Layers:
             without_user = load_config(path, user=False).merged
         except ConfigError:  # the pack loads only with the user file, which the page reports elsewhere
             pass
-    every: dict[tuple[str, ...], str] = {}
+    every: dict[tuple[str, ...], str] = {}  # the user file's comments are its text, which is never sent
     for layer in stack:  # bottom-up: a higher layer's comment on the same key wins
         every.update(_comments(layer.path.read_text(encoding="utf-8")))
     every.update(comments)
-    if user_path is not None:
-        try:
-            every.update(_comments(user_path.read_text(encoding="utf-8")))
-        except OSError:
-            pass
-    return _Layers(project, cfg.merged, cfg.layer_origins, below, user_path, every, below_origins, without_user)
+    return _Layers(project, cfg.merged, cfg.layer_origins, below, user_path, every, below_origins, without_user,
+                   tracker=cfg.hosts.tracker)
 
 
 def _under(origins: dict[tuple[str, ...], str], key: tuple[str, ...]) -> list[str]:
@@ -491,9 +447,7 @@ def _catalog(raw: dict, *, boards: bool = False) -> list[dict]:
             title, note, rows = _BOARDS_SECTION
             sections.append({"title": title, "note": note,
                              "fields": [{"key": list(key), "label": label, **extra} for key, label, extra in rows]})
-    for name, spec in (raw.get("agents") or {}).items():
-        if not isinstance(spec, dict):
-            continue
+    for name, spec in ((n, s) for n, s in config_rows.mapping(raw.get("agents")).items() if isinstance(s, dict)):
         fields = [
             {"key": ["agents", name, "enabled"], "label": "Enabled", "kind": "bool"},
             {"key": ["agents", name, "models"], "label": "Model by role", "kind": "map", "value_kind": "text"},
@@ -518,7 +472,7 @@ def _catalog(raw: dict, *, boards: bool = False) -> list[dict]:
         sections.append({"title": f"Agent: {name}", "note": "Models by role, and the turn limit for the roles "
                          "the turn map by role does not name. Its command line is protected.", "fields": fields})
     phase_fields = []
-    for name, phase in (raw.get("phases") or {}).items():
+    for name, phase in config_rows.mapping(raw.get("phases")).items():
         if not isinstance(phase, dict):
             continue
         phase_fields.append({"key": ["phases", name, "needs_approval"], "label": f"{name}: a human approves",
@@ -541,52 +495,39 @@ def _catalog(raw: dict, *, boards: bool = False) -> list[dict]:
 def _options(field_def: dict, raw: dict) -> list[str] | None:
     options = field_def.get("options")
     if options == "@agents":
-        return [str(k) for k in (raw.get("agents") or {})]
+        return [str(k) for k in config_rows.mapping(raw.get("agents"))]
     if options == "@lanes":
-        return [str(k) for k in (raw.get("lanes") or [])]
+        return [str(k) for k in raw["lanes"]] if isinstance(raw.get("lanes"), (dict, list)) else []
     return options
 
 
 _INHERITED_ENTRY = "An entry from a lower layer can't be removed here: write `<name>: null` for it in the YAML tab."
 
 
-def form_fields(path: Path, *, boards: bool = False) -> dict:
+def form_fields(path: Path, *, boards: bool = False, hosts: integrations.Hosts = integrations.GITHUB_ONLY) -> dict:
     """What the Settings page shows: the file's text and hash, the form (each field with its effective value, the
-    layer it comes from, whether the file states it, and the line comment on it in any layer's file), and the
-    protected settings with the layer each comes from when that is not the pack. `boards` (`boards_section_on` of the
-    loaded config) adds the Azure Boards section."""
+    layer it comes from, whether the file states it, and the line comment on it) and the read-only rows of every other
+    key (`config_rows`). `boards` (`boards_section_on` of the loaded config) makes the Azure Boards section a form, and
+    `hosts` (the loaded config's) picks the host groups. A pack that does not load is answered too: `load_error` says
+    why."""
     text, digest = read(path)
-    lay = _layers(path, text)
+    answer = {"path": str(path), "sha256": digest, "text": text, "load_error": None, "groups": [], "sections": []}
+    try:
+        lay = _layers(path, text)
+    except (EditError, yaml.YAMLError, RecursionError, ValueError) as exc:  # the YAML tab can still repair it
+        return {**answer, "load_error": str(exc) if isinstance(exc, EditError) else f"{path.name} is not valid: {exc}"}
     index = _field_index(lay, boards=boards)
     sections = []
     for section in _catalog(lay.merged, boards=boards):
-        fields = []
-        for fdef in section["fields"]:
-            key = tuple(fdef["key"])
-            parent_ok, _ = _get(lay.merged, key[:-1])
-            if not parent_ok:
-                continue
-            _, value = _get(lay.merged, key)
-            item = {**index[key], "value": value, "present": _get(lay.project, key)[0], "source": _source(lay, key),
-                    "help": lay.comments.get(key, "")}
-            below_has, below_value = _get(lay.below, key)
-            if item["present"] and below_has:  # the pack's line overrides a lower layer: say what it overrides
-                item["inherited"], item["inherited_source"] = below_value, _below_source(lay, key)
-            if "user" in _under(lay.origins, key):  # D14: the pack's own answer, for "over this pack's N"
-                item["pack_value"] = _get(lay.without_user, key)[1] if lay.without_user is not None else None
-            if item["kind"] in ("map", "table") and any(_RANK.get(o, 1) < _RANK["project"] for o in _under(lay.origins, key)):
-                item["help"] = f"{item['help'].rstrip('.')}. {_INHERITED_ENTRY}" if item["help"] else _INHERITED_ENTRY
-            if not item.get("readonly") and _is_reference(key, value):
-                item["readonly"] = "a reference to another key; change it in the YAML tab"
-            item["target"] = "project"
-            fields.append(item)
+        fields = [_form_item(lay, tuple(f["key"]), index[tuple(f["key"])]) for f in section["fields"]]
+        if lay.load_error:  # only what the file states
+            fields = [item for item in fields if item["present"]]
         if fields:
             sections.append({**section, "fields": fields})
-    sections, groups = _arrange(sections, _GROUPS)
-    sources = {dotted: _source(lay, tuple(dotted.split("."))) for dotted in _PROTECTED_KEYS}
-    return {"path": str(path), "sha256": digest, "text": text, "groups": groups, "sections": sections,
-            "protected": list(PROTECTED),
-            "protected_sources": {dotted: src for dotted, src in sources.items() if src != "project"}}
+    rows = config_rows.repo_rows(lay.project, lay.merged, lay.origins, lay.comments, config_rows.field_keys(sections),
+                                 extra=() if boards else _boards_rows(lay.tracker), unset=lay.load_error is None)
+    sections, groups = config_groups.repo_menu(config_groups.with_rows(sections, rows), hosts)
+    return {**answer, "load_error": lay.load_error, "groups": groups, "sections": sections}
 
 
 def _field_index(lay: _Layers, *, boards: bool = False) -> dict[tuple[str, ...], dict]:
@@ -594,16 +535,16 @@ def _field_index(lay: _Layers, *, boards: bool = False) -> dict[tuple[str, ...],
     with an entry from it), why it is read-only: the page never writes a personal value into the pack."""
     index = {}
     for section in _catalog(lay.merged, boards=boards):
-        for fdef in section["fields"]:
-            fdef = {**fdef}
-            options = _options(fdef, lay.merged)
-            if options is not None:
+        for fdef in map(dict, section["fields"]):
+            if (options := _options(fdef, lay.merged)) is not None:
                 fdef["options"] = options
             key = tuple(fdef["key"])
             if "user" in _under(lay.origins, key):
                 fdef["readonly"] = f"set in your user config ({lay.user_path}), which overrides the pack"
                 if key in USER_FIELD_KEYS:
                     fdef["hint"] = "change it under Your settings"
+            elif block := config_rows.missing_block(lay.project, key):
+                fdef["readonly"] = f"this pack writes its own phases and has no `{block}` block; add one in config.yaml"
             index[key] = fdef
     return index
 
@@ -1258,7 +1199,6 @@ def _user_layers(path: Path, text: str, data: dict) -> tuple[_Layers, str | None
     comments: dict[tuple[str, ...], str] = {}
     for layer in stack:
         comments.update(_comments(layer.path.read_text(encoding="utf-8")))
-    comments.update(_comments(text))
     problem = None
     try:
         merged, origins = layers.merge([*stack, layers.Layer("user", data, path)])
@@ -1297,11 +1237,10 @@ def user_form_fields(path: Path | None = None) -> dict:
             present = _get(data, key)[0]
             item = {**fdef, "value": _get(lay.merged, key)[1], "present": present,
                     "source": "user" if present else "engine", "help": lay.comments.get(key, "")}
-            if not editable:
-                item["readonly"] = error
-            fields.append(item)
+            fields.append(item if editable else {**item, "readonly": error})
         sections.append({**section, "fields": fields})
-    sections, groups = _arrange(sections, _USER_GROUPS)
+    rows = config_rows.user_rows(data, config_rows.field_keys(sections))
+    sections, groups = config_groups.arrange(config_groups.with_rows(sections, rows), config_groups.USER_GROUPS)
     return {"path": str(where) if where is not None else "", "sha256": digest, "exists": exists,
             "editable": editable, "error": error, "groups": groups, "sections": sections}
 

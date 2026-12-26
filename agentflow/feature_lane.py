@@ -161,8 +161,6 @@ FINAL_FIX_MESSAGE = "Fix what the full verify run found"
 EARLY_PR = "early_pr"  # the key suffix of the draft pull request opened before `finish`: `<phase>/early_pr`
 EARLY_LINE = ("Early draft: review is still running. The runner audits conformance and updates this description "
               "before it marks the pull request ready.")
-DEFAULT_RECORD = {"spec_gap": "record_step", "ambiguity": "commit_body", "review_dispute": "commit_body",
-                  "boundary": "commit_body"}
 
 
 def question_summary(text: str, limit: int = SUMMARY_MAX) -> str:
@@ -1280,7 +1278,7 @@ class FeatureLane:
         return "\n\n".join(parts)
 
     def _record_mode(self) -> dict[str, str]:
-        return {**DEFAULT_RECORD, **(self.cfg.hitl.get("record_decisions") or {})}
+        return mode if isinstance(mode := self.cfg.hitl.get("record_decisions"), dict) else {}
 
     def _body_answers(self, tkey: str) -> list[str]:
         """Answers to the task's questions whose kind goes in the commit body (`ambiguity`, `review_dispute`, `boundary`)."""

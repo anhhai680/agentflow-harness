@@ -60,6 +60,7 @@ function layerOf(field) {
   }
   if (field.present) return { chip: "pack", text: "this pack", action: null };
   const s = field.source;
+  if (s === "unset") return { chip: "unset", text: "not set", action: null };
   if (s === "engine" || (typeof s === "string" && s.startsWith("starter:"))) return { chip: "layer", text: sourceText(s), action: null };
   return { chip: "builtin", text: "built-in default", action: null };
 }

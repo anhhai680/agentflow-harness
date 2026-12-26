@@ -276,6 +276,9 @@ A command's argparse declaration lives in the module that holds its handler, as 
 | | `power_status.py` | Reads the power source and battery level (`pmset`, sysfs, Windows); never raises, unknown on any failure. |
 | | `power_settings.py` | Reads the user file's `power` block, cached by mtime and size; a bad file gives the defaults. |
 | | `config_edit_user.py` | The Settings page's *Your settings* sections (moved out of `config_edit.py`), including Power. |
+| | `config_keys.py` | Pure: the Settings decision for each key that has no form field (`Locked`, `LOCKED`): its section, label, reason and how to change it. |
+| | `config_rows.py` | Pure: the Settings page's read-only rows, one for every key with no field. A value the user file sets is never put in a row. |
+| | `config_groups.py` | Pure: the Settings menu's groups, with one group for each code host and whether the repository uses it. |
 | **Agent step** | `lanes.py` | `Executor.run_agent_step`: budget → model and effort → prompt → call → guards → result → gates and fix loop → rollover → commit. |
 | | `step_state.py` | The state one agent step works on (`StepRun`, `Turn`, `Called`) and the pure readers of its event log (`answers`, `approved`, `after_approval`, `count`), shared by `lanes.py` and its mixins. |
 | | `cap_rules.py` | Pure: a step's per-call turn and spend caps, its one wrap-up turn, and the text of a `turn_cap` or `budget_cap` stop. `lanes.py` emits the events and raises the stop. |
@@ -818,7 +821,7 @@ flowchart LR
 - **API**: JSON routes (`/api/board`, `/api/runs/<id>`, `/api/inbox`, `/api/metrics`, `/api/scorecard`, `/api/lessons`, artifacts and diffs read from git, …) built on the read-only view modules.
 - **Live updates**: Server-Sent Events (`/api/events`) stream every run's new events.
 - **Actions**: approve, answer, reject, pause, resume, cancel, and start a run from the Backlog. Each action appends events the same way the CLI does.
-- **Settings**: `config_edit.py` edits `config.yaml` while keeping comments and anchors. `_PROTECTED_KEYS` lists the keys the page may not change.
+- **Settings**: `config_edit.py` edits `config.yaml` while keeping comments and anchors. `_PROTECTED_KEYS` lists the keys a save refuses to change. Every other key with no form field is a read-only row (`config_keys.py`, `config_rows.py`; drawn by `dashboard_ui/settings_rows.js`), so the page shows the whole effective config.
 
 ---
 
@@ -848,7 +851,7 @@ uvx ruff@0.17.4 check .
 |---|---|
 | add an import | keep it stdlib or `pyyaml`; no third-party dependency |
 | touch any engine file | keep project names out (`test_portability.py`) |
-| add or change a config key | add a Settings field or `_PROTECTED_KEYS` entry, the `validate` checks, a `test_config_edit.py` case and a playbook §14 line, all in the same change; the spec's "Settings page" section decides the field first (CLAUDE.md, "Invariants") |
+| add or change a config key | add a Settings field or a `Locked` entry (`config_keys.py`; a `git` one is also in `_PROTECTED_KEYS`), the `validate` checks, a `test_config_edit.py` case and a playbook §14 line, all in the same change; the spec's "Settings page" section decides the field first (CLAUDE.md, "Invariants") |
 | drop or reword text in `agentflow/prompts/*.md` | add a `Retired` entry to `pack_fix.py` |
 | change user-visible behaviour | add a line under `## [Unreleased]` in `CHANGELOG.md` |
 | change guards, agents, config_trust, safeio, workspace, pack, layers, detect, init, pack_fix or brief | plan and review it with the `security-and-hardening` skill and the `security-auditor` agent |

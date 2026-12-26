@@ -1527,7 +1527,7 @@ def test_a_rescan_that_adds_a_second_repository_refetches_the_inbox_tagged():
 # ---- the Settings page's addresses and remembered places (SU2)
 SETTINGS_STUB = str(Path(__file__).parent / "fixtures" / "js" / "_settings_stub.js")
 SP = [SETTINGS_STUB, "settings_page.js"]
-PAGE = [VIEWS_STUB, SETTINGS_STUB, "repos.js", "run.js", "folder_picker.js", "settings.js", "user_settings.js", "ghe_settings.js", "connect.js", "settings_page.js"]
+PAGE = [VIEWS_STUB, SETTINGS_STUB, "repos.js", "run.js", "folder_picker.js", "settings.js", "user_settings.js", "ghe_settings.js", "connect.js", "settings_rows.js", "settings_page.js"]
 
 
 def test_a_settings_route_parses_and_formats_both_ways():
@@ -1550,7 +1550,7 @@ def test_a_settings_route_parses_and_formats_both_ways():
     def pick(h):
         return [parse(h)[k] for k in ("scope", "section", "key")]
 
-    assert parse("#/settings/repo?show=other")["show"] is None  # only set and changed are filters
+    assert parse("#/settings/repo?show=other")["show"] is None  # only set, changed and locked are filters
     assert parse("#/settings/repo?q=%20%20")["q"] is None  # a blank query is no query
     assert parse("#/settings?q=x")["q"] is None  # a query needs a scope
 
@@ -1620,8 +1620,8 @@ def _repo_data():  # three groups; the page must render one
         return {"key": k, "label": ".".join(k), "kind": "int", "value": 1, "present": present,
                 "source": "project" if present else "engine", "target": "project", "help": "", **kw}
 
-    return {"path": "/r/.agentflow/config.yaml", "sha256": "a" * 64, "text": "version: 1\n", "protected": ["version"],
-            "protected_sources": {}, "groups": [{"id": "runs", "title": "Runs"}, {"id": "agents", "title": "Agents and models"},
+    return {"path": "/r/.agentflow/config.yaml", "sha256": "a" * 64, "text": "version: 1\n",
+            "groups": [{"id": "runs", "title": "Runs"}, {"id": "agents", "title": "Agents and models"},
                                                {"id": "github", "title": "GitHub"}],
             "sections": [{"id": "run-defaults", "group": "runs", "title": "Run defaults", "note": "", "fields": [f(["defaults", "a"], True), f(["defaults", "b"])]},
                          {"id": "recovery", "group": "runs", "title": "Recovery", "note": "", "fields": [f(["recovery", "c"])]},
@@ -1706,7 +1706,7 @@ def _budget_data():
     repo = _repo_data()
     repo["sections"][0]["fields"].append({"key": ["defaults", "run_budget_usd"], "label": "Run budget (USD)", "kind": "number", "value": 25,
                                           "present": False, "source": "engine", "target": "project", "help": ""})
-    repo["protected"] = ["version", "agents.<name> (all but session_budget_usd)"]
+    repo["sections"][0]["rows"] = [{"key": ["defaults", "run_budget_note"], "label": "Budget note", "state": "unset", "source": "unset", "why": ""}]
     user = {"path": "/u/c.yaml", "sha256": "b" * 64, "exists": True, "editable": True, "groups": [{"id": "runs", "title": "Runs"}],
             "sections": [{"id": "budgets", "group": "runs", "title": "Budgets", "note": "", "fields": [
                 {"key": ["defaults", "run_budget_usd"], "label": "Run budget (USD)", "kind": "number", "value": 25, "present": False,
@@ -1718,15 +1718,15 @@ def test_a_search_lists_both_files_and_an_edit_counts_toward_its_own_file():
     got = js(PAGE, """settings.data = args.repo; userSettings.data = args.user;
       openSettings({scope: 'repo', section: 'ci', key: null, q: 'budget', show: null});
       const heads = walkAll(nodes['set-body']).filter((n) => n.p && n.p.class === 'resgrp').map((n) => n.p.text);
-      const keys = KEYS_; const prot = texts(nodes['set-body']).filter((t) => t.startsWith('agents.<name>')).length;
+      const keys = KEYS_; const locked = walkAll(nodes['set-body']).filter((n) => n.p && n.p.class === 'frow locked').length;
       const marks = walkAll(nodes['set-body']).filter((n) => n.tag === 'mark').length > 0; const nav = GHEADS_;
       const ctl = userSettings.rows.get(keyId(['defaults', 'run_budget_usd'])).row.c[1].c[0]; ctl.value = '30'; ctl.on.input();
-      [heads, keys, prot, marks, nav, nodes['set-count-you'].textContent, nodes['set-count-repo'].hidden, nodes['set-foot-other'].textContent]"""
+      [heads, keys, locked, marks, nav, nodes['set-count-you'].textContent, nodes['set-count-repo'].hidden, nodes['set-foot-other'].textContent]"""
              .replace("KEYS_", KEYS).replace("GHEADS_", GHEADS), _budget_data())
-    heads, keys, prot, marks, nav, you, repo_hidden, other = got
-    assert heads == ["Your settings", "Repository · a", "Protected (read-only here)"]
-    assert keys == ["defaults.run_budget_usd", "defaults.run_budget_usd"] and prot >= 1 and marks
-    assert [n[0] for n in nav] == ["true", "false", "false"] and [n[2] for n in nav] == ["1", "0", "0"]
+    heads, keys, locked, marks, nav, you, repo_hidden, other = got
+    assert heads == ["Your settings", "Repository · a"]
+    assert keys == ["defaults.run_budget_usd", "defaults.run_budget_usd", "defaults.run_budget_note"] and locked == 1 and marks
+    assert [n[0] for n in nav] == ["true", "false", "false"] and [n[2] for n in nav] == ["2", "0", "0"]
     assert "dim" in nav[1][1] and "dim" not in nav[0][1]  # groups with no match are collapsed and dimmed
     assert you == "1" and repo_hidden is True and other == "1 unsaved in Your settings ▸"
 
@@ -3646,21 +3646,12 @@ def test_the_gone_text_names_a_precedent_answer():
     assert got.startswith("Answered from a precedent at ") and "CLI" not in got
 
 
-# ---- the Protected page, the YAML entry and its guard, Cmd-S and the unsaved warning (SU2)
-
-
-def test_protected_rows_say_where_each_comes_from_and_how_to_change_it():
-    data = {"protected": ["version", "workspace", "agents.<name> (all but models)"],
-            "protected_sources": {"version": "engine", "workspace": "user"}}
-    got = js([SETTINGS_STUB, "settings.js", "settings_page.js"], "protectedRows(args).map((r) => [r.key, r.from, r.chip, r.how])", data)
-    assert got == [["version", "engine default", "layer", "edit .agentflow/config.yaml, commit, push"],
-                   ["workspace", "your config", "user", "edit your user config by hand"],
-                   ["agents.<name> (all but models)", "this pack", "pack", "edit .agentflow/config.yaml, commit, push"]]
+# ---- the YAML entry and its guard, Cmd-S and the unsaved warning (SU2)
 
 
 def test_yaml_and_form_edits_block_each_other():
-    got = js(SP, "[guardOf('yaml', 2, false), guardOf('yaml', 0, true), guardOf('ci', 0, true), guardOf('protected', 0, true), guardOf('ci', 1, false)]", None)
-    assert got == ["form-waits", None, "text-waits", None, None]
+    got = js(SP, "[guardOf('yaml', 2, false), guardOf('yaml', 0, true), guardOf('ci', 0, true), guardOf('ci', 1, false)]", None)
+    assert got == ["form-waits", None, "text-waits", None]
     body = """settings.data = {sha256: 's'}; nodes['settings-yaml'].value = 'new: 1\\n';
       const a = settingsBody(); settings.yamlDirty = true; const b = settingsBody();
       settings.edits.set('k', {key: ['ci', 'poll_s'], value: 7}); [a, b, settingsBody()]"""

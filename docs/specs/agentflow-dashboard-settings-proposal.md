@@ -178,6 +178,7 @@ Three columns, label | control | provenance:
 | `this pack = default` (warn colour) | the pack states it and repeats the lower layer's value | **Remove the line**: the effective value doesn't change |
 | `engine default` / `starter <name>` | a lower layer gives the value | none |
 | `built-in default` | no layer gives a value; the runtime default applies | none |
+| `not set` | no layer sets the field's parent block (source `unset`) | none |
 | `your config` (wait colour) | your user file sets it over the pack: the control is read-only | a full-width line under the row: "Your user config sets **2** over this pack's **4**. **Change it in Your settings ▸**", a link that switches scope and focuses that field |
 | `set by you` / `not set` | Your settings scope | **Clear mine**, which deletes your value (today's `null`) |
 
@@ -216,7 +217,7 @@ The same pattern is open to any future section whose rows are `<name>: <same fie
 
 ### 4.7 Protected settings
 
-A page of its own, reached from the nav, with a table: **Key** | **Comes from** (the `protected_sources` layer as a chip, or `this pack`) | **How to change it** ("edit `.agentflow/config.yaml`, commit, push", or "edit your user config by hand" for one your user file sets, today `workspace`). The two `agents.<name>` / `phases.<name>` rules are rows too. Search also finds protected keys and shows them read-only with that same sentence.
+**Replaced on 2026-12-26 by `agentflow-settings-coverage.md`.** The Protected page is gone, and `protected` and `protected_sources` left the API. Every key with no form field is a read-only row in its own section, with its value, the layer it comes from, why the form can't change it and how to. A **Read-only** filter lists the rows alone, and `#/settings/repo/protected` opens it. Search covers rows. The same change gave each code host its own menu group. Where this document mentions the Protected page or `protected` / `protected_sources` (§4.1, §4.2, §4.5, §4.9, §4.13, §6 to §8), read it as history.
 
 ### 4.8 YAML mode
 
@@ -365,6 +366,7 @@ PackField = {key, label, kind, value, present, source, help, target: "project", 
   | `present`, but no `inherited_source` | `this pack` | none |
   | not `present`, and `source` is `engine` or `starter:<name>` | that layer | none |
   | not `present`, and `source` is `project` (no layer sets it) | `built-in default` | none |
+  | not `present`, and `source` is `unset` (no layer sets the field's parent block) | `not set` | none |
 
 #### `GET /api/user-config` (Your settings; `config_edit.user_form_fields`)
 

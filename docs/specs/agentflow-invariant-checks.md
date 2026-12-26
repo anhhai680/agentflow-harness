@@ -117,7 +117,10 @@ json, sqlite3). Code that needs a parser package belongs behind graph_worker.py,
   - for a map key with no bullet of its own: documentation for every one of its children.
 
   The change writes §14 lines for the 10 keys that are documented nowhere today, so B1 has no exceptions.
-- **B2 — Settings.** Each leaf key in the set passes one of three checks:
+- **B2 — Settings. Replaced on 2026-12-26 by `agentflow-settings-coverage.md` §7:** each key is a form field or is
+  matched by a `Locked` entry (`config_keys.py`), protection alone does not pass, the keys come from five sources,
+  there is no allowlist and `settings_gaps` is no longer read. What follows is the rule as first approved.
+  Each leaf key in the set passes one of three checks:
   - it lies at or under a form field key (`config_edit.form_fields`);
   - it is a user key that the Your settings section writes (`USER_FIELD_KEYS`);
   - it is protected: setting it to a sentinel value in a copy of the defaults makes
@@ -240,6 +243,7 @@ def test_the_engine_process_imports_only_the_stdlib_and_yaml():
 5. A new key in `agentflow/defaults/config.yaml` with no §14 line fails B1, and one with no form field that
    `_protected_changes` doesn't report fails B2. Both messages name the key. `settings_gaps` in the baseline is
    exactly `agents.claude.prices`, `checkpoints`, `ci.sync_rounds` and `lanes`.
+   (The B2 half no longer holds: see `agentflow-settings-coverage.md` §7.)
 6. All 194 current keys pass B1, with no exception list.
 7. One more `# noqa`, `# type: ignore` or `# pragma: no cover` in any engine or test file fails C and names the
    file, line and code. Removing a marker passes.

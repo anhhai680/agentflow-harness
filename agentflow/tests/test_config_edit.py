@@ -10,12 +10,12 @@ from pathlib import Path
 import pytest
 import yaml
 
-from agentflow import config, config_edit, pack, pipeline
+from agentflow import config, config_edit, config_groups, pack, pipeline
 from agentflow.config import ConfigError, Usage, load_config
 from agentflow.config_edit import Conflict, EditError, Refused
 from agentflow.pipeline import RunOptions
-
 from conftest import PYTHON_CONFIG
+from test_config_rows import _rows
 from test_dashboard import dash as dash, payload  # `dash` is a fixture these tests share
 
 AGENTFLOW = Path(__file__).resolve().parents[1]
@@ -359,8 +359,7 @@ def test_reconciles_blocks_on_findings_and_the_doubt_skill_are_protected(shipped
 
 
 def test_dependency_review_is_protected(shipped):
-    assert "vuln.dependency_review" in config_edit.PROTECTED
-    assert "vuln.dependency_review" in config_edit.form_fields(shipped)["protected"]
+    assert "vuln.dependency_review" in config_edit._PROTECTED_KEYS and ("vuln", "dependency_review") in _rows(config_edit.form_fields(shipped))
     with pytest.raises(Refused):  # the form has no field for it
         form(shipped, (["vuln", "dependency_review"], True))
     _, sha = config_edit.read(shipped)
@@ -374,8 +373,7 @@ AZURE_BOARDS_KEYS = ("project", "in_progress_tag")  # the keys that stay protect
 @pytest.mark.parametrize("key", AZURE_BOARDS_KEYS)
 def test_azure_boards_keys_are_protected(shipped, key):
     path = f"azure_boards.{key}"
-    assert path in config_edit.PROTECTED
-    assert path in config_edit.form_fields(shipped)["protected"]
+    assert path in config_edit._PROTECTED_KEYS and ("azure_boards", key) in _rows(config_edit.form_fields(shipped))
     with pytest.raises(Refused):  # the form has no field for it
         form(shipped, (["azure_boards", key], "x"))
     _, sha = config_edit.read(shipped)
@@ -394,7 +392,7 @@ def test_playbook_lists_the_azure_boards_keys():
 
 
 def test_retro_step_is_protected(shipped):
-    assert "retro_step" in config_edit.PROTECTED
+    assert "retro_step" in config_edit._PROTECTED_KEYS
     with pytest.raises(Refused):  # the form has no field for it
         form(shipped, (["retro_step", "prompt"], "other.md"))
     _, sha = config_edit.read(shipped)
@@ -405,7 +403,7 @@ def test_retro_step_is_protected(shipped):
 
 
 def test_the_approval_ramp_is_protected(shipped):
-    assert "autonomy.approvals" in config_edit.PROTECTED and "autonomy.ramp_samples" in config_edit.PROTECTED
+    assert "autonomy.approvals" in config_edit._PROTECTED_KEYS and "autonomy.ramp_samples" in config_edit._PROTECTED_KEYS
     for key, value in ((["autonomy", "approvals"], {"define": "auto"}), (["autonomy", "ramp_samples"], 3)):
         with pytest.raises(Refused):  # the form has no field for it
             form(shipped, (key, value))
@@ -428,7 +426,7 @@ def test_speculate_is_a_form_field(shipped):
 
 
 def test_policy_is_protected(shipped):
-    assert "policy" in config_edit.PROTECTED
+    assert "policy" in config_edit._PROTECTED_KEYS
     for key in (["policy", "enforce"], ["policy", "obligations", "reviewed"]):
         with pytest.raises(Refused):  # the form has no field for it
             form(shipped, (key, "block"))
@@ -439,8 +437,7 @@ def test_policy_is_protected(shipped):
 
 
 def test_workspace_is_protected(shipped):
-    assert "workspace" in config_edit.PROTECTED
-    assert "workspace" in config_edit.form_fields(shipped)["protected"]
+    assert "workspace" in config_edit._PROTECTED_KEYS and ("workspace",) not in _rows(config_edit.form_fields(shipped))  # a personal block
     _, sha = config_edit.read(shipped)
     with pytest.raises(Refused, match="protected"):
         config_edit.propose(shipped, sha, text=SHIPPED + 'workspace: {roots: ["/x"]}\n', repo=REPO)
@@ -486,7 +483,7 @@ def test_the_inherited_environment_settings_are_protected(shipped):
     for key, value in ((["defaults", "env_inherit", "drop"], ["X"]), (["defaults", "env_inherit", "drop_dotenv"], [])):
         with pytest.raises(Refused):  # the form has no field for it
             form(shipped, (key, value))
-    assert "defaults.env_inherit" in config_edit.PROTECTED
+    assert "defaults.env_inherit" in config_edit._PROTECTED_KEYS
 
 
 def test_yaml_text_may_not_switch_the_work_source_to_specs(shipped):
@@ -715,13 +712,13 @@ def _sparse_form(path: Path, *changes) -> config_edit.Proposal:
 
 
 def test_every_catalog_section_maps_to_exactly_one_group():
-    for groups, sections in ((config_edit._GROUPS, [*config_edit._SECTIONS, config_edit._BOARDS_SECTION]),
-                             (config_edit._USER_GROUPS, config_edit._USER_SECTIONS)):
+    for groups, sections in ((config_groups.GROUPS, [*config_edit._SECTIONS, config_edit._BOARDS_SECTION]),
+                             (config_groups.USER_GROUPS, config_edit._USER_SECTIONS)):
         listed = [t for _, _, titles in groups for t in titles]
-        assert len(listed) == len(set(listed))                            # no title in two groups
-        assert {title for title, _, _ in sections} == set(listed)         # every section, and nothing else
-    assert config_edit._group_of("Agent: anything", config_edit._GROUPS)[0] == "agents"
-    assert config_edit._group_of("Phases", config_edit._GROUPS)[0] == "approvals"
+        catalog, rows_only = {t for t, _, _ in sections}, {"Project", "Gates and proof", "Guardrails and policy", "Hosts", "Other settings"}
+        assert len(listed) == len(set(listed)) and catalog <= set(listed) <= catalog | rows_only  # one group each
+    assert config_groups.group_of("Agent: anything", config_groups.GROUPS)[0] == "agents"
+    assert config_groups.group_of("Phases", config_groups.GROUPS)[0] == "approvals"
 
 
 def test_sections_come_in_display_order_with_groups_and_unique_ids(shipped, sparse_repo):
@@ -729,12 +726,12 @@ def test_sections_come_in_display_order_with_groups_and_unique_ids(shipped, spar
         data = config_edit.form_fields(path)
         ids = [s["id"] for s in data["sections"]]
         assert len(ids) == len(set(ids)) and not set(ids) & {"protected", "yaml"}
-        order = [g for g, _, _ in config_edit._GROUPS]
+        order = [g for g, _, _ in config_groups.GROUPS]
         group_ids = [g["id"] for g in data["groups"]]
         assert group_ids == [g for g in order if g in group_ids]                    # display order, empty left out
         assert [s["group"] for s in data["sections"]] == sorted((s["group"] for s in data["sections"]), key=order.index)
         assert {s["group"] for s in data["sections"]} == set(group_ids)
-        assert {g["title"] for g in data["groups"]} <= {t for _, t, _ in config_edit._GROUPS}
+        assert {g["title"] for g in data["groups"]} <= {t for _, t, _ in config_groups.GROUPS}
         for group in group_ids:                                                      # §10: at most 30 fields a group
             assert sum(len(s["fields"]) for s in data["sections"] if s["group"] == group) <= 30
     titles = [s["title"] for s in config_edit.form_fields(shipped)["sections"]]
@@ -747,16 +744,16 @@ def test_section_ids_are_stable_slugs(shipped):
     ids = {s["title"]: s["id"] for s in config_edit.form_fields(shipped)["sections"]}
     assert ids["Run defaults"] == "run-defaults" and ids["Agent: claude"] == "agent-claude" and ids["CI"] == "ci"
     assert ids["Several runs at once"] == "several-runs-at-once" and ids["Human in the loop"] == "human-in-the-loop"
-    assert config_edit.section_id("  Odd -- Title!  ") == "odd-title"
-    assert config_edit.section_id("Agent: My_Agent") == "agent-my-agent"
+    assert config_groups.section_id("  Odd -- Title!  ") == "odd-title"
+    assert config_groups.section_id("Agent: My_Agent") == "agent-my-agent"
 
 
 def test_agent_names_that_slug_alike_and_reserved_ids_get_suffixes():
     sections = [{"title": "Agent: my_agent", "fields": [1]}, {"title": "Agent: my-agent", "fields": [1]}]
-    arranged, _ = config_edit._arrange(sections, config_edit._GROUPS)
+    arranged, _ = config_groups.arrange(sections, config_groups.GROUPS)
     assert [s["id"] for s in arranged] == ["agent-my-agent", "agent-my-agent-2"]
     groups = (("g", "G", ("Protected", "YAML")),)
-    arranged, _ = config_edit._arrange([{"title": "Protected", "fields": [1]}, {"title": "YAML", "fields": [1]}], groups)
+    arranged, _ = config_groups.arrange([{"title": "Protected", "fields": [1]}, {"title": "YAML", "fields": [1]}], groups)
     assert [s["id"] for s in arranged] == ["protected-2", "yaml-2"]
 
 
@@ -767,10 +764,10 @@ def test_the_groups_hold_the_sections_the_spec_names(shipped):
     assert by["Phases"] == by["Autonomy"] == "approvals"
     assert by["Human in the loop"] == "hitl"  # split off: "approvals" held 31 fields, over the 30 a group may hold
     assert by["Parallel build"] == by["Several runs at once"] == by["Usage window"] == "throughput"
-    assert config_edit._group_of("Route", config_edit._GROUPS)[0] == "throughput"
+    assert config_groups.group_of("Route", config_groups.GROUPS)[0] == "throughput"
     assert by["Memory"] == by["Knowledge graph"] == "memory"
-    assert by["Issues"] == by["CI"] == by["Vulnerabilities"] == "github"
-    assert by["Dashboard"] == by["Backlog"] == "dashboard"
+    assert by["Issues"] == by["Vulnerabilities"] == "github" and by["Hosts"] == by["CI"] == "host"
+    assert by["Dashboard"] == by["Backlog"] == "dashboard" and by["Azure Boards"] == "azure"
 
 
 def test_backlog_keys_live_in_their_own_section(shipped):
@@ -795,7 +792,7 @@ def test_phases_are_a_table_with_rows_and_columns(shipped):
 
 def test_the_user_form_has_groups_ids_and_no_pack_only_keys():
     data = config_edit.user_form_fields()
-    assert [g["id"] for g in data["groups"]] == [g for g, _, _ in config_edit._USER_GROUPS if g in
+    assert [g["id"] for g in data["groups"]] == [g for g, _, _ in config_groups.USER_GROUPS if g in
                                                  {s["group"] for s in data["sections"]}]
     by = {s["title"]: (s["id"], s["group"]) for s in data["sections"]}
     assert by["Across repositories"] == ("across-repositories", "workspace")
@@ -990,8 +987,8 @@ def test_hitl_notify_from_the_user_file_stays_protected_and_names_its_layer(spar
     path = _sparse(sparse_repo)
     _user_file({"hitl": {"notify": [{"type": "terminal_bell"}]}})
     data = config_edit.form_fields(path)
-    assert ("hitl", "notify") not in _fields(path) and "hitl.notify" in data["protected"]
-    assert data["protected_sources"]["hitl.notify"] == "user"
+    assert ("hitl", "notify") not in _fields(path) and "protected" not in data
+    assert [_rows(data)[("hitl", "notify")][1][k] for k in ("state", "source", "value", "block")] == ["hidden", "user", None, None]
     assert not _sparse_form(path, (["hitl", "remind_after_h"], 2)).errors  # the protected view is unchanged
 
 
@@ -1256,7 +1253,7 @@ def test_an_on_disk_pack_that_loads_neither_way_still_holds_the_protected_settin
 
 def test_starter_is_protected_on_the_page(sparse_repo):
     path = _sparse(sparse_repo)
-    assert "starter" in config_edit._PROTECTED_KEYS and "starter" in config_edit.form_fields(path)["protected"]
+    assert "starter" in config_edit._PROTECTED_KEYS and ("starter",) in _rows(config_edit.form_fields(path))
     text, sha = config_edit.read(path)
     with pytest.raises(Refused, match="protected"):
         config_edit.propose(path, sha, text=text + "starter: go\n", repo=sparse_repo)
@@ -1271,7 +1268,7 @@ def test_starter_is_protected_on_the_page(sparse_repo):
 @pytest.mark.parametrize("change", ["gates_confirmed: false", "gates.unit.baseline: red", "gates.unit.cwd: x"])
 def test_gate_confirmation_and_gate_fields_are_protected(sparse_repo, change):
     path = _sparse(sparse_repo)
-    assert "gates_confirmed" in config_edit._PROTECTED_KEYS and "gates_confirmed" in config_edit.form_fields(path)["protected"]
+    assert "gates_confirmed" in config_edit._PROTECTED_KEYS and ("gates_confirmed",) in _rows(config_edit.form_fields(path))
     path.write_text(path.read_text(encoding="utf-8") + "gates_confirmed: true\n", encoding="utf-8")  # a human confirmed
     text, sha = config_edit.read(path)
     raw = yaml.safe_load(text)
@@ -1583,7 +1580,7 @@ def test_route_mode_is_a_form_field(shipped):
 
 
 def test_route_profiles_are_protected(shipped):
-    assert "route.profiles" in config_edit.PROTECTED and "route.lanes" in config_edit.PROTECTED
+    assert "route.profiles" in config_edit._PROTECTED_KEYS and "route.lanes" in config_edit._PROTECTED_KEYS
     for key in (["route", "profiles", "S", "per_task_review"], ["route", "lanes"]):
         with pytest.raises(Refused):  # the form has no field for it
             form(shipped, (key, False))
@@ -1630,7 +1627,7 @@ def test_the_form_sets_the_slot_keys(shipped):
 
 
 def test_the_wave_skill_and_review_keys_are_protected(shipped):
-    assert "skills" in config_edit.PROTECTED and "route.profiles" in config_edit.PROTECTED
+    assert "skills" in config_edit._PROTECTED_KEYS and "route.profiles" in config_edit._PROTECTED_KEYS
     for key, value in ((["skills", "map", "build_wave"], "agentflow-build"),
                        (["route", "profiles", "L", "wave_review"], False)):
         with pytest.raises(Refused):  # the form has no field for either
@@ -1675,7 +1672,6 @@ def test_the_codex_section_has_no_claude_cache_fields(shipped):
     assert ("agents", "claude", "read_only_roles") in keys and ("agents", "codex", "read_only_roles") in keys
     assert config_edit.AGENT_FREE_KEYS[-7:] == ("cache_ttl", "lean", "user_settings", "read_only_roles",
                                                 "max_turns_by_role", "session_budget_usd", "bash_output_chars")
-    assert "read_only_roles, max_turns_by_role, session_budget_usd, bash_output_chars" in " ".join(config_edit.PROTECTED)
     for key in ("max_turns_by_role", "session_budget_usd", "bash_output_chars"):
         assert ("agents", "claude", key) in keys and ("agents", "codex", key) not in keys
 
@@ -1814,7 +1810,7 @@ def test_the_vuln_fields_refuse_bad_values(sparse_repo, key, value):
 
 def test_vuln_source_probe_and_forbid_are_protected(shipped):
     for key in ("vuln.source", "vuln.probe", "vuln.forbid", "vuln.transitive_pin"):
-        assert key in config_edit.PROTECTED and key in config_edit.form_fields(shipped)["protected"]
+        assert key in config_edit._PROTECTED_KEYS and tuple(key.split(".")) in _rows(config_edit.form_fields(shipped))
     _, sha = config_edit.read(shipped)
     for key, value in ((["vuln", "source"], ""), (["vuln", "probe"], "floor"), (["vuln", "forbid"], ["x"]), (["vuln", "transitive_pin"], "off")):
         with pytest.raises(Refused):  # the form has no field for it
@@ -1890,8 +1886,7 @@ def test_the_settings_page_refuses_a_pack_of_nested_aliases_quickly(shipped):
 
     shipped.write_text(SHIPPED + _mapping_bomb(), encoding="utf-8")
     started = time.monotonic()
-    with pytest.raises(EditError, match="nested aliases"):
-        config_edit.form_fields(shipped)
+    assert "nested aliases" in config_edit.form_fields(shipped)["load_error"]
     with pytest.raises(EditError, match="nested aliases"):
         form(shipped, (["defaults", "step_timeout_min"], 60))
     assert time.monotonic() - started < 2
@@ -1943,8 +1938,7 @@ def test_the_settings_page_refuses_a_merge_key_chain_quickly(shipped):
     proposal = config_edit.propose(shipped, sha, text=SHIPPED + chain, repo=REPO)
     assert any("merge keys" in issue.message for issue in proposal.errors)
     shipped.write_text(SHIPPED + chain, encoding="utf-8")
-    with pytest.raises(EditError, match="merge keys"):
-        config_edit.form_fields(shipped)
+    assert "merge keys" in config_edit.form_fields(shipped)["load_error"]
     assert time.monotonic() - started < 3
 
 
@@ -2377,7 +2371,7 @@ def test_gate_timeout_and_report_are_protected(shipped):
 
 def test_verify_block_is_protected(shipped):
     assert "verify" in config_edit._PROTECTED_KEYS
-    assert "verify" in config_edit.form_fields(shipped)["protected"]
+    assert any(key[0] == "verify" for key in _rows(config_edit.form_fields(shipped)))
     _, sha = config_edit.read(shipped)
     for block in ("verify: {evidence: ci, ci_checks: [tests]}\n", "verify: {ci_paths: []}\n", "verify: {ci_checks: [x]}\n"):
         with pytest.raises(Refused, match="protected"):
@@ -2736,7 +2730,7 @@ def test_pack_form_refuses_host_keys(shipped):
     _, sha = config_edit.read(shipped)
     for key, value in (("forge", "host: azure_repos"), ("tracker", "kind: azure_boards"),
                        ("azure_boards", "project: Web")):
-        assert key in config_edit.PROTECTED or f"{key}.{value.split(':')[0]}" in config_edit.PROTECTED
+        assert key in config_edit._PROTECTED_KEYS or f"{key}.{value.split(':')[0]}" in config_edit._PROTECTED_KEYS
         with pytest.raises(Refused, match="protected"):
             config_edit.propose(shipped, sha, text=SHIPPED + f"{key}: {{{value}}}\n", repo=REPO)
 
@@ -2780,7 +2774,7 @@ def test_the_form_sets_ci_sync_rounds(shipped):
 
 def test_lanes_is_protected(shipped):
     assert "lanes" in config_edit._PROTECTED_KEYS
-    assert "lanes" in config_edit.form_fields(shipped)["protected"]
+    assert any(key[0] == "lanes" for key in _rows(config_edit.form_fields(shipped)))
     assert ("lanes",) not in _fields(shipped)
     _, sha = config_edit.read(shipped)
     text = SHIPPED.replace("lanes: [feature, bug, eval, design]", "lanes: [feature, bug]", 1)
