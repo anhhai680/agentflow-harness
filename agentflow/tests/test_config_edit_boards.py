@@ -68,8 +68,8 @@ def test_boards_section_follows_the_flag(boards_pack):
     assert "Azure Boards" in _titles(on) and "Azure Boards" not in _titles(off)
     assert [f["key"][1] for f in _boards_fields(boards_pack)] == list(BOARDS_FIELDS)
     assert {s["title"]: s["group"] for s in on["sections"]}["Azure Boards"] == "azure"
-    assert [k for k in on["protected"] if k.startswith("azure_boards.")] == [
-        "azure_boards.project", "azure_boards.in_progress_tag"]
+    assert sorted(r["key"][1] for s in on["sections"] for r in s["rows"] if r["key"][0] == "azure_boards") == [
+        "in_progress_tag", "project"]
 
 
 def test_the_section_note_and_labels(boards_pack):

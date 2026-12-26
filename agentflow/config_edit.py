@@ -8,7 +8,7 @@ Two ways in, both through `propose` (check, nothing written) and `save` (check, 
 - the YAML tab sends the whole `text`.
 
 Either way the new text must parse, load (`load_config`) and validate (`validate` + `settings_coverage`, as
-`agentflow validate` does) with no errors, and leave the protected settings (`PROTECTED`) exactly as they were.
+`agentflow validate` does) with no errors, and leave the protected settings (`_PROTECTED_KEYS`) exactly as they were.
 Those decide which shell commands the runner runs and what fences its agents in (gates, guardrails, conditions,
 an agent's command line, the environment of every session), so a dashboard token never becomes a way to change
 them: they are changed in the file, in git, where a pull request shows it. A form edit is also checked to parse
@@ -79,12 +79,6 @@ _PROTECTED_KEYS = (  # top-level blocks and dotted keys: commands, fences, and p
     "ci.auto_merge", "ci.keep_mergeable", "ci.max_revert_rate", "ci.auto_merge_exclude", "verify", "forge.host", "tracker.kind", "azure_boards.project",
     "azure_boards.in_progress_tag", "github.token", "lanes", "gitlab.enabled", "gitlab.connections",
     "gitlab_enterprise.enabled", "gitlab_enterprise.connections",
-)
-PROTECTED = (
-    *_PROTECTED_KEYS,
-    "agents.<name> (all but enabled, models, max_turns, prices, cache_ttl, lean, user_settings, read_only_roles, "
-    "max_turns_by_role, session_budget_usd, bash_output_chars)",
-    "phases.<name> (all but needs_approval, resolve, model, agent)",
 )
 _LOCK = threading.Lock()
 
@@ -512,13 +506,12 @@ _INHERITED_ENTRY = "An entry from a lower layer can't be removed here: write `<n
 
 def form_fields(path: Path, *, boards: bool = False, hosts: integrations.Hosts = integrations.GITHUB_ONLY) -> dict:
     """What the Settings page shows: the file's text and hash, the form (each field with its effective value, the
-    layer it comes from, whether the file states it, and the line comment on it), the read-only rows of every other
-    key (`config_rows`), and the protected settings with the layer each comes from when that is not the pack.
-    `boards` (`boards_section_on` of the loaded config) makes the Azure Boards section a form, and `hosts` (the loaded
-    config's) picks the host groups. A pack that does not load is answered too: `load_error` says why."""
+    layer it comes from, whether the file states it, and the line comment on it) and the read-only rows of every other
+    key (`config_rows`). `boards` (`boards_section_on` of the loaded config) makes the Azure Boards section a form, and
+    `hosts` (the loaded config's) picks the host groups. A pack that does not load is answered too: `load_error` says
+    why."""
     text, digest = read(path)
-    answer = {"path": str(path), "sha256": digest, "text": text, "load_error": None, "groups": [], "sections": [],
-              "protected": list(PROTECTED), "protected_sources": {}}
+    answer = {"path": str(path), "sha256": digest, "text": text, "load_error": None, "groups": [], "sections": []}
     try:
         lay = _layers(path, text)
     except (EditError, yaml.YAMLError, RecursionError, ValueError) as exc:  # the YAML tab can still repair it
@@ -534,9 +527,7 @@ def form_fields(path: Path, *, boards: bool = False, hosts: integrations.Hosts =
     rows = config_rows.repo_rows(lay.project, lay.merged, lay.origins, lay.comments, config_rows.field_keys(sections),
                                  extra=() if boards else _boards_rows(lay.tracker), unset=lay.load_error is None)
     sections, groups = config_groups.repo_menu(config_groups.with_rows(sections, rows), hosts)
-    sources = {dotted: _source(lay, tuple(dotted.split("."))) for dotted in _PROTECTED_KEYS}
-    return {**answer, "load_error": lay.load_error, "groups": groups, "sections": sections,
-            "protected_sources": {dotted: src for dotted, src in sources.items() if src != "project"}}
+    return {**answer, "load_error": lay.load_error, "groups": groups, "sections": sections}
 
 
 def _field_index(lay: _Layers, *, boards: bool = False) -> dict[tuple[str, ...], dict]:

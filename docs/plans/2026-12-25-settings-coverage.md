@@ -195,12 +195,12 @@ def used(hosts: Hosts) -> frozenset[str]: ...                           # of "gi
 
 What changes: rows sit under "Read-only here (n)". Search, *Set in this pack* and the counts include them. The **Read-only** filter joins the others. A group with `used: false` says "not used" in place of its count. `#/settings/repo/protected` opens the filter. `protectedRows` and `protectedNode` go, with `protected`, `protected_sources` and `PROTECTED` on the server. Copy follows the prototype word for word.
 
-- [ ] **Step 1: Write the failing tests:** `test_a_row_is_drawn_as_text` (`<img onerror>` in a value, a label and a block), `test_each_row_state` (set, unset, hidden, undecided), `test_the_read_only_filter_lists_only_rows`, `test_search_finds_a_row_by_value_key_and_label` with hidden rows found by key and label only, `test_the_old_protected_address_opens_the_filter`, `test_counts_include_rows`, `test_an_unused_host_says_so`, `test_the_load_error_banner`, `test_a_reply_without_rows_still_draws` (Review Focus 5), `test_groups_still_collapse`.
-- [ ] **Step 2: Run them.** Expected: FAIL, `settings_rows.js` is missing.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** `PYTEST` on the new file, `test_dashboard_js.py -k settings`, `test_dashboard_js_ghe.py`, `test_config_rows.py` and every `test_config_edit*.py`, then the gate and ruff. Expected: PASS.
-- [ ] **Step 5: Look at it.** Run `bin/agentflow dashboard` from the branch on a spare port and compare it with the prototype in light, dark and at 600 px. Stop only that process.
-- [ ] **Step 6: Commit** "Show every config key on the Settings page".
+- [x] **Step 1: Write the failing tests:** `test_a_row_is_drawn_as_text` (`<img onerror>` in a value, a label and a block), `test_each_row_state` (set, unset, hidden, undecided), `test_the_read_only_filter_lists_only_rows`, `test_search_finds_a_row_by_value_key_and_label` with hidden rows found by key and label only, `test_the_old_protected_address_opens_the_filter`, `test_counts_include_rows`, `test_an_unused_host_says_so`, `test_the_load_error_banner`, `test_a_reply_without_rows_still_draws` (Review Focus 5), `test_groups_still_collapse`.
+- [x] **Step 2: Run them.** Expected: FAIL, `settings_rows.js` is missing.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** `PYTEST` on the new file, `test_dashboard_js.py -k settings`, `test_dashboard_js_ghe.py`, `test_config_rows.py` and every `test_config_edit*.py`, then the gate and ruff. Expected: PASS.
+- [x] **Step 5: Look at it.** Run `bin/agentflow dashboard` from the branch on a spare port and compare it with the prototype in light, dark and at 600 px. Stop only that process.
+- [x] **Step 6: Commit** "Show every config key on the Settings page".
 
 ### Task 6: Docs, review and version
 

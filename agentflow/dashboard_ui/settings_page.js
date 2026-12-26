@@ -8,7 +8,7 @@
 const SETTINGS_PLACES_KEY = "agentflow-settings";
 const SETTINGS_SCOPES = ["you", "repo"];
 // Sections the pack scope has besides the ones the server's form lists; they belong to no nav group.
-const SETTINGS_FIXED_SECTIONS = ["protected", "yaml"];
+const SETTINGS_FIXED_SECTIONS = ["yaml"];
 
 const isText = (value) => typeof value === "string";
 
@@ -45,8 +45,8 @@ function pickSection(scope, sections, wanted, remembered) {
   return sections.length ? sections[0].id : null;
 }
 
-// What the page shows for `route` ({section, key}) given what it remembers: the section, its group (null for Protected
-// and YAML), the open groups (in nav order) and whether the address must be rewritten to the section shown. A move
+// What the page shows for `route` ({section, key}) given what it remembers: the section, its group (null for
+// YAML), the open groups (in nav order) and whether the address must be rewritten to the section shown. A move
 // (another section, or a key to focus) opens the section's group and keeps the rest; on a narrow screen it keeps only that.
 function settle(place, scope, route, sections, groupIds, narrow) {
   const section = pickSection(scope, sections, route.section, place.section);
@@ -73,12 +73,14 @@ function dotOf(marks) {
 
 // ------------------------------------------------------------------ pure helpers of the page
 
-// A section's counts and mark: how many of its fields the file sets, how many it has, "bad" when `bad` holds for any of
-// them (a field with a problem), else "pend" when any holds an unsaved edit (`edits` is a scope's Map, keyed by the field's key).
+// A section's counts and mark: how many of its fields and read-only rows the file sets, how many it has, "bad" when `bad`
+// holds for any field (one with a problem), else "pend" when any holds an unsaved edit (`edits` is a scope's Map, keyed by
+// the field's key).
 function sectionMarks(section, edits, bad) {
   const fields = (section.fields || []).filter((f) => !f.hidden);  // a hidden field is never drawn, so never counted
+  const all = fields.concat(section.rows || []);
   const dot = bad && fields.some(bad) ? "bad" : (fields.some((f) => edits.has(JSON.stringify(f.key))) ? "pend" : null);
-  return { set: fields.filter((f) => f.present).length, total: fields.length, dot: dot };
+  return { set: all.filter((x) => x.present).length, total: all.length, dot: dot };
 }
 
 // Every field of the model that has a problem (an edit out of bounds, or a preview's issue), in display order.
@@ -114,26 +116,10 @@ function sectionNote(section, rescans) {
   return (base ? base + " " : "") + "This dashboard serves one repository, so it takes a workspace change only after a restart.";
 }
 
-const PACK_HOW = "edit .agentflow/config.yaml, commit, push";
-
-// The protected keys, each with the layer it comes from (as `sourceText` says it) and the one way to change it. A key the
-// server names no source for comes from this pack.
-function protectedRows(data) {
-  const names = Array.isArray(data.protected) ? data.protected.filter(isText) : [];
-  const sources = data.protected_sources && typeof data.protected_sources === "object" ? data.protected_sources : {};
-  return names.map((name) => {
-    const source = isText(sources[name]) ? sources[name] : "project";
-    const chip = source === "user" ? "user" : (source === "engine" || source.startsWith("starter:") ? "layer" : "pack");
-    return { key: name, from: sourceText(source), chip: chip, how: source === "user" ? "edit your user config by hand" : PACK_HOW };
-  });
-}
-
 // What stops a section of the repository's page from changing the file: the text editor saves the whole file, so it waits
-// while form edits do ("form-waits"), and a form section waits while the text holds edits ("text-waits"). Protected has no
-// control, so nothing waits on it.
+// while form edits do ("form-waits"), and a form section waits while the text holds edits ("text-waits").
 function guardOf(section, formEdits, yamlDirty) {
   if (section === "yaml") return formEdits > 0 ? "form-waits" : null;
-  if (section === "protected") return null;
   return yamlDirty ? "text-waits" : null;
 }
 
@@ -149,13 +135,18 @@ const anyUnsaved = (repoEdits, yamlDirty, userEdits) => repoEdits > 0 || !!yamlD
 // `indexOf`: it is never a pattern, a selector or markup.
 const matchWords = (q) => String(q === null || q === undefined ? "" : q).toLowerCase().split(/\s+/).filter(Boolean);
 
-// Whether `words` all match the field: each is a part of the label, the dotted key, the help, the section's title or the
-// group's title. No words match everything.
-function fieldMatches(field, section, group, words) {
+// Whether each of `words` is a part of one of `parts`. No words match everything.
+function textMatches(parts, words) {
   if (!words.length) return true;
-  const text = [field.label, Array.isArray(field.key) ? field.key.join(".") : "", field.help, section && section.title, group && group.title]
-    .map((part) => (isText(part) ? part.toLowerCase() : ""));
+  const text = parts.map((part) => (isText(part) ? part.toLowerCase() : ""));
   return words.every((word) => text.some((part) => part.indexOf(word) !== -1));
+}
+
+// Whether `words` all match the field: its label, dotted key, help, section title or group title. A read-only row's parts
+// are `rowText`'s.
+function fieldMatches(field, section, group, words) {
+  return textMatches([field.label, Array.isArray(field.key) ? field.key.join(".") : "", field.help, section && section.title,
+    group && group.title], words);
 }
 
 // `text` cut into [piece, isHit] pairs, left to right: at each place the longest word that starts there is a hit, whatever
@@ -198,7 +189,7 @@ function isFindKey(ev) {
 // ------------------------------------------------------------------ the page
 
 // `want` is the route waiting to be applied (null once settled); `section` is the one drawn; `key` is a field to focus once.
-// `q` and `show` are the search text and the filter ("set" or "changed") of the address; `temp` holds the nav headings the
+// `q` and `show` are the search text and the filter ("set", "changed" or "locked") of the address; `temp` holds the nav headings the
 // reader clicked while they were on, as [group id, open] pairs: it is not remembered.
 const settingsPage = { scope: null, section: null, key: null, want: null, q: null, show: null, temp: [],
   places: { you: readPlace(null), repo: readPlace(null) } };
@@ -216,12 +207,21 @@ const settingsLink = (scope, section, extra) => routeHash({ view: "settings", sc
 const settingsFiltering = () => !!(settingsPage.q || settingsPage.show);
 
 // The fields of `section` the page's filter and search leave visible: `show` "set" keeps what the file states, "changed"
-// what the scope holds an unsaved edit for, and every word of the search must match (see `fieldMatches`).
+// what the scope holds an unsaved edit for, "locked" none (it lists rows only), and every word of the search must match
+// (see `fieldMatches`).
 function visibleFields(model, section, words) {
   const group = model.groups.find((g) => g.id === section.group);
   const show = settingsPage.show;
-  return section.fields.filter((f) => !f.hidden && (show === "set" ? !!f.present : show === "changed" ? model.obj.edits.has(keyId(f.key)) : true)
+  return section.fields.filter((f) => !f.hidden && (show === "set" ? !!f.present : show === "changed" ? model.obj.edits.has(keyId(f.key)) : show !== "locked")
     && fieldMatches(f, section, group, words));
+}
+
+// The read-only rows of `section` the filter and search leave visible. A row is never an unsaved change.
+function visibleRows(model, section, words) {
+  const group = model.groups.find((g) => g.id === section.group);
+  const show = settingsPage.show;
+  if (show === "changed") return [];
+  return section.rows.filter((r) => (show !== "set" || !!r.present) && textMatches(rowText(r, section, group), words));
 }
 
 // What the scope's data draws: its groups and sections, each with a usable id and a group that exists (a section whose
@@ -230,7 +230,9 @@ function settingsModel(scope) {
   const obj = settingsScopeObject(scope);
   const data = obj.data;
   if (!data) return null;
-  const groups = (Array.isArray(data.groups) ? data.groups : []).filter((g) => g && isText(g.id)).map((g) => ({ id: g.id, title: isText(g.title) ? g.title : g.id }));
+  // `used` is on the host groups only: whether the repository's forge or tracker is on that host.
+  const groups = (Array.isArray(data.groups) ? data.groups : []).filter((g) => g && isText(g.id))
+    .map((g) => ({ id: g.id, title: isText(g.title) ? g.title : g.id, used: typeof g.used === "boolean" ? g.used : undefined }));
   const locked = scope === "you" && data.editable === false;
   const textHolds = scope === "repo" && !obj.edits.size && obj.yamlDirty;  // the text editor holds unsaved edits: the form waits
   const sections = (Array.isArray(data.sections) ? data.sections : []).filter((s) => s && typeof s === "object").map((s, i) => ({
@@ -238,6 +240,7 @@ function settingsModel(scope) {
     title: isText(s.title) ? s.title : (isText(s.id) ? s.id : "Settings"), note: s.note, layout: s.layout === "table" ? "table" : null,
     fields: (Array.isArray(s.fields) ? s.fields : []).map((f) => (locked ? { ...f, readonly: f.readonly || data.error || "read only" }
       : (textHolds ? { ...f, readonly: "the text editor holds unsaved edits" } : f))),
+    rows: sectionRows(s),
   }));
   if (sections.some((s) => s.group === null)) {
     groups.push({ id: "ungrouped", title: groups.length ? "Other" : "Settings" });
@@ -256,12 +259,13 @@ function renderSettingsNav(model, focusGroup) {
   const edits = model.obj.edits;
   const dot = (mark) => (mark ? el("span", { class: mark === "bad" ? "bad-dot" : "pend", title: mark === "bad" ? "Needs a fix" : "Unsaved changes" }) : null);
   const bad = (f) => !!rowProblem(f, model.obj);
-  // While a search or a filter is on, a section's count is its visible fields, and the groups with one are the open ones.
-  const shown = new Map(model.sections.map((s) => [s.id, filtering ? visibleFields(model, s, words).length : 0]));
+  // While a search or a filter is on, a section's count is its visible fields and rows, and the groups with one are the
+  // open ones.
+  const shown = new Map(model.sections.map((s) => [s.id, filtering ? visibleFields(model, s, words).length + visibleRows(model, s, words).length : 0]));
   const counts = {};
   for (const group of model.groups) counts[group.id] = model.sections.filter((s) => s.group === group.id).reduce((n, s) => n + shown.get(s.id), 0);
   const open = filtering ? filterOpen(model.groupIds, counts, settingsPage.temp) : (place.open || []);
-  const link = (id, title, marks, n) => el("a", { href: settingsLink(model.scope, id, id === "protected" || id === "yaml" ? { q: null, show: null } : undefined),
+  const link = (id, title, marks, n) => el("a", { href: settingsLink(model.scope, id, id === "yaml" ? { q: null, show: null } : undefined),
     class: filtering && shown.get(id) === 0 ? "dim" : null, "aria-current": id === settingsPage.section ? "page" : null },
   title, dot(marks.dot), el("span", { class: "n", text: n !== undefined ? n : filtering ? String(shown.get(id)) : marks.set + "/" + marks.total }));
   const out = [];
@@ -276,29 +280,16 @@ function renderSettingsNav(model, focusGroup) {
         else { place.open = toggleOpen(place.open || [], group.id, model.groupIds); savePlaces(); }
         renderSettingsNav(model, group.id);
       } }, el("span", { class: "chev", text: "▸" }), group.title, isOpen ? null : dot(dotOf(marks.map((x) => x.m.dot))),
-    el("span", { class: "n", text: filtering ? String(counts[group.id]) : marks.reduce((n, x) => n + x.m.set, 0) + "/" + marks.reduce((n, x) => n + x.m.total, 0) }));
+    el("span", { class: "n", text: filtering ? String(counts[group.id]) : group.used === false ? "not used"
+      : marks.reduce((n, x) => n + x.m.set, 0) + "/" + marks.reduce((n, x) => n + x.m.total, 0) }));
     heads.set(group.id, head);
     const list = el("div", { class: "gl", id: listId }, ...marks.map((x) => link(x.s.id, x.s.title, x.m)));
     list.hidden = !isOpen;
     out.push(head, list);
   }
-  if (model.scope === "repo") {
-    const keys = Array.isArray(model.data.protected) ? model.data.protected.length : 0;
-    out.push(el("hr", {}), link("protected", "🔒 Protected", { dot: null }, String(keys)),
-      link("yaml", "config.yaml as text", { dot: model.obj.yamlDirty ? "pend" : null }, ""));
-  }
+  if (model.scope === "repo") out.push(el("hr", {}), link("yaml", "config.yaml as text", { dot: model.obj.yamlDirty ? "pend" : null }, ""));
   nav.replaceChildren(...out);
   if (focusGroup !== undefined && heads.has(focusGroup)) heads.get(focusGroup).focus();
-}
-
-function protectedNode(model) {
-  const rows = protectedRows(model.data);
-  return el("section", { class: "panel sec", id: "set-sec-repo-protected" },
-    el("div", { class: "sh" }, el("h3", { text: "Protected settings" }),
-      el("p", { text: "Commands, fences and paths the runner reads or writes. The dashboard token must not be able to weaken them, so only config.yaml changes them, through git." })),
-    el("table", {}, el("thead", {}, el("tr", {}, el("th", { text: "Key" }), el("th", { text: "Comes from" }), el("th", { text: "How to change it" }))),
-      el("tbody", {}, ...rows.map((r) => el("tr", {}, el("td", {}, el("code", { text: r.key })),
-        el("td", {}, el("span", { class: "layer " + r.chip, text: r.from })), el("td", { text: r.how }))))));
 }
 
 // The YAML entry while form edits are unsaved: the text would drop them, so it asks what to do with them first.
@@ -359,19 +350,23 @@ function tableNode(model, section) {
   return el("table", { class: "matrix" }, head, el("tbody", {}, ...body));
 }
 
-// `fields` (default: all of the section's) are the rows to draw, `words` the search words to mark in them.
-function sectionNode(model, section, words, fields) {
+// `fields` and `rows` (default: all of the section's) are what to draw, `words` the search words to mark in them.
+function sectionNode(model, section, words, fields, rows) {
   const group = model.groups.find((g) => g.id === section.group);
   const note = model.scope === "you" ? sectionNote(section, model.data.rescans) : (isText(section.note) ? section.note : "");
   const tabled = useTable(section, settingsFiltering(), section.fields.some((f) => !!rowProblem(f, model.obj)));
+  const host = group && group.used !== undefined ? hostLine(group, model.groups.filter((g) => g.used).map((g) => g.title)) : null;
+  const kept = rows || section.rows;
   return el("section", { class: "sec", id: "set-sec-" + model.scope + "-" + section.id },
-    el("div", { class: "sh" }, el("h3", { text: section.title }), group ? el("span", { class: "crumb", text: group.title }) : null, note ? el("p", { text: note }) : null),
-    ...(tabled ? [tableNode(model, section)] : (fields || section.fields).map((f) => fieldRow(f, model.obj, words)).filter(Boolean)));
+    el("div", { class: "sh" }, el("h3", { text: section.title }), group ? el("span", { class: "crumb", text: group.title }) : null,
+      note ? el("p", { text: note }) : null, host),
+    ...(tabled ? [tableNode(model, section)] : (fields || section.fields).map((f) => fieldRow(f, model.obj, words)).filter(Boolean)),
+    ...(kept.length ? [el("div", { class: "rohead", text: "Read-only here (" + kept.length + ")" }), ...kept.map((r) => lockedRow(r, words))] : []));
 }
 
-// The page's body while a search or a filter is on: the matching rows of each file, a section at a time. A search draws
-// both files (Your settings first) and the protected keys it matches; a filter alone draws the scope shown. Gives back the
-// scope shown's panels as [{id, node}] for `placeView`.
+// The page's body while a search or a filter is on: the matching fields and rows of each file, a section at a time. A
+// search draws both files (Your settings first); a filter alone draws the scope shown. Gives back the scope shown's panels
+// as [{id, node}] for `placeView`.
 function resultsNode(model, words) {
   settings.rows.clear();
   userSettings.rows.clear();
@@ -385,9 +380,10 @@ function resultsNode(model, words) {
     const parts = [];
     for (const s of m.sections) {
       const fields = visibleFields(m, s, words);
-      if (!fields.length) continue;
-      n += fields.length;
-      const node = sectionNode(m, s, words, fields);
+      const rows = visibleRows(m, s, words);
+      if (!fields.length && !rows.length) continue;
+      n += fields.length + rows.length;
+      const node = sectionNode(m, s, words, fields, rows);
       parts.push(node);
       if (m === model) panels.push({ id: s.id, node: node });
     }
@@ -395,25 +391,15 @@ function resultsNode(model, words) {
     if (q) nodes.push(el("div", { class: "resgrp", text: m.scope === "you" ? "Your settings" : "Repository · " + settingsRepoName() }));
     nodes.push(...parts);
   }
-  const repoModel = models.find((m) => m.scope === "repo");
-  const hits = q && repoModel ? protectedRows(repoModel.data).filter((r) => fieldMatches({ key: [r.key], label: r.key, help: "" }, { title: "Protected" }, { title: "" }, words)) : [];
-  if (hits.length) {
-    n += hits.length;
-    nodes.push(el("div", { class: "resgrp", text: "Protected (read-only here)" }),
-      el("section", { class: "panel sec", id: "set-sec-repo-protected" },
-        el("table", {}, el("thead", {}, el("tr", {}, el("th", { text: "Key" }), el("th", { text: "Comes from" }), el("th", { text: "How to change it" }))),
-          el("tbody", {}, ...hits.map((r) => el("tr", {}, el("td", {}, markedEl("code", {}, r.key, words)),
-            el("td", {}, el("span", { class: "layer " + r.chip, text: r.from })), el("td", { text: r.how })))))));
-  }
   if (!n) {
-    const none = q ? "No setting matches “" + q + "”."
-      : settingsPage.show === "changed" ? "No unsaved change." : model.scope === "you" ? "Nothing is set by you." : "Nothing is set in this pack.";
+    const none = q ? "No setting matches “" + q + "”." : settingsPage.show === "changed" ? "No unsaved change." : "Nothing is set here.";
     nodes.push(el("p", { class: "empty", text: none }),
       el("a", { class: "empty", href: settingsLink(model.scope, settingsPage.section, { q: null, show: null }), text: "Show all" }));
   } else {
-    const what = q ? " match “" + q + "” across both files. Edits here count toward the file each one saves to."
-      : settingsPage.show === "changed" ? " with an unsaved change." : model.scope === "you" ? " set by you." : " set in this pack.";
-    nodes.unshift(el("p", { class: "muted", text: n + (n === 1 ? " field" : " fields") + what }));
+    const what = q ? " match “" + q + "” across both files."
+      : settingsPage.show === "changed" ? " with an unsaved change." : settingsPage.show === "locked" ? " read-only here."
+        : model.scope === "you" ? " set by you." : " set in this pack.";
+    nodes.unshift(el("p", { class: "muted", text: n + (n === 1 ? " setting" : " settings") + what }));
   }
   return { nodes: nodes, panels: panels };
 }
@@ -461,8 +447,7 @@ function renderSettingsBody(model) {
     nodes = found.nodes;
     panels = found.panels;
     if (model.scope === "repo" && settings.yamlDirty && !settings.edits.size) nodes.unshift(textWaitsNode());
-  } else if (settingsPage.section === "protected" && model.scope === "repo") nodes = [protectedNode(model)];
-  else if (guard === "form-waits") nodes = [formWaitsNode()];
+  } else if (guard === "form-waits") nodes = [formWaitsNode()];
   else if (!textOn) {
     const found = model.sections.find((s) => s.id === settingsPage.section);
     const group = found ? found.group : null;
@@ -471,6 +456,8 @@ function renderSettingsBody(model) {
     if (!nodes.length) nodes = [el("p", { class: "muted", text: "Nothing to show." })];
     if (guard === "text-waits") nodes.unshift(textWaitsNode());
   }
+  const banner = model.scope === "repo" ? loadBanner(model.data) : null;
+  if (banner) nodes.unshift(banner);
   body.replaceChildren(...nodes);
   return panels;
 }
@@ -528,6 +515,7 @@ function renderSettingsChrome() {
   $("set-show-set").textContent = scope === "you" ? "Set by you" : "Set in this pack";
   $("set-show-changed").setAttribute("aria-pressed", String(show === "changed"));
   $("set-show-changed").textContent = "Unsaved (" + obj.edits.size + ")";
+  $("set-show-locked").setAttribute("aria-pressed", String(show === "locked"));
   const box = $("set-q");
   if (String(box.value || "").trim() !== (settingsPage.q || "")) box.value = settingsPage.q || "";
   const model = settingsModel(scope);
@@ -607,12 +595,14 @@ async function reloadKeeping(scope, text) {
 // The page for a route ({scope, section, key}): the scope it can show, then the section the route and the remembered place pick.
 function openSettings(route) {
   const q = route.q || null;
-  const show = route.show || null;
+  // The Protected page is now the Read-only filter over the remembered section; its old address still opens it.
+  const old = route.scope === "repo" && route.section === "protected";
+  const show = old ? "locked" : route.show || null;
   if (q !== settingsPage.q || show !== settingsPage.show) settingsPage.temp = [];  // the headings clicked under another search are forgotten
   settingsPage.q = q;
   settingsPage.show = show;
   settingsPage.scope = pickScope(route.scope, settingsHaveRepo());
-  settingsPage.want = { section: route.section === undefined ? null : route.section, key: route.key || null, routed: true };
+  settingsPage.want = { section: old || route.section === undefined ? null : route.section, key: route.key || null, routed: true };
   renderSettingsPage(true);
 }
 
@@ -641,7 +631,7 @@ document.addEventListener("keydown", (ev) => {
   $("set-q").focus();
   $("set-q").select();
 });
-for (const [id, value] of [["set-show-all", null], ["set-show-set", "set"], ["set-show-changed", "changed"]]) {
+for (const [id, value] of [["set-show-all", null], ["set-show-set", "set"], ["set-show-changed", "changed"], ["set-show-locked", "locked"]]) {
   $(id).addEventListener("click", () => { location.hash = settingsLink(settingsPage.scope, settingsPage.section, { show: value }); });
 }
 $("set-scope-you").addEventListener("click", () => { location.hash = settingsLink("you", null); });

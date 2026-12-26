@@ -5,7 +5,7 @@
 // Every view has a URL: `#/<view>` for a header tab, `#/run/<id>[/<tab>[/<sub>]]` for one run. A reload or Back
 // lands where the reader was. `sub` names a phase, `decision` or a file the tab opens and scrolls to. On a page of
 // several repositories each route starts with the selected one, `#/repo/<id>/…`: `repo` in a route is its decoded id,
-// or null with no prefix (a page of one, or an old link). Settings has `#/settings[/<you|repo>[/<section>]][?key=<field>&q=<text>&show=<set|changed>]`.
+// or null with no prefix (a page of one, or an old link). Settings has `#/settings[/<you|repo>[/<section>]][?key=<field>&q=<text>&show=<set|changed|locked>]`.
 
 const RUN_TABS = ["overview", "spec", "plan", "agents", "activity", "gates", "files", "trace"];
 const RUN_TAB_LABEL = { overview: "Overview", spec: "Spec", plan: "Plan", agents: "Agents", activity: "Activity", gates: "Gates", files: "Files", trace: "Trace" };
@@ -49,9 +49,9 @@ function parseRoute(hash) {
   return Object.assign(board, { repo: repo });
 }
 
-// `#/settings[/<scope>[/<section>]][?key=<field key>&q=<text>&show=<set|changed>]`: `scope` is "you" or "repo" (any other
+// `#/settings[/<scope>[/<section>]][?key=<field key>&q=<text>&show=<set|changed|locked>]`: `scope` is "you" or "repo" (any other
 // word leaves the scope and the section null, and the page picks), `section` a Settings section id, `key` a field to focus
-// (only with a section), `q` the search text (trimmed, null when empty) and `show` a filter ("set" or "changed", anything
+// (only with a section), `q` the search text (trimmed, null when empty) and `show` a filter ("set", "changed" or "locked", anything
 // else is null); `q` and `show` need a scope.
 function settingsRoute(parts, search, repo) {
   const route = { view: "settings", run: null, tab: null, sub: null, repo: repo, scope: null, section: null, key: null, q: null, show: null };
@@ -62,7 +62,7 @@ function settingsRoute(parts, search, repo) {
   route.key = route.section ? params.get("key") || null : null;
   route.q = (params.get("q") || "").trim() || null;
   const show = params.get("show");
-  route.show = show === "set" || show === "changed" ? show : null;
+  route.show = ["set", "changed", "locked"].includes(show) ? show : null;
   return route;
 }
 
