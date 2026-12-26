@@ -937,7 +937,10 @@ class StepControl:
                 require = ", ".join(str(item) for item in obligation.require)
                 self._say(f"{indent}  obligation {obligation.id}: {require} ({why})")
         elif step.type == "ci":
-            self._say(f"{indent}{key}: gh pr checks <pr>; fix what fails and push; gh pr ready <pr>")
+            watch, ready = (("watch the merge request's pipeline", "mark the merge request ready")
+                            if self.cfg.hosts.forge in integrations.GITLAB_KINDS
+                            else ("gh pr checks <pr>", "gh pr ready <pr>"))
+            self._say(f"{indent}{key}: {watch}; fix what fails and push; {ready}")
 
     def _dry_tasks(self) -> list[tuple[str, str, str]]:
         """The plan's unticked tasks, or one representative `Task N` when there is no plan yet."""

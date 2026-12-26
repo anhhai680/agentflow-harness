@@ -1,6 +1,7 @@
 """The revert rate's actor: reads the finished runs' logs and git, and turns them into one `Rate` per lane through
 `reverts`' rules. It reads only: no fetch, no push, no `gh`, no network. Every git call starts with
-`guards.HARDENED` (no hook, no replace object), and a commit's message is read for a PR number and 40-hex shas only.
+`guards.HARDENED` (no hook, no replace object), and a commit's message is read for a PR number and 40-hex shas only (a
+revert names a sha or a merge request number).
 
 It never raises: a ref or a read that fails makes the wanted lanes' verdict `unknown` (`UNREADABLE`).
 """
@@ -132,22 +133,24 @@ def _read(repo: Path, cfg: Config, now: float, entries: list[_Entry]) -> tuple[d
             patch_ids = {}  # no rule 3 this time
         landed = reverts.land([replace(e.pr, own=own.get(e.pr.run, ())) for e in entries], log, patch_ids)
     lane_of = {e.pr.run: e.lane for e in entries}
-    provisional = _counted(landed, lane_of, {}, now)
+    number_of = {e.pr.run: e.pr.number for e in entries}
+    provisional = _counted(landed, lane_of, number_of, ({}, {}), now)
     # a revert can only shorten a horizon (a pending run turns settled), so this read is a superset
     since = min((c.ts for items in provisional.values() for c in reverts.horizon(items)), default=None)
     if since is None:
         return provisional, cut_log
     found, cut_scan = _scan(repo, ref, int(since))
-    return _counted(landed, lane_of, found, now), cut_log or cut_scan
+    return _counted(landed, lane_of, number_of, found, now), cut_log or cut_scan
 
 
-def _counted(landed: dict[str, reverts.Landed], lane_of: dict[str, str], found: dict[str, float],
+def _counted(landed: dict[str, reverts.Landed], lane_of: dict[str, str], number_of: dict[str, int],
+             found: tuple[dict[str, float], dict[int, list[float]]],
              now: float) -> dict[str, list[reverts.Counted]]:
+    by_sha, by_number = found
     out: dict[str, list[reverts.Counted]] = {}
     for run, item in landed.items():
-        out.setdefault(lane_of[run], []).append(
-            reverts.Counted(run, reverts.outcome(item, found, now), item.auto, item.merge_ts)
-        )
+        outcome = reverts.outcome(item, by_sha, now, by_number.get(number_of[run], ()))
+        out.setdefault(lane_of[run], []).append(reverts.Counted(run, outcome, item.auto, item.merge_ts))
     return out
 
 
@@ -178,13 +181,16 @@ def _log(repo: Path, ref: str, since: int) -> tuple[list[reverts.Commit], bool]:
     return commits[: reverts.LOG_MAX], len(commits) > reverts.LOG_MAX
 
 
-def _scan(repo: Path, ref: str, since: int) -> tuple[dict[str, float], bool]:
-    """Each sha a revert names mapped to the earliest committer time of a commit that reverts it, over every commit
-    of `ref` (any parent) since `since`, at most `LOG_MAX`; True when cut."""
+def _scan(repo: Path, ref: str, since: int) -> tuple[tuple[dict[str, float], dict[int, list[float]]], bool]:
+    """The reverts over every commit of `ref` (any parent) since `since`, at most `LOG_MAX`; True when cut. First,
+    each sha a revert names mapped to the earliest committer time of a commit that reverts it. Second, each merge
+    request number a revert names mapped to every such time: a number is known before the merge, so keeping only the
+    earliest would let a commit made before it hide the real revert."""
     out = _git(repo, "log", "-z", "--no-show-signature", f"--since=@{since}",
                f"--max-count={reverts.LOG_MAX + 1}", _SCAN_FORMAT, ref)
     records = [r for r in out.split("\0") if r.strip()]
     found: dict[str, float] = {}
+    numbered: dict[int, list[float]] = {}
     for record in records[: reverts.LOG_MAX]:
         parts = record.strip().split("\x1f", 2)
         if len(parts) < 3 or not _EPOCH.fullmatch(parts[1]):
@@ -192,7 +198,9 @@ def _scan(repo: Path, ref: str, since: int) -> tuple[dict[str, float], bool]:
         stamp = float(parts[1])
         for sha in reverts.revert_shas(parts[2]):
             found[sha] = min(stamp, found.get(sha, stamp))
-    return found, len(records) > reverts.LOG_MAX
+        for number in reverts.revert_numbers(parts[2]):
+            numbered.setdefault(number, []).append(stamp)
+    return (found, numbered), len(records) > reverts.LOG_MAX
 
 
 def _own_commits(repo: Path, entries: list[_Entry]) -> dict[str, tuple[str, ...]]:

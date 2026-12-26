@@ -4,7 +4,8 @@ It answers what `reply` scripted and, after `serve`, the calls of one project fr
 `mrs` (issue-280, C4) and the pipelines that `plan` and `head_of` make (issue-281, "Contracts this module needs").
 Anything else is a 404. It records each request, with whether a token came and never its value.
 
-No test may start or retry a single job: a request for that fails the `with` block when it is left.
+No test may start or retry a single job: a request for that fails the `with` block when it is left. So does a request
+for a rebase, and a merge call that isn't pinned to a sha, would remove the source branch or holds another field.
 """
 
 from __future__ import annotations
@@ -21,6 +22,9 @@ from typing import Any, Callable, Mapping, Sequence
 from urllib.parse import parse_qsl, quote
 
 _ONE_JOB = re.compile(r"/jobs/[^/]+/(?:play|retry)\Z")
+_MERGE_CALL = re.compile(r"/merge_requests/[^/]+/merge\Z")
+_MERGE_FIELDS = {"sha", "should_remove_source_branch", "squash", "merge_commit_message", "squash_commit_message"}
+_THE_MR = object()  # `on_merge`'s default body
 _ACTIVE = ("running", "pending", "preparing", "waiting_for_resource", "scheduled")
 
 
@@ -43,6 +47,16 @@ def state(*jobs: dict, status: str = "", statuses: Sequence[dict] = (), sha: str
     for them GitLab doesn't have it."""
     return {"jobs": list(jobs), "status": status, "statuses": list(statuses), "sha": sha,
             "parents": None if parents is None else list(parents), "yaml_errors": yaml_errors}
+
+
+def _forbidden(path: str, sent: Any) -> bool:
+    """True for a request no test may make."""
+    if path.endswith("/rebase"):
+        return True
+    if not _MERGE_CALL.search(path):
+        return False
+    return not (isinstance(sent, dict) and "sha" in sent and sent.get("should_remove_source_branch") is False
+                and set(sent) <= _MERGE_FIELDS)
 
 
 def _is_pipeline(moment: dict | None) -> bool:
@@ -104,6 +118,22 @@ class FakeGitLab:
         self._numbers = itertools.count(101)
         self._ids: dict[tuple, int] = {}
         self._one_job: list[str] = []
+        self._forbidden: list[str] = []
+        # the `GET projects/:id` reply
+        self.settings: Any = {"merge_method": "merge", "squash_option": "default_off", "merge_trains_enabled": False}
+        self._merges: list[tuple[int, object, list[str]]] = []  # the scripted merge calls
+        self._states: dict[int, list[str]] = {}  # by `iid`, what the next reads show
+
+    def on_merge(self, status: int = 200, *, body: object = _THE_MR, reads: Sequence[str] = ("merged",)) -> None:
+        """Script the next merge call: its answer, and the states the MR's later reads show one by one, the last one
+        staying; with `()` the MR stays as it is."""
+        with self._lock:
+            self._merges.append((status, body, list(reads)))
+
+    def show(self, iid: int, *states: str) -> None:
+        """The states the next reads of MR `iid` show one by one, the last one staying."""
+        with self._lock:
+            self._states[iid] = list(states)
 
     def plan(self, *states: dict | None) -> None:
         """The moments of the next pushed sha's pipeline; None is "no pipeline". A sha gets its pipeline the first
@@ -125,6 +155,18 @@ class FakeGitLab:
     def serve(self, project: str, *, user_id: int = 7, project_id: int = 11) -> None:
         """Answer C4's requests for `project` (its full path; letter case ignored, as GitLab does) and `GET user`."""
         self._served = (project, user_id, project_id)
+
+    def add_merged(self, source: str, target: str = "main", **change: object) -> dict[str, Any]:
+        """A merged entry of `mrs` from the served project itself, with `change` laid over it."""
+        with self._lock:
+            iid = len(self.mrs) + 1
+            project_id = 11 if self._served is None else self._served[2]
+            mr = {"id": 1000 + iid, "iid": iid, "project_id": project_id, "state": "merged", "draft": False,
+                  "title": source, "source_branch": source, "target_branch": target, "source_project_id": project_id,
+                  "target_project_id": project_id, "sha": "a" * 40, "head_pipeline": None, "has_conflicts": False,
+                  "notes": [], **change}
+            self.mrs.append(mr)
+        return mr
 
     @property
     def url(self) -> str:
@@ -164,6 +206,8 @@ class FakeGitLab:
         if (method, path) == ("GET", "/api/v4/user"):
             return _Reply(200, {"id": user_id}, {})
         root = f"/api/v4/projects/{quote(project, safe='')}/"
+        if method == "GET" and path.lower() == root[:-1].lower():
+            return _Reply(200, self.settings, {})
         if path[: len(root)].lower() != root.lower():
             return None
         area, *rest = path[len(root):].split("/")
@@ -171,9 +215,7 @@ class FakeGitLab:
             return self._ci(method, area, rest, query)
         if not rest:
             if method == "GET":
-                return _Reply(200, [self._view(mr) for mr in self.mrs
-                                    if all(mr[key] == query[key] for key in
-                                           ("state", "source_branch", "target_branch") if key in query)], {})
+                return self._list(query)
             return self._create(sent, user_id, project_id) if method == "POST" else None
         mr = next((mr for mr in self.mrs if str(mr["iid"]) == rest[0]), None)
         if mr is None:
@@ -181,13 +223,40 @@ class FakeGitLab:
         if rest[1:] == ["notes"] and method == "POST":
             mr["notes"].append(sent["body"])
             return _Reply(201, {"id": len(mr["notes"]), "body": sent["body"]}, {})
+        if rest[1:] == ["merge"] and method == "PUT":
+            return self._merge(mr, sent)
         if rest[1:] or method not in ("GET", "PUT"):
             return None
+        states = self._states.get(mr["iid"])
+        if method == "GET" and states:
+            mr["state"] = states.pop(0) if len(states) > 1 else states[0]
         if method == "PUT":
             mr.update(sent)
             if "title" in sent:
                 mr["draft"] = sent["title"].startswith("Draft:")
         return _Reply(200, self._view(mr), {})
+
+    def _merge(self, mr: dict[str, Any], sent: dict[str, Any]) -> _Reply:
+        view = self._view(mr)
+        if self._merges:
+            status, body, states = self._merges.pop(0)
+            self._states[mr["iid"]] = states
+            return _Reply(status, view if body is _THE_MR else body, {})
+        if sent.get("sha") != view["sha"]:
+            return _Reply(409, {"message": "SHA does not match HEAD of source branch"}, {})
+        if mr["state"] != "opened" or mr["draft"]:
+            return _Reply(405, {"message": "405 Method Not Allowed"}, {})
+        mr["state"] = "merged"
+        if sent.get("squash") is True:  # `squash: false` is ignored, as GitLab does
+            mr["squash"] = True
+        return _Reply(200, self._view(mr), {})
+
+    def _list(self, query: dict[str, str]) -> _Reply:
+        found = [mr for mr in self.mrs if all(mr[key] == query[key] for key in
+                                              ("state", "source_branch", "target_branch") if key in query)]
+        if query.get("order_by") == "updated_at":  # newest first; an entry without one keeps its place at the end
+            found.sort(key=lambda mr: mr.get("updated_at", ""), reverse=True)
+        return self._page([self._view(mr) for mr in found], query)
 
     def _create(self, sent: dict[str, Any], user_id: int, project_id: int) -> _Reply:
         pair = (sent["source_branch"], sent["target_branch"])
@@ -198,15 +267,21 @@ class FakeGitLab:
                          "draft": sent["title"].startswith("Draft:"), "source_project_id": project_id,
                          "target_project_id": project_id, "author": {"id": user_id}, "sha": "a" * 40,
                          "head_pipeline": None, "has_conflicts": False, "notes": [],
+                         "squash": self._squash_option() in ("always", "default_on"),
                          "web_url": f"https://elsewhere.invalid/other/-/merge_requests/{iid}"})
         return _Reply(201, self._view(self.mrs[-1]), {})
 
+    def _squash_option(self) -> object:
+        return self.settings.get("squash_option") if isinstance(self.settings, dict) else None
+
     def _view(self, mr: dict[str, Any]) -> dict[str, Any]:
         """A store entry as a reply: an entry that sets `detailed_merge_status` itself keeps it. A sha that has a
-        pipeline shows the present moment of it."""
-        view = {"detailed_merge_status": "draft_status" if mr["draft"] else "mergeable", **mr}
-        if self.head_of is not None:
-            view["sha"] = self.head_of(mr["source_branch"])
+        pipeline shows the present moment of it. A merged one keeps the sha it had: its branch may be gone."""
+        if self.head_of is not None and mr["state"] != "merged":
+            mr["sha"] = self.head_of(mr["source_branch"])
+        option = self._squash_option()
+        squash = option == "always" or (option != "never" and mr.get("squash", False))
+        view = {"detailed_merge_status": "draft_status" if mr["draft"] else "mergeable", "squash_on_merge": squash, **mr}
         run = self._run(view["sha"])
         if run is not None:
             view["head_pipeline"] = self._shown(run.id, run, run.moment) if _is_pipeline(run.moment) else None
@@ -354,6 +429,8 @@ class FakeGitLab:
                                            "token": "PRIVATE-TOKEN" in self.headers, "body": payload})
                     if _ONE_JOB.search(path):
                         fake._one_job.append(f"{self.command} {path}")
+                    if _forbidden(path, payload):
+                        fake._forbidden.append(f"{self.command} {path}")
                 scripted = fake._take(self.command, path, query, payload)
                 body = scripted.body
                 if body is None:
@@ -396,3 +473,5 @@ class FakeGitLab:
             self._thread.join()
         if self._one_job:
             raise AssertionError(f"a request to start or retry a single job: {', '.join(self._one_job)}")
+        if self._forbidden:
+            raise AssertionError(f"a rebase, or a merge call that may not be sent: {', '.join(self._forbidden)}")

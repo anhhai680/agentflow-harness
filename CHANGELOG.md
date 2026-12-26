@@ -7,6 +7,20 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.114] - 2026-12-25
+
+### Added
+
+- Auto-merge on GitLab for a lane `ci.auto_merge` lists, pinned to the pushed commit.
+- `agentflow sync-prs`, the worktree cleanup and the merged conditions on GitLab.
+- The auto-merge skip reasons `project_settings` and `merge_train`.
+- `doctor`'s `gitlab merge settings` row.
+
+### Changed
+
+- `validate` accepts `ci.auto_merge` and `ci.keep_mergeable` on a GitLab forge.
+- The revert rate also counts GitLab's `This reverts merge request !N`, which names no sha.
+
 ## [3.113] - 2026-12-25
 
 ### Added

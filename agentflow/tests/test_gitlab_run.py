@@ -119,8 +119,8 @@ def test_a_reply_that_is_still_a_draft_stops_the_run(flow_repo, monkeypatch, ser
     assert title_writes(served) and not flow_repo.events(run, "pr_marked_ready")
 
 
-def test_never_merges(flow_repo, monkeypatch, served):
-    gitlab_fixture.setup(flow_repo, monkeypatch, served, patch={"ci": {"auto_merge": ["feature"]}})
+def test_a_settled_ci_step_asks_nothing_again(flow_repo, monkeypatch, served):
+    gitlab_fixture.setup(flow_repo, monkeypatch, served)  # no lane is listed
     real = ci_lane.CILane.run_ci
     passes = []
 

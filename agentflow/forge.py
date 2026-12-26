@@ -57,6 +57,15 @@ class MergeTimeout(HostError):
         self.cancelled = bool(cancelled)
 
 
+class MergeSkipped(HostError):
+    """The host was not asked to merge, or refused, for a reason that leaves the pull request ready for a person.
+    `reason` is one of `auto_merge.SKIP_REASONS`; the message is the skip's detail."""
+
+    def __init__(self, reason: str, detail: str) -> None:
+        super().__init__(detail)
+        self.reason = reason
+
+
 class ChecksNotReady(HostError):
     """`checks` has no pipeline that counts yet and can say why: one line for a person, without a full stop. A plain
     `HostError` says the host could not be read."""
@@ -188,8 +197,9 @@ class Forge(Protocol):
         self, wt: Path, url: str, sha: str, method: str, title: str, number: int, trailer: str, *, transition: bool = False
     ) -> None:
         """Merge the pull request at exactly `sha`. `transition` asks Azure Repos to complete the work items linked to the
-        pull request with it (GitHub ignores it). Raises `MergeTimeout` when the host accepted the merge but it did
-        not finish in time, and `HostError` for any other refusal or failure."""
+        pull request with it (the others ignore it). Raises `MergeTimeout` when the host accepted the merge but it did
+        not finish in time, `MergeSkipped` when the pull request is left ready for a person (only the GitLab forge), and
+        `HostError` for any other refusal or failure."""
         ...
 
     def comment(self, wt: Path, url: str, body: str) -> None: ...

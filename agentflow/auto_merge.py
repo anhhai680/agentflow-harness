@@ -30,6 +30,8 @@ SKIP_REASONS = (
     "unstable",
     "unknown",
     "head_moved",
+    "project_settings",
+    "merge_train",
     "closed",
     "excluded_path",
     "revert_rate",
