@@ -458,15 +458,15 @@ def test_unclosed_line():
 **Interfaces:**
 - Consumes: everything above. Produces: version `3.116`.
 
-- [ ] **Step 1: The playbook.**
+- [x] **Step 1: The playbook.**
   - §8: issues and findings on GitLab; the `GITLAB_WONT_CLOSE` line and when it appears; that confidential issues, incidents and tasks are no card, without a note on the board; that blockers are read at most every 10 minutes.
   - §12: the row about `--issue N` goes, and the row about `validate` errors loses its `residual_findings` advice. "GitLab runs: the pack lines" loses `autonomy: {residual_findings: carry}`. New rows for a confidential refusal at the start, the `blocked` stop before the first push (and that `approve` checks again), and a card that says `UNKNOWN_GITLAB`'s text.
   - §14: which `issues.*` values GitLab refuses, and that `autonomy.residual_findings: issue` works on GitLab.
-- [ ] **Step 2: The maps.** The `gitlab` entry of the feature map (its id stays) drops "`run --issue` is refused" and the `residual_findings` rule, and lists the four new modules. `ARCHITECTURES.md` describes them, and the tracker no longer "calls nothing until L5". `CLAUDE.md`'s seam sentence says that `tracker_gitlab.py` works over `gitlab_http.py`, and names the five modules that may import the client.
-- [ ] **Step 3: The spec.** C3's table says 202. The criterion on existing tests names the one patch target in `test_ci.py`.
-- [ ] **Step 4: The version.** Check with `git fetch origin main` and `git show origin/main:pyproject.toml` that `main` is still at 3.115; otherwise take the next minor after it. Set it in both files, name the changelog section `## [3.116] - <today>` with a fresh `## [Unreleased]` above it, and under `Added`:
+- [x] **Step 2: The maps.** The `gitlab` entry of the feature map (its id stays) drops "`run --issue` is refused" and the `residual_findings` rule, and lists the four new modules. `ARCHITECTURES.md` describes them, and the tracker no longer "calls nothing until L5". `CLAUDE.md`'s seam sentence says that `tracker_gitlab.py` works over `gitlab_http.py`, and names the five modules that may import the client.
+- [x] **Step 3: The spec.** C3's table says 202. The criterion on existing tests names the one patch target in `test_ci.py`.
+- [x] **Step 4: The version.** Check with `git fetch origin main` and `git show origin/main:pyproject.toml` that `main` is still at 3.115; otherwise take the next minor after it. Set it in both files, name the changelog section `## [3.116] - <today>` with a fresh `## [Unreleased]` above it, and under `Added`:
   `GitLab issues work: open issues become Backlog cards with their blockers, --issue N starts a run, and the run labels, comments on, links and releases its issue. Review findings can be filed as GitLab issues. A confidential issue never starts or publishes a run.`
-- [ ] **Step 5: Recount** the changed files listed in `docs/large-files.md`.
-- [ ] **Step 6: Run** pytest `test_packaging.py test_feature_map.py test_dev_guards.py`, `bin/agentflow validate` (`0 warnings`) and the closing checks. Expected: PASS.
-- [ ] **Step 7: Review the whole diff** (`git diff 8b47b3c8`) with the `security-auditor` agent. Give it the spec's Security table, and ask for every way a confidential issue's text, a reply's text or a token could leave the machine. Fix each `critical`, `high` and `medium` finding with a test, and run that module's tests and the closing checks again.
-- [ ] **Step 8: Say in the result's summary** that none of the seven checks by hand was run, that `test_ci.py`'s patch target changed, and what is left for a person: the GitLab paths in the pack's security overlay, and that existing GitLab packs keep `human` or `carry` until someone changes them.
+- [x] **Step 5: Recount** the changed files listed in `docs/large-files.md`.
+- [x] **Step 6: Run** pytest `test_packaging.py test_feature_map.py test_dev_guards.py`, `bin/agentflow validate` (`0 warnings`) and the closing checks. Expected: PASS.
+- [x] **Step 7: Review the whole diff** (`git diff 8b47b3c8`) with the `security-auditor` agent. Give it the spec's Security table, and ask for every way a confidential issue's text, a reply's text or a token could leave the machine. Fix each `critical`, `high` and `medium` finding with a test, and run that module's tests and the closing checks again.
+- [x] **Step 8: Say in the result's summary** that none of the seven checks by hand was run, that `test_ci.py`'s patch target changed, and what is left for a person: the GitLab paths in the pack's security overlay, and that existing GitLab packs keep `human` or `carry` until someone changes them.

@@ -152,7 +152,7 @@ Where a person sees a refused start:
 | Start | Shown |
 |---|---|
 | `run --issue N`, or a module whose backlog item has `issue: N` | `error: <text>` and exit 1, as for any `HostError` at a start. No run, branch or claim exists |
-| `POST /api/backlog/start` for a card | 200, as for every accepted start. The start then fails, and the card shows the text as its failure |
+| `POST /api/backlog/start` for a card | 202, as for every accepted start. The start then fails, and the card shows the text as its failure |
 | `explain`, `run --dry-run` | nothing: they make no request on any host, so they can't tell |
 
 **C4. `mention`**, a new value of the `issue_linked` event's `how`, next to `keyword`, `api` and `comment`. It means that GitLab
@@ -568,7 +568,10 @@ On the fake server, for `gitlab.com` and for an Enterprise host unless a line sa
 - [ ] On a GitLab forge a comma in any `issues.*` label is a `validate` error, `residual_findings: issue` is valid and
       `claim_ref: refs` is an error. A claim push carries `ci.skip`.
 - [ ] A run on a GitLab repository calls no `gh`, and with both switches off no GitLab module is loaded.
-- [ ] The existing GitHub, GitHub Enterprise and Azure tests pass unchanged.
+- [ ] The existing GitHub, GitHub Enterprise and Azure tests pass unchanged, but for one patch target in `test_ci.py`: the
+      link is made through `issue_link_lane.link`, which `finish` calls too, so
+      `test_a_link_that_failed_at_finish_is_tried_again_each_ci_round_until_it_holds` patches that name and counts only the
+      `ci` step's tries. Every assertion stays.
 - [ ] The `explain` golden files are byte-identical, `CHANGELOG.md` has the entry and the version is bumped.
 
 ## Checks by hand
