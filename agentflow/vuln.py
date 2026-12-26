@@ -79,6 +79,8 @@ class Alert:
     summary: str
     description: str
     references: tuple[str, ...]
+    scope: str = ""  # `dependency.scope`, "" unless one of `vuln_batch.SCOPES`
+    relationship: str = ""  # `dependency.relationship`, "" unless one of `vuln_batch.RELATIONSHIPS`
 
 
 def _obj(data: object, what: str) -> dict:
@@ -137,6 +139,8 @@ def _references(advisory: dict) -> tuple[str, ...]:
 
 def parse_alert(data: object) -> Alert:
     """The validated facts of one Dependabot alert (GitHub's REST shape); `AlertError` when a used field is bad."""
+    from agentflow.vuln_batch import RELATIONSHIPS, SCOPES, listed  # it imports this module
+
     root = _obj(data, "the alert")
     number = root.get("number")
     if isinstance(number, bool) or not isinstance(number, int) or number < 1:
@@ -166,7 +170,8 @@ def parse_alert(data: object) -> Alert:
         patched=patched, url=str(root.get("html_url") or ""),
         summary=str(advisory.get("summary") or "")[:MAX_TEXT],
         description=str(advisory.get("description") or "")[:MAX_TEXT],
-        references=_references(advisory))
+        references=_references(advisory), scope=listed(dependency.get("scope"), SCOPES),
+        relationship=listed(dependency.get("relationship"), RELATIONSHIPS))
 
 
 @dataclass(frozen=True)
@@ -714,7 +719,10 @@ def gather_alert(policy: VulnPolicy, ref: object, repo: Path, *, fork: str,
                        for a in group],
         "dependabot_prs": prs,
     }
-    facts["targets"] = _target_rows(facts)
+    from agentflow.vuln_batch import agreed
+
+    facts["targets"] = _target_rows({**facts, "scope": agreed(a.scope for a in group),
+                                     "relationship": agreed(a.relationship for a in group)})
     files = {ALERT_JSON: (json.dumps(facts, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
              ALERT_FILE: _alert_text(group, ids, severity).encode("utf-8")}
     params = {"alert": number, "slug": slugify(f"{primary.package}-{primary.ids[0]}"), "advisory_ids": ids}

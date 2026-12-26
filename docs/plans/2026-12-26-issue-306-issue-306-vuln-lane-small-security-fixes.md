@@ -122,7 +122,7 @@ def test_tiered_says_why_a_gate_is_skipped(tmp_path):
 - Produces: `Alert.scope`, `Alert.relationship`, `Target.scope`, `Target.relationship` (all `str = ""`). `Target.row()` and each `targets` row of `triage_rendered` have both keys (contract C1), as siblings of `facts`.
 - Produces, in `vuln_batch.py`: `SCOPES = ("development", "runtime")`, `RELATIONSHIPS = ("direct", "transitive", "unknown", "inconclusive")`, `listed(value: object, allowed: Sequence[str]) -> str`, `agreed(values: Iterable[str]) -> str`. `vuln_batch.py` imports `vuln.py`, so `parse_alert` imports it inside the function, as `vuln.py:404` does.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 @pytest.mark.parametrize("value, kept", [("development", "development"), ("Development", ""), ("x`y", ""), (None, ""), (["runtime"], "")])
@@ -140,10 +140,10 @@ def test_a_value_counts_only_when_every_alert_gives_it():
   - `test_an_old_alert_json_reads_as_empty`: delete the keys from `alert.json`, then triage; the event's rows hold `""`.
   - `test_an_advisory_run_has_neither`: both are `""`.
 
-- [ ] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_vuln_path.py --import-mode=prepend -q`. Expected: FAIL, `listed` is not defined.
-- [ ] **Step 3: Implement.** Parse `dependency.scope` and `dependency.relationship` in `parse_alert`. `_from_alerts` merges with `agreed`. The target row parser (`_target`) passes both through `listed`, so an edited `alert.json` can't add free text. `_triage_of` copies both from the target's row, never from the triage result.
-- [ ] **Step 4: Run them again with** `agentflow/tests/test_vuln.py agentflow/tests/test_vuln_batch.py agentflow/tests/test_vuln_batch_triage.py agentflow/tests/test_vuln_batch_start.py`. Expected: PASS.
-- [ ] **Step 5: The gate step.**
+- [x] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_vuln_path.py --import-mode=prepend -q`. Expected: FAIL, `listed` is not defined.
+- [x] **Step 3: Implement.** Parse `dependency.scope` and `dependency.relationship` in `parse_alert`. `_from_alerts` merges with `agreed`. The target row parser (`_target`) passes both through `listed`, so an edited `alert.json` can't add free text. `_triage_of` copies both from the target's row, never from the triage result.
+- [x] **Step 4: Run them again with** `agentflow/tests/test_vuln.py agentflow/tests/test_vuln_batch.py agentflow/tests/test_vuln_batch_triage.py agentflow/tests/test_vuln_batch_start.py`. Expected: PASS.
+- [x] **Step 5: The gate step.**
 
 ---
 

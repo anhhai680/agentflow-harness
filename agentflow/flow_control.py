@@ -144,6 +144,7 @@ def _triage_of(run_dir: Path, reported: object) -> tuple[list[str], dict[str, st
     found = [{field: clean_fact(str((e or {}).get(field) or "")) for field, _ in TRIAGE_FIELDS} for e in entries]
     skips = [clean_fact(str((e or {}).get("skip") or "")) for e in entries]
     rows = [{"ecosystem": t.ecosystem, "package": t.package, "manifest": t.manifest, "matched": entry is not None,
+             "scope": t.scope, "relationship": t.relationship,  # GitHub's, from alert.json: never the model's
              "skip": skip, "facts": facts} for t, entry, skip, facts in zip(targets, entries, skips, found)]
     lines: list[str] = []
     for index, facts in enumerate(found):
