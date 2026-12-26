@@ -205,7 +205,7 @@ def path_line(verdict: PathVerdict) -> str: ...                 # "Path: short (
 
 `assess`, `from_events` and `auto_merge.py` don't change.
 
-- [ ] **Step 1: Write the failing tests** in `test_vuln_path.py`
+- [x] **Step 1: Write the failing tests** in `test_vuln_path.py`
 
 ```python
 MAJOR = {"current_version": "4.1.0", "target_version": "5.0.0", "bump": "major"}
@@ -232,16 +232,16 @@ def test_the_triage_text_never_chooses_the_path():      # Review Focus 1
 ```
 
   Also: a version that doesn't parse is full; a `major` label on minor versions follows the fields; a minor is short in both modes; a mixed batch is full; a full-path target that a person approved to skip doesn't count; an event with no `targets` rows and major facts is full; no triage gives `None`; a 5,000-character value gives a one-line, bounded reason.
-- [ ] **Step 2: Write the failing run tests** in `test_vuln_major.py`, with its `_major_run` helpers:
+- [x] **Step 2: Write the failing run tests** in `test_vuln_major.py`, with its `_major_run` helpers:
   - `test_a_development_transitive_major_takes_the_short_path`: the agent steps are triage, patch and `vuln_review`, and there is no plan event and no plan approval. The run ends `done`.
   - `test_major_path_full_keeps_todays_path`: the same alert with `vuln.major_path: full` takes the full path.
   - `test_auto_merge_still_refuses_a_short_path_major`: a listed vuln lane skips the merge with `vuln_major_bump`.
   - `test_triage_md_names_the_path_and_its_reason`: `triage.md` and the approval page hold `Path: short (major bump of a development, transitive package)`; a runtime major holds `Path: full (…)`; a batch has one line under each major target and one for the run.
   - `test_the_run_line_is_the_path_after_the_approval`: a batch whose only full-path target is proposed for a skip says `Path: short`.
-- [ ] **Step 3: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_vuln_path.py agentflow/tests/test_vuln_major.py --import-mode=prepend -q`. Expected: FAIL, `path_of` is not defined.
-- [ ] **Step 4: Implement.** `path_from_events` reuses the row walk of `_of_targets`, with its approved skips. `_vuln_major_bump` returns `(verdict.full, verdict.reason)` or `(None, "no triage yet")`, and its docstring says the name now means "a major bump that needs the full path". `_triage_of` gets the setting as a parameter. The run's line leaves out the targets this triage proposes to skip, because approving the triage approves those skips. A run with one target has only the run's line. Existing tests that expect the full path only because a bump is major get a runtime alert, or stay as they are when they have no fields.
-- [ ] **Step 5: Run them again with** `agentflow/tests/test_vuln_bump.py agentflow/tests/test_vuln_batch_triage.py agentflow/tests/test_vuln_batch_lane.py agentflow/tests/test_vuln_lane.py agentflow/tests/test_auto_merge.py agentflow/tests/test_explain_golden.py`. Expected: PASS.
-- [ ] **Step 6: The gate step.**
+- [x] **Step 3: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_vuln_path.py agentflow/tests/test_vuln_major.py --import-mode=prepend -q`. Expected: FAIL, `path_of` is not defined.
+- [x] **Step 4: Implement.** `path_from_events` reuses the row walk of `_of_targets`, with its approved skips. `_vuln_major_bump` returns `(verdict.full, verdict.reason)` or `(None, "no triage yet")`, and its docstring says the name now means "a major bump that needs the full path". `_triage_of` gets the setting as a parameter. The run's line leaves out the targets this triage proposes to skip, because approving the triage approves those skips. A run with one target has only the run's line. Existing tests that expect the full path only because a bump is major get a runtime alert, or stay as they are when they have no fields.
+- [x] **Step 5: Run them again with** `agentflow/tests/test_vuln_bump.py agentflow/tests/test_vuln_batch_triage.py agentflow/tests/test_vuln_batch_lane.py agentflow/tests/test_vuln_lane.py agentflow/tests/test_auto_merge.py agentflow/tests/test_explain_golden.py`. Expected: PASS.
+- [x] **Step 6: The gate step.**
 
 ---
 

@@ -32,7 +32,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Literal, TextIO
 
-from agentflow import doubt, integrations, route, safeio, sources, vuln, vuln_batch
+from agentflow import doubt, integrations, route, safeio, sources, vuln, vuln_batch, vuln_bump
 from agentflow.conditions import Ctx, evaluate, fmt, paths_read
 from agentflow.commit_checks import runner_head
 from agentflow.config import RECONCILE_CHANGED, Config, Phase, Step, for_lane, resolve_turn_cap
@@ -128,10 +128,11 @@ def _fact_rows(cleaned: dict[str, str]) -> list[str]:
             if cleaned[field] or field != "notes"]
 
 
-def _triage_of(run_dir: Path, reported: object) -> tuple[list[str], dict[str, str], list[dict]]:
+def _triage_of(run_dir: Path, reported: object, major_path: str) -> tuple[list[str], dict[str, str], list[dict]]:
     """`(lines, facts, targets)` of what a triage step `reported`: `triage.md` below its summary, and the
     `facts` and `targets` of `triage_rendered`. A target's identity comes from `alert.json`, never from the model. With
-    no readable `alert.json` there are no targets and the one entry is shown as it is."""
+    no readable `alert.json` there are no targets and the one entry is shown as it is, with no `Path:` line. The run's
+    `Path:` line comes first and leaves out the targets proposed for a skip: approving the triage approves those."""
     try:
         data = vuln.read_alert(run_dir)
         targets = vuln_batch.targets_of(data)
@@ -152,6 +153,8 @@ def _triage_of(run_dir: Path, reported: object) -> tuple[list[str], dict[str, st
             t = targets[index]
             lines += ["", f"### {clean_fact(t.package)} ({t.ecosystem}) in {clean_fact(t.manifest)}"]
         lines += _fact_rows(facts)
+        if batch and vuln_bump.assess(facts).major:
+            lines.append(vuln_bump.path_line(vuln_bump.path_of(rows[index], major_path)))
         skip = skips[index] if rows else ""  # with no target a skip could not be applied
         if skip:
             lines.append(f"Skip: {skip} (approving removes this target from the run)")
@@ -165,6 +168,8 @@ def _triage_of(run_dir: Path, reported: object) -> tuple[list[str], dict[str, st
                              "reported")
     if batch and unknown:
         lines += ["", f"Entries that match no target: {unknown}"]
+    if kept := [row for row, skip in zip(rows, skips) if not skip]:
+        lines.insert(0, vuln_bump.path_line(vuln_bump.path_of_targets(kept, major_path)))
     return lines, {} if batch else found[0], rows
 
 
@@ -690,7 +695,7 @@ class StepControl:
         except ResultError:
             return
         reported = result.signals.get("triage") if isinstance(result.signals, dict) else None
-        lines, facts, targets = _triage_of(self.run.dir, reported)
+        lines, facts, targets = _triage_of(self.run.dir, reported, self.cfg.vuln.major_path)
         rows = [f"Summary: {clean_fact(result.summary) or '(none)'}", *lines]
         path = self.run.dir / TRIAGE_SUFFIX
         text = f"# {self.run.id}: triage from {key}\n\n" + "\n".join(rows) + "\n"

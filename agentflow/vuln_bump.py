@@ -1,8 +1,8 @@
-"""Whether a vuln run's fix is a major version bump, and the plan key of a vuln run.
+"""Whether a vuln run's fix is a major version bump, which path the run takes for it, and the plan key of a vuln run.
 
 Pure: it reads no file, clock, git or `gh`. The only inputs are the run's events (the `facts` and `targets` of
 `triage_rendered`, the cleaned `signals.triage` strings `flow_control._render_triage` emits, and the approvals that
-apply its skips) and the lane, module and slug a run already has. A model's triage can add scrutiny (`bump: major`) but never remove it: missing or unreadable facts fail toward the long
+apply its skips), the pack's `vuln.major_path` and the lane, module and slug a run already has. A model's triage can add scrutiny (`bump: major`) but never remove it: missing or unreadable facts fail toward the long
 path.
 """
 
@@ -18,12 +18,19 @@ _VERSION = re.compile(r"[0-9]+(?:\.[0-9]+)*", re.ASCII)
 _LABELS = ("patch", "minor", "major")
 _MAX_VERSION_CHARS = 64
 _NOTHING_USABLE = "no usable bump label or versions"
+_SHORT_MAJOR = "major bump of a development, transitive package"
 
 
 @dataclass(frozen=True)
 class Assessment:
     major: bool
     reason: str
+
+
+@dataclass(frozen=True)
+class PathVerdict:
+    full: bool  # the run needs the plan, its approval and the branch review
+    reason: str  # one line
 
 
 def parse_version(text: str) -> tuple[int, ...] | None:
@@ -75,31 +82,89 @@ def assess(facts: Mapping[str, object]) -> Assessment:
     return Assessment(True, _NOTHING_USABLE)
 
 
+def _unskipped(rows: list, events: list[dict]) -> list[dict]:
+    """The rows of the targets a person has not approved to skip; a row that can't be read is `{}`."""
+    skips = vuln_batch.approved_skips(events)
+    rows = [row if isinstance(row, dict) else {} for row in rows]
+    return [row for row in rows if tuple(str(row.get(part)) for part in ("ecosystem", "package", "manifest"))
+            not in skips]
+
+
 def _of_targets(rows: list, events: list[dict]) -> Assessment:
     """Major when any target a person has not approved to skip is; a row that can't be read is major."""
-    skips = vuln_batch.approved_skips(events)
     found = []
-    for row in rows:
-        row = row if isinstance(row, dict) else {}
-        key = tuple(str(row.get(part)) for part in ("ecosystem", "package", "manifest"))
-        if key not in skips:
-            facts = row.get("facts")
-            found.append(assess(facts if isinstance(facts, dict) else {}))
+    for row in _unskipped(rows, events):
+        facts = row.get("facts")
+        found.append(assess(facts if isinstance(facts, dict) else {}))
     if not found:
         return Assessment(False, "every target is skipped")
     return next((a for a in found if a.major), found[0])
 
 
+def _last_triage(events: list[dict]) -> dict | None:
+    return next((e for e in reversed(events) if isinstance(e, dict) and e.get("type") == "triage_rendered"), None)
+
+
 def from_events(events: list[dict]) -> Assessment | None:
     """The assessment of the last `triage_rendered` event: of its `targets` when it has them, else of its `facts`. None
     when there is no such event, or it has neither targets nor a `facts` dict (an earlier event is not used instead)."""
-    for event in reversed(events):
-        if isinstance(event, dict) and event.get("type") == "triage_rendered":
-            rows, facts = event.get("targets"), event.get("facts")
-            if isinstance(rows, list) and rows:
-                return _of_targets(rows, events)
-            return assess(facts) if isinstance(facts, dict) else None
-    return None
+    event = _last_triage(events)
+    if event is None:
+        return None
+    rows, facts = event.get("targets"), event.get("facts")
+    if isinstance(rows, list) and rows:
+        return _of_targets(rows, events)
+    return assess(facts) if isinstance(facts, dict) else None
+
+
+def path_of(row: object, major_path: str) -> PathVerdict:
+    """Which path one `targets` row needs. Never raises. A major bump is short only under `by_risk`, with both versions
+    readable, for an alert GitHub calls a development, transitive dependency. `scope` and `relationship` are read from
+    the row (the alert's), never from its `facts` (the model's)."""
+    row = row if isinstance(row, dict) else {}
+    facts = row.get("facts")
+    facts = facts if isinstance(facts, dict) else {}
+    bump = assess(facts)
+    if not bump.major:
+        return PathVerdict(False, bump.reason)
+    if major_path != "by_risk":
+        return PathVerdict(True, f"major bump, and vuln.major_path is {_quote(major_path)}")
+    current, target = (str(facts.get(key) or "") for key in ("current_version", "target_version"))
+    if parse_version(current) is None or parse_version(target) is None:
+        return PathVerdict(True, f"major bump: versions {_quote(current)} -> {_quote(target)} can't be read")
+    scope = vuln_batch.listed(row.get("scope"), vuln_batch.SCOPES)
+    relationship = vuln_batch.listed(row.get("relationship"), vuln_batch.RELATIONSHIPS)
+    if (scope, relationship) == ("development", "transitive"):
+        return PathVerdict(False, _SHORT_MAJOR)
+    return PathVerdict(True, f"major bump: scope {_quote(scope)}, relationship {_quote(relationship)}")
+
+
+def path_of_targets(rows: list, major_path: str) -> PathVerdict:
+    """The path of a run over the targets `rows`: full when any of them needs it. A short run is explained by a major
+    target when it has one."""
+    found = [path_of(row, major_path) for row in rows]
+    if not found:
+        return PathVerdict(False, "every target is skipped")
+    short_major = next((v for v in found if v.reason == _SHORT_MAJOR), found[0])
+    return next((v for v in found if v.full), short_major)
+
+
+def path_from_events(events: list[dict], major_path: str) -> PathVerdict | None:
+    """Which path the run takes by the last `triage_rendered` event, or None before triage. Its targets a person
+    approved to skip don't count; an event with no `targets` rows is judged by its `facts`, which name no alert
+    fields."""
+    event = _last_triage(events)
+    if event is None:
+        return None
+    rows, facts = event.get("targets"), event.get("facts")
+    if isinstance(rows, list) and rows:
+        return path_of_targets(_unskipped(rows, events), major_path)
+    return path_of({"facts": facts}, major_path) if isinstance(facts, dict) else None
+
+
+def path_line(verdict: PathVerdict) -> str:
+    """The line `triage.md` shows for `verdict`."""
+    return f"Path: {'full' if verdict.full else 'short'} ({verdict.reason})"
 
 
 def plan_key(lane: str, module: str, slug: str) -> str:
