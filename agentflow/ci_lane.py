@@ -14,6 +14,7 @@ step, plus the step's `forbid`. Each round is:
    (`run_held`, reason `ci_pending`, which frees its queue slot) for up to that many hours of wall-clock time, and
    a human is told once that nothing is needed. During the watch a `gh` error or no checks is no verdict; past its
    end the hold ends, then the `ci_failed` stop is raised. Every way out of the watch ends the hold, once.
+   A failed check does not wait for the others while fix rounds are left and its log can be read: the fix starts.
 2. All passing or skipped: in a vuln run with `vuln.dependency_review`, GitHub's dependency review of the pushed head
    must name no new advisory at or above `vuln.min_severity` (`vuln.review_dependencies`); a hit is a `new_advisory`
    stop and a review that cannot be read a `dependency_review_failed` one, and a person's approval accepts that head
@@ -34,9 +35,11 @@ watch limits, so the early push's checks never pass it. A head GitHub moved ahea
 (its "Update branch") and that adds no other commit is adopted (`head_adopted`, `_adopt_head`) and read; any other
 head stays stale.
 3. A failure: run the step's `gates` (the environment), then its `fix` session with the failed jobs' logs. The
-   session's own gates hold before the runner commits. A commit is pushed (in a vuln run only once the probe on it
-   passed, `conformance.probe_before_push`, so a fix that pins the package back stops there); no commit means the
-   session found nothing in the code to change, so the failed jobs run again, at most `ci.rerun_rounds` times.
+   session's own gates hold before the runner commits. A round that started while checks still ran may have more
+   sessions, for the failures that come up meanwhile, and is still one push (`ci_early_lane.py`). A commit is pushed
+   (in a vuln run only once the probe on it passed, `conformance.probe_before_push`, so a fix that pins the package
+   back stops there); no commit means the session found nothing in the code to change, so once every check has settled
+   the failed jobs run again, at most `ci.rerun_rounds` times.
 4. After `ci.fix_rounds` fixes, a `ci_failed` stop. A human's approval earns fresh rounds.
 
 On Azure Repos the same loop runs (`docs/agentflow-issue-158-proposal.md`, section 3), with these differences: each poll
@@ -63,9 +66,11 @@ from typing import TYPE_CHECKING, Literal
 
 from agentflow import auto_merge, azure_checks, claim_sync, forge, overlays
 from agentflow.autonomy import AUTO_BY
+from agentflow.ci_early import PENDING, failed_checks
+from agentflow.ci_early import failed_names as _failed_names
+from agentflow.ci_early_lane import CIEarlyLane
 from agentflow.ci_evidence import EVIDENCE_GATE_SET, Judgement, ci_paths_changed, effective_ci_paths, judge, left_to_ci
-from agentflow.ci_gitlab_lane import (FAILED_UNSEEN, MERGE_LATE, STATE_UNREAD, CIGitLabLane, host_name, job_word,
-                                      none_yet)
+from agentflow.ci_gitlab_lane import FAILED_UNSEEN, MERGE_LATE, STATE_UNREAD, CIGitLabLane, host_name, none_yet
 from agentflow.ci_target import target_red_note
 from agentflow.config import PR_SYNC_PIPELINE, Config, Phase, Step
 from agentflow.conformance import probe_before_push, recheck, satisfied_by_ci
@@ -90,8 +95,6 @@ if TYPE_CHECKING:
 Outcome = Literal["done", "skipped", "stopped"]
 MergeOutcome = Literal["done", "stopped", "wait"]
 Verdict = Literal["pass", "fail", "stopped", "conflict"]
-GOOD = ("pass", "skipping")
-PENDING = ("pending",)
 STOP = "ci_failed"
 HOLD_REASON = "ci_pending"  # checks still pending after `ci.timeout_min`, watched for up to `ci.watch_max_h`
 UNPROVEN_MAX = 20  # the names an `ci_evidence_missing` event lists as unproven
@@ -99,23 +102,13 @@ NO_REQUEUE_NOTE = "no code change, and no failed check can be run again on Azure
 POLICIES_SAY = "Azure's policies say a check of"  # the start of the `blocked` stop of a policy that fails with no failed check
 
 
-def failed_checks(checks: list[Check]) -> list[Check]:
-    return [c for c in checks if c.bucket not in (*GOOD, *PENDING)]
-
-
-def _failed_names(checks: list[Check]) -> list[str]:
-    """The sorted names of the failed checks."""
-    return sorted({c.name for c in failed_checks(checks)})
-
-
-class CILane(CIGitLabLane):
+class CILane(CIEarlyLane, CIGitLabLane):
     """`run_ci` for `lanes.Executor`; relies on its `cfg`, `run`, `worktree`, `run_agent_step` and
     `runner_commits_only` and `write_pr_body`."""
 
     cfg: Config
     run: Run
     worktree: Path
-    _ci_report: str = ""  # the last fix round's failed-job report, for its `ci_round` event
 
     def run_ci(self, phase: Phase, step: Step, key: str) -> Outcome:
         self.run.refresh()
@@ -165,7 +158,7 @@ class CILane(CIGitLabLane):
     def watch_ci(self, phase: Phase, step: Step, key: str, url: str, *,
                  each_round: Callable[[], None] | None = None) -> Literal["pass", "stopped"]:
         """Watch the pull request's CI until it passes ("pass") or a stop is raised ("stopped"): a failing round runs
-        a fix session and pushes it, or reruns the checks, up to `ci.fix_rounds` and `ci.rerun_rounds`. `each_round`
+        a fix round and pushes it, or reruns the checks, up to `ci.fix_rounds` and `ci.rerun_rounds`. `each_round`
         is called at the top of each round after the first."""
         first = True
         while True:
@@ -173,6 +166,10 @@ class CILane(CIGitLabLane):
                 each_round()
             first = False
             fixes, reruns = self._rounds(key)
+            if self._unpushed(key):  # an interrupted round's commit goes first: the old head's checks say nothing of it
+                if self._ci_fix_round(phase, step, key, url, fixes, []) == "stopped":
+                    return "stopped"
+                continue
             self.run.emit("ci_watching", url=url, round=fixes + reruns)
             verdict, detail, checks = self._wait(key, url)
             if verdict == "stopped":
@@ -198,13 +195,13 @@ class CILane(CIGitLabLane):
                 self._ci_stop(key, f"CI is still failing after {fixes} fix round(s): {detail}." + self._target_note(checks, url),
                               self._report(key, checks))
                 return "stopped"
-            before = head(self.worktree)
-            if self._fix(phase, step, key, self._next_session(key, step), checks) != "done":
+            answer = self._ci_fix_round(phase, step, key, url, fixes, checks)
+            if answer == "stopped":
                 return "stopped"
-            if head(self.worktree) != before:
-                if not self._push(key, fixes + 1, checks):
-                    return "stopped"
-            elif reruns < int(self.cfg.ci["rerun_rounds"]):
+            if answer != "unchanged":
+                continue
+            detail, checks = self._settled or (detail, checks)
+            if reruns < int(self.cfg.ci["rerun_rounds"]):
                 if not self._rerun(key, checks, reruns + 1, url):
                     return "stopped"
             else:
@@ -268,27 +265,9 @@ class CILane(CIGitLabLane):
         self.run.emit("head_adopted", sha=got, target=target, previous=want)
         return True
 
-    def _next_session(self, key: str, step: Step) -> int:
-        """The next fix session's number. Sessions are counted, not rounds: a round can reuse no finished session,
-        whether its session changed nothing or a human's approval started the rounds again. A session a stop
-        interrupted is resumed rather than counted past."""
-        prefix = f"{key}/{step.fix.id if step.fix else 'fix'}-"
-        rows = {k: r for k, r in self.run.state["steps"].items() if k.startswith(prefix)}
-        unfinished = [k for k, r in rows.items() if r.get("status") not in ("done", "unchanged")]
-        return int(unfinished[0].rsplit("-", 1)[1]) if unfinished else len(rows) + 1
-
-    def _rounds(self, key: str) -> tuple[int, int]:
-        """`(fixes, reruns)` since a human last approved a stop on this step."""
-        events = self.run.events.read()
-        for index in range(len(events) - 1, -1, -1):
-            if events[index]["type"] == "hitl_approved" and events[index].get("key") == key:
-                events = events[index + 1 :]
-                break
-        rounds = [e for e in events if e["type"] == "ci_round"]
-        return (sum(1 for e in rounds if e.get("action") == "fix"), sum(1 for e in rounds if e.get("action") == "rerun"))
-
-    def _wait(self, key: str, url: str) -> tuple[Verdict, str, list[Check]]:
-        """Poll until the checks settle: `(verdict, what is wrong, checks)`.
+    def _wait(self, key: str, url: str, *, settle: bool = False) -> tuple[Verdict, str, list[Check]]:
+        """Poll until the checks settle: `(verdict, what is wrong, checks)`. Unless `settle`, a failure that a fix
+        can start on (`_early_ready`) is returned while other checks still run, with those checks only.
 
         `appear_min` and `timeout_min` are measured on `monotonic`; the watch past `timeout_min` on the wall clock,
         as the runner's other holds are, since `monotonic` stops while the machine sleeps."""
@@ -300,6 +279,7 @@ class CILane(CIGitLabLane):
         error = ""
         deadline: float | None = None  # epoch seconds: the end of the watch, once it started
         held = False  # a `run_held` not ended yet: the `finally` ends it on any way out not already ended
+        self._early_logs = {}
         try:
             while True:
                 time.sleep(poll)
@@ -348,6 +328,10 @@ class CILane(CIGitLabLane):
                 if checks and failed and all(c.held for c in pending):  # only a person can move what is left
                     held = self._end_hold(key, held)
                     return "fail", ", ".join(_failed_names(checks)), checks
+                ready = self._early_ready(key, checks) if failed and not settle else []
+                if ready:  # the fix starts while the others run; the push cancels or outdates them
+                    held = self._end_hold(key, held)
+                    return "fail", ", ".join(_failed_names(ready)), ready
                 if deadline is not None:  # watching: a `gh` error or no checks (just after a re-run) is no verdict
                     # a long watch keeps this machine busy for hours: a merge of an item whose run finished here
                     # lands meanwhile, and its claim is this machine's to release (never raises)
@@ -487,52 +471,11 @@ class CILane(CIGitLabLane):
         """The host the run's repository uses."""
         return forge.for_repo(self.run.repo, self.cfg)
 
-    def _report(self, key: str, checks: list[Check]) -> str:
-        """The failed checks with the tail of each job's log, the log itself kept in the run."""
-        keep = int(self.cfg.context.gate_output_lines)
-        logs = self.run.gate_log_dir(key)
-        logs.mkdir(parents=True, exist_ok=True)
-        parts: list[str] = []
-        seen: set[str] = set()
-        host = self._forge()
-        for check in failed_checks(checks):
-            if check.detail:  # evidence the runner judged itself (no GitHub job): the text is the report
-                parts.append(f"### {check.name}\n\n```\n{check.detail}\n```")
-                continue
-            job = host.job_of(check)
-            if job is None:
-                parts.append(f"### {check.name}\n\nNot {job_word(host.name)}, so no log: {check.link or 'no link'}")
-                continue
-            name = check.name
-            if name in seen:  # `pull_request` and `push` each run the workflow: one log per check is enough
-                continue
-            seen.add(name)
-            text = host.failed_log(self.worktree, check)
-            (logs / f"ci-{job}.log").write_text(text, encoding="utf-8")
-            tail = "\n".join(text.splitlines()[-keep:])
-            parts.append(f"### {check.name} (job {job})\n\n```\n{tail}\n```")
-        return "\n\n".join(parts) or "(no failed job could be named)"
-
-    def _fix(self, phase: Phase, step: Step, key: str, round_: int, checks: list[Check]) -> Outcome:
-        if step.gates:
-            results = run_gates(self.cfg, step.gates, self.worktree, self.run.gate_log_dir(key))
-            if not gates_ok(results):
-                failed = ", ".join(r.name for r in results if not (r.passed or r.skipped))
-                return self._ci_stop(key, f"The environment for a CI fix did not come up: {failed}.")
-        fix = step.fix
-        if fix is None:
-            raise ValueError(f"step {key}: a ci step needs `fix` (agentflow validate checks this)")
-        plain = Phase(name=phase.name, agent=phase.agent, model=None, skip_if=None, steps=[])
-        self._ci_report = self._report(key, checks)  # kept for this round's `ci_report` and `ci_round` event
-        extra = {"ci_report": self._ci_report}
-        if self.cfg.verify.evidence == "ci":
-            # CI is the evidence: a fix may not edit what CI runs on, and its gates run at the affected tier over what
-            # the run changed and the files the failed output names (`StepGates._gate_tier`)
-            fix = replace(fix, forbid=[*fix.forbid, *effective_ci_paths(self.cfg.verify.ci_paths, self.cfg.hosts.forge)])
-            paths = self._ci_fix_paths(fix, self._ci_report)
-            if paths:
-                extra["ci_fix_paths"] = "\n".join(paths)
-        return self.run_agent_step(plain, fix, f"{key}/{fix.id}-{round_}", extra=extra, role=fix.role)
+    def _evidence_fix(self, fix: Step, report: str) -> tuple[Step, list[str]]:
+        """With `verify.evidence: ci`, CI is the evidence: a fix may not edit what CI runs on, and its gates run at the
+        affected tier over what the run changed and the files the failed output names (`StepGates._gate_tier`)."""
+        fix = replace(fix, forbid=[*fix.forbid, *effective_ci_paths(self.cfg.verify.ci_paths, self.cfg.hosts.forge)])
+        return fix, self._ci_fix_paths(fix, report)
 
     def _ci_fix_paths(self, fix: Step, report: str) -> list[str]:
         """The paths a CI fix's gates run over at the affected tier: what the run changed since its fork commit, then
@@ -568,7 +511,7 @@ class CILane(CIGitLabLane):
             self._ci_raise("blocked", key, f"Could not push the CI fix to {branch}: {exc}")
             return False
         self.run.emit("ci_round", key=key, action="fix", round=round_, sha=sha, note="fixed and pushed",
-                      failed=_failed_names(checks), tail=self._ci_report[-EVENT_EXTRA_MAX:])
+                      tail=self._ci_report[-EVENT_EXTRA_MAX:], **self._round_fields(key, checks))
         return True
 
     def _rerun(self, key: str, checks: list[Check], round_: int, url: str = "") -> bool:
@@ -585,7 +528,7 @@ class CILane(CIGitLabLane):
             self._ci_raise("blocked", key, f"Could not run the failed CI jobs again: {exc}")
             return False
         self.run.emit("ci_round", key=key, action="rerun", round=round_, note="no code change: failed jobs run again",
-                      failed=_failed_names(checks))
+                      **self._round_fields(key, checks))
         return True
 
     def _requeue_failed(self, key: str, checks: list[Check], round_: int, url: str) -> bool:
@@ -607,10 +550,10 @@ class CILane(CIGitLabLane):
             return False
         if due:
             self.run.emit("ci_round", key=key, action="rerun", round=round_, note="no code change: failed jobs run again",
-                          failed=_failed_names(checks))
+                          **self._round_fields(key, checks))
         else:
             self.run.emit("ci_round", key=key, action="fix", round=self._rounds(key)[0] + 1, note=NO_REQUEUE_NOTE,
-                          failed=_failed_names(checks))
+                          **self._round_fields(key, checks))
         return True
 
     def _on_azure(self) -> bool:

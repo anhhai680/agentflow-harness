@@ -697,7 +697,7 @@ def open_round(events: Sequence[Mapping], key: str) -> Round | None: ...
 - `open_round` reads the `ci_handed` events after the last `ci_round`, the last `hitl_approved` of `key`, and the last event that carries a pushed sha (`CILane._pushed_sha` lists them). `None` when there are none.
 - `_wait(key, url, *, settle: bool = False)`. With `settle` it never returns early.
 
-- [ ] **Step 1: Write the failing rule tests**
+- [x] **Step 1: Write the failing rule tests**
 
 ```python
 def test_ready_early():
@@ -707,7 +707,7 @@ def test_ready_early():
 ```
 
   `open_round`: two sessions join their names once each and keep the first `head`; a `ci_round`, an approval or a pushed sync closes the round; another key's events don't count.
-- [ ] **Step 2: Write the failing lane tests**, on `test_ci.py`'s `gh` fixture and helpers, with `FAKE_GH_JOB_LOG` set. `mixed` is `unit` failed and `e2e` pending.
+- [x] **Step 2: Write the failing lane tests**, on `test_ci.py`'s `gh` fixture and helpers, with `FAKE_GH_JOB_LOG` set. `mixed` is `unit` failed and `e2e` pending.
 
 | Test | `gh` plays | Expected |
 |---|---|---|
@@ -725,16 +725,16 @@ def test_ready_early():
 | `test_a_failed_target_is_synced_first` | the target has the same failure | `_moved_target_sync` runs before any session |
 | `test_ready_still_needs_every_check` | `mixed` for ever | never marked ready |
 
-- [ ] **Step 3: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ci_early.py agentflow/tests/test_ci_early_lane.py --import-mode=prepend -q`. Expected: FAIL, no module `ci_early`.
-- [ ] **Step 4: Implement.** One method, `CIEarlyLane._fix_round(phase, step, key, url, fixes, checks) -> Literal["pushed", "unchanged", "again", "stopped"]`, holds the all-lanes spec's 6.2, and `watch_ci` acts on its answer:
+- [x] **Step 3: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ci_early.py agentflow/tests/test_ci_early_lane.py --import-mode=prepend -q`. Expected: FAIL, no module `ci_early`.
+- [x] **Step 4: Implement.** One method, `CIEarlyLane._fix_round(phase, step, key, url, fixes, checks) -> Literal["pushed", "unchanged", "again", "stopped"]`, holds the all-lanes spec's 6.2, and `watch_ci` acts on its answer:
   1. Emit `ci_handed`, run `_fix` on the checks not yet handed over, and compare `HEAD` with the round's first `head`.
   2. Changed: read the checks once. A new `ready_early` check with a readable log, and fewer than `MAX_SESSIONS` sessions: go to 1. Else `_push`.
   3. Unchanged: `_wait(settle=True)`. New failures: go to 1. None: `"unchanged"`, and `watch_ci` reruns or stops as today. Any verdict other than `fail`: `"again"`, back to the watch loop.
   4. On entry, `open_round` tells what an interrupted round handed over. The names of an unfinished session count as not handed over, so `_next_session` resumes it. A round whose commit isn't pushed yet goes straight to 2.
 
   `_wait` returns `fail` early when `ready_early` has a check whose `early_log` is readable, and hands only those checks on. `_report` uses the early log it already read, with the same tail and the same framing, and `failed_log` once everything has settled. Update the docstrings of `ci_lane.py` that say a failure waits for the rest.
-- [ ] **Step 5: Run them again with** `agentflow/tests/test_ci.py agentflow/tests/test_ci_evidence_lane.py agentflow/tests/test_ci_queue_lane.py agentflow/tests/test_auto_merge.py`. Expected: PASS. `test_ci.py` needs no edit, because its stand-in gives no early log.
-- [ ] **Step 6:** `wc -l agentflow/ci_lane.py` is under 999, then the gate step.
+- [x] **Step 5: Run them again with** `agentflow/tests/test_ci.py agentflow/tests/test_ci_evidence_lane.py agentflow/tests/test_ci_queue_lane.py agentflow/tests/test_auto_merge.py`. Expected: PASS. `test_ci.py` needs no edit, because its stand-in gives no early log.
+- [x] **Step 6:** `wc -l agentflow/ci_lane.py` is under 999, then the gate step.
 
 ---
 

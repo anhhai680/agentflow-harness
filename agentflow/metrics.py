@@ -58,7 +58,7 @@ HELD_BUCKETS = {"ci_pending": "ci"}  # a `run_held` reason charged to a bucket o
 # Events that end a wait: a person acted, the runner came back, work started again, or the stop was parked away.
 WAIT_ENDS = {
     "hitl_answered", "hitl_approved", "phase_approved", "phase_rejected", "run_resumed", "run_hold_ended",
-    "pr_marked_ready", "resolve_started", "ci_round", "phase_started", "step_started", "agent_started",
+    "pr_marked_ready", "resolve_started", "ci_handed", "ci_round", "phase_started", "step_started", "agent_started",
     "checkpoint_cleared", "step_parked",
 }
 GATE_EVENTS = frozenset({"gate_started", "gate_result"})  # the gap before one is gate time, not a runner that stalled
