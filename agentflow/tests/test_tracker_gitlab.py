@@ -1,5 +1,5 @@
-"""The tracker of a GitLab repository (issue-283, C1): each request, and what it hands back. The tests of the
-placeholder it replaces (issue-280, C5), which calls nothing, stay until nothing uses it."""
+"""The tracker of a GitLab repository (issue-283, C1): each request, what it hands back, and the marking and release
+of a run's issue (C5)."""
 
 from __future__ import annotations
 
@@ -11,10 +11,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qsl
 
+import gitlab_fixture
 import pytest
 from conftest import ROOT, user_config_file
 from test_feature_lane import SMALL, begin_finish, gh_calls
-from test_finding_issue_lane import MEDIUM, queue
 
 from agentflow import (
     config_trust,
@@ -26,26 +26,14 @@ from agentflow import (
     issue_status,
     pipeline,
     tracker,
-    tracker_github,
     tracker_gitlab,
 )
-from agentflow.autonomy import finding_line
-from agentflow.feature_lane import render_pr_body
 from agentflow.forge import HostError
 from agentflow.gitlab_http import GitLabError
-from agentflow.integrations import (
-    GITLAB_KINDS,
-    GITLAB_NO_CONFIG,
-    GITLAB_NO_FINDINGS,
-    GITLAB_NO_ISSUES,
-    Hosts,
-    Switches,
-)
-from agentflow.pipeline import RunOptions, advance, start
-from agentflow.state import Run
+from agentflow.integrations import GITLAB_KINDS, GITLAB_NO_CONFIG, Hosts, Switches
+from agentflow.pipeline import RunOptions, start
 from agentflow.tests import fake_gitlab
 from agentflow.tests.fake_gitlab import FakeGitLab
-from agentflow.tracker_gitlab import UnbuiltGitLabTracker
 
 PAIR = Hosts("gitlab", "gitlab")
 ON = Switches(True, True, True, True, True)
@@ -77,141 +65,108 @@ def issue_run(flow_repo, gh, monkeypatch, **params):
     return run
 
 
-def skipped(flow_repo, run) -> list[tuple[str, str]]:
-    return [(e["tracker"], e["what"]) for e in flow_repo.events(run, "tracker_unsupported")]
-
-
 def issue_events(run) -> list[str]:
     return [e["type"] for e in run.events.read() if e["type"].startswith("issue_")]
 
 
-@pytest.mark.parametrize("kind", GITLAB_KINDS)
-def test_every_method(kind, tmp_path, gh, served):
-    host = tracker.for_repo(tmp_path, SimpleNamespace(hosts=Hosts(kind, kind), switches=ON))
-    assert type(host) is UnbuiltGitLabTracker and host.unbuilt is True
-    assert (host.name, host.finding_format, host.ref_prefix) == (kind, "markdown", "#")
-    for read in (host.issue, host.issue_state, host.issue_status_facts):
-        with pytest.raises(tracker.HostError) as err:
-            read(tmp_path, "1")
-        assert str(err.value) == GITLAB_NO_ISSUES
-    assert host.open_issues(tmp_path, None, 10) == ([], False)
-    body = tmp_path / "body.md"
-    assert host.add_label(tmp_path, "1", "x") is None
-    assert host.remove_label(tmp_path, "1", "x") is None
-    assert host.create_label(tmp_path, "x", "about x") is None
-    assert host.comment(tmp_path, "1", body) is None
-    assert host.link_pr(tmp_path, "1", MR_URL) == ""
-    assert [host.closing_line("1", epic) for epic in (False, True)] == ["", ""]
-    with pytest.raises(tracker.HostError) as err:
-        host.file_finding(tmp_path, tracker.Filing("title", body, ()))
-    assert str(err.value) == GITLAB_NO_FINDINGS
-    assert served.requests == [] and gh_calls(gh) == []
-
-
-NO_CLIENT = """
+SWITCHED_OFF = """
 import json, sys
 sys.path.insert(0, sys.argv[1])
 from types import SimpleNamespace
 from agentflow import integrations, tracker
 cfg = SimpleNamespace(hosts=integrations.Hosts(sys.argv[2], sys.argv[2]),
-                      switches=integrations.Switches(True, True, True, True, True))
-host = tracker.for_repo(".", cfg)
-host.add_label(".", "1", "x")
-host.open_issues(".", None, 1)
-names = ("tracker_github", "forge_github")  # the module holds the real tracker too, which imports the GitLab client
-print(json.dumps([host.name, [n for n in names if "agentflow." + n in sys.modules]]))
+                      switches=integrations.Switches(True, True, True, False, False))
+try:
+    tracker.for_repo(".", cfg)
+except integrations.HostOff as exc:
+    print(json.dumps([exc.host, "agentflow.tracker_gitlab" in sys.modules]))
 """
 
 
 @pytest.mark.parametrize("kind", GITLAB_KINDS)
-def test_no_client_and_no_gh(kind):
-    done = subprocess.run([sys.executable, "-I", "-c", NO_CLIENT, str(ROOT), kind], cwd=ROOT, capture_output=True,
+def test_for_repo_returns_the_tracker(kind, tmp_path):
+    host = tracker.for_repo(tmp_path, SimpleNamespace(hosts=Hosts(kind, kind), switches=ON))
+    assert type(host) is tracker_gitlab.GitLabTracker and host.name == kind
+    done = subprocess.run([sys.executable, "-I", "-c", SWITCHED_OFF, str(ROOT), kind], cwd=ROOT, capture_output=True,
                           text=True, timeout=120)
     assert done.returncode == 0, done.stderr
-    assert json.loads(done.stdout.strip().splitlines()[-1]) == [kind, []]
+    assert json.loads(done.stdout.strip().splitlines()[-1]) == [kind, False]
 
 
-def test_tracker_unbuilt_records_once(flow_repo, gh):
+@pytest.mark.parametrize("kind", GITLAB_KINDS)
+def test_mark_and_release(kind, flow_repo, served, monkeypatch):
+    gitlab_fixture.setup(flow_repo, monkeypatch, served, kind=kind)
+    issue = served.add_issue(7, title="Fix it", description="Do x")
+    label = flow_repo.cfg.issues.in_progress_label
+    marked: list[list[str]] = []
+    run, status = gitlab_fixture.issue_to_ship(flow_repo, on_start=lambda run: marked.append(list(issue["labels"])))
+    assert status == "done", run.refresh()["waiting"]
+    assert run.state["params"]["issue"] == "7" and marked == [[label]]
+    assert issue["notes"] == [  # the comment `issue_status.mark` writes on every host
+        f"agentflow run `{run.id}` (feature) is working on this issue, on branch `{run.state['branch']}`.\n\n"
+        f"The `{label}` label comes off when the run ends.\n"]
+    assert issue["labels"] == []
+    assert issue_events(run) == ["issue_marked", "issue_linked", "issue_released"]
+    [linked] = flow_repo.events(run, "issue_linked")
+    assert linked["how"] == "keyword" and "Closes #7" in served.mrs[0]["description"]
+
+
+def ended_run(flow_repo, label: str = "working"):
+    """A run on the GitLab pair that marked issue 7 with `label` and has since ended."""
     run = begin_finish(flow_repo)
-    host = UnbuiltGitLabTracker("gitlab")
-    assert integrations_run.tracker_unbuilt(run, tracker_github.TRACKER, "add_label") is False
-    assert skipped(flow_repo, run) == []
-    assert integrations_run.tracker_unbuilt(run, host, "add_label") is True
-    assert integrations_run.tracker_unbuilt(run, host, "comment") is True
-    assert integrations_run.tracker_unbuilt(Run.load(flow_repo.root, run.id), host, "comment") is True
-    assert skipped(flow_repo, run) == [("gitlab", "add_label")]
-
-
-def test_issue_status_writes_nothing(flow_repo, gh, served, monkeypatch):
-    run = issue_run(flow_repo, gh, monkeypatch)
-    cfg = on_gitlab(monkeypatch, flow_repo.cfg)
-    assert cfg.issues.in_progress_label and cfg.issues.comment  # there is something to write
-    issue_status.mark(cfg, run)
-    run.emit("pr_opened", url=MR_URL, key="ship/finish")
-    issue_status.link(run, cfg)
+    run.emit("issue_marked", issue="7", label=label, commented=False)
     run.emit("run_cancelled", by="me")
-    issue_status.release(run, cfg)
-    assert skipped(flow_repo, run) == [("gitlab", "add_label")]
-    assert issue_events(run) == []  # nothing claims a write
-    assert gh_calls(gh) == [] and served.requests == []
+    return run
 
 
-@pytest.mark.parametrize("params, what", [({}, "link_pr"), ({"issue_epic": True}, "comment")])
-def test_link_asks_before_it_writes(params, what, flow_repo, gh, served, monkeypatch):
-    run = issue_run(flow_repo, gh, monkeypatch, **params)
-    cfg = on_gitlab(monkeypatch, flow_repo.cfg)
-    run.emit("pr_opened", url=MR_URL, key="ship/finish")
-    issue_status.link(run, cfg)
-    assert skipped(flow_repo, run) == [("gitlab", what)]
-    assert issue_events(run) == [] and gh_calls(gh) == [] and served.requests == []
+def owed(flow_repo, run) -> list[tuple[str, str, str, str]]:
+    return [(e["host"], e["what"], e["target"], e["label"]) for e in flow_repo.events(run, "host_write_pending")]
 
 
-def test_release_asks_before_it_writes(flow_repo, gh, served, monkeypatch):
-    run = issue_run(flow_repo, gh, monkeypatch)
-    cfg = on_gitlab(monkeypatch, flow_repo.cfg)
-    run.emit("issue_marked", issue="42", label="working", commented=False)
-    run.emit("run_cancelled", by="me")
-    issue_status.release(run, cfg)
-    assert skipped(flow_repo, run) == [("gitlab", "remove_label")]
-    assert issue_events(run) == ["issue_marked"] and gh_calls(gh) == [] and served.requests == []
+@pytest.mark.parametrize("off", ["switch", "connection", "no_config"])
+def test_a_release_with_gitlab_off_is_owed(off, flow_repo, gh, world):
+    issue = world.fake.add_issue(7, labels=["working"])
+    run = ended_run(flow_repo)
+    cfg, origin = flow_repo.cfg, world.origin
+    if off == "switch":
+        cfg = dataclasses.replace(cfg, switches=dataclasses.replace(cfg.switches, **{world.kind: False}))
+    elif off == "connection":
+        world.origin = f"https://{world.host}/elsewhere/api.git"
+    else:
+        cfg = None
+    for _ in range(2):
+        issue_status.release(run, cfg)
+        assert owed(flow_repo, run) == [(world.kind, "issue_label_remove", "7", "working")]
+    assert world.fake.requests == [] and issue_events(run) == ["issue_marked"]
+
+    world.origin = origin  # GitLab is on again: the sweep sends what is owed
+    assert integrations_run.settle_pending(flow_repo.cfg, flow_repo.root) == 1
+    assert integrations_run.settle_pending(flow_repo.cfg, flow_repo.root) == 0
+    assert world.calls() == [("PUT", f"{ISSUES}/7", {}, {"remove_labels": "working"})] and issue["labels"] == []
+    [released] = flow_repo.events(run, "issue_released")
+    assert (released["issue"], released["label"]) == ("7", "working")
+    assert gh_calls(gh) == []
 
 
-def test_a_run_without_a_config_sends_nothing(flow_repo, gh, served, monkeypatch):
+def test_a_refused_removal_is_a_failure(flow_repo, gh, world):
+    world.fake.add_issue(7, labels=["working"])
+    run = ended_run(flow_repo)
+    world.fake.reply("PUT", f"{ISSUES}/7", 403)
+    issue_status.release(run, flow_repo.cfg)
+    [failed] = flow_repo.events(run, "issue_status_failed")
+    assert (failed["action"], failed["error"]) == ("release", gitlab_http.MESSAGES["forbidden"])
+    assert owed(flow_repo, run) == [] and issue_events(run) == ["issue_marked", "issue_status_failed"]
+    assert gh_calls(gh) == []
+
+
+def test_a_link_without_a_config_sends_nothing(flow_repo, gh, served, monkeypatch):
     run = issue_run(flow_repo, gh, monkeypatch)
     on_gitlab(monkeypatch, flow_repo.cfg)
-    run.emit("issue_marked", issue="42", label="working", commented=False)
     run.emit("pr_opened", url=MR_URL, key="ship/finish")
     issue_status.link(run, None)
-    run.emit("run_cancelled", by="me")
-    issue_status.release(run, None)
-    failed = [(e["action"], e["error"]) for e in flow_repo.events(run, "issue_status_failed")]
-    assert failed == [("link", GITLAB_NO_CONFIG), ("release", GITLAB_NO_CONFIG)]
-    assert issue_events(run) == ["issue_marked", "issue_status_failed", "issue_status_failed"]
+    [failed] = flow_repo.events(run, "issue_status_failed")
+    assert (failed["action"], failed["error"]) == ("link", GITLAB_NO_CONFIG)
     assert gh_calls(gh) == [] and served.requests == []
-
-
-def test_labels_are_skipped_and_filing_stops(flow_repo, gh, monkeypatch):
-    run = begin_finish(flow_repo)
-    (queued,) = queue(run, MEDIUM)
-    monkeypatch.setattr(tracker, "for_repo", lambda repo, cfg=None: UnbuiltGitLabTracker("gitlab"))
-    assert advance(run, flow_repo.cfg, RunOptions()) == "waiting_human"
-    assert skipped(flow_repo, run) == [("gitlab", "create_label")]
-    assert not flow_repo.events(run, "finding_label_failed")
-    assert not [c for c in gh_calls(gh) if c[0] in ("label", "issue")]
-    (failed,) = flow_repo.events(run, "finding_issue_failed")
-    assert failed["error"] == GITLAB_NO_FINDINGS
-    waiting = run.refresh()["waiting"]
-    assert waiting["kind"] == "finding_untracked" and GITLAB_NO_FINDINGS in waiting["summary"]
-    text = run.inbox_path(waiting["key"]).read_text(encoding="utf-8")
-    assert finding_line(queued) in text and GITLAB_NO_FINDINGS in text
-
-
-def test_no_cards_and_no_closing_line(flow_repo, gh, tmp_path, monkeypatch):
-    assert UnbuiltGitLabTracker("gitlab").open_issues(tmp_path, "agentflow", 50) == ([], False)
-    run = issue_run(flow_repo, gh, monkeypatch)
-    assert "Closes #42" in render_pr_body(run, cfg=flow_repo.cfg)  # GitHub's body has the line
-    cfg = on_gitlab(monkeypatch, flow_repo.cfg)
-    assert "#42" not in render_pr_body(run, cfg=cfg)
 
 
 # -- the tracker (issue-283, C1, C4, C8 and C9) -----------------------------------------------------------------------

@@ -14,10 +14,13 @@ from types import SimpleNamespace
 import pytest
 from conftest import deep_merge, run_git
 from fake_gitlab import env as gitlab_env
-from test_azure_repos_run import to_ship
+from test_azure_repos_run import script, to_ship
+from test_ci import go
 from test_git_auth_gitlab import write_gitlab_user
 
 from agentflow import ci_gitlab_lane, ci_lane, forge_gitlab, gitlab_auth, integrations_run, token_store, tracker_gitlab
+from agentflow.hitl import approve
+from agentflow.pipeline import RunOptions, start
 from agentflow.state import Run
 
 HOSTNAMES = {"gitlab": "gitlab.com", "gitlab_enterprise": "gitlab.contoso.com"}
@@ -26,7 +29,7 @@ SENTINEL = "GL-SENTINEL-TOKEN-flow-5d1e"
 _PACK = {
     "gate_sets": {"build": ["ok"], "verify": ["ok"], "setup": []},
     "ci": {"poll_s": 0, "appear_min": 0, "timeout_min": 0},
-    "autonomy": {"residual_findings": "carry"},  # no issue can be filed on GitLab until L5
+    "autonomy": {"residual_findings": "carry"},  # a run files no issue unless a test asks for it
     "backlog": {"claim_ref": "branch"},
 }
 
@@ -79,6 +82,19 @@ def clock(monkeypatch, fake) -> None:
     stopped = SimpleNamespace(monotonic=lambda: marks["monotonic"], time=lambda: marks["time"], sleep=sleep)
     for module in (ci_lane, ci_gitlab_lane, forge_gitlab, tracker_gitlab):
         monkeypatch.setattr(module, "time", stopped)
+
+
+def issue_to_ship(flow, number: str = "7", acts: dict | None = None, on_start=None) -> tuple[Run, str]:
+    """`to_ship` for a run that starts from issue `number` of the served project."""
+    script(flow, acts)
+    run = start(flow.cfg, flow.root, "feature", {"module": "demo", "issue": number}, RunOptions())
+    if on_start is not None:
+        on_start(run)
+    status = go(flow, run)
+    while status == "awaiting_approval":
+        approve(run, run.state["waiting"]["phase"], by="me")
+        status = go(flow, run)
+    return run, status
 
 
 def file_token_run(flow, monkeypatch, fake, *, patch: dict | None = None) -> tuple[Run, str]:

@@ -33,13 +33,18 @@ GHE_NO_CONFIG_LINE = ("This run's config could not be loaded, so its GitHub Ente
                       "nothing was sent.")
 
 
-def _ghe_owed(run: Run, cfg: Config | None) -> bool:
-    """The run's tracker is GitHub Enterprise and its writes are owed: the switch is off or no connection serves the
-    repository (`integrations_run.ghe_off`, which counts a missing `cfg` as off)."""
+def _owed_to(run: Run, cfg: Config | None) -> str | None:
+    """The host kind a removal is owed to: the run's GitHub Enterprise or GitLab tracker when its switch is off or no
+    connection serves the repository (`integrations_run.ghe_off` and `gitlab_off`, which count a missing `cfg` as off),
+    else None."""
     from agentflow import config_trust  # here: it imports config, which imports `integrations_run`
 
-    return (config_trust.run_hosts(run).tracker == integrations.GHE
-            and integrations_run.ghe_off(cfg, run.repo, run))
+    kind = config_trust.run_hosts(run).tracker
+    if kind == integrations.GHE:
+        return kind if integrations_run.ghe_off(cfg, run.repo, run) else None
+    if kind in integrations.GITLAB_KINDS:
+        return kind if integrations_run.gitlab_off(cfg, run.repo, run) else None
+    return None
 
 
 def _host(run: Run, cfg: Config | None) -> tracker.Tracker:
@@ -80,8 +85,6 @@ def _add_label(run: Run, number: str, label: str, cfg: Config | None = None) -> 
         host = _host(run, cfg)  # a host whose switch is off raises `HostOff`: a recorded failure
     except HostError as exc:
         _failed(run, "mark", exc)
-        return False
-    if integrations_run.tracker_unbuilt(run, host, "add_label"):
         return False
     try:
         host.add_label(run.repo, number, label)
@@ -159,19 +162,17 @@ def mark(cfg: Config, run: Run) -> None:
         try:
             path = run.dir / COMMENT_FILE
             safeio.write_text(path, body)
-            host = tracker.for_repo(run.repo, cfg)
-            if not integrations_run.tracker_unbuilt(run, host, "comment"):
-                host.comment(run.repo, number, path)
-                commented = True
+            tracker.for_repo(run.repo, cfg).comment(run.repo, number, path)
+            commented = True
         except (HostError, OSError, ValueError) as exc:
             _failed(run, "comment", exc)
     run.emit("issue_marked", issue=number, label=label, commented=commented)
 
 
 def release(run: Run, cfg: Config | None = None) -> None:
-    """Remove the label `mark` added, once the run has ended. A GitHub failure is logged, never raised. A removal on a
-    host that is off is owed, GitHub Enterprise's like GitHub's (the sweep does it later); a GitHub Enterprise run with no
-    config sends nothing and owes it."""
+    """Remove the label `mark` added, once the run has ended. A host failure is logged, never raised. A removal on a
+    host that is off is owed, GitHub Enterprise's and GitLab's like GitHub's (the sweep does it later); a GitHub
+    Enterprise or GitLab run with no config sends nothing and owes it."""
     run.refresh()
     if run.state["status"] not in TERMINAL:
         return
@@ -182,16 +183,15 @@ def release(run: Run, cfg: Config | None = None) -> None:
     if _boards_claim(run) is not None:  # the claim's release took the tag off
         return
     number, label = str(marked["issue"]), str(marked["label"])
-    if _ghe_owed(run, cfg):  # GitHub Enterprise is off or has no connection: the label stays, the sweep removes it
-        integrations_run.owe(run, integrations.GHE, "issue_label_remove", number, label=label)
+    owed = _owed_to(run, cfg)
+    if owed is not None:  # the host is off or has no connection: the label stays, the sweep removes it
+        integrations_run.owe(run, owed, "issue_label_remove", number, label=label)
         return
     try:
-        host = _host(run, cfg)
-        if integrations_run.tracker_unbuilt(run, host, "remove_label"):
-            return
-        host.remove_label(run.repo, number, label)
+        _host(run, cfg).remove_label(run.repo, number, label)
     except integrations.HostOff as exc:
-        if exc.host in ("github", integrations.GHE):  # the host is off: the label stays until the sweep is let in
+        # the host is off: the label stays until the sweep is let in
+        if exc.host in ("github", integrations.GHE, *integrations.GITLAB_KINDS):
             integrations_run.owe(run, exc.host, "issue_label_remove", number, label=label)
         else:
             _failed(run, "release", exc)
@@ -231,8 +231,6 @@ def link(run: Run, cfg: Config | None = None) -> None:
     epic = bool(params.get("issue_epic")) and not _boards(cfg)  # a relation never completes a work item
     try:
         host = _host(run, cfg)
-        if integrations_run.tracker_unbuilt(run, host, "comment" if epic else "link_pr"):
-            return
         how = _comment_link(run, number, url, host) if epic else host.link_pr(run.repo, number, url)
     except (HostError, OSError, ValueError, RecursionError) as exc:  # RecursionError: absurdly nested JSON
         _failed(run, "link", exc)

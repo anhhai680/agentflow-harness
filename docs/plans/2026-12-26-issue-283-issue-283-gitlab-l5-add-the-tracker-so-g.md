@@ -277,7 +277,7 @@ def test_any_url(url, found):
 - Consumes: `tracker_gitlab.tracker_for`, `integrations_run.gitlab_off(cfg, repo, run)`, `integrations_run.owe`.
 - Produces: `integrations_run.start_line(cfg, repo) -> str | None`; `tracker.for_repo` returns `GitLabTracker` for both kinds; in `gitlab_fixture.py`, `issue_to_ship(flow, number: str = "7", acts: dict | None = None, on_start=None) -> tuple[Run, str]`, which is `to_ship` with the params `{"module": "demo", "issue": number}`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `test_integrations_run_gitlab.py`:
     - `test_an_issue_is_read_before_anything_is_made` replaces `test_an_issue_is_refused`, on both hosts: `run feature --issue 5` for a confidential issue, for one without `confidential`, and for a 404 exits 1 with `error: <GITLAB_CONFIDENTIAL or GITLAB_ISSUE_NOT_FOUND for 5>`, `nothing_made(repo)`, no claim ref on `origin`, no `gh` call, and `SECRET-TITLE` nowhere in the output.
     - `test_explain_and_a_dry_run_ask_nothing`: the other two `ISSUE_COMMANDS` exit 0 with no request.
@@ -288,11 +288,11 @@ def test_any_url(url, found):
     `test_a_release_with_gitlab_off_is_owed`, for the switch off, no connection, and `cfg=None`: one `host_write_pending` with `host=<kind>`, `what="issue_label_remove"`, `target="7"` and the label, no request and no `issue_status_failed`; a second `release` adds none; with the switch on again `integrations_run`'s sweep removes the label once and writes `issue_released`.
     `test_a_refused_removal_is_a_failure`: a 403 gives `issue_status_failed` with `action: release` and nothing owed.
   - `test_gitlab_run.py`: `test_an_open_finding_is_filed` replaces `test_an_open_finding_stops_after_the_draft`: the run ends `done`, one issue was created with the title and labels `finding_issues` gives, `finding_issue_opened` holds its number and URL, and a second pass files nothing.
-- [ ] **Step 2: Run them.** pytest `test_integrations_run_gitlab.py test_tracker_gitlab.py test_gitlab_run.py`. Expected: the new ones FAIL.
-- [ ] **Step 3: Implement.** Delete `UnbuiltGitLabTracker`, `tracker_unbuilt`, `GITLAB_NO_ISSUES`, `GITLAB_NO_FINDINGS`, every call of them, and `why` in `finding_issue_lane.py`. `integrations.UnbuiltTracker` and the `tracker_unsupported` row in `state.py` stay. `_ghe_owed` becomes `_owed_to(run: Run, cfg: Config | None) -> str | None`, the host kind a removal is owed to; the `except HostOff` branch of `release` takes the two GitLab kinds too. `Tracker.link_pr`'s docstring gains `mention` and that it raises while the host prepares the pull request. In `gitlab_fixture.py`, `_PACK` keeps `carry` and its comment no longer says "until L5".
-- [ ] **Step 4: Confirm nothing is left.** `grep -rnE "UnbuiltGitLabTracker|tracker_unbuilt|GITLAB_NO_ISSUES|GITLAB_NO_FINDINGS" agentflow --include="*.py"` prints nothing.
-- [ ] **Step 5: Run** pytest `test_integrations_run_gitlab.py test_tracker_gitlab.py test_gitlab_run.py test_issue_status.py test_finding_issue_lane.py test_integrations_run.py`. Expected: PASS, the last three unedited. `pipeline.py` didn't grow.
-- [ ] **Step 6: The closing checks.**
+- [x] **Step 2: Run them.** pytest `test_integrations_run_gitlab.py test_tracker_gitlab.py test_gitlab_run.py`. Expected: the new ones FAIL.
+- [x] **Step 3: Implement.** Delete `UnbuiltGitLabTracker`, `tracker_unbuilt`, `GITLAB_NO_ISSUES`, `GITLAB_NO_FINDINGS`, every call of them, and `why` in `finding_issue_lane.py`. `integrations.UnbuiltTracker` and the `tracker_unsupported` row in `state.py` stay. `_ghe_owed` becomes `_owed_to(run: Run, cfg: Config | None) -> str | None`, the host kind a removal is owed to; the `except HostOff` branch of `release` takes the two GitLab kinds too. `Tracker.link_pr`'s docstring gains `mention` and that it raises while the host prepares the pull request. In `gitlab_fixture.py`, `_PACK` keeps `carry` and its comment no longer says "until L5".
+- [x] **Step 4: Confirm nothing is left.** `grep -rnE "UnbuiltGitLabTracker|tracker_unbuilt|GITLAB_NO_ISSUES|GITLAB_NO_FINDINGS" agentflow --include="*.py"` prints nothing.
+- [x] **Step 5: Run** pytest `test_integrations_run_gitlab.py test_tracker_gitlab.py test_gitlab_run.py test_issue_status.py test_finding_issue_lane.py test_integrations_run.py`. Expected: PASS, the last three unedited. `pipeline.py` didn't grow.
+- [x] **Step 6: The closing checks.**
 
 ---
 

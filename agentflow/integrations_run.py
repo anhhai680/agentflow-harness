@@ -11,7 +11,6 @@ from __future__ import annotations
 import copy
 import os
 import subprocess
-from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -24,7 +23,6 @@ from agentflow.integrations_gitlab import GitLabConnection
 if TYPE_CHECKING:
     from agentflow.config import Config
     from agentflow.state import Run
-    from agentflow.tracker import Tracker
 
 _ORIGINS: dict[Path, str | None] = {}  # the `origin` URL of each repository path asked about, None for no origin
 _GIT_TIMEOUT_S = 10
@@ -162,15 +160,11 @@ def parked(cfg: Config, repo: Path) -> Parked | None:
     return found if isinstance(found, Parked) else None
 
 
-def start_line(cfg: Config, repo: Path, params: Mapping[str, object] | None = None) -> str | None:
-    """The line that refuses a start for `repo`, or None: `parked`'s line, whatever its host, else `GITLAB_NO_ISSUES`
-    for a GitLab pair whose `params` name an `issue`, which it cannot read yet. It raises what `parked` raises."""
+def start_line(cfg: Config, repo: Path) -> str | None:
+    """The line that refuses a start for `repo`, or None: `parked`'s line, whatever its host. It raises what `parked`
+    raises."""
     found = parked(cfg, repo)
-    if found is not None:
-        return found.line
-    if cfg.hosts.forge in integrations.GITLAB_KINDS and (params or {}).get("issue") not in (None, ""):
-        return integrations.GITLAB_NO_ISSUES
-    return None
+    return None if found is None else found.line
 
 
 # --------------------------------------------------------------------------- owed writes (a host that is off)
@@ -267,16 +261,6 @@ def owe(run: Run, host: str, what: str, target: str, **extra: str) -> None:
         return
     run.emit("host_write_pending", host=host, what=what, target=target, **extra)
     _touch_mark(Path(run.repo))
-
-
-def tracker_unbuilt(run: Run, host: Tracker, what: str) -> bool:
-    """True when `host` writes nothing yet (its class sets `unbuilt`), so the caller skips the write named `what`. The
-    first skip of a run is recorded as `tracker_unsupported`; later ones are not."""
-    if not getattr(host, "unbuilt", False):
-        return False
-    if not any(e.get("type") == "tracker_unsupported" for e in run.events.read()):
-        run.emit("tracker_unsupported", tracker=host.name, what=what)
-    return True
 
 
 def _mark_path(repo: Path) -> Path:
