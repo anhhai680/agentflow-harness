@@ -431,7 +431,7 @@ def test_unclosed_line():
 - Consumes: `gitlab_fixture.setup`, `issue_to_ship`, `gh_log`; `test_gitlab_run.assert_no_token`, `assert_ready`; `test_finding_issue_lane.queue`; the fake server of Task 4.
 - Produces: nothing other tasks use.
 
-- [ ] **Step 1: Write the tests.** Every one runs for `gitlab` and `gitlab_enterprise`, and asserts that `gh_log(flow)` doesn't exist.
+- [x] **Step 1: Write the tests.** Every one runs for `gitlab` and `gitlab_enterprise`, and asserts that `gh_log(flow)` doesn't exist.
   - `test_an_issue_from_card_to_ready`: refresh, start the card, go to `done`. In the order of the server's requests: the issue read, the label, the comment, the issue read again before the MR, the MR, the ready MR, the label's removal. The MR description has `Closes #7`, the issue is still open, and `issue_marked`, `issue_linked` and `issue_released` are recorded once each.
   - `test_a_nested_subgroup`: the same end for `fabrikam/a/b/c/api` with `--issue 7`.
   - `test_an_incident_starts_a_run`: `issue_type: incident` runs, and is no card.
@@ -440,9 +440,9 @@ def test_unclosed_line():
   - `test_a_finding_with_a_quick_action`: a finding whose text has a `/close` line is filed once with the line escaped, linked with `relates_to` to issue 7, and linked in the MR description. With the link refused (403) the result is the same but for `link: failed`, with one create.
   - `test_the_switch_turned_off_before_the_end`: the removal is owed, and sent once the switch is on again.
   - `test_the_token_is_nowhere`: `assert_no_token` on the first test's run with `token: file`.
-- [ ] **Step 2: Run it.** pytest `test_gitlab_issue_run.py`. Expected: PASS. A failure is a defect of an earlier task: fix it in that module, with a test beside that module's own.
-- [ ] **Step 3: Confirm what isn't new:** pytest `test_gitlab_commands.py test_integrations_run_gitlab.py test_host_seams.py test_explain_golden.py`. Expected: PASS (the claim push with `ci.skip`, no GitLab module with both switches off, the golden files). `git diff --stat 8b47b3c8 -- agentflow/tests/fixtures` is empty.
-- [ ] **Step 4: The closing checks.**
+- [x] **Step 2: Run it.** pytest `test_gitlab_issue_run.py`. Expected: PASS. A failure is a defect of an earlier task: fix it in that module, with a test beside that module's own.
+- [x] **Step 3: Confirm what isn't new:** pytest `test_gitlab_commands.py test_integrations_run_gitlab.py test_host_seams.py test_explain_golden.py`. Expected: PASS (the claim push with `ci.skip`, no GitLab module with both switches off, the golden files). `git diff --stat 8b47b3c8 -- agentflow/tests/fixtures` is empty.
+- [x] **Step 4: The closing checks.**
 
 ---
 
