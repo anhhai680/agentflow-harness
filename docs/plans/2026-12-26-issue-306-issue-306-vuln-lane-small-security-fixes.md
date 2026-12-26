@@ -89,7 +89,7 @@ def tiered(gate: Gate, tier: str, changed: Sequence[str], cwd: Path) -> Choice: 
 
 `gates.py` re-exports what tests and `gate_report.py:77` import from it today.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```python
 def test_the_names_are_the_same_objects():
@@ -103,10 +103,10 @@ def test_tiered_says_why_a_gate_is_skipped(tmp_path):
     assert tiered(gate, "full", ["docs/a.md"], tmp_path) == Choice(gate, "full")
 ```
 
-- [ ] **Step 2: Run it.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gate_select.py --import-mode=prepend -q`. Expected: FAIL, no module `gate_config`.
-- [ ] **Step 3: Move the code.** Cut and paste with its docstrings. `gates._run_resolved` builds `GateResult(name, False, True, choice.skip, None, "", tier="affected")` from a skipped `Choice`.
-- [ ] **Step 4: Run the new file and the tests of what moved.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gate_select.py agentflow/tests/test_gates.py agentflow/tests/test_gate_tier.py agentflow/tests/test_gate_report.py agentflow/tests/test_gate_live.py agentflow/tests/test_explain_golden.py --import-mode=prepend -q`, then `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config.py --import-mode=prepend -q -k "gate or affected or paths_word"`. Expected: PASS, with no edit to an existing test.
-- [ ] **Step 5: The gate step.** `gates.py` should now be under 1,000 lines (`wc -l agentflow/gates.py`).
+- [x] **Step 2: Run it.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gate_select.py --import-mode=prepend -q`. Expected: FAIL, no module `gate_config`.
+- [x] **Step 3: Move the code.** Cut and paste with its docstrings. `gates._run_resolved` builds `GateResult(name, False, True, choice.skip, None, "", tier="affected")` from a skipped `Choice`.
+- [x] **Step 4: Run the new file and the tests of what moved.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gate_select.py agentflow/tests/test_gates.py agentflow/tests/test_gate_tier.py agentflow/tests/test_gate_report.py agentflow/tests/test_gate_live.py agentflow/tests/test_explain_golden.py --import-mode=prepend -q`, then `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config.py --import-mode=prepend -q -k "gate or affected or paths_word"`. Expected: PASS, with no edit to an existing test.
+- [x] **Step 5: The gate step.** `gates.py` should now be under 1,000 lines (`wc -l agentflow/gates.py`).
 
 ---
 

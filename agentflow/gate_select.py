@@ -1,0 +1,101 @@
+"""What a gate runs at a step's tier (`gates.py` runs it).
+
+At `tier="affected"` a gate with an `affected` command runs it on the paths the step changed that its globs take, is
+skipped when there is none, and otherwise runs its whole `run` (see `tiered`)."""
+from __future__ import annotations
+
+import posixpath
+import re
+import shlex
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from agentflow.gate_config import Gate, unquoted_paths_word
+from agentflow.guards import path_matches
+
+# Above this many matched paths an `affected` command would risk the argument limit: the gate runs its whole `run`.
+MAX_AFFECTED_PATHS = 200
+# A rendered `affected` command longer than this (bytes) runs the whole `run` instead: one argv string has a limit
+# (about 128 KiB on Linux), and `Popen` would raise E2BIG rather than fail the gate.
+MAX_AFFECTED_COMMAND_BYTES = 64 * 1024
+_AFFECTED_FIELD = re.compile(r"\{\{|\}\}|\{paths\}")
+
+
+@dataclass(frozen=True)
+class Choice:
+    """What `tiered` picked for one gate."""
+
+    gate: Gate  # with the command to run
+    tier: str  # "full" or "affected"
+    skip: str = ""  # why it doesn't run; "" when it does
+
+
+def _affected_paths(gate: Gate, changed: Sequence[str], cwd: Path) -> list[str]:
+    """The paths of `changed` that `gate.affected.paths` match and that exist inside the worktree `cwd`, made relative
+    to `gate.cwd` when it has one (the ones outside it are dropped). In order, each once.
+
+    A path is repository file names, so it is untrusted: an empty one, an absolute one, one with a `..` part or a
+    control character (NUL, a newline, any other below 0x20, and DEL), and one that resolves outside the worktree
+    (through a symlink) are never passed on."""
+    if gate.affected is None:
+        return []
+    root = Path(cwd).resolve()
+    prefix = posixpath.normpath(gate.cwd) if gate.cwd else "."
+    out: list[str] = []
+    for raw in dict.fromkeys(changed):
+        if (not isinstance(raw, str) or not raw or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw)
+                or posixpath.isabs(raw) or ".." in raw.split("/")):
+            continue
+        path = posixpath.normpath(raw)
+        if not any(path_matches(path, pattern) for pattern in gate.affected.paths):
+            continue
+        try:
+            target = root / path
+            if not target.exists() or not target.resolve().is_relative_to(root):
+                continue  # deleted, or a symlink out of the worktree
+        except (OSError, ValueError):
+            continue
+        if prefix != ".":
+            if not path.startswith(f"{prefix}/"):
+                continue
+            path = path[len(prefix) + 1:]
+        out.append(path)
+    return out
+
+
+def _render_affected(template: str, paths: list[str]) -> str:
+    """`template` with `{paths}` replaced by `paths`, each one shell-quoted (and `./`-prefixed when it starts with
+    `-`, so no file name reads as an option), joined by spaces. `{{` and `}}` are literal braces; nothing else is a
+    placeholder, and the replaced text is never read again."""
+    args = " ".join(shlex.quote(f"./{p}" if p.startswith("-") else p) for p in paths)
+    return _AFFECTED_FIELD.sub(lambda m: {"{{": "{", "}}": "}"}.get(m.group(0), args), template)
+
+
+def affected_gate(gate: Gate, changed: Sequence[str], cwd: Path) -> Gate | None:
+    """`gate` with its `affected` command, rendered with the paths of `changed` it takes (`_affected_paths`), as its
+    `run`; None when the gate has no `affected`, its `{paths}` is not its own unquoted word, or no path is left."""
+    if gate.affected is None or not unquoted_paths_word(gate.affected.run):
+        return None
+    paths = _affected_paths(gate, changed, cwd)
+    if not paths:
+        return None
+    return replace(gate, run=_render_affected(gate.affected.run, paths))
+
+
+def tiered(gate: Gate, tier: str, changed: Sequence[str], cwd: Path) -> Choice:
+    """What runs for `gate` at `tier`, and the result's tier: the gate itself at the full tier (no `affected`, the full
+    tier asked, a template whose `{paths}` is not its own unquoted word (`validate` refuses it too), more than
+    `MAX_AFFECTED_PATHS` paths, or a rendered command over `MAX_AFFECTED_COMMAND_BYTES`), a skip when no changed path
+    is the gate's, or its rendered `affected` command."""
+    if tier != "affected" or gate.affected is None or not unquoted_paths_word(gate.affected.run):
+        return Choice(gate, "full")
+    paths = _affected_paths(gate, changed, cwd)
+    if len(paths) > MAX_AFFECTED_PATHS:
+        return Choice(gate, "full")
+    if not paths:
+        return Choice(gate, "affected", "no affected paths")
+    run = _render_affected(gate.affected.run, paths)
+    if len(run.encode("utf-8", "surrogateescape")) > MAX_AFFECTED_COMMAND_BYTES:
+        return Choice(gate, "full")
+    return Choice(replace(gate, run=run), "affected")
