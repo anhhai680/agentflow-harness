@@ -141,7 +141,7 @@ In `test_host_seams.py`: the expected set of `test_only_these_modules_import_the
 - Consumes: the stdlib only.
 - Produces: C2's names with exactly its signatures; `finding_issues.filed_number(state: Mapping[str, object], url: str) -> str | None`, which imports `gitlab_issues` inside its GitLab branch.
 
-- [ ] **Step 1: Write the failing tests** in `test_gitlab_issues.py`
+- [x] **Step 1: Write the failing tests** in `test_gitlab_issues.py`
 
 ```python
 WEB = "https://gitlab.com/fabrikam/platform/api"
@@ -183,11 +183,11 @@ def test_any_url(url, found):
   - `test_closes`: true only when `iid` and `project_id` both match; the same number in another project is False; no list is None; booleans never match.
   - `test_due`: with cards 1–6 and cached rows for 2 (599 s old), 3 (601 s), 4 (`deps_at` one hour ahead), 5 (`deps_at: 7`) and 6 (3 hours old, `deps_complete` true), the answer is `["1", "4", "5", "6", "3"]`. A row 10 s old with `deps_complete: false` is due. Exactly 600 s is fresh. A time without a zone counts as unusable.
   - `test_filed_number`: `{"gitlab_host": "gitlab.contoso.com"}` with `https://gitlab.contoso.com/a/b/c/-/issues/12` → `"12"`, and None for a `github.com` or `gitlab.com` URL; `{}` and `{"ghe_host": H}` give what `issue_url` gives today; an odd URL is None.
-- [ ] **Step 2: Run it.** pytest `test_gitlab_issues.py`. Expected: FAIL (no module).
-- [ ] **Step 3: Implement `gitlab_issues.py`.** `BLOCKERS_EVERY_S = 600`, `PROJECT_MAX = 512`; all patterns with `re.ASCII`, the two URL ones with `re.IGNORECASE` too. Labels are compared NFC-normalised and case-folded, as `backlog._fold` does (import nothing from it).
-- [ ] **Step 4: Implement `filed_number`.** The `gitlab_host` branch uses `any_url(host)` and group 2.
-- [ ] **Step 5: Run** pytest `test_gitlab_issues.py test_finding_issues.py`. Expected: PASS.
-- [ ] **Step 6: The closing checks.**
+- [x] **Step 2: Run it.** pytest `test_gitlab_issues.py`. Expected: FAIL (no module).
+- [x] **Step 3: Implement `gitlab_issues.py`.** `BLOCKERS_EVERY_S = 600`, `PROJECT_MAX = 512`; all patterns with `re.ASCII`, the two URL ones with `re.IGNORECASE` too. Labels are compared NFC-normalised and case-folded, as `backlog._fold` does (import nothing from it).
+- [x] **Step 4: Implement `filed_number`.** The `gitlab_host` branch uses `any_url(host)` and group 2.
+- [x] **Step 5: Run** pytest `test_gitlab_issues.py test_finding_issues.py`. Expected: PASS.
+- [x] **Step 6: The closing checks.**
 
 ---
 
