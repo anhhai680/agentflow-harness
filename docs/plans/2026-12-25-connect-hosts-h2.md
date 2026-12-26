@@ -159,11 +159,11 @@ def connect(raw: bytes, preview: Send, save: Send, repos: Repos) -> tuple[int, d
 - `DashboardServer`'s handler reads at most `integrations_view.BODY_MAX` bytes and calls `host_connect.connect` with `_user_save_answer` on the preview and the save path, and the name, folder and config of each live context.
 - To make room, the key tables and dispatch of `_ghe_post` move to `integrations_view.ghe_post(route: str, raw: bytes, enabled: bool, save: Send) -> tuple[int, dict]`. Check `wc -l agentflow/dashboard.py`: 1,887 or fewer.
 
-- [ ] **Step 1: Write the failing tests** in `test_dashboard_connect.py`: `test_connect_turns_the_host_on` (the next `GET` has the switch on, the connection with its `repos`, and no `setup` row for it), `test_it_needs_the_page_token_and_same_site`, `test_get_is_refused`, `test_a_body_over_the_limit_is_400`, `test_a_stale_hash_is_409`, `test_unconfigured_hosts_cost_no_request` (two `GET`s: no `gh api` call, no keychain call), `test_the_token_is_not_in_the_reply_or_the_server_log`.
-- [ ] **Step 2: Run them.** Expected: FAIL with 404.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** `PYTEST` on the new file, `test_host_connect.py`, `test_dashboard_ghe.py`, `test_dashboard_setup.py`, `test_ghe_status.py`, `test_host_setup.py` and `test_dashboard.py -k "user_config or integrations"`, then the gate and ruff. Expected: PASS.
-- [ ] **Step 5: Commit** "Serve the one-step host connection".
+- [x] **Step 1: Write the failing tests** in `test_dashboard_connect.py`: `test_connect_turns_the_host_on` (the next `GET` has the switch on, the connection with its `repos`, and no `setup` row for it), `test_it_needs_the_page_token_and_same_site`, `test_get_is_refused`, `test_a_body_over_the_limit_is_400`, `test_a_stale_hash_is_409`, `test_unconfigured_hosts_cost_no_request` (two `GET`s: no `gh api` call, no keychain call), `test_the_token_is_not_in_the_reply_or_the_server_log`.
+- [x] **Step 2: Run them.** Expected: FAIL with 404.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** `PYTEST` on the new file, `test_host_connect.py`, `test_dashboard_ghe.py`, `test_dashboard_setup.py`, `test_ghe_status.py`, `test_host_setup.py` and `test_dashboard.py -k "user_config or integrations"`, then the gate and ruff. Expected: PASS.
+- [x] **Step 5: Commit** "Serve the one-step host connection".
 
 ### Task 4: The form
 
