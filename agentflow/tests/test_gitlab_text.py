@@ -11,7 +11,7 @@ from agentflow import gitlab_text
 from agentflow.gitlab_text import Safe, label, labels
 
 ENGINE = Path(__file__).resolve().parent.parent
-SENDERS = {"forge_gitlab.py"}
+SENDERS = {"forge_gitlab.py", "tracker_gitlab.py"}
 
 
 @pytest.mark.parametrize("text, wanted", [
@@ -92,7 +92,7 @@ def test_no_labels_are_refused():
         labels([])
 
 
-# -- only this module makes safe text, and only the forge sends it ----------------------------------------------------
+# -- only this module makes safe text, and only the forge and the tracker send it -------------------------------------
 
 
 def _name(node: ast.expr) -> str:

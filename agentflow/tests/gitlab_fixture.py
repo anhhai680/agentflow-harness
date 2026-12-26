@@ -17,7 +17,7 @@ from fake_gitlab import env as gitlab_env
 from test_azure_repos_run import to_ship
 from test_git_auth_gitlab import write_gitlab_user
 
-from agentflow import ci_gitlab_lane, ci_lane, forge_gitlab, gitlab_auth, integrations_run, token_store
+from agentflow import ci_gitlab_lane, ci_lane, forge_gitlab, gitlab_auth, integrations_run, token_store, tracker_gitlab
 from agentflow.state import Run
 
 HOSTNAMES = {"gitlab": "gitlab.com", "gitlab_enterprise": "gitlab.contoso.com"}
@@ -66,9 +66,9 @@ def setup(
 
 
 def clock(monkeypatch, fake) -> None:
-    """The clock of `ci_lane`, `ci_gitlab_lane` and `forge_gitlab`: `sleep(s)` moves both clocks on by `s` and takes
-    `fake`'s pipelines to their next moment, and reading a clock moves nothing, so one poll sees one state. The global
-    `time` module is untouched."""
+    """The clock of `ci_lane`, `ci_gitlab_lane`, `forge_gitlab` and `tracker_gitlab`: `sleep(s)` moves both clocks on by
+    `s` and takes `fake`'s pipelines to their next moment, and reading a clock moves nothing, so one poll sees one state.
+    The global `time` module is untouched."""
     marks = {"monotonic": 0.0, "time": time.time()}
 
     def sleep(seconds: float) -> None:
@@ -77,7 +77,7 @@ def clock(monkeypatch, fake) -> None:
         fake.tick()
 
     stopped = SimpleNamespace(monotonic=lambda: marks["monotonic"], time=lambda: marks["time"], sleep=sleep)
-    for module in (ci_lane, ci_gitlab_lane, forge_gitlab):
+    for module in (ci_lane, ci_gitlab_lane, forge_gitlab, tracker_gitlab):
         monkeypatch.setattr(module, "time", stopped)
 
 

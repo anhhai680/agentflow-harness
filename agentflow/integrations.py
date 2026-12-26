@@ -87,6 +87,14 @@ GITLAB_NO_FINDINGS = "Filing findings as GitLab issues is not available in this 
 GITLAB_HOST_MOVED = ("{run} started on GitLab host {host}, and origin is not on that host now; a run never changes host. "
                      "Put origin back, or cancel the run and start a new one.")
 GITLAB_NO_CONFIG = "This run's config could not be loaded, so its GitLab connection is unknown; nothing was sent."
+# The fixed texts of GitLab issues (issue-283, C9), shown whole too. None holds a word of an issue.
+GITLAB_CONFIDENTIAL = ("Issue #{number} is confidential. agentflow does not start or publish a run from a confidential "
+                       "issue.")
+GITLAB_ISSUE_NOT_FOUND = "Issue #{number} was not found in this GitLab project. Epics can't start a run."
+GITLAB_BAD_LABEL = "That label can't be sent to GitLab: a label is one line without a comma."
+GITLAB_MR_PREPARING = "GitLab is still preparing the merge request."
+GITLAB_NOT_PUSHED = "The run's branch was not pushed: {reason}"
+GITLAB_WONT_CLOSE = "Merging this merge request won't close issue #{number}. Someone has to close it by hand."
 
 # The only texts for these cases (C8), used by validate, doctor, run, queue, the dashboard and init.
 PARKED_LINE: dict[str, str] = {

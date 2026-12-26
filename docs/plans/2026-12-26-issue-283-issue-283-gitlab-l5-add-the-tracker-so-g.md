@@ -240,8 +240,8 @@ def test_any_url(url, found):
   - `integrations.GITLAB_CONFIDENTIAL`, `GITLAB_ISSUE_NOT_FOUND`, `GITLAB_BAD_LABEL`, `GITLAB_MR_PREPARING`, `GITLAB_NOT_PUSHED`, `GITLAB_WONT_CLOSE`.
   - On `FakeGitLab`: `add_issue(iid: int, **change) -> dict` (an open, non-confidential `issue` by default) into `issues: list[dict]`, each with `notes: list[str]`; `links: dict[int, list[dict]]`; `labels: list[dict]`; `closes: list[dict] | None` (None: each `Closes #N` in the MR description that names a stored issue); `unprepared: int` (how many more MR reads show `prepared_at: null`).
 
-- [ ] **Step 1: Teach the fake server** `issues`, `issues/:iid`, `issues/:iid/links`, `issues/:iid/notes`, `labels` and `merge_requests/:iid/closes_issues`. The list honours `state`, `issue_type`, `confidential`, `labels` and paging. `add_labels` creates a missing label. An unknown `iid` is a 404. Leaving the `with` block fails after a `DELETE` on an issue, a `state_event`, a `PUT` on an issue with any key but `add_labels` or `remove_labels`, or a `title`, `description` or `body` with a line that starts with `/`.
-- [ ] **Step 2: Write the failing tests** in `test_tracker_gitlab.py`, on both kinds of host, through `tracker_gitlab.tracker_for`. Keep the placeholder's tests until Task 5. Each checks the request's method, path, query and body against the spec's table.
+- [x] **Step 1: Teach the fake server** `issues`, `issues/:iid`, `issues/:iid/links`, `issues/:iid/notes`, `labels` and `merge_requests/:iid/closes_issues`. The list honours `state`, `issue_type`, `confidential`, `labels` and paging. `add_labels` creates a missing label. An unknown `iid` is a 404. Leaving the `with` block fails after a `DELETE` on an issue, a `state_event`, a `PUT` on an issue with any key but `add_labels` or `remove_labels`, or a `title`, `description` or `body` with a line that starts with `/`.
+- [x] **Step 2: Write the failing tests** in `test_tracker_gitlab.py`, on both kinds of host, through `tracker_gitlab.tracker_for`. Keep the placeholder's tests until Task 5. Each checks the request's method, path, query and body against the spec's table.
   - `test_it_reads_nothing_at_construction`: no `origin`, user file, token or request; `name`, `finding_format`, `ref_prefix` as in C1.
   - `test_issue`, `test_issue_state` (a confidential one too), `test_status_facts`: C1's shapes. `"007"` asks for issue 7. An issue with a null description and no labels gives `""` and `[]`. When only the links fail, `blockedBy` is None and nothing raises.
   - `test_a_confidential_issue_is_refused`: `issue` and `issue_status_facts` raise a `HostError` whose text is `GITLAB_CONFIDENTIAL` filled in, for `confidential: True` and for a reply without the field; the title `SECRET-TITLE` isn't in it, and no links are read.
@@ -256,10 +256,10 @@ def test_any_url(url, found):
   - `test_the_errors_before_a_token`: `NOT_GITLAB_ORIGIN`, then `NO_GITLAB_CONNECTION_LINE[kind]`, in that order, with `gitlab_auth.token` patched to fail the test.
   - `test_no_reply_text_and_no_token_in_an_error`: every method against a 400 whose body holds `SECRET-REPLY`: neither it nor the token is in `str`, `repr` or `__cause__`.
   - `test_host_seams.py`: the client list gains `tracker_gitlab.py`.
-- [ ] **Step 3: Run them.** pytest `test_tracker_gitlab.py test_host_seams.py`. Expected: the new ones FAIL (no `tracker_for`).
-- [ ] **Step 4: Implement.** Resolve `origin` and the connection first (`_where()`), then check the URL or label, then open `_session()`. The retry pauses are `(1, 2, 4)` through the module's own `time`. A label's 404 and 409 are read from `GitLabError.kind` and `.status`.
-- [ ] **Step 5: Run** pytest `test_tracker_gitlab.py test_host_seams.py test_forge_gitlab.py test_gitlab_run.py`. Expected: PASS.
-- [ ] **Step 6: The closing checks.**
+- [x] **Step 3: Run them.** pytest `test_tracker_gitlab.py test_host_seams.py`. Expected: the new ones FAIL (no `tracker_for`).
+- [x] **Step 4: Implement.** Resolve `origin` and the connection first (`_where()`), then check the URL or label, then open `_session()`. The retry pauses are `(1, 2, 4)` through the module's own `time`. A label's 404 and 409 are read from `GitLabError.kind` and `.status`.
+- [x] **Step 5: Run** pytest `test_tracker_gitlab.py test_host_seams.py test_forge_gitlab.py test_gitlab_run.py`. Expected: PASS.
+- [x] **Step 6: The closing checks.**
 
 ---
 
