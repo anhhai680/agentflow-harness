@@ -178,6 +178,7 @@ Three columns, label | control | provenance:
 | `this pack = default` (warn colour) | the pack states it and repeats the lower layer's value | **Remove the line**: the effective value doesn't change |
 | `engine default` / `starter <name>` | a lower layer gives the value | none |
 | `built-in default` | no layer gives a value; the runtime default applies | none |
+| `not set` | no layer sets the field's parent block (source `unset`) | none |
 | `your config` (wait colour) | your user file sets it over the pack: the control is read-only | a full-width line under the row: "Your user config sets **2** over this pack's **4**. **Change it in Your settings ▸**", a link that switches scope and focuses that field |
 | `set by you` / `not set` | Your settings scope | **Clear mine**, which deletes your value (today's `null`) |
 
@@ -365,6 +366,7 @@ PackField = {key, label, kind, value, present, source, help, target: "project", 
   | `present`, but no `inherited_source` | `this pack` | none |
   | not `present`, and `source` is `engine` or `starter:<name>` | that layer | none |
   | not `present`, and `source` is `project` (no layer sets it) | `built-in default` | none |
+  | not `present`, and `source` is `unset` (no layer sets the field's parent block) | `not set` | none |
 
 #### `GET /api/user-config` (Your settings; `config_edit.user_form_fields`)
 

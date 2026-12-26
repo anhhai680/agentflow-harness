@@ -222,3 +222,10 @@ def test_groups_still_collapse():
              .replace("GHEADS_", GHEADS), gates_data())
     assert got == [[["true", "false"], ["runs"], [False, True]], [["true", "true"], ["runs", "gates"], [False, False]],
                    [["false", "true"], ["gates"], [True, False]]]
+
+
+def test_a_field_no_layer_sets_reads_not_set():
+    fields = [field("dashboard.a", source="unset", value=None), field("dashboard.b", source="project", value=None),
+              field("dashboard.c", source="unset", value=None, readonly="its block is missing")]
+    got = js(ROW_UI, "args.map((f) => { const g = layerOf(f); return [g.chip, g.text, g.action]; })", fields)
+    assert got == [["unset", "not set", None], ["builtin", "built-in default", None], ["note", "read only", None]]
