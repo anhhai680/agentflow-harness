@@ -7,6 +7,16 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.115] - 2026-12-26
+
+### Added
+
+- Approved specs, not built yet: every config key on the Settings page, with a CI test that fails when one is forgotten; and connecting GitHub Enterprise or Azure DevOps from one form. Both share a clickable prototype.
+
+### Changed
+
+- A spec that adds, renames or removes a config key must say how the Settings page shows it (`CLAUDE.md`).
+
 ## [3.114] - 2026-12-25
 
 ### Added
