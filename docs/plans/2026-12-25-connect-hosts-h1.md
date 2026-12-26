@@ -154,12 +154,12 @@ What it shows, following the prototype:
 
 `renderSettingsBody` puts it above the Integrations section in Your settings, and leaves it out while a search or filter is on. `parkedNote(line)` keeps its text and adds the link "Open Integrations" when the line contains "Your settings → Integrations". In `repoOptionNode`, a click on the parked text opens the same address and stops the click from picking the repository.
 
-- [ ] **Step 1: Write the failing tests** in `test_dashboard_js_connect.py`, with the `js` helper from `conftest`: `test_rows_for_each_state`, `test_set_up_opens_the_right_field`, `test_the_empty_state`, `test_a_reply_without_setup_draws_nothing` and malformed entries (Review Focus 5), `test_markup_in_a_name_is_text`, `test_the_list_is_hidden_while_searching`, `test_the_banner_links_to_integrations`, `test_a_gitlab_banner_has_no_link`, `test_the_picker_badge_does_not_pick_the_repository`.
-- [ ] **Step 2: Run them.** Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** `PYTEST` on `test_dashboard_js_connect.py`, `test_dashboard_js_ghe.py`, `test_dashboard_js_keychain.py`, `test_dashboard_js.py -k "parked or integrations or settings or chip"` and `test_dashboard.py -k "script or page"`, then the gate and ruff. Expected: PASS.
-- [ ] **Step 5: Look at it in a browser**, with a temporary user file and throwaway repositories on invented hosts: light, dark and 600 px wide. Compare it with the prototype's Integrations page. Use none of the user's own files or repositories.
-- [ ] **Step 6: Commit** "Show the repositories that need a connection in Integrations".
+- [x] **Step 1: Write the failing tests** in `test_dashboard_js_connect.py`, with the `js` helper from `conftest`: `test_rows_for_each_state`, `test_set_up_opens_the_right_field`, `test_the_empty_state`, `test_a_reply_without_setup_draws_nothing` and malformed entries (Review Focus 5), `test_markup_in_a_name_is_text`, `test_the_list_is_hidden_while_searching`, `test_the_banner_links_to_integrations`, `test_a_gitlab_banner_has_no_link`, `test_the_picker_badge_does_not_pick_the_repository`.
+- [x] **Step 2: Run them.** Expected: FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** `PYTEST` on `test_dashboard_js_connect.py`, `test_dashboard_js_ghe.py`, `test_dashboard_js_keychain.py`, `test_dashboard_js.py -k "parked or integrations or settings or chip"` and `test_dashboard.py -k "script or page"`, then the gate and ruff. Expected: PASS.
+- [x] **Step 5: Look at it in a browser**, with a temporary user file and throwaway repositories on invented hosts: light, dark and 600 px wide. Compare it with the prototype's Integrations page. Use none of the user's own files or repositories.
+- [x] **Step 6: Commit** "Show the repositories that need a connection in Integrations".
 
 ### Task 5: Docs, review and version
 
