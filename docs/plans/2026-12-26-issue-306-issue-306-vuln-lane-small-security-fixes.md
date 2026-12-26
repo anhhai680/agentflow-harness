@@ -562,7 +562,7 @@ def differs(local: str, versions: Sequence[Stated]) -> Stated | None: ...       
 - Produces, in `detect.py`: `ci_steps(repo) -> tuple[list[tuple[str, str, str]], Source]`, the `(name, command, folder)` of every CI step it can read at the base branch, and the reader.
 - Produces, in `doctor_ci.py`: `checks(cfg, repo) -> list[Check]`, `gate_time_checks(cfg, repo, names)`.
 
-- [ ] **Step 1: Write the failing tests** of `ci_tools`
+- [x] **Step 1: Write the failing tests** of `ci_tools`
 
 ```python
 @pytest.mark.parametrize("value, version", [("22", "22"), (22, "22"), ("v20.11.1", "20.11.1"), ("3.12.x", "3.12"), ("22.x", "22"),
@@ -577,17 +577,17 @@ def test_only_the_stated_parts_are_compared():
 ```
 
   Also one case per source: `actions/setup-node`, `setup-python`, `setup-go`, `astral-sh/setup-uv` with the version input and with a version file; `pnpm/action-setup` with `version`, and without it `packageManager` of the root `package.json`. An unquoted `3.10` (YAML reads `3.1`) gives no row. A version file outside the repository or with a `..` part is not read. Broken YAML gives nothing.
-- [ ] **Step 2: Write the failing tests** of `doctor_ci`:
+- [x] **Step 2: Write the failing tests** of `doctor_ci`:
   - `test_a_version_that_differs_warns`: detail `node 20.11 here, CI uses 22 (.github/workflows/ci.yml)`, status `warn`. No row when it matches, when no gate runs the tool, and for a manager that `packageManager` pins or whose command names its version (`npx pnpm@10`).
   - `test_the_tool_never_comes_from_the_repository`: a `node` script in the repository, on the gate `PATH`, is not run; the working folder is an empty temporary one.
   - `test_a_tool_with_no_usable_version_gives_no_row` (Review Focus 5): it exits 1, prints words, or outlives the time limit.
   - `test_ci_steps_with_no_gate_make_one_row`: `CI runs these with no gate here: lint (web), types (api)`; a gate of the same kind in **another** folder doesn't cover a step; 12 steps show 10 and `and 2 more`.
   - `test_a_lockfile_with_no_frozen_install_warns`: at most 10 rows, only with `vuln` in `lanes`, none for a lockfile that a `lockfiles` member's `inputs` match.
   - `test_no_row_is_ever_a_failure`, and an unreadable repository gives `[]`.
-- [ ] **Step 3: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ci_tools.py agentflow/tests/test_doctor_ci.py --import-mode=prepend -q`. Expected: FAIL, no module `ci_tools`.
-- [ ] **Step 4: Implement.** Workflow text goes through `detect`'s reader and its size and job limits. A number YAML turned into a float counts only for a source the text shows quoted, so read the raw scalar or give no row. Find the tool with the operator's own `PATH` (`os.environ`), drop a hit whose resolved path is inside the repository, and run the absolute path with `run_bounded`. Node counts as used when a gate runs `node`, `npm`, `npx`, `pnpm` or `yarn`; Python for `python` and `python3`; uv for `uv` and `uvx`. `kinds` uses the words of `detect._GATE_WORDS` and `_FAST_WORDS`, split by kind, plus the words `format`, `fmt`, `prettier` and `build`. `doctor.py` imports `doctor_ci` inside `run_checks`.
-- [ ] **Step 5: Run them again with** `agentflow/tests/test_detect.py agentflow/tests/test_doctor_gate_programs.py`, then `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_doctor.py --import-mode=prepend -q -k "gate or run_checks"`. Expected: PASS.
-- [ ] **Step 6:** `bin/agentflow doctor` finishes and shows no new `fail`, then the gate step.
+- [x] **Step 3: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_ci_tools.py agentflow/tests/test_doctor_ci.py --import-mode=prepend -q`. Expected: FAIL, no module `ci_tools`.
+- [x] **Step 4: Implement.** Workflow text goes through `detect`'s reader and its size and job limits. A number YAML turned into a float counts only for a source the text shows quoted, so read the raw scalar or give no row. Find the tool with the operator's own `PATH` (`os.environ`), drop a hit whose resolved path is inside the repository, and run the absolute path with `run_bounded`. Node counts as used when a gate runs `node`, `npm`, `npx`, `pnpm` or `yarn`; Python for `python` and `python3`; uv for `uv` and `uvx`. `kinds` uses the words of `detect._GATE_WORDS` and `_FAST_WORDS`, split by kind, plus the words `format`, `fmt`, `prettier` and `build`. `doctor.py` imports `doctor_ci` inside `run_checks`.
+- [x] **Step 5: Run them again with** `agentflow/tests/test_detect.py agentflow/tests/test_doctor_gate_programs.py`, then `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_doctor.py --import-mode=prepend -q -k "gate or run_checks"`. Expected: PASS.
+- [x] **Step 6:** `bin/agentflow doctor` finishes and shows no new `fail`, then the gate step.
 
 ---
 

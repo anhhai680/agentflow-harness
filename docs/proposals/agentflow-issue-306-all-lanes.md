@@ -110,6 +110,7 @@ through git, as `detect.py` does. It runs nothing.
 `doctor` compares the CI steps that `detect` can read with the pack's gates. A step is covered when a gate **of the same
 folder** has the same kind: test, lint, types, format or build, by the word lists `detect` already uses. The steps left over
 make one `warn` row, with the first 10 and a count: `CI runs these with no gate here: lint (web), types (api)`. A step
+with no name, or whose name another listed step of the folder has, is shown by its command, cut to 80 characters. A step
 `detect` can't read (a `uses:`, a matrix, a service container) is not listed.
 
 ### 5.3 The frozen install

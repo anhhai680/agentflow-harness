@@ -30,6 +30,8 @@ MAX_STEPS = 500  # a workflow file with more steps (across its jobs) is not read
 MAX_JOBS = 200
 MAX_ENV = 200  # variables in one `env:` mapping
 MAX_NOTES = 200  # notes kept per run; the rest are counted in one last note
+UNPARSABLE = (yaml.YAMLError, RecursionError, ValueError, LookupError, TypeError, AttributeError, OverflowError)  # tags too
+_Found = tuple[str, str, str | None, tuple[str, str]]  # a CI step, as `_Gates.add` takes it
 GIT_TIMEOUT_S = 30
 WORKFLOWS = ".github/workflows"
 PIPELINES = ("azure-pipelines.yml", "azure-pipelines.yaml")
@@ -303,13 +305,17 @@ class _Gates:
         self.audit: dict | None = None  # the first CI audit step; it is no gate of any set
         self.audit_more = 0  # audit steps after the first: not proposed
         self.jobs: dict[str, str | None] = {}  # a gate's name -> the CI job it came from (None: not from a CI job)
+        self.steps: list[tuple[str, str, str]] = []  # every CI step, also one that is no gate (its `add` has no name)
         self._seen: set[tuple[str, str | None]] = set()
         self._taken = {*reserved, AUDIT}
 
-    def add(self, name: str, run: str, cwd: str | None, job: str | None = None) -> None:
+    def add(self, name: str, run: str, cwd: str | None, step: tuple[str, str] | None = None, job: str | None = None) -> None:
         if (run, cwd) in self._seen:
             return
         self._seen.add((run, cwd))
+        self.steps += [(*step, cwd or "")] if step else []  # its own name and its command as written
+        if not name:
+            return
         if name == AUDIT and _AUDIT_WORDS.search(run):
             if self.audit is None:
                 self.audit = {"run": run, **({"cwd": cwd} if cwd else {})}
@@ -470,9 +476,8 @@ def _command(remaining: str, shell: str | None, env: dict[str, str]) -> str:
     return f"{prefix} -c {shlex.quote(script)}"
 
 
-def _step_gate(label: str, step: dict, env: dict[str, str], shell: str | None, working_dir: str | None,
-               ) -> tuple[str, str, str | None] | None:
-    """(name, command, cwd) when the step is a gate, None when it is no gate; `_Skip` when it can't run as one."""
+def _step_gate(label: str, step: dict, env: dict[str, str], shell: str | None, working_dir: str | None) -> _Found | None:
+    """The step (gate name "" when it is no gate), None when it only installs; `_Skip` when it can't run as a gate."""
     run = step["run"]
     if "\0" in run:
         raise _Skip("its `run` holds a NUL byte")
@@ -490,14 +495,15 @@ def _step_gate(label: str, step: dict, env: dict[str, str], shell: str | None, w
     remaining = _without_installs(run)
     if remaining is None:
         raise _Skip("mixes install and test commands: add it by hand")
+    own = _slug(str(step.get("name") or ""))
     if _AUDIT_WORDS.search(remaining):
         if _AUDIT_REWRITES.search(remaining):
             raise _Skip("its `run` rewrites files (an audit `fix`)")
-        return AUDIT, _command(remaining, shell, env), cwd
-    if not _GATE_WORDS.search(remaining):
+        return AUDIT, _command(remaining, shell, env), cwd, (own, remaining)
+    if not remaining:
         return None
-    name = _slug(str(step.get("name") or "")) or _slug(" ".join(remaining.split()[:2])) or "gate"
-    return name, _command(remaining, shell, env), cwd
+    name = (own or _slug(" ".join(remaining.split()[:2])) or "gate") if _GATE_WORDS.search(remaining) else ""
+    return name, _command(remaining, shell, env), cwd, (own, remaining)
 
 
 def _job_gates(wf_name: str, job_id: str, job: Any, wf_env: dict[str, str], wf_run: dict, notes: list[str],
@@ -528,7 +534,7 @@ def _job_gates(wf_name: str, job_id: str, job: Any, wf_env: dict[str, str], wf_r
             gates.add(*found, job=job_label)
 
 
-def _one_step(step: Any, wf_env: dict, job_env: dict, wf_run: dict, job_run: dict) -> tuple[str, str, str | None] | None:
+def _one_step(step: Any, wf_env: dict, job_env: dict, wf_run: dict, job_run: dict) -> _Found | None:
     if not isinstance(step, dict):
         raise _Skip("the step is not a mapping")
     if "uses" in step:
@@ -555,7 +561,7 @@ def _one_step(step: Any, wf_env: dict, job_env: dict, wf_run: dict, job_run: dic
 def _workflow_gates(name: str, text: str, notes: list[str], gates: _Gates) -> None:
     try:
         wf = yaml.safe_load(text)
-    except (yaml.YAMLError, RecursionError, ValueError) as exc:
+    except UNPARSABLE as exc:
         notes.append(f"{name}: skipped, not valid YAML ({str(exc).splitlines()[0] if str(exc) else 'unreadable'})")
         return
     try:
@@ -589,9 +595,8 @@ def _expression_key(mapping: Any) -> bool:
     return isinstance(mapping, dict) and any(isinstance(k, str) and _AZURE_REFERENCE.search(k) for k in mapping)
 
 
-def _pipeline_step(step: Any) -> tuple[str, str, str | None] | None:
-    """(name, command, cwd) when an Azure Pipelines step is a gate, None when it is no gate; `_Skip` otherwise. The
-    step becomes a GitHub-shaped one and goes through `_one_step`."""
+def _pipeline_step(step: Any) -> _Found | None:
+    """`_step_gate` for an Azure Pipelines step: it becomes a GitHub-shaped one and goes through `_one_step`."""
     if not isinstance(step, dict):
         raise _Skip("the step is not a mapping")
     if "template" in step:
@@ -699,7 +704,7 @@ def _job_entries(jobs: list) -> list[tuple[str, Any]]:
 def _pipeline_gates(name: str, text: str, notes: list[str], gates: _Gates) -> None:
     try:
         pipeline = yaml.safe_load(text)
-    except (yaml.YAMLError, RecursionError, ValueError) as exc:
+    except UNPARSABLE as exc:
         notes.append(f"{name}: skipped, not valid YAML ({str(exc).splitlines()[0] if str(exc) else 'unreadable'})")
         return
     try:
@@ -736,6 +741,15 @@ def _ci_gates(src: _Source, notes: list[str], gates: _Gates) -> None:
         text = src.read(path)
         if text is not None:
             _pipeline_gates(path, text, notes, gates)
+
+
+def ci_steps(repo: Path) -> tuple[list[tuple[str, str, str]], _Source]:
+    """Every CI step read at the base branch as `(name, command, folder)` and that branch's reader. The name
+    is "" for a step with none, the command is as written without its installs, and the folder "" is the root."""
+    src = _Source(repo, _base_ref(repo, default_branch(repo)[0], []), [])
+    found = _Gates(set())
+    _ci_gates(src, src.notes, found)
+    return found.steps, src
 
 
 def _script_gates(src: _Source, notes: list[str], propose) -> None:
