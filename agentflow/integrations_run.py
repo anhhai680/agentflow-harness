@@ -12,6 +12,7 @@ import copy
 import os
 import subprocess
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -168,9 +169,24 @@ def forge_set(cfg: Config) -> bool:
     return isinstance(block, dict) and block.get("host", "auto") != "auto"
 
 
+def _hosts_now(cfg: Config, repo: Path) -> Hosts:
+    """`cfg.hosts` resolved again, as a config load resolves it: the user's connections may have changed since `cfg`
+    was loaded."""
+    def key(block: str, name: str) -> str:
+        found = cfg.merged.get(block)
+        value = found.get(name, "auto") if isinstance(found, dict) else "auto"
+        return value if isinstance(value, str) else ""
+
+    try:
+        return resolve(repo, key("forge", "host"), key("tracker", "kind"))
+    except ValueError as exc:
+        return getattr(exc, "hosts", integrations.GITHUB_ONLY)
+
+
 def setup_repo(name: str, repo: Path, cfg: Config) -> host_setup.SetupRepo:
     """What `host_setup.setup_rows` needs to know of `repo`. It reads no token; a `LayerError` propagates."""
     known, self_managed = enterprise_hosts(), gitlab_hosts()
+    cfg = replace(cfg, hosts=_hosts_now(cfg, repo))
     url = _origin_url(repo)
     return host_setup.SetupRepo(name, forge.Remote.parse(url, known, self_managed),
                                 host_setup.unknown_host(url, known, self_managed), forge_set(cfg), parked(cfg, repo))

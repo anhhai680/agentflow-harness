@@ -118,11 +118,14 @@ def test_a_new_connection_clears_the_row_at_once(add_repo, serve):
     assert integrations_of(dash)["setup"] == []
 
 
-def test_a_connection_added_with_its_switch_off_shows_as_off(add_repo, serve):
+def test_a_connection_added_with_its_switch_off_shows_as_off(add_repo, serve, monkeypatch):
     dash = serve(add_repo("api", UNKNOWN_URL))
     assert [found["state"] for found in integrations_of(dash)["setup"]] == ["unknown_host"]
     write_user(GHE_ON.format(on="false", host="git.contoso.com"))
+    loads: list[Path] = []
+    monkeypatch.setattr(repo_context, "load_stamped", loads.append)
     assert integrations_of(dash)["setup"] == [row("github_enterprise", "git.contoso.com", "fabrikam", ["api"], "off")]
+    assert loads == []  # the user route resolves the hosts again and loads no pack
 
 
 def test_one_broken_repository_hides_no_other(add_repo, serve, monkeypatch):

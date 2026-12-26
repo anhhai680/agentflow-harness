@@ -820,10 +820,8 @@ def _board_hosts(data: dict, ctx: RepoContext) -> dict:
     return data
 
 
-def _integrations(server: DashboardServer, snap: Snapshot) -> dict:
-    """`integrations_view.live_status` of `snap`'s repositories, each config first loaded again if the user file changed."""
-    for ctx in snap.repos.values():
-        server.fresh(ctx)  # `setup` reads each repository's forge from its config
+def _integrations(snap: Snapshot) -> dict:
+    """`integrations_view.live_status` of `snap`'s repositories. It loads no config."""
     return integrations_view.live_status(live_switches(), [(c.name, c.repo, c.cfg) for c in snap.repos.values()])
 
 
@@ -1082,7 +1080,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self._ctx = None
                 if self.command == "GET" and path == USER_ROUTES[0]:
                     self._json(200, {**config_edit.user_form_fields(), "rescans": self.server.workspace,
-                                     "repos": user_repos(snap), "integrations": _integrations(self.server, snap)})
+                                     "repos": user_repos(snap), "integrations": _integrations(snap)})
                 elif self.command == "GET" and path == USER_FOLDERS:
                     self._user_folders(parse_qs(parts.query, keep_blank_values=True, errors="surrogateescape"))
                 elif self.command == "POST" and path not in (USER_ROUTES[0], USER_FOLDERS):
