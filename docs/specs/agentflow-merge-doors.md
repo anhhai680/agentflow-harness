@@ -44,7 +44,8 @@ configuration or an excluded path never merges itself; the operator sees each la
 
 - **q1 — Detecting a revert (A).** Git only: a later commit on `origin/<fork_from>` whose message says
   `This reverts commit <sha>`, naming a commit the run's PR landed (squash, merge or rebase). It works on GitHub and
-  Azure Repos alike, with no host call. A fix-forward or a partial hand revert is not counted.
+  Azure Repos alike, with no host call. A fix-forward or a partial hand revert is not counted. Since GitLab L4
+  (`agentflow-issue-282.md` D24), GitLab's `This reverts merge request !N` counts too.
 - **q2 — The denominator (A).** Every merged PR of the lane's finished runs, whoever merged it (a person or the
   runner). The auto-merged ones are also shown as their own figure. A lane can earn a rate before `ci.auto_merge`
   lists it.
@@ -106,7 +107,10 @@ from them, and no message text reaches an event, a view or a prompt.
 A **revert** is any commit reachable from `origin/<fork_from>` (not only first-parent: a revert PR may be merged with a
 merge commit) committed after the oldest merge inside the horizon (§C), whose full message contains
 `This reverts commit <40 hex>` (git's own `revert` line, kept by GitHub's Revert button and by a squash of the revert
-PR). Every 40-hex sha after that phrase is read; nothing else is.
+PR), or `This reverts merge request !N` (GitLab's Revert button on a commit that landed a merge request, which names no
+sha; added by `agentflow-issue-282.md` D24, or such a revert would count as clean). Every 40-hex sha after the first
+phrase and every number of 1 to 9 digits after the second is read; nothing else is. A number reverts the run whose PR has
+it, and every commit naming it is tried against the window, since a number is known before the merge.
 
 Each counted run is then exactly one of:
 
@@ -273,8 +277,11 @@ Functions:
   3 of §A over the first-parent `log` (newest first, as git prints it); `patch_ids` maps a sha (a log commit or a
   run's `own` commit) to its `git patch-id --stable`, and a sha it lacks never matches rule 3. A run no rule matched
   has no key (`unmerged`).
-- `outcome(landed: Landed, reverts: Mapping[str, float], now: float) -> str`: as §Code style; `reverts` maps a
-  reverted sha to the earliest committer time of a revert naming it.
+- `revert_numbers(message: str) -> frozenset[int]`: every merge request number a `This reverts merge request !N` line
+  names (1 to 9 digits).
+- `outcome(landed: Landed, reverts: Mapping[str, float], now: float, by_number: Sequence[float] = ()) -> str`: as §Code
+  style; `reverts` maps a reverted sha to the earliest committer time of a revert naming it, and `by_number` holds every
+  committer time of a revert naming the run's PR number.
 - `rate(lane: str, counted: Sequence[Counted], bar: float, *, listed: bool, unknown: str = "",
   minimum: int = MIN_SETTLED) -> Rate`: the §C verdict, first that holds: `UNKNOWN` when `unknown` is set, `TOO_FEW`
   when `settled < minimum`, `OVER_BAR` when `rate > bar`, else `ELIGIBLE`. It first applies `horizon(counted)`, so

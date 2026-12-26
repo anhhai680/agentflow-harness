@@ -210,9 +210,14 @@ GitLab computes this in the background, so `UNKNOWN` right after a push is norma
 | `squash` | `squash: true` | squash allowed |
 | `rebase` | `squash: false` | the fast-forward method, and squash not required |
 
+- GitLab ignores `squash: false`: the merge call can turn a squash on, never off. So with `merge` or `rebase`, an MR that
+  GitLab would squash (a project default, or a person's tick) isn't merged either (D44).
 - agentflow never calls GitLab's rebase endpoint: it would rewrite the branch and unpin the sha. A branch that is behind
   goes through the existing sync, which merges the target in.
-- A project that uses merge trains is never auto-merged, because a direct merge would skip the train.
+- A project that uses merge trains is never auto-merged, because a direct merge would skip the train. D37 says how a
+  missing setting is read.
+- When the settings fit and GitLab still refuses, the run stops as `merge_failed` (D38).
+- The runner sends the commit messages itself (D40).
 - **When the settings don't fit, the run doesn't stop (D14).** It finishes with the MR ready for review and records
   `auto_merge_skipped` with the reason `project_settings` or `merge_train`.
 - The runner polls until `state: merged`, within `ci.timeout_min`; running out of time is `MergeTimeout`.
@@ -283,7 +288,7 @@ For each repository on a GitLab forge or tracker, in this order. A failure in th
 | `gitlab project` | the project can't be seen, the role is below Developer, or MRs (or issues) are disabled |
 | `gitlab version` | **warns** below 15.6, the release that added `detailed_merge_status` |
 | `gitlab git auth` | `git ls-remote origin HEAD` fails |
-| `gitlab merge settings` | with `ci.auto_merge`: the project's method, squash setting or merge trains don't fit section 4 |
+| `gitlab merge settings` | with `ci.auto_merge`: the project's method, squash setting or merge trains don't fit section 4; **warns** when `merge` or `rebase` meets a project that turns squash on by default (D44) |
 | `gitlab ci config` | **warns** when the project's CI file path is one the `verify.ci_paths` floor doesn't cover |
 
 No row writes anything to GitLab.
@@ -469,6 +474,12 @@ here (D19). Check 1 needs GitLab Premium. Each check has a safe fallback, so non
 **Result (2026-12-25): none of the four was run.** L3 is built on the fallbacks (D29). A check run later can only loosen
 one, and its result is recorded here.
 
+### Checks by hand (L4)
+
+**None was run (2026-12-25).** L4 is built on the fake server's tests (D43). The list is in `agentflow-issue-282.md`, "Checks
+by hand": the settings reply on Free and Premium, one merge per method, a merge-train project, how squash behaves, and a
+token that may not merge. A result is recorded here.
+
 ## Boundaries
 
 - **Always:**
@@ -560,10 +571,19 @@ one, and its result is recorded here.
 | D34 | With `verify.evidence: ci`, an optional manual job named in `verify.ci_checks` counts as required (developer, 2026-12-25). |
 | D35 | With `verify.evidence: ci`, a commit status never meets a name in `verify.ci_checks`, unlike on GitHub and Azure. It still has to pass before the MR is ready (developer, 2026-12-25). |
 | D36 | An MR with commit statuses but no head pipeline passes only after `ci.appear_min` (developer, 2026-12-25). |
+| D37 | A settings reply without `merge_trains_enabled` means no merge train, but only when the merge method and the squash option are readable. A value that isn't true or false is an `unknown` skip (developer, 2026-12-25). |
+| D38 | When the settings fit and GitLab still refuses the merge, the run stops as `merge_failed` with the likely cause. The MR and the settings are read again first, and a moved head, a mismatch or a merge train found then is a skip (developer, 2026-12-25). |
+| D39 | Before a merge, a pipeline GitLab still reports as running is waited out for at most `ci.timeout_min`, then stops the run as `ci_failed`. An `UNKNOWN` state gets a few short tries, then is a skip (developer, 2026-12-25). |
+| D40 | The runner sends `<MR title> (!N)` and the commit trailer for every commit GitLab will create, and nothing for `rebase`. This overrides the project's templates (developer, 2026-12-25). |
+| D41 | Only the project's own merge settings are checked. A branch rule's squash option is a documented limit (developer, 2026-12-25). |
+| D42 | Only an MR merged into `project.fork_from` counts as merged, as on Azure (developer, 2026-12-25). |
+| D43 | L4 ships on the fake server's tests, with its checks by hand listed as not run (developer, 2026-12-25). |
+| D44 | GitLab ignores `squash: false`, so with `ci.merge_method: merge` or `rebase` an MR that GitLab would squash isn't merged. It is left ready with a `project_settings` skip, and nothing is written to the MR to turn squash off. This narrows the table in section 4 (developer, 2026-12-25). |
 
 D20–D22 come from the macOS and Windows review on 2026-12-23, after the first approval; the developer approved them the
 same day. D23–D25 answer the idea questions of L1 (`agentflow-issue-279.md`), D26–D28 those of L2
-(`agentflow-issue-280.md`), and D29–D36 those of L3 (`agentflow-issue-281.md`, D35–D36 from its API review).
+(`agentflow-issue-280.md`), D29–D36 those of L3 (`agentflow-issue-281.md`, D35–D36 from its API review), and D37–D44 those of
+L4 (`agentflow-issue-282.md`, which records D44 as its D32).
 
 D3–D19 were put to the developer with a recommendation, and each was accepted (grilling, 2026-12-23).
 

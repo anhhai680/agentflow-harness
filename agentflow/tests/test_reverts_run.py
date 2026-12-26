@@ -114,6 +114,49 @@ def test_squash_reverted_after_window_is_clean(tmp_git, finished):
     assert (got.all.merged, got.all.settled, got.all.reverted) == (1, 1, 0)
 
 
+GITLAB_REVERT = 'Revert "Fix it (!5)"\n\nThis reverts merge request !{}'  # what GitLab's Revert button writes
+
+
+@pytest.mark.parametrize(
+    ("number", "days", "reverted"), [(5, 3, 1), (5, 31, 0), (6, 3, 0), (55, 3, 0)]
+)
+def test_squash_reverted_by_merge_request_number(tmp_git, finished, number, days, reverted):
+    run, _ = squash(tmp_git, T0, T0 + DAY, 5)
+    commit(tmp_git, T0 + DAY + days * DAY, "r.txt", GITLAB_REVERT.format(number))
+    publish(tmp_git)
+    finished.append(run)
+    got = reverts_run.rates(tmp_git, cfg(), at(T0 + 41 * DAY), ["bug"])["bug"]
+    assert (got.all.merged, got.all.settled, got.all.reverted) == (1, 1, reverted)
+
+
+@pytest.mark.parametrize("real_revert", [True, False])
+def test_revert_by_number_before_the_merge_hides_nothing(tmp_git, finished, real_revert):
+    commit(tmp_git, T0 + HOUR, "early.txt", GITLAB_REVERT.format(5))  # the number is guessable before the merge
+    run, _ = squash(tmp_git, T0, T0 + DAY, 5)
+    if real_revert:
+        commit(tmp_git, T0 + 4 * DAY, "r.txt", GITLAB_REVERT.format(5))
+    publish(tmp_git)
+    finished.append(run)
+    got = reverts_run.rates(tmp_git, cfg(), at(T0 + 41 * DAY), ["bug"])["bug"]
+    assert (got.all.merged, got.all.reverted) == (1, int(real_revert))
+
+
+def test_merge_commit_reverted_by_merge_request_number_on_a_second_parent(tmp_git, finished):
+    G(tmp_git, T0, "checkout", "-q", "-b", "feat5")
+    f1 = commit(tmp_git, T0, "f1.txt", "feature work")
+    G(tmp_git, T0, "checkout", "-q", "main")
+    G(tmp_git, T0 + DAY, "merge", "--no-ff", "-q", "feat5", "-m", "Merge branch feat5")
+    G(tmp_git, T0 + 2 * DAY, "checkout", "-q", "-b", "revert-x")
+    revert = commit(tmp_git, T0 + 3 * DAY, "r.txt", GITLAB_REVERT.format(5))
+    G(tmp_git, T0, "checkout", "-q", "main")
+    G(tmp_git, T0 + 4 * DAY, "merge", "--no-ff", "-q", "revert-x", "-m", "Merge the revert")
+    publish(tmp_git)
+    assert revert not in G(tmp_git, T0, "log", "--first-parent", "--format=%H").split()
+    finished.append(fake_run("run5", 5, T0, [f1]))
+    got = reverts_run.rates(tmp_git, cfg(), at(T0 + 41 * DAY), ["bug"])["bug"]
+    assert (got.all.merged, got.all.settled, got.all.reverted) == (1, 1, 1)
+
+
 def test_merge_commit_reverted_with_m1(tmp_git, finished):
     G(tmp_git, T0, "checkout", "-q", "-b", "feat6")
     f1 = commit(tmp_git, T0, "f1.txt", "feature work")

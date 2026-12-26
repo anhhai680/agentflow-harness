@@ -392,7 +392,7 @@ print("RESULT", status, "agentflow.forge_github" in sys.modules)
 
 
 @pytest.mark.parametrize("review", [False, True])
-def test_never_merges_even_when_listed(flow_repo, monkeypatch, served, review):
+def test_a_listed_lane_loads_no_github_module(flow_repo, monkeypatch, served, review):
     gitlab_fixture.setup(flow_repo, monkeypatch, served,
                          patch={"ci": {"auto_merge": ["feature"]}, "vuln": {"dependency_review": review}})
 
@@ -413,7 +413,9 @@ def test_never_merges_even_when_listed(flow_repo, monkeypatch, served, review):
     run.refresh()
     assert_ready(served)
     assert flow_repo.events(run, "ci_watching")
-    assert not flow_repo.events(run, "pr_merged") and not flow_repo.events(run, "auto_merge_skipped")
+    # the child has no settled merged PRs of its own, so the merge stops at the `revert_rate` door
+    [skip] = flow_repo.events(run, "auto_merge_skipped")
+    assert skip["reason"] == "revert_rate" and not flow_repo.events(run, "pr_merged")
     assert not [r for r in served.requests if r["path"].endswith("/merge")]
     assert not gitlab_fixture.gh_log(flow_repo).exists()
 

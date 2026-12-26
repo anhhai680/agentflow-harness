@@ -4,8 +4,8 @@ reads no file, no clock, runs no process and no `git`.
 It works on plain records: `RunPr` (what a finished run's log says about its pull request), `Commit` (one commit of the
 base branch's log, untrusted text) and a map of `git patch-id --stable` values. `land` finds which commit of the log
 landed each run's PR, `outcome` judges one landed PR against the reverts git found, and `rate` turns the outcomes of a
-lane into a `Rate` and a verdict. A commit's message is read for a PR number and 40-hex shas only. `reverts_run` reads
-git and acts on what these rules decide.
+lane into a `Rate` and a verdict. A commit's message is read for a PR number and 40-hex shas only: a revert names a
+sha, or the number of the merge request it reverts. `reverts_run` reads git and acts on what these rules decide.
 """
 
 from __future__ import annotations
@@ -34,6 +34,8 @@ UNREADABLE = "unreadable"
 CUT = "cut"
 
 REVERT_LINE = re.compile(r"This reverts commit ([0-9a-f]{40})")
+# GitLab's Revert button on a commit that landed a merge request names the MR and no sha (this project's `!N` only)
+REVERT_MR = re.compile(r"This reverts merge request !([0-9]{1,9})(?![0-9])")
 
 _NUMBER = re.compile(r"[0-9]{1,9}")
 _SUBJECT_FORMS = (  # rule 2's four forms, each anchored; the first group is the PR number
@@ -131,6 +133,13 @@ def revert_shas(message: str) -> frozenset[str]:
     return frozenset(REVERT_LINE.findall(message))
 
 
+def revert_numbers(message: str) -> frozenset[int]:
+    """Every merge request number a `This reverts merge request !N` line names."""
+    if not isinstance(message, str):
+        return frozenset()
+    return frozenset(int(n) for n in REVERT_MR.findall(message))
+
+
 def land(runs: Sequence[RunPr], log: Sequence[Commit], patch_ids: Mapping[str, str]) -> dict[str, Landed]:
     """Rules 1 to 3 over the first-parent `log`. A run no rule matched has no key (unmerged)."""
     matched: dict[str, list[Commit]] = {}  # run id -> the commits that landed it
@@ -171,10 +180,12 @@ def _own_ids(run: RunPr, patch_ids: Mapping[str, str]) -> frozenset[str]:
     return frozenset(patch_ids[s] for s in run.own if s in patch_ids)
 
 
-def outcome(landed: Landed, reverts: Mapping[str, float], now: float) -> str:
-    """REVERTED, CLEAN or PENDING: `reverts` maps a reverted sha to its revert's committer time."""
+def outcome(landed: Landed, reverts: Mapping[str, float], now: float, by_number: Sequence[float] = ()) -> str:
+    """REVERTED, CLEAN or PENDING: `reverts` maps a reverted sha to its revert's committer time, and `by_number` holds
+    the committer time of every commit that reverts the run's merge request by its number."""
     window = WINDOW_DAYS * _DAY_S
-    if any(0 <= reverts[s] - landed.merge_ts <= window for s in landed.shas if s in reverts):
+    times = [reverts[s] for s in landed.shas if s in reverts] + list(by_number)
+    if any(0 <= t - landed.merge_ts <= window for t in times):
         return REVERTED
     return CLEAN if now - landed.merge_ts >= window else PENDING
 

@@ -4,11 +4,14 @@ value."""
 
 from __future__ import annotations
 
+import time
 from collections.abc import Sequence
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from agentflow import forge as forges
 from agentflow import integrations
+from agentflow.flow_control import halted
 from agentflow.hitl import raise_hitl
 from agentflow.pr_ci_lines import _inline
 from agentflow.repo_context import HOST_LABELS
@@ -18,6 +21,11 @@ if TYPE_CHECKING:
     from agentflow.state import Run
 
 MANUAL_STOP = "ci_manual_job"  # only a person settles it (`config.NEVER_RESOLVED`, raised `human_only`)
+# what the merge says on GitLab where the other hosts' words don't fit (issue-282, C8)
+STATE_UNREAD = "{host}'s merge state could not be read: {error}"
+STILL_RUNNING = "CI did not settle within {minutes} minutes: {host} still reports a running pipeline for {sha}."
+FAILED_UNSEEN = "{host} says the pipeline of {sha} failed, but the CI watch finds nothing failed."
+MERGE_LATE = "{url} did not complete within {minutes} minutes: {host} may still finish it."
 
 
 def host_name(forge: str) -> str:
@@ -71,11 +79,13 @@ def _manual_text(waiting: Sequence[tuple[forges.ManualJob, str]]) -> str:
 
 
 class CIGitLabLane:
-    """`_note_manual`, `_seen_manual`, `_manual_wait`, `_note_allowed` and `_awaits_pipeline` for `ci_lane.CILane`;
-    relies on its `cfg`, `run`, `_forge`, `_pushed_sha` and `_needs_evidence`."""
+    """`_merged_since_ready`, `_settled_on_gitlab`, `_note_manual`, `_seen_manual`, `_manual_wait`, `_note_allowed` and
+    `_awaits_pipeline` for `ci_lane.CILane`; relies on its `cfg`, `run`, `worktree`, `_forge`, `_pushed_sha`,
+    `_needs_evidence`, `_merge_state` and `_ci_stop`."""
 
     cfg: Config
     run: Run
+    worktree: Path
     _manual_last: frozenset[tuple[int, str]] = frozenset()  # the manual jobs the poll just before waited for
 
     if TYPE_CHECKING:
@@ -86,8 +96,41 @@ class CIGitLabLane:
 
         def _needs_evidence(self, sha: str) -> bool: ...
 
+        def _merge_state(self, url: str) -> forges.MergeState: ...
+
+        def _ci_stop(self, key: str, summary: str) -> str: ...
+
     def _on_gitlab(self) -> bool:
         return self.cfg.hosts.forge in integrations.GITLAB_KINDS
+
+    def _merged_since_ready(self, url: str) -> bool:
+        """True when this run marked the merge request ready before and it is merged now, by an earlier pass or by a
+        person. GitLab refuses to ready it again, and there is nothing to ready: `_auto_merge` judges it."""
+        if not self._on_gitlab() or not any(e["type"] == "pr_marked_ready" for e in self.run.events.read()):
+            return False
+        try:
+            return self._forge().pr_merge_state(self.worktree, url).state == "MERGED"
+        except forges.HostError:
+            return False
+
+    def _settled_on_gitlab(self, key: str, url: str) -> forges.MergeState | None:
+        """The merge state to decide on. While the merge request is open, `PENDING` and still at the pushed commit, it is
+        read again every `ci.poll_s` seconds, for at most `ci.timeout_min` minutes; still pending then is the `ci_failed`
+        stop and `None`. A pause or a cancel meanwhile is `None` too. Raises `HostError`."""
+        poll, limit = float(self.cfg.ci["poll_s"]), float(self.cfg.ci["timeout_min"]) * 60
+        started = time.monotonic()
+        while True:
+            state = self._merge_state(url)
+            if state.state != "OPEN" or state.merge_state != "PENDING" or state.head != self._pushed_sha():
+                return state
+            if time.monotonic() - started >= limit:
+                self._ci_stop(key, STILL_RUNNING.format(minutes=self.cfg.ci["timeout_min"], sha=self._pushed_sha()[:12],
+                                                        host=host_name(self.cfg.hosts.forge)))
+                return None
+            time.sleep(poll)
+            self.run.refresh()
+            if halted(self.run.state["status"]):
+                return None
 
     def _note_manual(self, key: str, checks: Sequence[forges.Check]) -> None:
         """Record the unstarted manual jobs the log doesn't hold yet (`ci_manual_seen`, one event per pipeline). A job

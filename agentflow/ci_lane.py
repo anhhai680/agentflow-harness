@@ -45,10 +45,10 @@ the non-check policies are recorded as `ci_policies` once per change, `checks_at
 pull request published with a `[WIP]` title (`ci_wip_published`) is marked ready with its own title back. There is no
 dependency review there.
 
-On GitLab the same loop watches the merge request's head pipeline (issue-281), and never
-merges. The head is always checked against the pushed sha, a pipeline that does not count is no checks yet
-(`ChecksNotReady`), commit statuses alone pass only after `ci.appear_min`, and failures a job is allowed are recorded
-(`ci_gitlab_lane`). There is no dependency review there either.
+On GitLab the same loop watches the merge request's head pipeline (issue-281). The head is always checked against the
+pushed sha, a pipeline that does not count is no checks yet (`ChecksNotReady`), commit statuses alone pass only after
+`ci.appear_min`, and failures a job is allowed are recorded (`ci_gitlab_lane`). A listed lane then merges, or `merge`
+leaves the merge request ready for a person (`forge.MergeSkipped`). There is no dependency review there either.
 """
 
 from __future__ import annotations
@@ -64,7 +64,8 @@ from typing import TYPE_CHECKING, Literal
 from agentflow import auto_merge, azure_checks, claim_sync, forge, overlays
 from agentflow.autonomy import AUTO_BY
 from agentflow.ci_evidence import EVIDENCE_GATE_SET, Judgement, ci_paths_changed, effective_ci_paths, judge, left_to_ci
-from agentflow.ci_gitlab_lane import CIGitLabLane, host_name, job_word, none_yet
+from agentflow.ci_gitlab_lane import (FAILED_UNSEEN, MERGE_LATE, STATE_UNREAD, CIGitLabLane, host_name, job_word,
+                                      none_yet)
 from agentflow.ci_target import target_red_note
 from agentflow.config import PR_SYNC_PIPELINE, Config, Phase, Step
 from agentflow.conformance import probe_before_push, recheck, satisfied_by_ci
@@ -130,7 +131,7 @@ class CILane(CIGitLabLane):
         link(self.run, self.cfg)  # a link that failed at `finish` gets another try; a no-op once `issue_linked` is logged
         ready = [i for i, e in enumerate(events) if e["type"] == "pr_marked_ready"]
         lane = str(self.run.state.get("pipeline") or "")
-        merges = not self._on_gitlab() and auto_merge.listed(self.cfg, lane)  # GitLab: never (issue-281, Design §9)
+        merges = auto_merge.listed(self.cfg, lane)
         if ready and not (
             merges and not any(e["type"] in ("pr_merged", "auto_merge_skipped") for e in events[ready[-1] :])
         ):
@@ -233,10 +234,9 @@ class CILane(CIGitLabLane):
         return shas[-1] if shas else ""
 
     def _stale_head(self, url: str) -> str:
-        """Why the checks cannot be read yet ("" when they can): for an early draft, for a pull request `finish` updated
-        after a person's commits were accepted (`commits_accepted`), the auto-merge synced (`auto_merge_synced`) or the
-        watch synced because it conflicted (`ci_synced`), and always on GitLab. The host's head for it must be the sha
-        the runner pushed last, or its checks may still be an older push's, and a pass for that head never counts."""
+        """Why the checks cannot be read yet ("" when they can): for an early draft, a pull request updated after a
+        person's commits were accepted (`commits_accepted`) or synced by the auto-merge (`auto_merge_synced`) or the
+        watch (`ci_synced`), and always on GitLab. A host head other than the sha pushed last never counts."""
         pushed_again = any(e["type"] in ("commits_accepted", "auto_merge_synced", "ci_synced")
                            for e in self.run.events.read())
         if not (self._early or pushed_again or self._on_gitlab()):
@@ -636,8 +636,9 @@ class CILane(CIGitLabLane):
             else:
                 host.mark_ready(self.worktree, url)
         except HostError as exc:
-            self._ci_raise("blocked", key, f"CI passed, but {url} could not be marked ready: {exc}")
-            return "stopped"
+            if not self._merged_since_ready(url):  # GitLab only: a merged one is `_auto_merge`'s to judge
+                self._ci_raise("blocked", key, f"CI passed, but {url} could not be marked ready: {exc}")
+                return "stopped"
         if not any(e["type"] == "pr_marked_ready" for e in self.run.events.read()):
             self.run.emit("pr_marked_ready", by=AUTO_BY, url=url, key=key)
         self._record_policies(key, url)  # what the reviewers' policies say now that the pull request is out of draft
@@ -668,9 +669,10 @@ class CILane(CIGitLabLane):
         try:
             state = self._settled_state(key, url)
         except HostError as exc:
-            host = "Azure Repos'" if self._on_azure() else "GitHub's"
-            return self._merge_skip(key, "unknown", f"{host} merge state could not be read: {exc}")
-        if state is None:  # Azure's policies were still evaluating at `ci.timeout_min`: the stop is raised
+            host = "Azure Repos" if self._on_azure() else host_name(self.cfg.hosts.forge)
+            unread = STATE_UNREAD.format(host=host, error=exc).replace("Repos's", "Repos'", 1)  # as Azure's read before
+            return self._merge_skip(key, "unknown", unread)
+        if state is None:  # still unsettled at `ci.timeout_min` (the stop is raised), or paused or cancelled meanwhile
             return "stopped"
         action = auto_merge.pre_merge(state, base_contained(self.worktree, self.cfg.project.fork_from, sha))
         if action.kind == "skip" and action.reason == "closed":  # merged or closed by a person: no merge, no sync
@@ -694,6 +696,10 @@ class CILane(CIGitLabLane):
         try:
             self._forge().merge(self.worktree, url, sha, method, state.title, state.number,
                                 self.cfg.project.commit_trailer, transition=self._transition())
+        except forge.MergeSkipped as exc:  # GitLab: left ready for a person, not a stop (issue-282, C1)
+            if (exc.reason, str(exc)) == ("closed", "MERGED"):
+                claim_sync.release_merged(self.cfg, Path(self.run.repo), fetch=True)
+            return self._merge_skip(key, exc.reason, str(exc))
         except HostError as exc:
             return self._merge_refused(key, url, sha, exc)
         self._after_merge(key, url, sha)
@@ -704,8 +710,9 @@ class CILane(CIGitLabLane):
         watch already ran for this very `sha` with no round since and the policies still failed (D8), which is a
         `blocked` stop: no second `auto_merge_waiting` is recorded."""
         if self._wait_guard(key, sha):
-            self._ci_raise("blocked", key, f"{POLICIES_SAY} {sha[:12]} failed or is still running, but the CI watch "
-                                           "finds none.")
+            gitlab = FAILED_UNSEEN.format(host=host_name(self.cfg.hosts.forge), sha=sha[:12])
+            azure = f"{POLICIES_SAY} {sha[:12]} failed or is still running, but the CI watch finds none."
+            self._ci_raise("blocked", key, gitlab if self._on_gitlab() else azure)
             return "stopped"
         self.run.emit("auto_merge_waiting", key=key, sha=sha, reason=reason)
         return "wait"
@@ -729,10 +736,9 @@ class CILane(CIGitLabLane):
 
     def _merge_refused(self, key: str, url: str, sha: str, error: HostError) -> MergeOutcome:
         """The merge failed. A head the host now has other than the pushed one means a person pushed since the merge
-        state was read (`--match-head-commit` on GitHub, `lastMergeSourceCommit` on Azure Repos refused it): the pull
-        request stays ready, never merged, never watched again. Any other failure is a `merge_failed` stop; an approve
-        re-enters the wait loop for one more try, and a second failure is a new stop. A completion Azure accepted and
-        never finished is withdrawn first (`merge_cancelled`)."""
+        state was read (each host's merge call names the head and refuses another): the pull request stays ready, never
+        merged, never watched again. Any other failure is a `merge_failed` stop; an approve re-enters the wait loop for
+        one more try, and a second failure is a new stop. A timeout is recorded first (`merge_cancelled`)."""
         timeout = error if isinstance(error, forge.MergeTimeout) else None
         if timeout is not None:
             self.run.emit("merge_cancelled", key=key, url=url, sha=sha, cancelled=timeout.cancelled)
@@ -745,8 +751,10 @@ class CILane(CIGitLabLane):
             return self._merge_skip(key, "head_moved", head)
         if timeout is not None:
             late = f"{url} did not complete within {self.cfg.ci['timeout_min']} minutes"
-            self._ci_raise("merge_failed", key, f"{late}; the completion was withdrawn." if timeout.cancelled
-                           else f"{late}, and the completion could not be withdrawn: Azure may still complete it.")
+            gitlab = MERGE_LATE.format(url=url, minutes=self.cfg.ci["timeout_min"], host=host_name(self.cfg.hosts.forge))
+            azure = f"{late}; the completion was withdrawn." if timeout.cancelled else (
+                f"{late}, and the completion could not be withdrawn: Azure may still complete it.")
+            self._ci_raise("merge_failed", key, gitlab if self._on_gitlab() else azure)
             return "stopped"
         method = auto_merge.method(self.cfg)
         self._ci_raise("merge_failed", key, f"{url} could not be merged ({method}): {str(error)[:EVENT_EXTRA_MAX]}")
@@ -774,9 +782,10 @@ class CILane(CIGitLabLane):
         return state
 
     def _settled_state(self, key: str, url: str) -> MergeState | None:
-        """The merge state to decide on. On Azure Repos the policies are read again every `ci.poll_s` seconds while the
-        pull request is open and some evaluation is still `PENDING`, for at most `ci.timeout_min` minutes; still pending
-        then is the `ci_failed` stop and `None`. On GitHub it is one `_merge_state` read. Raises `HostError`."""
+        """The merge state to decide on. Azure Repos and GitLab (`_settled_on_gitlab`) wait out a `PENDING` one, up to
+        `ci.timeout_min`, then raise `ci_failed`: that, a pause or a cancel is `None`. Raises `HostError`."""
+        if self._on_gitlab():
+            return self._settled_on_gitlab(key, url)
         if not self._on_azure():
             return self._merge_state(url)
         poll, limit = float(self.cfg.ci["poll_s"]), float(self.cfg.ci["timeout_min"]) * 60

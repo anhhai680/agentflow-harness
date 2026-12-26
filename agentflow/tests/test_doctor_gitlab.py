@@ -698,3 +698,77 @@ def test_no_gitlab_ci_row_on_another_forge(tmp_cfg, repo, fake):
     write_user(gitlab={"enabled": True, "connections": [CONNECTIONS["gitlab"]]})
     assert CI_ROW not in [c.name for c in run_checks(load(tmp_cfg), repo)]
     assert fake.requests == []
+
+
+MERGE_ROW = "gitlab merge settings"
+MERGE_NAMES = [*NAMES[:-1], MERGE_ROW, NAMES[-1]]
+SETTINGS = {"merge_method": "merge", "squash_option": "default_off", "merge_trains_enabled": False}
+
+
+def merge_row(tmp_cfg, repo: Path, fake, reply: object, method: str = "squash", code: int = 200) -> Check:
+    """The `gitlab merge settings` row of a pack that merges the `feature` lane with `method`, when the read of the
+    project that it makes is answered with `code` and `reply`."""
+    def patch(data: dict) -> None:
+        patch_pack(data)
+        data["ci"] = {**data.get("ci", {}), "auto_merge": ["feature"], "merge_method": method}
+
+    green(fake)
+    fake._replies.pop(("GET", PROJECT))
+    fake.reply("GET", PROJECT, 200, access(30))  # what `gitlab project` reads first
+    fake.reply("GET", PROJECT, code, reply)
+    fake.reply("GET", PROJECT, 200, {"ci_config_path": None})  # what `gitlab ci config` reads last
+    origin(repo, "https://gitlab.com/fabrikam/api.git")
+    gitlab_user("gitlab")
+    rows = [c for c in run_checks(load_config(tmp_cfg(patch)), repo) if c.name.startswith("gitlab ")]
+    assert [r.name for r in rows] == MERGE_NAMES  # between `gitlab git auth` and `gitlab ci config`
+    assert {request["method"] for request in fake.requests} == {"GET"}
+    assert "GL-SENTINEL-TOKEN-4b1e" not in repr(rows)
+    return rows[MERGE_NAMES.index(MERGE_ROW)]
+
+
+@pytest.mark.parametrize("method, theirs", [("merge", "merge"), ("squash", "merge"), ("rebase", "ff")])
+def test_merge_settings_that_fit(method, theirs, tmp_cfg, repo, fake):
+    row = merge_row(tmp_cfg, repo, fake, {**SETTINGS, "merge_method": theirs}, method)
+    assert (row.status, row.detail) == ("ok", f"the project's settings fit `ci.merge_method: {method}`")
+
+
+@pytest.mark.parametrize("change, method, detail, names", [
+    ({"merge_method": "ff"}, "merge",
+     "the project's `merge_method` is `ff`, which `ci.merge_method: merge` can't use",
+     ["`merge_method`", "`ci.merge_method`"]),
+    ({"merge_trains_enabled": True}, "squash", "the project uses merge trains (`merge_trains_enabled: true`)",
+     ["`merge_trains_enabled`", "`ci.merge_method`"]),
+])
+def test_merge_settings_that_do_not_fit(change, method, detail, names, tmp_cfg, repo, fake):
+    row = merge_row(tmp_cfg, repo, fake, {**SETTINGS, **change}, method)
+    assert (row.status, row.detail) == ("warn", detail)
+    assert all(name in row.fix for name in names)
+
+
+@pytest.mark.parametrize("method, theirs", [("merge", "merge"), ("rebase", "ff")])
+def test_merge_settings_that_squash_by_default(method, theirs, tmp_cfg, repo, fake):
+    reply = {**SETTINGS, "merge_method": theirs, "squash_option": "default_on"}
+    row = merge_row(tmp_cfg, repo, fake, reply, method)
+    assert row.status == "warn"
+    assert "set to squash" in row.detail and "left for a person" in row.detail
+    assert "`squash_option`" in row.fix and "`ci.merge_method: squash`" in row.fix
+
+
+def test_squash_by_default_fits_a_squash(tmp_cfg, repo, fake):
+    assert merge_row(tmp_cfg, repo, fake, {**SETTINGS, "squash_option": "default_on"}).status == "ok"
+
+
+@pytest.mark.parametrize("reply", [{}, [], {**SETTINGS, "squash_option": "evil"}])
+def test_merge_settings_that_cannot_be_read(reply, tmp_cfg, repo, fake):
+    row = merge_row(tmp_cfg, repo, fake, reply)
+    assert (row.status, row.detail) == ("warn", "couldn't read the merge settings")
+    assert row.fix and "evil" not in repr(row)
+
+
+@pytest.mark.parametrize("code, kind", [
+    (401, "auth"), (403, "forbidden"), (404, "not_found"), (429, "throttled"), (503, "server"), (418, "refused"),
+])
+def test_merge_settings_errors_only_warn(code, kind, tmp_cfg, repo, fake):
+    row = merge_row(tmp_cfg, repo, fake, {}, code=code)
+    assert (row.status, row.detail) == ("warn", gitlab_http.MESSAGES[kind])
+    assert row.fix

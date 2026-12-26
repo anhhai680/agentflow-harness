@@ -50,14 +50,19 @@ def clean(cfg: Config, repo: Path, run: Run, trigger: str, read_gh: bool) -> str
         return wc.ERROR
 
 
+def _other_gitlab(cfg: Config, run: Run) -> bool:
+    """Whether the run's forge and the pack's differ and one of them is GitLab: the pack's GitLab connection is not
+    asked about another host's pull request, nor another host about a merge request."""
+    forges = {cfg.hosts.forge, config_trust.run_hosts(run).forge}
+    return len(forges) > 1 and not forges.isdisjoint(integrations.GITLAB_KINDS)
+
+
 def _candidate(cfg: Config, run: Run) -> bool:
-    """Whether the run is one whose worktree this cleanup may look at. A GitLab run, or any run under a GitLab pack,
-    keeps its worktree."""
+    """Whether the run is one whose worktree this cleanup may look at."""
     state = run.state
     return bool(
         cfg.project.cleanup_worktree_on_merge
-        and cfg.hosts.forge not in integrations.GITLAB_KINDS
-        and config_trust.run_hosts(run).forge not in integrations.GITLAB_KINDS
+        and not _other_gitlab(cfg, run)
         and state.get("pipeline") not in ENGINE_PIPELINES
         and state.get("status") == "done"
         and state.get("pr_url")

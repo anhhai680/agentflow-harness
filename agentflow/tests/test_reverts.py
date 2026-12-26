@@ -149,6 +149,28 @@ def test_outcome_window_edges():
     assert reverts.outcome(landed, {"b" * 40: t + DAY}, t + 40 * DAY) == CLEAN
 
 
+def test_revert_numbers():
+    # GitLab's Revert button on a commit that landed a merge request: the whole message
+    assert reverts.revert_numbers('Revert "Fix it"\n\nThis reverts merge request !5') == {5}
+    squashed = "Revert both\n\nThis reverts merge request !5\n\nThis reverts merge request !123456789.\n"
+    assert reverts.revert_numbers(squashed) == {5, 123456789}
+    assert reverts.revert_numbers("This reverts merge request group/project!5") == frozenset()
+    assert reverts.revert_numbers("This reverts merge request !1234567890") == frozenset()
+    assert reverts.revert_numbers("This reverts merge request #5") == frozenset()
+    assert reverts.revert_numbers(None) == frozenset()
+
+
+def test_outcome_by_number_window_edges():
+    t = 1_000_000.0
+    landed = Landed("r", t, frozenset({"a" * 40}), False)
+    assert reverts.outcome(landed, {}, t + 40 * DAY, [t + 30 * DAY]) == REVERTED
+    assert reverts.outcome(landed, {}, t + 40 * DAY, [t]) == REVERTED
+    assert reverts.outcome(landed, {}, t + 40 * DAY, [t + 31 * DAY]) == CLEAN
+    assert reverts.outcome(landed, {}, t + 40 * DAY, [t - 1]) == CLEAN
+    # any one time inside the window counts, whatever the others are
+    assert reverts.outcome(landed, {}, t + 10 * DAY, [t - 1, t + 5 * DAY]) == REVERTED
+
+
 def test_rate_verdicts():
     def verdict(**kw):
         return reverts.rate("bug", counted(**kw), 0.05, listed=True)
