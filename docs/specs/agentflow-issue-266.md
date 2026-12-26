@@ -25,7 +25,8 @@ The runner decides, in this order. "Root manifest" is the `package.json` in the 
 |---|---|---|
 | 1 | `vuln.transitive_pin: off`, or the ecosystem is not `npm` | no check, no obligation |
 | 2 | The root manifest at the fork commit lists the package in one of its four dependency fields | direct: no check, no obligation |
-| 3 | `vuln_bump.assess` calls the bump major | **shape only**: no pin required and no obligation (D2) |
+| 2a | A consolidation: `vuln_bump.assess` calls the bump major, the method is `override`, and `locked_versions` spans more than one major line | **required** (D2) |
+| 3 | `vuln_bump.assess` calls the bump major otherwise | **shape only**: no pin required and no obligation (D2) |
 | 4 | The label is `minor`, and both versions parse and differ in major or minor | **not required**: an existing entry is still checked |
 | 5 | Anything else | **required** |
 
@@ -49,8 +50,8 @@ What is checked in each mode:
 | # | Decision |
 |---|---|
 | D1 | The proposal is approved. This spec links to it and records only the answers. (q1) |
-| D2 | On the major path the lane's existing decision wins: no pin and no obligation. `advisory_green` also checks the shape of any existing entry for the package, and stops for a human when it is a range, tag, URL or alias. (q2) |
-| D3 | The triage reports the versions of the package in the lockfile. When they span more than one major line it asks a human, because a bare `resolutions` entry forces every copy to one version. The runner's rule does not change. (q3) |
+| D2 | On the major path the lane's existing decision wins: no pin and no obligation. `advisory_green` also checks the shape of any existing entry for the package, and stops for a human when it is a range, tag, URL or alias. (q2) **Changed by issue 299:** one major bump does require the pin, a consolidation (method `override`, `locked_versions` in more than one major line), because only that one entry delivers it. It takes the major path, and the check runs there under the required rule, with its obligation. |
+| D3 | The triage reports the versions of the package in the lockfile. A bare `resolutions` entry forces every copy to one version, and no pin per major line can pass the check. **Changed by issue 299** (it asked a human whenever the versions spanned more than one major line): when more than one of those lines is vulnerable, the triage does not ask, and consolidates every copy on the highest patched version, never below a locked one (`bump: major`, `method: override`). When only one is vulnerable it still asks a human, and offers only answers the check accepts: consolidate the same way, or leave the package to a person. (q3) |
 | D4 | An entry unchanged from the base passes when it is an exact version at or above the target. A new or changed entry must equal the target. (q4) |
 | D5 | "Changed", "lowered" and "removed" compare with the merge base of the branch and its target, so a pin that landed on the base meanwhile is not blamed on the run. Direct or transitive is still read at the fork commit. (q5) |
 | D6 | A failed re-check stops the run in both `policy.enforce` modes, at `finish` and before each later push, as the probe does. (q6) |
@@ -69,7 +70,7 @@ What is checked in each mode:
 | D14 | With several patched versions in `alert.json`, the floor is the highest one in the target's major line. If that line has none, it is the lowest of all. | One advisory can list `3.10.2` and `4.17.21`. Taking the highest would refuse a correct 3.x fix. The audit still judges the fix. |
 | D15 | A key counts as an entry for the package when its last name is the package: `lodash`, `**/lodash`, `parent/lodash`, `parent>lodash`, `lodash@<range>`, and npm's nested `overrides` objects (with `"."`). Only the first two satisfy the pin. | A redirect under a narrow key is still a redirect. |
 | D16 | The "no other package's pin" check covers `resolutions`, `overrides` and `pnpm.overrides`. | The issue refuses "an entry for another package" without naming a field, and each field can redirect a package. |
-| D17 | A check that cannot run is a `blocked` stop raised with `human_only=True`, and so is a bad shape on the major path. | The build phase lets a resolver session take `blocked` and `gate_failed` stops first. No session can fix these cases, and D2 and D9 give them to a human. No new stop kind is needed. |
+| D17 | A check that cannot run is a `blocked` stop raised with `human_only=True`, and so is a refusal on the major path (a bad shape, or the missing or wrong pin of a consolidation). | The build phase lets a resolver session take `blocked` and `gate_failed` stops first. No session can fix these cases, and D2 and D9 give them to a human. No new stop kind is needed. |
 | D18 | The re-check of D6 runs in every mode of the table above, not only when the pin is required. | A CI fix or a merge could add a range or URL entry after `finish`. |
 
 ### Fixed in the API review
@@ -269,8 +270,9 @@ reads as `""`.
 | `parent` | Parent | the package that pulls it in, or `none` for a direct one |
 | `locked_versions` | Locked versions | every version of the package in the lockfile, separated by `, ` |
 
-The D3 question has the kind `boundary`, the one kind the runner never answers itself. The runner takes no decision from
-either fact.
+The D3 question has the kind `boundary`, the one kind the runner never answers itself. The runner reads
+`locked_versions` for one thing, the consolidation of D2: a major line is a version's first number, and a part that does
+not start with a number is ignored. It takes no decision from `parent`.
 
 **C8: the PR's `Pin:` line**, the last one of the "Security advisory" section. The first row that holds:
 
@@ -392,6 +394,10 @@ are added:
 | `sync-prs` with `vuln` listed and a conflicting PR of a vuln run, with and without `--dry-run` | `skip` `vuln`, no record, no GitHub read, nothing pushed |
 | approving or retrying a waiting `pr_sync` record of a vuln run | refused, nothing pushed |
 | `validate` on a pack whose `ci.keep_mergeable` lists `vuln` | a warning |
+| issue 299: a consolidation of two locked major lines, in either order, alone and in a batch run | pin required |
+| a consolidation whose pin is missing, a range or below the patched version, or that changes another package's pin | refused |
+| a patch bump in one major line, with another major line locked | stays a patch bump, pin required |
+| a major `override` with no `locked_versions`, or with one major line in it | shape only |
 
 ## Boundaries
 
@@ -419,6 +425,12 @@ The issue's acceptance criteria, read with the decisions above, plus:
   version **and** the matching `minor` label avoids the pin. The human who approves the triage, and the reviewer, are the
   check on that.
 - With npm and pnpm 11 the pin records the version and does not enforce it.
+- `locked_versions` is the triage's claim too (issue 299). A consolidation whose triage leaves it out, or names only one
+  major line in it, is checked for shape only, so a missing pin passes. The fact is also cut at `hitl.FACT_MAX`
+  characters. A version line below 1.0 counts as line 0, so `0.1.x` and `0.2.x` are one line. The human who approves the
+  triage, and the reviewer, are the check on all three.
+- A package the root manifest lists itself is never checked, a consolidation included. A per-line entry already in
+  `resolutions` can't be removed or left below the target: the fix raises it to the target beside the bare one.
 - A vuln run's ready PR that starts to conflict is resolved by a person (D24). The runner does not check what that
   person pushes.
 
@@ -439,6 +451,8 @@ None.
 **Resolved (2026-12-22)**
 
 - Idea questions q1–q9, all answered A: D1–D9.
+- Issue 299, both questions answered A (2026-12-26): a consolidation replaces what D2, D3 and C7 said of it, and one
+  vulnerable line among several still asks a human.
 - Whether the newest pnpm still reads `resolutions`: I found no sign that 11.29.0 does ("What each package manager does
   with the pin").
 - **Q10 — `sync-prs` and vuln runs.** `sync-prs` skips their PRs, does not continue a waiting record of one, and

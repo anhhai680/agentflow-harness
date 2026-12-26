@@ -128,6 +128,20 @@ def test_one_required_target_makes_the_batch_required(flow_repo, gh_alerts):
                                                                            ("minimist", "required")]
 
 
+@pytest.mark.parametrize("locked", ["4.17.20, 5.0.0", "5.0.0, 4.17.20"])
+def test_a_consolidation_in_a_batch_requires_its_pin(flow_repo, gh_alerts, locked):
+    consolidated = {"bump": "major", "method": "override", "target_version": "5.0.1", "locked_versions": locked}
+    run = npm_batch(flow_repo, gh_alerts, facts={"lodash": consolidated})
+    write(run, {"package.json": manifest({"minimist": "1.2.8"})})
+    refused = checked(flow_repo, run)
+    assert (refused["status"], rows(refused)) == (
+        "refused", [("lodash", "package-lock.json", False), ("minimist", "package-lock.json", True)])
+    write(run, {"package.json": manifest({"lodash": "5.0.1", "minimist": "1.2.8"})})
+    assert checked(flow_repo, run)["ok"] is True
+    assert sorted((t["package"], t["mode"]) for t in flow_repo.events(run, "pin_checked")[-1]["targets"]) == [
+        ("lodash", "required"), ("minimist", "required")]
+
+
 def test_one_missing_pin_refuses_the_step(flow_repo, gh_alerts):
     run = npm_batch(flow_repo, gh_alerts)
     fixed = lock("lodash", "minimist", fixed=True)

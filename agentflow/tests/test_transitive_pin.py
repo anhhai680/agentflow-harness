@@ -107,6 +107,53 @@ def test_the_floor(target, patched, floor):
     assert rule_for("npm", {**FACTS, "target_version": target}, FORK, "lodash", patched).first_patched == floor
 
 
+def test_a_consolidation_across_major_lines_requires_the_pin():
+    """Issue 299: two locked major lines are forced onto the higher one, a major bump only its one pin can deliver."""
+    facts = {"bump": "major", "method": "override", "current_version": "6.3.0", "target_version": "7.8.6",
+             "locked_versions": "6.3.0, 7.5.1"}
+    got = rule_for("npm", facts, FORK, "semver", ["6.3.1", "7.5.2"])
+    assert check(got, man(), man()).status == REFUSED  # no pin leaves both vulnerable lines locked
+    assert check(got, man(resolutions={"semver": "7.8.6"}), man()).status == OK
+
+
+CONSOLIDATED = {"bump": "major", "method": "override", "current_version": "6.3.1, 7.8.5", "target_version": "7.8.6",
+                "locked_versions": "6.3.1, 7.8.5"}
+
+
+def consolidation(**facts):
+    return rule_for("npm", {**CONSOLIDATED, **facts}, FORK, "semver", ["6.3.1", "7.5.2"])
+
+
+@pytest.mark.parametrize("locked", ["6.3.1, 7.8.5", "7.8.5, 6.3.1"])
+def test_a_consolidation_pin_passes_in_either_order(locked):
+    got = consolidation(locked_versions=locked, current_version=locked)
+    assert got.mode == REQUIRED
+    assert check(got, man(resolutions={"semver": "7.8.6"}), man()).status == OK
+
+
+@pytest.mark.parametrize("head", [
+    man(),
+    man(resolutions={"semver": "^7.8.6"}),
+    man(resolutions={"semver": "7.5.1"}),
+    man(resolutions={"semver@^6.0.0": "6.3.2", "semver@^7.0.0": "7.8.6"}),
+    man(resolutions={"semver": "7.8.6", "lodash": "4.17.21"}),
+])
+def test_a_consolidation_with_a_wrong_pin_is_refused(head):
+    assert check(consolidation(), head, man()).status == REFUSED
+
+
+@pytest.mark.parametrize("facts,mode", [
+    ({"method": "bump"}, "shape"),
+    ({"locked_versions": "['6.3.1', '7.8.5']"}, "required"),  # a list in the result, as the run keeps it
+    ({"locked_versions": ""}, "shape"),                      # the triage's claim: left out, nothing requires the pin
+    ({"locked_versions": "7.5.1, 7.8.5"}, "shape"),
+    ({"locked_versions": "none, 7.8.5"}, "shape"),
+    ({"bump": "patch", "current_version": "7.8.5"}, "required"),     # a patch in one line keeps its pin
+])
+def test_the_mode_beside_a_consolidation(facts, mode):
+    assert consolidation(**facts).mode == mode
+
+
 # --------------------------------------------------------------------------- check
 
 
