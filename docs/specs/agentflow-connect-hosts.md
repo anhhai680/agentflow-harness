@@ -31,7 +31,8 @@ Developers report that setup is hard. The causes below come from reading the cod
 
 - Integrations starts with **Repositories that need a connection**: one line per host and organization, read from the `origin` of the workspace's repositories, with their names and a **Connect** button.
 - A host agentflow doesn't recognise is listed too: "agentflow doesn't know git.contoso.com". Connect then asks whether it is GitHub Enterprise or GitLab. A name that starts with `github.` or `gitlab.`, or ends with `.ghe.com`, preselects the answer, and the developer can change it. agentflow never contacts the host to find out.
-- `doctor`'s `integrations` row **warns** for such a host instead of printing `ok`, and names the fix. It does not park the repository, because a host can be an SSH alias for github.com. A host with no dot is taken for an alias and not listed, and a pack that sets `forge.host` is never warned.
+- `doctor`'s `integrations` row **warns** for such a host instead of printing `ok`, and names the fix. It does not park the repository, because a host can be an SSH alias for github.com. A host with no dot is taken for an alias and not listed, and a pack that sets `forge.host` is never warned. So is a name whose last label is neither letters only nor `xn--…`, because `github.com-work` is a common alias for a second account; `ssh.github.com` and `altssh.gitlab.com` count as built-in hosts.
+- An `origin` agentflow can't connect to (`http://`, HTTPS with a port, an SSH user other than `git`) gets the `doctor` warning but no line in the list, because no connection could fix it.
 - The "needs … (off)" and "needs a … connection" badges become links that open the form for that repository.
 
 ### 2. One form
@@ -140,7 +141,7 @@ def setup_repo(name: str, repo: Path, cfg: Config) -> SetupRepo: ...
 def live_status(on: Switches, repos: Iterable[tuple[str, Path, Config | None]]) -> dict: ...
 ```
 
-- **`unknown_host` never raises.** It answers `None` for a URL `Remote.parse` recognises, a value with no hostname (a path, `file://`, not a string), an alias and a built-in host.
+- **`unknown_host` never raises.** It answers `None` for a URL `Remote.parse` recognises, a value with no hostname (a path, `file://`, not a string), an alias, a built-in host and a host in either known set, whatever the form of the URL. It also answers `None` for a URL with an `@` after its address part: a password holding `/`, `?` or `#` ends the address early, so what reads as the hostname may be part of it.
   - An **alias** is a name with no dot, or one whose last label is neither letters only nor `xn--…` (`github.com-work`).
   - The **built-in hosts** are github.com, gitlab.com, dev.azure.com, visualstudio.com and every name under them. The connection parsers already refuse the names under github.com and gitlab.com as the host itself.
 - **`connectable`** is true when `Remote.parse`, given the name as an Enterprise host and then as a GitLab host, reads the URL, and that kind's connection parser accepts the hostname and organization. The first kind that does gives `organization`. So `http://`, HTTPS with a port, an SSH user other than `git` and a name no parser takes are all `False`.

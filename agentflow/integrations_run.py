@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import forge, integrations, integrations_gitlab, layers, platform_compat
+from agentflow import forge, host_setup, integrations, integrations_gitlab, layers, platform_compat
 from agentflow.events import parse_iso
 from agentflow.integrations import Connection, GheConnection, Hosts, Parked, Switches
 from agentflow.integrations_gitlab import GitLabConnection
@@ -160,6 +160,20 @@ def parked(cfg: Config, repo: Path) -> Parked | None:
     found = integrations.verdict(cfg.hosts, switches(), connection_for(repo, cfg), ghe_connection_for(repo, cfg),
                                  gitlab_connection_for(repo, cfg))
     return found if isinstance(found, Parked) else None
+
+
+def forge_set(cfg: Config) -> bool:
+    """The merged config's `forge.host` is not `auto`: the pack says which host the repository is on."""
+    block = cfg.merged.get("forge")
+    return isinstance(block, dict) and block.get("host", "auto") != "auto"
+
+
+def setup_repo(name: str, repo: Path, cfg: Config) -> host_setup.SetupRepo:
+    """What `host_setup.setup_rows` needs to know of `repo`. It reads no token; a `LayerError` propagates."""
+    known, self_managed = enterprise_hosts(), gitlab_hosts()
+    url = _origin_url(repo)
+    return host_setup.SetupRepo(name, forge.Remote.parse(url, known, self_managed),
+                                host_setup.unknown_host(url, known, self_managed), forge_set(cfg), parked(cfg, repo))
 
 
 def start_line(cfg: Config, repo: Path, params: Mapping[str, object] | None = None) -> str | None:

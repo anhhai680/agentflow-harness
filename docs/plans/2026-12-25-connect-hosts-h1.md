@@ -88,7 +88,7 @@ def setup_rows(repos: Iterable[SetupRepo]) -> list[dict]: ...
 
 In `integrations_run.py`, which makes `flow.py` reach the new module (`test_invariants.py` fails one nothing imports): `forge_set(cfg: Config) -> bool` and `setup_repo(name: str, repo: Path, cfg: Config) -> SetupRepo`. They read `cfg.merged`, `_origin_url`, `enterprise_hosts()`, `gitlab_hosts()` and `parked()`; `LayerError` propagates.
 
-- [ ] **Step 1: Write the failing tests** in `test_host_setup.py`:
+- [x] **Step 1: Write the failing tests** in `test_host_setup.py`:
   - `test_unknown_host_reads_every_form`: `https://github.contoso.com/fabrikam/api.git`, `git@github.contoso.com:fabrikam/api.git` and `ssh://git@github.contoso.com/fabrikam/api` all give `UnknownHost("github.contoso.com", "fabrikam", "github_enterprise", True)`.
   - `test_the_kind_is_guessed_from_the_name`: `contoso.ghe.com` → `github_enterprise`; `gitlab.contoso.com` → `gitlab_enterprise`; `git.contoso.com` → `None`.
   - `test_a_gitlab_subgroup_is_the_organization`: `https://git.contoso.com/a/b/repo.git` → organization `a/b`.
@@ -100,11 +100,11 @@ In `integrations_run.py`, which makes `flow.py` reach the new module (`test_inva
   - `test_forge_host_set_is_not_unknown`; and with `forge.host: github_enterprise` and no connection, one `no_connection` row that carries the unknown host's name.
   - `test_a_host_that_cannot_be_connected_has_no_row`, `test_github_off_has_no_row`.
   - `test_setup_repo_reads_the_repository`: a temporary repository with an unknown `origin`, with and without `forge.host` set.
-- [ ] **Step 2: Run them.** `PYTEST agentflow/tests/test_host_setup.py`. Expected: FAIL, no module `host_setup`.
-- [ ] **Step 3: Implement** both modules' functions. `host_setup.py` reads no file, clock or process.
-- [ ] **Step 4: Add Decisions 2 and 3 to the spec**, in "New behaviour" §1 beside "A host with no dot is taken for an alias".
-- [ ] **Step 5: Run** `PYTEST` on `test_host_setup.py`, `test_integrations_run.py` and `test_host_seams.py`, then the gate and ruff. Expected: PASS.
-- [ ] **Step 6: Commit** "Add the rules that name an unconnected host".
+- [x] **Step 2: Run them.** `PYTEST agentflow/tests/test_host_setup.py`. Expected: FAIL, no module `host_setup`.
+- [x] **Step 3: Implement** both modules' functions. `host_setup.py` reads no file, clock or process.
+- [x] **Step 4: Add Decisions 2 and 3 to the spec**, in "New behaviour" §1 beside "A host with no dot is taken for an alias".
+- [x] **Step 5: Run** `PYTEST` on `test_host_setup.py`, `test_integrations_run.py` and `test_host_seams.py`, then the gate and ruff. Expected: PASS.
+- [x] **Step 6: Commit** "Add the rules that name an unconnected host".
 
 ### Task 2: `doctor` warns
 
