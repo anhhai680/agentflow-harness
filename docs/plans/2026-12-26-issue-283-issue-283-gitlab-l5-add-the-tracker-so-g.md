@@ -97,7 +97,7 @@ The first two were answered while planning. The others are places the spec leave
 - Consumes: `gitlab_http.get`, `gitlab_auth.token`, `integrations_run.gitlab_connection_for`.
 - Produces: `gitlab_repo.GitLabRepo(repo: Path, cfg: Config)` with `name`, `_remote()`, `_where()`, `_session()`, `_project()`, `_web_path(remote)`, `_mrs(*more)`, `_iid(url)`, `_read(…)` and `pr_url_pattern(…)`, each with today's signature; `NOT_GITLAB_ORIGIN`, `OTHER_PROJECT_URL`, `BODY_UNREADABLE`; `_refused()`, `_positive(value)`, `_read_body(path)`; `gitlab_text.label(name: str) -> Safe`, `gitlab_text.labels(names: Sequence[str]) -> Safe`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 # added to test_gitlab_text.py
@@ -118,11 +118,11 @@ def test_labels_are_joined():
 
 In `test_host_seams.py`: the expected set of `test_only_these_modules_import_the_gitlab_client` gains `gitlab_repo.py`, and a new `test_only_the_two_adapters_import_gitlab_repo` collects the engine modules that import `gitlab_repo` and asserts `found <= {"forge_gitlab.py", "tracker_gitlab.py"}` and `"forge_gitlab.py" in found`.
 
-- [ ] **Step 2: Run them.** pytest `test_gitlab_text.py test_host_seams.py`. Expected: FAIL (no `label`, no `gitlab_repo.py`).
-- [ ] **Step 3: Add `label` and `labels`** to `gitlab_text.py`. `labels` calls `label` for each name and wraps the join in `Safe`. An empty `names` is a `ValueError`.
-- [ ] **Step 4: Move the code** into `gitlab_repo.py` unchanged, with what it needs (`_IID`, `_ID_MAX`, `_TAIL`, `_NOTHING`). `class GitLabForge(GitLabRepo)` drops its own `__init__` when nothing else is left in it. `forge_gitlab` imports the three texts and the helpers it uses; a text it only re-exports is imported as `X as X`, which passes F401.
-- [ ] **Step 5: Run** pytest `test_gitlab_text.py test_host_seams.py test_forge_gitlab.py test_gitlab_pipelines.py`. Expected: PASS, with `test_forge_gitlab.py` unedited (`git diff --stat` doesn't list it).
-- [ ] **Step 6: The closing checks.**
+- [x] **Step 2: Run them.** pytest `test_gitlab_text.py test_host_seams.py`. Expected: FAIL (no `label`, no `gitlab_repo.py`).
+- [x] **Step 3: Add `label` and `labels`** to `gitlab_text.py`. `labels` calls `label` for each name and wraps the join in `Safe`. An empty `names` is a `ValueError`.
+- [x] **Step 4: Move the code** into `gitlab_repo.py` unchanged, with what it needs (`_IID`, `_ID_MAX`, `_TAIL`, `_NOTHING`). `class GitLabForge(GitLabRepo)` drops its own `__init__` when nothing else is left in it. `forge_gitlab` imports the three texts and the helpers it uses; a text it only re-exports is imported as `X as X`, which passes F401.
+- [x] **Step 5: Run** pytest `test_gitlab_text.py test_host_seams.py test_forge_gitlab.py test_gitlab_pipelines.py`. Expected: PASS, with `test_forge_gitlab.py` unedited (`git diff --stat` doesn't list it).
+- [x] **Step 6: The closing checks.**
 
 ---
 
