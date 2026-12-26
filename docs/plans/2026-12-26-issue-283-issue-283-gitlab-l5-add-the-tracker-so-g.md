@@ -206,7 +206,7 @@ def test_any_url(url, found):
 - Consumes: `gitlab_issues.own_url`, `any_url`, `PROJECT`, `PROJECT_MAX`.
 - Produces: `issue_cards.IssueHost`, `GITHUB_HOST`, `UNKNOWN_GITLAB`, `UNKNOWN_TRUNCATED_GITLAB`, `host_for(cfg: Config, repo: Path) -> IssueHost`; `_here(url, host=GITHUB_HOST)`, `_parse_refs(field, here, host=GITHUB_HOST)`, `_cached_refs(value, host=GITHUB_HOST)`, `_parse_issues(cfg, reply, *, with_deps=True, host=GITHUB_HOST)`; `backlog._synced(cfg, state, host=GITHUB_HOST)`. `backlog` still offers every moved name.
 
-- [ ] **Step 1: Write the failing tests** in `test_issue_cards.py`
+- [x] **Step 1: Write the failing tests** in `test_issue_cards.py`
   - `test_github_is_the_default_host`: `GITHUB_HOST == IssueHost("GitHub", ISSUE_URL, ISSUE_REF_URL, REPO_NAME, REPO_MAX, UNKNOWN_TRUNCATED)`, and `host_for` returns that object for a GitHub, a GitHub Enterprise and an Azure Boards pair without reading `origin` (patch `integrations_run._origin_url` to fail).
   - `test_host_for_gitlab` (both kinds, a nested project): `name == "GitLab"`, `own` matches this project only, `ref` any project of the host, `truncated == UNKNOWN_TRUNCATED_GITLAB`; no token is read (patch `gitlab_auth.token` to fail).
   - `test_an_origin_on_another_host_matches_nothing`: for a GitHub `origin`, for none, and for a user file that can't be read (`layers.LayerError`), nothing raises and neither pattern matches any issue URL.
@@ -214,11 +214,11 @@ def test_any_url(url, found):
   - `test_the_projects_letter_case_does_not_matter` (Review Focus 4): with `here="Fabrikam/API"`, a blocker at `https://gitlab.com/fabrikam/api/-/issues/3` has `repo: None`.
   - `test_cached_refs_are_checked_with_the_hosts_pattern`: a ref with `repo: "a/b/c"` is kept on GitLab and refused on GitHub.
   - `test_both_new_notes_survive_the_cache`: `UNKNOWN_REASONS` holds both, and `_synced` returns a card that has either note unchanged.
-- [ ] **Step 2: Run it.** pytest `test_issue_cards.py`. Expected: FAIL (no module).
-- [ ] **Step 3: Move** the constants `ISSUES_MAX` to `UNKNOWN_REASONS` (`:90-101`, without `ALL_ISSUES`) and `_one_line`, `_fold`, `_clean_title`, `_here`, `_parse_refs`, `_cached_refs`, `_parse_issues`. Then add the `host` parameter and use its fields in place of the constants. `host_for` parses `origin` as `GitLabRepo._remote` does and catches `layers.LayerError`; it imports `gitlab_issues` inside the GitLab branch.
-- [ ] **Step 4: In `backlog.py`,** import the moved names back (`X as X` for one only tests use) and pass `host_for(cfg, repo)` in `_taken_now`, `_picture` and `_recheck_after`; `_synced` uses `host.own` for a card's URL.
-- [ ] **Step 5: Run** pytest `test_issue_cards.py test_backlog.py test_backlog_boards.py`. Expected: PASS, the last two unedited. `backlog.py` is shorter than 2170 lines.
-- [ ] **Step 6: The closing checks.**
+- [x] **Step 2: Run it.** pytest `test_issue_cards.py`. Expected: FAIL (no module).
+- [x] **Step 3: Move** the constants `ISSUES_MAX` to `UNKNOWN_REASONS` (`:90-101`, without `ALL_ISSUES`) and `_one_line`, `_fold`, `_clean_title`, `_here`, `_parse_refs`, `_cached_refs`, `_parse_issues`. Then add the `host` parameter and use its fields in place of the constants. `host_for` parses `origin` as `GitLabRepo._remote` does and catches `layers.LayerError`; it imports `gitlab_issues` inside the GitLab branch.
+- [x] **Step 4: In `backlog.py`,** import the moved names back (`X as X` for one only tests use) and pass `host_for(cfg, repo)` in `_taken_now`, `_picture` and `_recheck_after`; `_synced` uses `host.own` for a card's URL.
+- [x] **Step 5: Run** pytest `test_issue_cards.py test_backlog.py test_backlog_boards.py`. Expected: PASS, the last two unedited. `backlog.py` is shorter than 2170 lines.
+- [x] **Step 6: The closing checks.**
 
 ---
 
