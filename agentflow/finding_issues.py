@@ -11,6 +11,7 @@ import hashlib
 import html
 import json
 import re
+from collections.abc import Mapping
 
 FILED_SEVERITIES = ("medium", "high")  # `critical` always goes to a human; lower severities stay PR text
 LABEL = "agentflow:review-finding"
@@ -153,6 +154,20 @@ def issue_url(hostname: str | None = None) -> re.Pattern[str]:
     if hostname is None:
         return ISSUE_URL
     return re.compile(r"https://" + re.escape(hostname) + r"/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/issues/([1-9][0-9]*)")
+
+
+def filed_number(state: Mapping[str, object], url: str) -> str | None:
+    """The number of a finding filed as an issue on the run's own host (its `gitlab_host`, else its `ghe_host`, else
+    github.com), or None for any other URL."""
+    host = state.get("gitlab_host")
+    if isinstance(host, str) and host:
+        from agentflow import gitlab_issues
+
+        match = gitlab_issues.any_url(host).fullmatch(url)
+        return match.group(2) if match else None
+    host = state.get("ghe_host")
+    match = issue_url(host if isinstance(host, str) and host else None).fullmatch(url)
+    return match.group(1) if match else None
 
 
 def issue_number(url: str, hostname: str | None = None) -> int:

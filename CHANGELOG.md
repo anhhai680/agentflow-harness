@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.117] - 2026-12-26
+
+### Added
+
+- GitLab issues work: open issues become Backlog cards with their blockers, `--issue N` starts a run, and the run labels, comments on, links and releases its issue. Review findings can be filed as GitLab issues. A confidential issue never starts or publishes a run.
+
 ## [3.116] - 2026-12-26
 
 ### Added

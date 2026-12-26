@@ -1,6 +1,7 @@
 """Part of `config_validate`: the GitLab checks (issue-279, Design §5): the personal keys, the connections' shape, a
 hostname GitHub Enterprise also has, the switch that needs a connection, the keychain tool, the vuln keys a GitLab
-forge cannot have and the settings a later slice builds (issue-280, C8). Nothing here reads a token."""
+forge cannot have, the labels GitLab cannot take (issue-283, Design 9) and the settings a later slice builds
+(issue-280, C8). Nothing here reads a token."""
 from __future__ import annotations
 
 from agentflow import integrations, integrations_gitlab, layers, work_source
@@ -12,8 +13,6 @@ NEEDS_ONE = {
 }
 IN_PACK = "is a personal setting a pack may never hold; put it in your user config"
 SHARED_HOSTNAME = "is also a GitHub Enterprise connection's hostname; remove it from one of the two lists"
-LATER_RESIDUAL = ("must be human or carry on a GitLab forge: filing findings as GitLab issues is not available in this "
-                  "version yet")
 LATER_CLAIM_REF = ("must be branch on a GitLab forge: GitLab does not document that it keeps refs/agentflow/claims over "
                    "git")
 
@@ -24,6 +23,7 @@ class _GitLabChecks:
         source and the need for one connection only while the switch is on."""
         self.gitlab_vuln()
         self.gitlab_later()
+        self.gitlab_labels()
         for kind in integrations.GITLAB_KINDS:
             for key in ("enabled", "connections"):
                 origin = layers.origin_of(self.cfg.layer_origins, f"{kind}.{key}")
@@ -69,10 +69,18 @@ class _GitLabChecks:
         cfg = self.cfg
         if cfg.hosts.forge not in integrations.GITLAB_KINDS:
             return
-        for path, wanted, message in (
-            ("autonomy.residual_findings", cfg.autonomy.get("residual_findings") == "issue", LATER_RESIDUAL),
-            ("backlog.claim_ref", cfg.backlog.claims and work_source.kind(cfg) == "backlog"
-             and cfg.backlog.claim_ref != "branch", LATER_CLAIM_REF),
-        ):
-            if wanted:
-                self.error(path, message)
+        if cfg.backlog.claims and work_source.kind(cfg) == "backlog" and cfg.backlog.claim_ref != "branch":
+            self.error("backlog.claim_ref", LATER_CLAIM_REF)
+
+    def gitlab_labels(self) -> None:
+        """What GitLab cannot take as a label, beyond what `issue_policy` says on every host: a comma in an
+        `epic_labels` entry, and a `sync_label` that its issue list reads as a filter."""
+        if self.cfg.hosts.forge not in integrations.GITLAB_KINDS:
+            return
+        pol = self.cfg.issues
+        for i, name in enumerate(pol.epic_labels):
+            if "," in name:
+                self.error("issues.epic_labels", f"entry {i} must hold no comma: GitLab reads it as two labels")
+        if pol.sync_label.casefold() in ("none", "any"):
+            self.error("issues.sync_label", "must not be `None` or `Any` on a GitLab forge: GitLab reads them as "
+                       "no label and any label")

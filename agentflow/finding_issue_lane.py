@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal
 
-from agentflow import finding_issues, forge, integrations_run, overlays, safeio, tracker
+from agentflow import finding_issues, forge, overlays, safeio, tracker
 from agentflow.autonomy import finding_line
 from agentflow.config import Config
 from agentflow.forge import HostError
@@ -51,15 +51,12 @@ class FindingIssueLane:
         labels = self._labels(owed, host)
         opened = 0
         unfiled: list[dict] = []
-        why = ""  # a tracker that files nothing yet says so in the stop
         for finding in owed:
             try:
                 self._file(host, finding, labels, attempts.get(str(finding.get("digest")), 1))
             except (HostError, OSError, ValueError) as exc:
                 self.run.emit("finding_issue_failed", digest=finding["digest"], error=str(exc)[:ERROR_CAP])
                 unfiled.append(finding)
-                if getattr(host, "unbuilt", False):
-                    why = f" {exc}"
             else:
                 opened += 1
         if opened:  # the issues are open: write the links into the pull request's description
@@ -72,8 +69,7 @@ class FindingIssueLane:
                            f"Findings were filed as issues, but the pull request's description could not be updated: {exc}")
                 return "stopped"
         if unfiled:
-            return self._untracked(key, unfiled,
-                                   f"{len(unfiled)} finding(s) could not be filed as issues or work items.{why}")
+            return self._untracked(key, unfiled, f"{len(unfiled)} finding(s) could not be filed as issues or work items.")
         return "done"
 
     # ------------------------------------------------------------------ steps
@@ -88,8 +84,6 @@ class FindingIssueLane:
         exists is no failure), and one that could not be created is left off, never the reason an issue is not filed."""
         wanted = dict.fromkeys(label for f in findings for label in finding_issues.labels(f))
         usable: set[str] = set()
-        if integrations_run.tracker_unbuilt(self.run, host, "create_label"):
-            return usable
         for label in wanted:
             try:
                 host.create_label(self.worktree, label)

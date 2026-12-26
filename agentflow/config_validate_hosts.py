@@ -479,9 +479,11 @@ class _HostChecks:
         if not any(getattr(cfg.switches, name) for name in integrations.HOSTS):
             self.error("github.enabled", integrations.BOTH_OFF)
         if not cfg.switches.github and not integrations.hub_on(cfg.hosts, cfg.switches):
-            self.add("note", "github.enabled", "GitHub is off: the vuln lane, GitHub issue cards, the Dependabot sync "
-                     "and residual findings filed as GitHub issues are off here, so `issues.*` and `vuln.*` are "
-                     "not checked.")
+            text = ("GitHub is off: the vuln lane, GitHub issue cards, the Dependabot sync and residual findings filed "
+                    "as GitHub issues are off here, so `issues.*` and `vuln.*` are not checked.")
+            if cfg.hosts.forge in integrations.GITLAB_KINDS:  # GitLab has its own issues, and their keys are checked
+                text = "GitHub is off: the vuln lane and the Dependabot sync are off here, so `vuln.*` is not checked."
+            self.add("note", "github.enabled", text)
         self.host_keys()
         user = self.user_connections()
         azure = cfg.merged.get("azure_devops")
