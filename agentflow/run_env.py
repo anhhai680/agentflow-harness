@@ -15,6 +15,7 @@ names and reasons only, never a value.
 
 from __future__ import annotations
 
+import dataclasses
 import fnmatch
 import hashlib
 import os
@@ -27,7 +28,8 @@ from pathlib import Path
 from agentflow import integrations, layers, pack, platform_compat
 from agentflow.config import Config
 
-__all__ = ["MAX_DOTENV_BYTES", "NEVER_DROPPED", "TOKEN_FLOOR", "TOKEN_PREFIX", "base", "dropped", "floor_names"]
+__all__ = ["MAX_DOTENV_BYTES", "NEVER_DROPPED", "TOKEN_FLOOR", "TOKEN_PREFIX", "base", "dropped", "floor_names",
+           "leave_no_bytecode"]
 
 MAX_DOTENV_BYTES = 256 * 1024
 MAX_LINE_CHARS = 8192  # a longer line is no variable a shell would have loaded
@@ -286,3 +288,11 @@ def base(cfg: Config, environ: Mapping[str, str] | None = None) -> dict[str, str
     environ = os.environ if environ is None else environ
     gone = {name for name, _ in _scan(cfg, environ)}
     return {k: v for k, v in environ.items() if k not in gone}
+
+
+def leave_no_bytecode(cfg: Config) -> Config:
+    """`cfg` for a session that must leave its checkout as it found it, ignored files too (`gitops.tree_state`): Python
+    writes no `__pycache__/` there. The repository's own hooks run inside such a session, and one that imports a helper
+    beside it would otherwise look like the session's edit. Set in `defaults.env`, over the pack's own value."""
+    env = {**cfg.defaults.env, "PYTHONDONTWRITEBYTECODE": "1"}
+    return dataclasses.replace(cfg, defaults=dataclasses.replace(cfg.defaults, env=env))
