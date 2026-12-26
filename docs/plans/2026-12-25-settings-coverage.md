@@ -142,7 +142,7 @@ A row has the shape in the spec's §2, with `source` one of `engine`, `starter:<
 
 `form_fields` keeps a field whose parent is absent: `value` is `None` and `source` is `unset`. When the pack owns its workflow and doesn't write the field's `WORKFLOW_KEYS` block, `_field_index` marks it `readonly` ("this pack writes its own phases and has no `<block>` block; add one in config.yaml"), so `propose` refuses it as well.
 
-- [ ] **Step 1: Write the failing tests** in `test_config_rows.py`:
+- [x] **Step 1: Write the failing tests** in `test_config_rows.py`:
   - `test_every_effective_key_is_a_field_or_a_row`: for both fixture packs and a pack with only gates, every leaf of the merged config outside the personal blocks. The same check on the fixture packs is `test_every_config_key_is_on_the_page` in `test_invariants.py`.
   - `test_an_undecided_key_is_in_other_settings` (Review Focus 3): `ci.pol_s` is there with `decided: False`, and that section is last.
   - `test_an_unset_locked_key_has_a_row`: `state` is `unset`; an entry with `*` gives none.
@@ -153,10 +153,10 @@ A row has the shape in the spec's §2, with `source` one of `engine`, `starter:<
   - `test_absent_parents_keep_their_fields`: the five `dashboard.agents.*` and `dashboard.backlog.*` fields of a pack with only gates; saving `dashboard.agents.idle_warn_min` writes a file that loads.
   - `test_route_mode_is_read_only_without_its_block`: with the exact reason, and `propose` raises `Refused`.
   - `test_no_row_can_be_saved`: `propose` raises `Refused` for every row key of the `python` fixture pack.
-- [ ] **Step 2: Run them.** Expected: FAIL, no module `config_rows`.
-- [ ] **Step 3: Implement.** `config_edit.py` may end this task longer only if Task 4's move is done first; otherwise move the group code now.
-- [ ] **Step 4: Run** `PYTEST` on the new file and every `test_config_edit*.py`, then the gate and ruff. Expected: PASS.
-- [ ] **Step 5: Commit** "Send every config key to the Settings page".
+- [x] **Step 2: Run them.** Expected: FAIL, no module `config_rows`.
+- [x] **Step 3: Implement.** `config_edit.py` may end this task longer only if Task 4's move is done first; otherwise move the group code now.
+- [x] **Step 4: Run** `PYTEST` on the new file and every `test_config_edit*.py`, then the gate and ruff. Expected: PASS.
+- [x] **Step 5: Commit** "Send every config key to the Settings page".
 
 ### Task 4: One group per host
 

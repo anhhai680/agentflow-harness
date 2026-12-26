@@ -19,6 +19,7 @@ import pytest
 from config_key_scan import OPEN_MAPS, code_sourced, form_field_keys, known_keys, message, undecided
 
 from agentflow import config_edit, config_keys, layers
+from agentflow.config import load_config
 
 REPO = Path(__file__).resolve().parents[2]
 ENGINE = REPO / "agentflow"
@@ -745,6 +746,18 @@ def test_every_config_key_has_a_settings_decision():
     known = known_keys(REPO)
     hits = [message(key, known[key]) for key in undecided(known, fields)]
     assert not hits, "\n\n".join(hits)
+
+
+@pytest.mark.parametrize("pack", ["python", "node"])
+def test_every_config_key_is_on_the_page(pack):
+    path = ENGINE / "tests" / "fixtures" / "packs" / pack / ".agentflow" / "config.yaml"
+    data = config_edit.form_fields(path)
+    assert data["load_error"] is None
+    shown = {tuple(item["key"]) for section in data["sections"] for item in (*section["fields"], *section["rows"])}
+    personal = ("github", "azure_devops", "github_enterprise", "gitlab", "gitlab_enterprise", "power", "workspace")
+    missing = [".".join(map(str, key)) for key in layers.leaf_keys(load_config(path, user=False).merged)
+               if key[0] not in personal and not any(tuple(map(str, key[:n])) in shown for n in range(1, len(key) + 1))]
+    assert not missing, f"not on the Settings page: {missing}"
 
 
 def test_locked_entries_match_protection():

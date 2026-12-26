@@ -718,8 +718,8 @@ def test_every_catalog_section_maps_to_exactly_one_group():
     for groups, sections in ((config_edit._GROUPS, [*config_edit._SECTIONS, config_edit._BOARDS_SECTION]),
                              (config_edit._USER_GROUPS, config_edit._USER_SECTIONS)):
         listed = [t for _, _, titles in groups for t in titles]
-        assert len(listed) == len(set(listed))                            # no title in two groups
-        assert {title for title, _, _ in sections} == set(listed)         # every section, and nothing else
+        catalog, rows_only = {t for t, _, _ in sections}, {"Project", "Gates and proof", "Guardrails and policy", "Hosts", "Other settings"}
+        assert len(listed) == len(set(listed)) and catalog <= set(listed) <= catalog | rows_only  # one group each
     assert config_edit._group_of("Agent: anything", config_edit._GROUPS)[0] == "agents"
     assert config_edit._group_of("Phases", config_edit._GROUPS)[0] == "approvals"
 
@@ -1890,8 +1890,7 @@ def test_the_settings_page_refuses_a_pack_of_nested_aliases_quickly(shipped):
 
     shipped.write_text(SHIPPED + _mapping_bomb(), encoding="utf-8")
     started = time.monotonic()
-    with pytest.raises(EditError, match="nested aliases"):
-        config_edit.form_fields(shipped)
+    assert "nested aliases" in config_edit.form_fields(shipped)["load_error"]
     with pytest.raises(EditError, match="nested aliases"):
         form(shipped, (["defaults", "step_timeout_min"], 60))
     assert time.monotonic() - started < 2
@@ -1943,8 +1942,7 @@ def test_the_settings_page_refuses_a_merge_key_chain_quickly(shipped):
     proposal = config_edit.propose(shipped, sha, text=SHIPPED + chain, repo=REPO)
     assert any("merge keys" in issue.message for issue in proposal.errors)
     shipped.write_text(SHIPPED + chain, encoding="utf-8")
-    with pytest.raises(EditError, match="merge keys"):
-        config_edit.form_fields(shipped)
+    assert "merge keys" in config_edit.form_fields(shipped)["load_error"]
     assert time.monotonic() - started < 3
 
 

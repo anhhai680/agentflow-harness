@@ -54,7 +54,8 @@ def _boards_fields(path: Path) -> list[dict]:
 
 
 def _titles(form: dict) -> list[str]:
-    return [s["title"] for s in form["sections"]]
+    """The sections that hold a field: one the repository has no use for keeps only its read-only rows."""
+    return [s["title"] for s in form["sections"] if s["fields"]]
 
 
 def test_only_project_and_in_progress_tag_stay_protected():
@@ -167,7 +168,7 @@ def _make_boards(path: Path) -> None:
 def _form_titles(dash) -> list[str]:
     status, _, body = dash.get("/api/config")
     assert status == 200
-    return [s["title"] for s in payload(body)["sections"]]
+    return [s["title"] for s in payload(body)["sections"] if s["fields"]]
 
 
 def test_dashboard_settings_shows_the_section_only_on_a_boards_repository(dash):
