@@ -48,6 +48,19 @@ _VERIFY_CONTRACT_NOW = (
     "success criterion of the spec and `feature` for a feature id the runner lists."
 )
 
+# the sentence an older entry and a newer one both bring an override to
+_PATCH_NO_OTHER_ENTRY_NOW = (
+    "Add no entry for a package that is not a target of this run, other than an unchanged copy of a "
+    "`pnpm-workspace.yaml` override, and do not lower or remove one."
+)
+
+_PNPM_PIN_NOW = (
+    "With pnpm 10–12, the pin goes in both files at the same version (`resolutions` in `package.json` and `overrides` "
+    "in `pnpm-workspace.yaml`), and every other override of `pnpm-workspace.yaml` is copied into `resolutions` "
+    "unchanged. With no workspace override yet, add the target's own to `pnpm-workspace.yaml`. With npm, the "
+    "target's version is the same in `overrides` and `resolutions`"
+)
+
 RETIRED: tuple[Retired, ...] = (
     Retired(
         id="verify-fix-only-the-cause",
@@ -301,7 +314,7 @@ RETIRED: tuple[Retired, ...] = (
         retired_in="3.109",
         detect="Add no entry for another package",
         old="Add no entry for another package, and do not lower or remove one.",
-        new="Add no entry for a package that is not a target of this run, and do not lower or remove one.",
+        new=_PATCH_NO_OTHER_ENTRY_NOW,
     ),
     Retired(
         id="vuln_review-one-package-pin",
@@ -326,6 +339,112 @@ RETIRED: tuple[Retired, ...] = (
              'records one exact `target_version`, `"bump": "major"`, `"method": "override"`, every locked '
              'version in `locked_versions`, and in `notes` which parents are forced across a major, and its '
              'entry is required although the bump is major.'),
+    ),
+    Retired(
+        id="vuln_plan-grouped-tasks",
+        file="vuln_plan.md",
+        retired_in="3.118",
+        detect="one upgrade task per target in place of Task 1",
+        old="write one upgrade task per target in place of Task 1, leaving out the ones `triage.md` marks `Skip:`.",
+        new=("write these upgrade tasks in place of Task 1: one task for all targets whose bump is patch or minor, "
+             "across manifests and ecosystems, then one task per major package, covering every manifest that has it. "
+             "A target that `triage.md` marks `Skip:` is in no task. A major bump is one `triage.md` shows as major, "
+             "and a target with no triage entry counts as major."),
+    ),
+    Retired(
+        id="vuln_plan-left-out",
+        file="vuln_plan.md",
+        retired_in="3.118",
+        detect="Each task's text says: if",
+        old=("Each task's text says: if `{run_dir}/targets.md` lists this target under `## Left out`, change nothing "
+             "and finish as done."),
+        new=("Each of these tasks lists its targets. Its text says, for each of them: if `{run_dir}/targets.md` lists "
+             "the target under `## Left out`, change nothing for it; if every target of the task is left out, change "
+             "nothing and finish as done."),
+    ),
+    Retired(
+        id="vuln_plan-workspace-copy",
+        file="vuln_plan.md",
+        retired_in="3.118",
+        detect="no entry for a package that is not a target.",
+        old="adds or changes no entry for a package that is not a target.",
+        new=("adds or changes no entry for a package that is not a target, other than an unchanged copy of a "
+             "`pnpm-workspace.yaml` override."),
+    ),
+    Retired(
+        id="vuln_plan-pnpm-pin",
+        file="vuln_plan.md",
+        retired_in="3.118",
+        detect="pnpm 9–10 may mirror it there too",
+        old=("npm and pnpm 11 only record `resolutions`, so there the task also adds the manager's own override at the "
+             "same version (`overrides` for npm, `pnpm-workspace.yaml` for pnpm 11; pnpm 9–10 may mirror it there "
+             "too)."),
+        new="pnpm 9 applies `resolutions`. " + _PNPM_PIN_NOW + ".",
+    ),
+    Retired(
+        id="vuln_plan_review-grouped-tasks",
+        file="vuln_plan_review.md",
+        retired_in="3.118",
+        detect="a target with no upgrade task",
+        old=("look also for a target with no upgrade task, a skipped target that has one, and an upgrade task without "
+             "this sentence: if `{run_dir}/targets.md` lists this target under `## Left out`, change nothing and finish "
+             "as done."),
+        new=("look also for a target in no upgrade task or in two, a skipped target in one, patch and minor targets "
+             "split over several tasks, a major package split by manifest or sharing a task with another package (a "
+             "target with no triage entry counts as major), and an upgrade task without this sentence for its targets: "
+             "if `{run_dir}/targets.md` lists the target under `## Left out`, change nothing for it; if every target of "
+             "the task is left out, change nothing and finish as done."),
+    ),
+    Retired(
+        id="vuln_patch-workspace-copy",
+        file="vuln_patch.md",
+        retired_in="3.118",
+        detect="a target of this run, and do not lower or remove one",
+        old="Add no entry for a package that is not a target of this run, and do not lower or remove one.",
+        new=_PATCH_NO_OTHER_ENTRY_NOW,
+    ),
+    Retired(
+        id="vuln_patch-pnpm-pin",
+        file="vuln_patch.md",
+        retired_in="3.118",
+        detect="Yarn and pnpm 9–10 apply it",
+        old=("Yarn and pnpm 9–10 apply it. npm and pnpm 11 only record it, so there the parent upgrade, the lockfile "
+             "refresh or the manager's own override at the same version clears the audit."),
+        new=("Yarn and pnpm 9 apply it. " + _PNPM_PIN_NOW + ": npm only records `resolutions`, so there the parent "
+             "upgrade, the lockfile refresh or `overrides` clears the audit. A consolidation (`Method: override` and "
+             "`Locked versions` in more than one major line in `triage.md`) needs the pin too, although its bump is "
+             "major: write one entry, raise any other entry of that package to the same version, and remove none."),
+    ),
+    Retired(
+        id="vuln_review-major-without-change",
+        file="vuln_review.md",
+        retired_in="3.118",
+        detect="with no code or test change is a finding.",
+        old="A major bump with no code or test change is a finding.",
+        new=("A major bump with no code or test change is a finding unless the summary shows, from the release notes, "
+             "that no breaking change applies."),
+    ),
+    Retired(
+        id="vuln_review-workspace-copy",
+        file="vuln_review.md",
+        retired_in="3.118",
+        detect="a parent upgrade the triage named and an override",
+        old=("The only other manifest changes beside it are a parent upgrade the triage named and an override of the "
+             "same package at the same version, in `overrides` or `pnpm.overrides` of `package.json` (npm does not read "
+             "`resolutions`) or in `pnpm-workspace.yaml`."),
+        new=("The only other manifest changes beside it are a parent upgrade the triage named, an override of the same "
+             "package at the same version, in `overrides` or `pnpm.overrides` of `package.json` (npm does not read "
+             "`resolutions`) or in `pnpm-workspace.yaml`, and a copy in `resolutions` of an override that "
+             "`pnpm-workspace.yaml` already held at the base, unchanged."),
+    ),
+    Retired(
+        id="vuln_review-reads-workspace-file",
+        file="vuln_review.md",
+        retired_in="3.118",
+        detect="The runner does not read `pnpm-workspace.yaml`",
+        old="The runner does not read `pnpm-workspace.yaml`, so check the version there yourself.",
+        new=("The runner compares that file's `overrides` with `resolutions` unless `vuln.transitive_pin` is `off`. "
+             "Still check the version there yourself, and read any other change to the file."),
     ),
 )
 

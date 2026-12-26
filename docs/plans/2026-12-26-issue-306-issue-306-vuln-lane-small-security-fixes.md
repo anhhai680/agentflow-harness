@@ -373,7 +373,7 @@ def test_problems():
 - Modify: `agentflow/prompts/vuln_plan.md`, `vuln_plan_review.md`, `vuln_patch.md`, `vuln_review.md` (items 4 and 7), `agentflow/skills/agentflow-patch/SKILL.md`, `agentflow/pack_fix.py`
 - Test: `agentflow/tests/test_vuln_batch_prompts.py`, `agentflow/tests/test_vuln_major.py` (`test_vuln_plan_prompts`), `agentflow/tests/test_pack_fix.py`
 
-- [ ] **Step 1: Write the failing tests.** `test_the_prompts_of_issue_306` asserts, on whitespace-normalised text:
+- [x] **Step 1: Write the failing tests.** `test_the_prompts_of_issue_306` asserts, on whitespace-normalised text:
 
 | File | Must hold | Must no longer hold |
 |---|---|---|
@@ -383,10 +383,10 @@ def test_problems():
 | `vuln_review.md` | item 4: `unless` the summary shows, from the release notes, that no breaking change applies; item 7: a copy of an unchanged workspace override is allowed | `The runner does not read` |
 
   In `test_pack_fix.py`: an override that holds each old sentence is repaired by `validate --fix`, and `test_register_matches_the_engine_prompts` stays green.
-- [ ] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_vuln_batch_prompts.py agentflow/tests/test_pack_fix.py --import-mode=prepend -q`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Keep `vuln_triage.md` as it is. The Yarn text stays. Each reworded sentence gets one `Retired` entry with `retired_in` set to the new version of Task 17. The older entries `vuln_patch-one-package-pin` and `vuln_review-one-package-pin` have a `new` text that must stay in the prompt, so update their `new` when those sentences change.
-- [ ] **Step 4: Run them again with** `agentflow/tests/test_vuln_major.py agentflow/tests/test_vuln_lane.py agentflow/tests/test_vuln_pin_lane.py`. Expected: PASS.
-- [ ] **Step 5: The gate step.**
+- [x] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_vuln_batch_prompts.py agentflow/tests/test_pack_fix.py --import-mode=prepend -q`. Expected: FAIL.
+- [x] **Step 3: Implement.** Keep `vuln_triage.md` as it is. The Yarn text stays. Each reworded sentence gets one `Retired` entry with `retired_in` set to the new version of Task 17. The older entries `vuln_patch-one-package-pin` and `vuln_review-one-package-pin` have a `new` text that must stay in the prompt, so update their `new` when those sentences change.
+- [x] **Step 4: Run them again with** `agentflow/tests/test_vuln_major.py agentflow/tests/test_vuln_lane.py agentflow/tests/test_vuln_pin_lane.py`. Expected: PASS.
+- [x] **Step 5: The gate step.**
 
 ---
 
