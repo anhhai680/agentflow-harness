@@ -52,7 +52,7 @@ from typing import Any
 import yaml
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
-from agentflow import integrations, layers, platform_compat, repo_set, safeio
+from agentflow import config_keys, integrations, layers, platform_compat, repo_set, safeio
 from agentflow.auto_merge import MERGE_METHODS
 from agentflow.config import (
     CACHE_TTLS, CLAIM_REFS, CLAIM_STALE_H_MAX, KNOWN_EFFORT_LEVELS, PRICE_KEYS, QUESTION_KINDS, RESIDUAL_MODES, ROUTE_MODES, Config,
@@ -64,7 +64,7 @@ from agentflow.layers import PHASE_FREE_KEYS
 from agentflow.vuln import SEVERITIES as VULN_SEVERITIES
 
 __all__ = ["USER_FIELD_KEYS", "Conflict", "EditError", "Proposal", "Refused", "boards_section_on", "form_fields", "propose",
-           "propose_user", "read", "read_user", "save", "save_user", "user_form_fields", "user_sha256"]
+           "propose_user", "read", "read_user", "save", "save_user", "user_form_fields", "user_sha256", "config_keys"]
 
 MAX_TEXT = layers.MAX_CONFIG_BYTES
 MERGE_TAG = "tag:yaml.org,2002:merge"

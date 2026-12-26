@@ -111,16 +111,16 @@ The table names families. Where the scan knows the names below one (`project`, `
 
 `known_keys` joins the spec's five sources (§7). The tuple table is `BACKLOG_KEYS: dashboard.backlog`, `BACKLOG_POLICY_KEYS: backlog`, `PHASE_KEYS` and `APPROVAL_PHASE_KEYS: phases.*`, `PHASE_APPROVAL_KEYS: phase_approval`, `AUTONOMY_KEYS: autonomy`, `CI_KEYS: ci`, `PARALLEL_KEYS: parallel`, `SLOTS_KEYS: slots`, `QUEUE_KEYS: queue`, `USAGE_KEYS: usage`, `CONSTRAINT_KEYS: guardrails.constraint_override`, `SKILLS_MAP_KEYS: skills.map`. For `PREFLIGHT_KEYS`, `WATCHDOG_KEYS`, `AFFECTED_KEYS` and `CARRY_KEYS`, take the block from the error path their check prints. Exempt, because their keys sit inside one shown value: `STEP_KEYS`, `PRICE_KEYS`, `ROUTE_PROFILE_KEYS`. Entries of an `OPEN_MAPS` map count as one key, as today.
 
-- [ ] **Step 1: Write the failing tests.** In `test_invariants.py`, `test_every_config_key_has_a_settings_decision`, `test_locked_entries_match_protection` and `test_locked_entries_are_specific` replace `test_every_config_key_is_editable_or_protected`, its helpers and the `settings_gaps` read, with the assertions and the message in the spec's §7. In `test_config_keys.py`:
+- [x] **Step 1: Write the failing tests.** In `test_invariants.py`, `test_every_config_key_has_a_settings_decision`, `test_locked_entries_match_protection` and `test_locked_entries_are_specific` replace `test_every_config_key_is_editable_or_protected`, its helpers and the `settings_gaps` read, with the assertions and the message in the spec's §7. In `test_config_keys.py`:
   - `test_decision_matches_one_segment`: `agents.*.command` matches `agents.x.command`, not `agents.x.y.command`; a key below an entry takes that entry; the longest entry wins.
   - `test_the_guard_bites`: a made-up key under each of `project`, `verify`, `policy`, `guardrails`, `agents.claude`, `ci` and `hitl` is reported.
   - `test_an_unlisted_key_tuple_is_reported`: a source text with `NEW_KEYS = ("a",)` fails, naming the tuple.
   - `test_each_source_is_read`: one known key from each of the five sources, with its source's name.
   - `test_the_message_says_what_to_do`: the exact text for `verify.retry_flaky`.
-- [ ] **Step 2: Run them.** Expected: FAIL, no module `config_keys`.
-- [ ] **Step 3: Implement** the scan, then fill `LOCKED` until the decision test passes. A key that could safely be a field is still `Locked` here: making it editable needs its own spec.
-- [ ] **Step 4: Run** `PYTEST` on `test_config_keys.py`, then the gate and ruff. Expected: PASS, and `test_invariants.py` stays under 1,000 lines.
-- [ ] **Step 5: Commit** "Require a Settings decision for every config key".
+- [x] **Step 2: Run them.** Expected: FAIL, no module `config_keys`.
+- [x] **Step 3: Implement** the scan, then fill `LOCKED` until the decision test passes. A key that could safely be a field is still `Locked` here: making it editable needs its own spec.
+- [x] **Step 4: Run** `PYTEST` on `test_config_keys.py`, then the gate and ruff. Expected: PASS, and `test_invariants.py` stays under 1,000 lines.
+- [x] **Step 5: Commit** "Require a Settings decision for every config key".
 
 ### Task 3: The server sends every key
 

@@ -16,8 +16,9 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
+from config_key_scan import OPEN_MAPS, code_sourced, form_field_keys, known_keys, message, undecided
 
-from agentflow import config_edit, layers
+from agentflow import config_edit, config_keys, layers
 
 REPO = Path(__file__).resolve().parents[2]
 ENGINE = REPO / "agentflow"
@@ -588,11 +589,7 @@ def test_the_parser_worker_imports_only_the_stdlib_and_tree_sitter():
 
 # --------------------------------------------------------------------------- check B: config keys
 
-# Maps whose entries are named by the pack, so each one counts as a single key.
-OPEN_MAPS = frozenset({"gates", "gate_sets", "conditions", "phases", "record_step", "resolve_step", "retro_step",
-                       "prices", "models", "skills", "checkpoints", "route", "policy.obligations", "lanes"})
 Key = tuple[str, ...]
-SENTINEL = "<invariant-checks sentinel>"
 
 
 def _is_open(key: Key) -> bool:
@@ -679,29 +676,17 @@ def _b1_message(key: Key) -> str:
             "page may change it.>` in §14.")
 
 
-def _is_protected(defaults: dict, key: Key) -> bool:
-    copy_ = copy.deepcopy(defaults)
-    node = copy_
-    for part in key[:-1]:
-        node = node[part]
-    node[key[-1]] = SENTINEL
-    return bool(config_edit._protected_changes(defaults, copy_))
-
-
-def _settings_gaps(defaults: dict, keys: dict[Key, bool], form_keys: set[Key], user_keys: set[Key]) -> list[Key]:
-    def under(key: Key, held: set[Key]) -> bool:
-        return any(key[:n] in held for n in range(1, len(key) + 1))
-
-    return [key for key, walked in keys.items()
-            if not walked and not under(key, form_keys) and not under(key, user_keys)
-            and not _is_protected(defaults, key)]
-
-
-def _b2_message(key: Key) -> str:
-    name = ".".join(key)
-    return (f"config key `{name}` has no Settings field and is not protected. Every config key ships with a Settings "
-            "Form field or a `_PROTECTED_KEYS` entry (CLAUDE.md, \"Invariants\"): add a field for it in "
-            f"agentflow/config_edit.py's form sections, or add `{name}` to `_PROTECTED_KEYS` if only git may change it.")
+def _a_save_refuses(pattern: str) -> bool:
+    """Whether a save that changes only the key `pattern` names is refused."""
+    parts = [part if part != "*" else "name" for part in pattern.split(".")]
+    # an agent or a phase that appears is itself a protected change, so it is there before the save
+    old = {parts[0]: {parts[1]: {}}} if parts[0] in ("agents", "phases") and len(parts) > 2 else {}
+    new = copy.deepcopy(old)
+    node = new
+    for part in parts[:-1]:
+        node = node.setdefault(part, {})
+    node[parts[-1]] = "changed"
+    return bool(config_edit._protected_changes(old, new))
 
 
 def test_open_maps_are_one_key():
@@ -744,26 +729,6 @@ def test_a_map_key_documented_through_its_children_passes():
     assert _undocumented(keys, "- `slots.base`: x.\n- `slots.size`: y.\n") == []
 
 
-def test_a_key_protected_only_through_agents_name_passes():
-    defaults = {"agents": {"claude": {"command": "claude", "prices": {}}}}
-    keys = _config_keys(defaults)
-    assert _settings_gaps(defaults, keys, set(), set()) == [("agents", "claude", "prices")]
-
-
-def test_a_key_with_no_field_that_is_not_protected_fails():
-    defaults = {"ci": {"fix_rounds": 2, "sync_rounds": 3}}
-    keys = _config_keys(defaults)
-    gaps = _settings_gaps(defaults, keys, {("ci", "fix_rounds")}, set())
-    assert gaps == [("ci", "sync_rounds")]
-    assert "`ci.sync_rounds`" in _b2_message(gaps[0])
-    assert _settings_gaps(defaults, keys, {("ci",)}, set()) == []
-
-
-def test_a_user_key_passes():
-    defaults = {"dashboard": {"port": 1}}
-    assert _settings_gaps(defaults, _config_keys(defaults), set(), {("dashboard", "port")}) == []
-
-
 def _defaults() -> dict:
     return layers.parse_config(layers.ENGINE_DEFAULTS.read_text(encoding="utf-8"))
 
@@ -774,15 +739,36 @@ def test_every_config_key_has_a_pack_reference_line():
     assert not hits, "\n\n".join(hits)
 
 
-def test_every_config_key_is_editable_or_protected(tmp_cfg):
-    form_keys = {tuple(f["key"]) for s in config_edit.form_fields(tmp_cfg(), boards=True)["sections"] for f in s["fields"]}
-    assert ("ci", "fix_rounds") in form_keys and ("agents", "claude", "models") in form_keys
-    user_keys = set(config_edit.USER_FIELD_KEYS)
-    defaults = _defaults()
-    allowed = set(_load_baseline(BASELINE)["settings_gaps"])
-    hits = [_b2_message(k) for k in _settings_gaps(defaults, _config_keys(defaults), form_keys, user_keys)
-            if ".".join(k) not in allowed]
+def test_every_config_key_has_a_settings_decision():
+    fields = form_field_keys(REPO)
+    assert ("ci", "fix_rounds") in fields and ("agents", "claude", "models") in fields
+    known = known_keys(REPO)
+    hits = [message(key, known[key]) for key in undecided(known, fields)]
     assert not hits, "\n\n".join(hits)
+
+
+def test_locked_entries_match_protection():
+    hits = [f"`{e.key}` says `{e.change}`, but a save {'refuses' if _a_save_refuses(e.key) else 'accepts'} it"
+            for e in config_keys.LOCKED
+            if e.change != "user" and _a_save_refuses(e.key) != (e.change == "git")]
+    assert not hits, "\n".join(hits)
+
+
+def test_locked_entries_are_specific():
+    known = known_keys(REPO)
+    named = {*config_edit._PROTECTED_KEYS, *layers.USER_KEYS}  # some of them are in none of the five sources
+    hits = []
+    for entry in config_keys.LOCKED:
+        under = [key for key in known if config_keys.matches(entry.key, key)]
+        length = entry.key.count(".") + 1
+        if not entry.label.strip() or not entry.why.strip():
+            hits.append(f"`{entry.key}` has no label or no reason")
+        if not under and entry.key.removesuffix(".*") not in named:
+            hits.append(f"`{entry.key}` matches no known key")
+        if any(len(key) > length and code_sourced(known[key]) for key in under):
+            hits.append(f"`{entry.key}` names a block: give each key below it its own entry")
+    assert not hits, "\n".join(hits)
+    assert len({e.key for e in config_keys.LOCKED}) == len(config_keys.LOCKED)
 
 
 def test_no_engine_module_calls_posix_outside_the_seam():
