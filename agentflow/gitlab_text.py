@@ -1,4 +1,5 @@
-"""Text that is safe to send to GitLab (issue-280, C1 and Design §2). Pure: no I/O, and nothing here raises for a `str`.
+"""Text that is safe to send to GitLab (issue-280, C1 and Design §2). Pure: no I/O, and only `label` and `labels` raise
+for a `str` (issue-283, C11).
 
 GitLab runs a line that starts with `/` and a command's name as a quick action, so every such line is escaped. Only this
 module creates a `Safe`, and `gitlab_http.send` refuses other text. A slice, a join or a format of a `Safe` is a plain
@@ -9,9 +10,12 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Sequence
 
 TITLE_MAX = 255
 DRAFT_PREFIX = "Draft: "
+BAD_LABEL = "A label name must be one line of text, with no comma and no control character."
+NO_LABELS = "There is no label name to send."
 
 _DRAFTS = re.compile(r"\s*(?:(?:draft:|\[draft\]|\(draft\))\s*)+", re.IGNORECASE)
 
@@ -55,3 +59,23 @@ def title(text: str, *, draft: bool) -> Safe:
     line = _without_controls(" ".join(text.split())).strip()
     escaped = safe(strip_draft(line))
     return Safe(((DRAFT_PREFIX if draft else "") + escaped)[:TITLE_MAX])
+
+
+def label(name: str) -> Safe:
+    """`name`, unchanged, for a label field, where GitLab runs no quick action. A name it would split or that is no one
+    line of text is a `ValueError`, which never holds the name."""
+    if (
+        not isinstance(name, str)
+        or name.splitlines() != [name]  # an empty name too
+        or "," in name
+        or any(unicodedata.category(char) == "Cc" for char in name)
+    ):
+        raise ValueError(BAD_LABEL)
+    return Safe(name)
+
+
+def labels(names: Sequence[str]) -> Safe:
+    """Each of `names` as `label` takes it, joined with `,`. No names at all is a `ValueError` too."""
+    if not names:
+        raise ValueError(NO_LABELS)
+    return Safe(",".join(label(name) for name in names))

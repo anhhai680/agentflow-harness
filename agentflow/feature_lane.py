@@ -139,7 +139,7 @@ from agentflow.hitl import (
     raise_hitl,
     read_result,
 )
-from agentflow.issue_status import link
+from agentflow.issue_link_lane import unclosed_line
 
 if TYPE_CHECKING:
     from agentflow.state import Run
@@ -1374,7 +1374,7 @@ class FeatureLane:
         since = max((e["seq"] for e in accepted(events)), default=0)  # a pull request older than this lacks the commits
         opened = [e for e in events if e["type"] in ("pr_opened", "pr_updated") and e.get("key") == key and e["seq"] > since]
         if opened:  # this step's own pull request, opened or updated; an early one (`<phase>/early_pr`) is not it
-            link(self.run, self.cfg)  # a runner stopped between `pr_opened` and its link links on resume; a no-op once linked
+            self.link_issue()  # a runner stopped between `pr_opened` and its link links on resume; a no-op once linked
             if self.file_findings(key) != "done":  # what an earlier pass left owed (a retry), filed once the PR exists
                 return "stopped"
             self.run.emit("step_finished", key=key, status="done", summary=f"draft pull request {opened[-1]['url']}")
@@ -1413,7 +1413,7 @@ class FeatureLane:
             return "stopped"
         if not self._unmoved(key, sha) or not clean_tree(self.cfg, self.run, self.worktree, key):
             return "stopped"
-        if not self._vuln_scope(key, sha):
+        if not self._vuln_scope(key, sha) or self.stopped_by_issue(key):
             return "stopped"
         body = self.write_pr_body()
         if early:  # already open (early, or before an acceptance): push the audited tree and update its description
@@ -1438,7 +1438,7 @@ class FeatureLane:
                 raise_hitl(self.cfg, self.run, "blocked", key, f"Could not push {branch} or open the pull request: {exc}")
                 return "stopped"
             self.run.emit("pr_opened", url=url, key=key, sha=sha, **({"thread": thread} if thread else {}))
-        link(self.run, self.cfg)  # as soon as the PR exists, before a conflict or a CI stop can park the run
+        self.link_issue()  # as soon as the PR exists, before a conflict or a CI stop can park the run
         if self.confirm_mergeable(phase, step, key, url) != "done":
             return "stopped"
         if self.file_findings(key) != "done":  # the queued findings become issues now that the PR has a URL
@@ -1448,11 +1448,10 @@ class FeatureLane:
 
     def open_early_pr(self, phase: str) -> None:
         """Push the branch and open the draft pull request now that `phase` is approved (`ci.early_pr_after`), so CI
-        runs while the later phases do. Nothing when a pull request is already open, when the run walks no `finish`
-        step (its lane, or a `--to` before it), or on the base branch. It is a draft only and no evidence: `finish`
-        still audits the final tree, pushes it and updates the body, and only the `ci` step marks it ready. A dirty
-        tree, a commit the runner did not make, a failed push or a failed `gh pr create` is `early_pr_failed`, never
-        a stop: `finish` opens the pull request the usual way."""
+        runs while the later phases do. Nothing when one is already open, when the run walks no `finish` step (its
+        lane, or a `--to` before it), or on the base branch. A draft is no evidence: `finish` still audits and pushes
+        the final tree, and only `ci` marks it ready. A dirty tree, a foreign commit, an `issue_refusal`, a failed push
+        or a failed `gh pr create` is `early_pr_failed`, never a stop: `finish` opens the pull request as usual."""
         self.run.refresh()
         state = self.run.state
         events = self.run.events.read()
@@ -1463,8 +1462,7 @@ class FeatureLane:
             return
         key = f"{phase}/{EARLY_PR}"
         try:  # every failure is `early_pr_failed`: this must never stop or crash the run
-            dirty = dirty_paths(self.worktree)
-            if dirty:
+            if dirty := dirty_paths(self.worktree):
                 raise GitError(f"uncommitted changes in {', '.join(dirty[:5])}")
             base = str(state.get("base_sha") or "")
             foreign = foreign_commits(self.run, self.cfg, self.worktree, base) if base else ["no base commit recorded"]
@@ -1472,6 +1470,8 @@ class FeatureLane:
                 raise GitError(f"the branch holds commits the runner will not push: {foreign[0]}")
             sha = head(self.worktree)
             body = self.write_pr_body(early=True)  # before the push: a body that cannot be written pushes nothing
+            if refusal := self.issue_refusal():
+                raise GitError(refusal)
             push(self.worktree, branch, sha=sha)
             host = forge.for_repo(self.run.repo, self.cfg)
             url = host.create_draft_pr(self.worktree, self.cfg.project.fork_from, branch, self._pr_title(), body,
@@ -1481,7 +1481,7 @@ class FeatureLane:
             self.run.emit("early_pr_failed", phase=phase, reason=clean_fact(str(exc) or type(exc).__name__))
             return
         self.run.emit("pr_opened", url=url, key=key, early=True, **({"thread": thread} if thread else {}))
-        link(self.run, self.cfg)
+        self.link_issue()
         if self.cfg.hosts.forge == forge.AZURE_REPOS:  # Azure builds nothing for a draft until asked (best effort)
             self.queue_early(key, url, sha)
 
@@ -1693,20 +1693,17 @@ def _runner_settled(events: list[dict]) -> list[str]:
 
 
 def _issue_link(state: dict, run_id: str, key: str, finding: dict) -> str:
-    """` ([#N](url))` for a finding filed as a GitHub issue (`residual_findings: issue`), ` (filed as [AB#N](url))` for
-    one filed as an Azure Boards work item, "" for one that is not. Only a URL that is an issue's or a work item's own
-    (`finding_issues.issue_url`, on the run's GitHub Enterprise host when it has one, and `WORK_ITEM_URL`) is written,
-    never the text a finding, `gh` or Azure printed."""
+    """` ([#N](url))` for a finding filed as an issue (`residual_findings: issue`), ` (filed as [AB#N](url))` for one
+    filed as an Azure Boards work item, "" for one that is not. Only a URL `finding_issues.filed_number` (the run's own
+    host) or `WORK_ITEM_URL` accepts is written, never the text a finding, `gh`, GitLab or Azure printed."""
     if not run_id:
         return ""
     filed = (state.get("finding_issues") or {}).get(finding_issues.digest(run_id, {**finding, "key": key}))
     if not isinstance(filed, dict):
         return ""
     url = str(filed.get("url") or "")
-    host = state.get("ghe_host")
-    match = finding_issues.issue_url(host if isinstance(host, str) and host else None).fullmatch(url)
-    if match:
-        return f" ([#{match.group(1)}]({url}))"
+    if number := finding_issues.filed_number(state, url):
+        return f" ([#{number}]({url}))"
     match = finding_issues.WORK_ITEM_URL.fullmatch(url)
     return f" (filed as [AB#{match.group(1)}]({url}))" if match else ""
 
@@ -1923,7 +1920,7 @@ def render_pr_body(run: Run, plan: str | None = None, *, early: bool = False, cf
     parts = [
         EARLY_LINE if early else None,
         f"Opened by agentflow run `{run.id}` ({state.get('pipeline')}) from branch `{branch}`.",
-        _issue_line_for(run, state.get("params") or {}, cfg),
+        _issue_line_for(run, state.get("params") or {}, cfg), unclosed_line(events),
         _security_advisory(run, cfg),
         f"Marked done after `{marked['phase']}` by {marked['by']}: the phases under Skipped steps did not run."
         if (marked := state.get("marked_done")) else None,

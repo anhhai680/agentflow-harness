@@ -24,10 +24,9 @@ from test_retro import KEY as RETRO_KEY
 from test_retro import NOW, SEQ, _add, _retro_result, _two_runs_failing
 
 from agentflow import ci_lane, feature_lane, forge_gitlab, gitlab_auth, gitlab_http, gitops, integrations_run, pr_ci_lines
-from agentflow import retro
-from agentflow.autonomy import finding_line
+from agentflow import finding_issues, retro
 from agentflow.hitl import approve
-from agentflow.integrations import GITLAB_NO_FINDINGS, NO_GITLAB_CONNECTION_LINE
+from agentflow.integrations import NO_GITLAB_CONNECTION_LINE
 from agentflow.pipeline import RunOptions, StartRefused, start
 from agentflow.tests.fake_ado import FakeAdo
 
@@ -347,16 +346,24 @@ def test_a_crash_after_create_uses_the_same_mr(flow_repo, monkeypatch, served):
     assert len(posts) == 2  # the second was refused and the draft taken over
 
 
-def test_an_open_finding_stops_after_the_draft(flow_repo, monkeypatch, served):
+def test_an_open_finding_is_filed(flow_repo, monkeypatch, served):
     gitlab_fixture.setup(flow_repo, monkeypatch, served, patch={"autonomy": {"residual_findings": "issue"}})
     queued: list[dict] = []
     run, status = to_ship(flow_repo, on_start=lambda run: queued.extend(queue(run, MEDIUM)))
-    assert status == "waiting_human"
-    waiting = run.refresh()["waiting"]
-    assert waiting["kind"] == "finding_untracked" and GITLAB_NO_FINDINGS in waiting["summary"]
-    assert finding_line(queued[0]) in run.inbox_path(waiting["key"]).read_text(encoding="utf-8")
-    [mr] = served.mrs
-    assert mr["draft"] is True and mr["state"] == "opened"
+    assert status == "done", run.refresh()["waiting"]
+    assert_ready(served)
+    [issue] = served.issues
+    assert issue["title"] == finding_issues.title(queued[0])
+    assert issue["labels"] == finding_issues.labels(queued[0])
+    assert MEDIUM["text"] in issue["description"]
+    url = f"https://gitlab.com/fabrikam/platform/api/-/issues/{issue['iid']}"
+    [opened] = flow_repo.events(run, "finding_issue_opened")
+    assert (opened["issue"], opened["url"], opened["link"]) == (issue["iid"], url, "none")
+    assert not flow_repo.events(run, "finding_label_failed")
+
+    sent = len(served.requests)  # a second pass owes nothing, so it files nothing
+    assert flow_repo.executor(run).file_findings("ship/finish") == "done"
+    assert len(served.requests) == sent and len(served.issues) == 1
 
 
 @contextlib.contextmanager
