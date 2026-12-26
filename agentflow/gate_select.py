@@ -1,7 +1,8 @@
 """What a gate runs at a step's tier (`gates.py` runs it).
 
 At `tier="affected"` a gate with an `affected` command runs it on the paths the step changed that its globs take, is
-skipped when there is none, and otherwise runs its whole `run` (see `tiered`)."""
+skipped when there is none, and otherwise runs its whole `run`. One without it is skipped when it declares `inputs` and
+no changed path matches them (see `tiered`)."""
 from __future__ import annotations
 
 import posixpath
@@ -83,11 +84,22 @@ def affected_gate(gate: Gate, changed: Sequence[str], cwd: Path) -> Gate | None:
     return replace(gate, run=_render_affected(gate.affected.run, paths))
 
 
-def tiered(gate: Gate, tier: str, changed: Sequence[str], cwd: Path) -> Choice:
+def matching(gate: Gate, changed: Sequence[str]) -> bool:
+    """Whether any path of `changed` matches `gate.inputs`, on the path as it is (as the reuse hash of `inputs` does):
+    a deleted file counts, and no odd name is dropped, since it may only cause a run, never a skip."""
+    return any(path_matches(path, pattern) for path in changed for pattern in gate.inputs)
+
+
+def tiered(gate: Gate, tier: str, changed: Sequence[str], cwd: Path, *, setup: bool = False) -> Choice:
     """What runs for `gate` at `tier`, and the result's tier: the gate itself at the full tier (no `affected`, the full
     tier asked, a template whose `{paths}` is not its own unquoted word (`validate` refuses it too), more than
     `MAX_AFFECTED_PATHS` paths, or a rendered command over `MAX_AFFECTED_COMMAND_BYTES`), a skip when no changed path
-    is the gate's, or its rendered `affected` command."""
+    is the gate's, or its rendered `affected` command.
+
+    At the affected tier a gate with `inputs` and no `affected` is skipped too when no changed path matches them,
+    unless it is a `setup` gate."""
+    if tier == "affected" and gate.affected is None and gate.inputs and not setup and not matching(gate, changed):
+        return Choice(gate, "affected", "no changed file matches its inputs")
     if tier != "affected" or gate.affected is None or not unquoted_paths_word(gate.affected.run):
         return Choice(gate, "full")
     paths = _affected_paths(gate, changed, cwd)

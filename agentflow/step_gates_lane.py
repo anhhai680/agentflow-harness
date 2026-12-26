@@ -154,15 +154,25 @@ class StepGates:
         `affected` command still runs in full (`gates.run_gates`), and a run whose changes cannot be read runs the full tier.
 
         A `ci` step's fix session under that evidence names its own paths (`extra["ci_fix_paths"]`, one per line): the
-        run's changes and the files the failed check's log names, so its gates run at the affected tier too."""
+        run's changes and the files the failed check's log names, so its gates run at the affected tier too, over those
+        and what the step itself changed."""
         fix_paths = gate_tier.fix_paths(sr.extra)
         ci_tier = None if fix_paths else self._ci_tier(sr.step, sr.key)
-        tier = gate_tier.choose(fix_paths, ci_tier, sr.step.gate_tier, sr.start_head)
-        if tier is None:
+        touched = self._touched(sr, tree)
+        tier = gate_tier.choose(fix_paths, ci_tier, sr.step.gate_tier, sr.start_head, touched)
+        return tier if tier is not None else {"tier": "affected", "changed": touched}
+
+    def _touched(self, sr: StepRun, tree: str) -> list[str] | None:
+        """The paths the step changed: those that differ between its start commit and `tree` (a renamed file gives both
+        names), and those a person accepted while it was unfinished. None with no start commit or when git cannot say."""
+        if not sr.start_head:
+            return None
+        try:
             changed = set(changed_paths(self.worktree, sr.start_head, tree))
-            changed.update(p for e in self._accepted_unfinished(sr.key) for p in e.get("paths") or [])
-            return {"tier": "affected", "changed": sorted(changed)}
-        return tier
+        except (subprocess.CalledProcessError, OSError, UnicodeError):
+            return None
+        changed.update(p for e in self._accepted_unfinished(sr.key) for p in e.get("paths") or [])
+        return sorted(changed)
 
     def _ci_verifies(self, key: str) -> bool:
         """Whether `key` is the verify step of a run whose evidence is CI's."""

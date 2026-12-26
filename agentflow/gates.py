@@ -39,9 +39,11 @@ pass as evidence on the final tree only when the hash there is equal too.
 Tiers: a step with `gate_tier: affected` (the steps that fix things) runs each gate that has an `affected` command on
 the files the step changed (`affected_gate`): its `paths` globs pick them, each is shell-quoted, and a gate with none
 of them is skipped ("no affected paths"). Such a result is written with `tier: "affected"`, and it is never reused
-and never floor evidence: the full set still runs on the final tree. A gate without `affected`, and one that would
-take more than `MAX_AFFECTED_PATHS` paths or render a command over `MAX_AFFECTED_COMMAND_BYTES`, runs its whole `run`,
-as an ordinary full-tier result; so does one whose `{paths}` is not its own unquoted word (`validate` refuses that).
+and never floor evidence: the full set still runs on the final tree. A gate without `affected` is skipped the same way
+when it declares `inputs` and no changed file matches them, unless it is a `setup` gate. Any other gate without
+`affected`, and one that would take more than `MAX_AFFECTED_PATHS` paths or render a command over
+`MAX_AFFECTED_COMMAND_BYTES`, runs its whole `run`, as an ordinary full-tier result; so does one whose `{paths}` is not
+its own unquoted word (`validate` refuses that).
 """
 
 from __future__ import annotations
@@ -486,8 +488,8 @@ def run_gates(cfg: Config, names: str | list[str], cwd: Path, log_dir: Path, *,
     lock (`resource_lock`, across runs) while its command runs, on either path. The results are in set order. Leaving
     early (an exception, Ctrl-C) kills every gate's process group, whichever thread started it.
 
-    At `tier="affected"` a gate with `affected` runs that command on the paths of `changed` it takes (`_tiered`), and
-    its result has `tier="affected"`; a gate without one runs its `run`, at the full tier.
+    At `tier="affected"` a gate with `affected` runs that command on the paths of `changed` it takes (`tiered`), and
+    its result has `tier="affected"`; a gate without one runs its `run` at the full tier, or is skipped by its `inputs`.
 
     `on_start` gets a `GateStart` as each gate's command is about to start, after its resource lock is held (an
     exception it raises is ignored). A full-tier gate is on the machine-wide running list (`gate_registry`, under
@@ -520,7 +522,8 @@ def _run_resolved(cfg: Config, gates: list[Gate], cwd: Path, log_dir: Path, env_
                   changed: Sequence[str], on_start: Callable[[GateStart], None] | None = None,
                   run_id: str | None = None) -> list[GateResult]:
     """`run_gates`' work on the gates its names resolved to."""
-    choices = [tiered(g, tier, changed, cwd) for g in gates]
+    setup = setup_gate_names(cfg)
+    choices = [tiered(g, tier, changed, cwd, setup=g.name in setup) for g in gates]
     groups: dict[str | None, list[int]] = {}
     for i, gate in enumerate(gates):
         groups.setdefault(gate.group, []).append(i)

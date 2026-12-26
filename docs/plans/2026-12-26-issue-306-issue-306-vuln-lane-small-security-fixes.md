@@ -441,7 +441,7 @@ def test_order():
 - Produces (F2): `tiered(gate, tier, changed, cwd, *, setup: bool = False) -> Choice`, with the skip reason `no changed file matches its inputs`; `matching(gate: Gate, changed: Sequence[str]) -> bool`, true when any path matches `gate.inputs` (Task 11 uses it).
 - Changes: `gate_tier.choose(fix, ci_tier, step_tier, start_head, touched: Sequence[str] | None = ())`. With `fix` paths, `changed` is the union of `fix` and `touched`; `touched=None` means it couldn't be read, and gives the full tier.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 WEB = Gate(name="web", run="test", inputs=["web/**"])
@@ -463,10 +463,10 @@ def test_a_ci_fix_adds_what_the_step_changed():
 ```
 
   And, as runs: `test_a_skip_still_owes_the_full_set` (a `gate_result` with `skipped` and tier `affected`; `deferred_full` is true, `reusable_passes` doesn't return it, and the full set then runs); `test_a_file_renamed_out_of_the_folder_runs_its_gate` (Review Focus 3: `git mv web/a.ts api/a.ts` in a step, and `web` runs); `test_a_ci_fix_that_edits_another_folder_runs_its_gate` (the session edits a file outside the failed checks' paths, committed by the runner or not).
-- [ ] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gate_select.py agentflow/tests/test_gate_tier.py agentflow/tests/test_verify_ci.py --import-mode=prepend -q`. Expected: FAIL.
-- [ ] **Step 3: Implement.** Match with `guards.path_matches` on the path as it is, as `hash_inputs` does. Don't drop odd names: an unusual path may only cause a run, never a skip. `_gate_tier` reads `touched` as its last branch does today (`changed_paths` from `sr.start_head` plus `_accepted_unfinished`), and passes `None` for no start commit or a git error. `changed_paths` runs with `--no-renames`, so a renamed file gives both its names.
-- [ ] **Step 4: Run them again with** `agentflow/tests/test_gates.py agentflow/tests/test_ci.py`. Expected: PASS.
-- [ ] **Step 5: The gate step.**
+- [x] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gate_select.py agentflow/tests/test_gate_tier.py agentflow/tests/test_verify_ci.py --import-mode=prepend -q`. Expected: FAIL.
+- [x] **Step 3: Implement.** Match with `guards.path_matches` on the path as it is, as `hash_inputs` does. Don't drop odd names: an unusual path may only cause a run, never a skip. `_gate_tier` reads `touched` as its last branch does today (`changed_paths` from `sr.start_head` plus `_accepted_unfinished`), and passes `None` for no start commit or a git error. `changed_paths` runs with `--no-renames`, so a renamed file gives both its names.
+- [x] **Step 4: Run them again with** `agentflow/tests/test_gates.py agentflow/tests/test_ci.py`. Expected: PASS.
+- [x] **Step 5: The gate step.**
 
 ---
 
