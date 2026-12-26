@@ -329,7 +329,7 @@ def test_problems():
 - Produces (C5): `pin_checked.workspace`, a list of `{"folder": str, "status": str, "reason": str, "keys": int}` with one row per folder that holds an npm target, present (maybe `[]`) in every new event. `ok` is false when any row is not `ok`.
 - Produces, in `pin_lane.py`: `unproven(events: Sequence[Mapping], tree: str) -> bool`, true when `transitive_pin.last_passed` finds nothing or its event has no `workspace` key; and `comparison_sha(run) -> str` (renamed from `_comparison_sha`, for Task 11).
 
-- [ ] **Step 1: Write the failing tests**, reusing `npm_run`, `green`, `patch_act`, `pinned` and `worktree_of` from `test_vuln_pin_lane.py`:
+- [x] **Step 1: Write the failing tests**, reusing `npm_run`, `green`, `patch_act`, `pinned` and `worktree_of` from `test_vuln_pin_lane.py`:
 
 | Test | Setup | Expected |
 |---|---|---|
@@ -349,8 +349,8 @@ def test_problems():
 | `test_an_old_event_is_checked_again` | a passing `pin_checked` without `workspace` on the tree | the audit checks again |
 | `test_the_pr_line` | a full copy of 12 | ``Workspace pins: `resolutions` holds all 12 overrides of `pnpm-workspace.yaml` `` |
 
-- [ ] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_vuln_workspace_pins.py --import-mode=prepend -q`. Expected: FAIL, the event has no `workspace`.
-- [ ] **Step 3: Implement.**
+- [x] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_vuln_workspace_pins.py --import-mode=prepend -q`. Expected: FAIL, the event has no `workspace`.
+- [x] **Step 3: Implement.**
   - Group `_targets` by `_folder`, npm only. A folder is judged once, after its targets' pin rules, with the texts `_manifests` read. For a folder with no pin rule, read the two texts without `_require_standalone`.
   - Read the head file with `safeio.read_bytes(…, workspace_pins.MAX_BYTES)` behind the same parent-symlink test as `_head_text`, and the base with `gitops.read_blob`, refusing a symlink blob. Keep "missing" apart from "can't be read".
   - The workspace file is needed when the head's `resolutions` is not empty, or when its bytes differ from the merge base's.
@@ -360,8 +360,8 @@ def test_problems():
   - `conformance.audit` tests `pin_lane.unproven(...)`. `probe_before_push` already calls `recheck`.
   - The PR line comes after the `Pin:` lines, only for a folder that was compared (`keys > 0`) and passed on the pushed tree. A subfolder shows its path; several folders are joined with `; `.
   - If `pin_lane.py` would pass 500 lines, put the folder part in `agentflow/pin_folders.py`, imported by `pin_lane.py`.
-- [ ] **Step 4: Run them again with** `agentflow/tests/test_vuln_pin_lane.py agentflow/tests/test_vuln_batch_pins.py`, then `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_conformance.py --import-mode=prepend -q -k "vuln or pin or probe"`. Expected: PASS. Existing assertions change only where a direct dependency now records an event.
-- [ ] **Step 5: The gate step.**
+- [x] **Step 4: Run them again with** `agentflow/tests/test_vuln_pin_lane.py agentflow/tests/test_vuln_batch_pins.py`, then `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_conformance.py --import-mode=prepend -q -k "vuln or pin or probe"`. Expected: PASS. Existing assertions change only where a direct dependency now records an event.
+- [x] **Step 5: The gate step.**
 
 ---
 

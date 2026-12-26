@@ -560,10 +560,10 @@ def audit(cfg: Config, run: Run, worktree: Path, ctx: Ctx, key: str, *, executor
     Gates with no passing result on that snapshot run now, once, and are recorded on `key`; a failure is the usual
     `gate_failed` stop there, and approving it runs the audit again. A missing `advisory_cleared` with an earlier
     passing `advisory_present` runs the vuln probe the same way (`_reprobe`). In the vuln lane, a tree with no passing
-    transitive pin check is then checked (`pin_lane.recheck`), and a refusal or a check that can't run stops in either
-    `policy.enforce` mode. Then `conformance_checked` is written. In `block` mode a missing obligation stops the run
-    with `conformance_failed` before anything is pushed; in `report` mode the run goes on and the pull request shows the
-    gap.
+    transitive pin check that covered the folders (`pin_lane.unproven`) is then checked (`pin_lane.recheck`), and a
+    refusal or a check that can't run stops in either `policy.enforce` mode. Then `conformance_checked` is written. In
+    `block` mode a missing obligation stops the run with `conformance_failed` before anything is pushed; in `report`
+    mode the run goes on and the pull request shows the gap.
 
     With `verify.evidence: ci` (`executor`, the run's, says whether a `ci` step would run) the verify set is not run
     here: the finding is `waiting_ci` and the `ci` step records the evidence, unless no `ci` step would run or a
@@ -596,12 +596,13 @@ def audit(cfg: Config, run: Run, worktree: Path, ctx: Ctx, key: str, *, executor
         if not _reprobe(cfg, run, worktree, key):
             return False
         findings = check()
-    if lane == "vuln" and transitive_pin.last_passed(run.events.read(), tree) is None:
+    if lane == "vuln":
         from agentflow import pin_lane  # imported where used, as in `conditions`; `recheck` above is another function
 
-        if not pin_lane.recheck(cfg, run, worktree, key):
-            return False
-        findings = check()
+        if pin_lane.unproven(run.events.read(), tree):
+            if not pin_lane.recheck(cfg, run, worktree, key):
+                return False
+            findings = check()
     missing =[f.id for f in findings if f.status == "missing"]
     enforce = "report" if cfg.policy.enforce == "report" else "block"  # an unknown mode fails closed
     run.emit("conformance_checked", key=key, tree=tree, enforce=enforce, passed=not missing,
