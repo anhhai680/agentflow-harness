@@ -23,17 +23,17 @@ function isSetupRow(row) {
 // The rows the page can read; `[]` for a reply without a `setup` list.
 const setupRows = (data) => (setupOf(data) || []).filter(isSetupRow);
 
-// The dotted key of the field "Set up" opens, or null when the page has no field for it (GitLab, and a host whose kind
-// nothing says).
+// Whether the row has a Connect button (connect_form.js): GitHub Enterprise, and a host whose kind nothing says for sure.
+const connectable = (row) => row.state === "unknown_host" || row.kind === "github_enterprise";
+
+// The dotted key of the field "Set up" opens, or null when the page has no field for it.
 function setupTarget(row) {
-  if (row.kind === "github_enterprise") return row.state === "no_connection" ? "github_enterprise.connections" : "github_enterprise.enabled";
-  if (row.kind === "azure_devops") return row.state === "off" ? "azure_devops.enabled" : "azure_devops.connections";
-  return null;
+  if (row.kind !== "azure_devops") return null;
+  return row.state === "off" ? "azure_devops.enabled" : "azure_devops.connections";
 }
 
-// What the row says where there is no field to open.
+// What a GitLab host says where there is nothing to open.
 function setupHint(row) {
-  if (row.kind === null) return "GitHub Enterprise: turn it on below. GitLab: see gitlab_enterprise in your user config.";
   return "GitLab: set " + row.kind + ".enabled and " + row.kind + ".connections in your user config";
 }
 
@@ -47,12 +47,18 @@ function setupRowNode(row) {
   const name = [row.hostname, row.organization].filter(Boolean).join(" / ") || SETUP_LABELS[row.kind] || "Unknown host";
   const n = row.repos.length;
   const target = setupTarget(row);
+  let action = null;
+  if (connectable(row)) {
+    action = el("button", { type: "button", class: "primary", "aria-label": "Connect " + name, text: "Connect", onclick: () => openConnect(row) });
+  } else if (target) {
+    action = el("a", { href: settingsLink("you", "integrations", { key: target }), "aria-label": "Set up " + name, text: "Set up" });
+  }
   return el("div", { class: "frow setup-row" },
     el("div", {}, el("div", { class: "lbl", text: name }),
       el("div", { class: "help", text: n + (n === 1 ? " repository: " : " repositories: ") + row.repos.join(", ") })),
     el("div", { class: "ctl" }, el("div", { class: row.state === "unknown_host" ? "st-warn" : null, text: setupState(row) }),
-      target ? null : el("div", { class: "help", text: setupHint(row) })),
-    el("div", { class: "side" }, target ? el("a", { href: settingsLink("you", "integrations", { key: target }), "aria-label": "Set up " + name, text: "Set up" }) : null));
+      action ? null : el("div", { class: "help", text: setupHint(row) })),
+    el("div", { class: "side" }, action));
 }
 
 // The section, or null when the reply has no `setup` list, one with nothing readable in it, or an empty one beside the

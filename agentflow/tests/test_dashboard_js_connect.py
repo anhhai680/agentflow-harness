@@ -67,31 +67,35 @@ def test_rows_for_each_state():
         ["Azure DevOps", "1 repository: api", "Azure DevOps is off"]]
 
 
+def buttons(node) -> list[dict]:
+    return [n["p"] for n in elements(node) if n["tag"] == "button"]
+
+
 def test_set_up_opens_the_right_field():
-    cases = [
-        (row(), "github_enterprise.enabled"),
-        (row(state="no_connection"), "github_enterprise.connections"),
-        (row("azure_devops", "off"), "azure_devops.enabled"),
-        (row("azure_devops", "no_connection"), "azure_devops.connections"),
-        (row(state="unknown_host"), "github_enterprise.enabled"),
-        (row("gitlab", "off"), None),
-        (row("gitlab_enterprise", "no_connection"), None),
-        (row("gitlab_enterprise", "unknown_host"), None),
-        (row(None, "unknown_host"), None)]
+    cases = [(row("azure_devops", "off"), "azure_devops.enabled"),
+             (row("azure_devops", "no_connection"), "azure_devops.connections")]
     for entry, want in cases:
         assert js(PAGE, "setupTarget(args)", entry) == want, entry
         node = draw(reply(entry))
-        links = anchors(node)
-        if want:
-            assert [(a["href"], a["text"], a["aria-label"]) for a in links] == \
-                [(f"#/settings/you/integrations?key={want}", "Set up", "Set up github.contoso.com / fabrikam")], entry
-        else:
-            assert links == [], entry
+        assert [(a["href"], a["text"], a["aria-label"]) for a in anchors(node)] == \
+            [(f"#/settings/you/integrations?key={want}", "Set up", "Set up github.contoso.com / fabrikam")], entry
+        assert buttons(node) == [], entry
     for kind in ("gitlab", "gitlab_enterprise"):
         node = draw(reply(row(kind, "off")))
         assert f"GitLab: set {kind}.enabled and {kind}.connections in your user config" in texts(node)
-    node = draw(reply(row(None, "unknown_host")))
-    assert "GitHub Enterprise: turn it on below. GitLab: see gitlab_enterprise in your user config." in texts(node)
+        assert anchors(node) == [] and buttons(node) == [], kind
+
+
+def test_connect_is_offered_for_github_enterprise_and_an_unknown_kind():
+    for entry in (row(), row(state="no_connection"), row(state="unknown_host"),
+                  row("gitlab_enterprise", "unknown_host"), row(None, "unknown_host")):
+        node = draw(reply(entry))
+        assert [(b["text"], b["aria-label"], b["class"]) for b in buttons(node)] == \
+            [("Connect", "Connect github.contoso.com / fabrikam", "primary")], entry
+        assert anchors(node) == [], entry
+    opened = js(PAGE, """var got = []; var openConnect = (r) => got.push(r);
+      walkAll(setupNode(args)).find((n) => n.tag === 'button').on.click(); got""", reply(row()))
+    assert opened == [row()]
 
 
 def test_the_empty_state():

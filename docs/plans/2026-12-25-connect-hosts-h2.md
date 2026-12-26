@@ -184,11 +184,11 @@ What it does, copying the prototype's layout and words:
 - Closing, `hashchange` and `pagehide` empty the field at once. Nothing goes to `localStorage`, `sessionStorage`, the address or `userSettings`.
 - H1's "Set up" becomes **Connect** for GitHub Enterprise rows and rows with no known kind. The Board's banner link and the picker's "needs …" text call `connectRepo` for a GitHub Enterprise repository.
 
-- [ ] **Step 1: Write the failing tests** in `test_dashboard_js_connect_form.py`, with the `js` helper from `conftest`: `test_addresses` (each form, a password dropped, junk is `null`), `test_the_token_page_needs_a_plain_name`, `test_the_button_names_the_host_it_sends_to`, `test_an_unknown_host_waits_for_a_kind`, `test_a_failed_check_keeps_the_token`, `test_success_empties_the_field`, `test_closing_while_it_runs` (Review Focus 4), `test_unsaved_edits_survive` (Review Focus 5), `test_a_stale_file_is_read_again`, `test_each_action_button`, `test_no_keychain_means_the_file`, `test_two_presses_send_one_request`, `test_every_reply_value_is_text`, `test_the_badge_and_banner_open_the_form`.
-- [ ] **Step 2: Run them.** Expected: FAIL.
-- [ ] **Step 3: Implement.** Links open with `rel="noopener noreferrer"`.
-- [ ] **Step 4: Run** `PYTEST` on the new file, `test_dashboard_js_connect.py`, `test_dashboard_js_ghe.py` and `test_dashboard.py -k "script or page"`, then the gate and ruff. Expected: PASS.
-- [ ] **Step 5: Commit** "Add the form that connects GitHub Enterprise".
+- [x] **Step 1: Write the failing tests** in `test_dashboard_js_connect_form.py`, with the `js` helper from `conftest`: `test_addresses` (each form, a password dropped, junk is `null`), `test_the_token_page_needs_a_plain_name`, `test_the_button_names_the_host_it_sends_to`, `test_an_unknown_host_waits_for_a_kind`, `test_a_failed_check_keeps_the_token`, `test_success_empties_the_field`, `test_closing_while_it_runs` (Review Focus 4), `test_unsaved_edits_survive` (Review Focus 5), `test_a_stale_file_is_read_again`, `test_each_action_button`, `test_no_keychain_means_the_file`, `test_two_presses_send_one_request`, `test_every_reply_value_is_text`, `test_the_badge_and_banner_open_the_form`.
+- [x] **Step 2: Run them.** Expected: FAIL.
+- [x] **Step 3: Implement.** Links open with `rel="noopener noreferrer"`.
+- [x] **Step 4: Run** `PYTEST` on the new file, `test_dashboard_js_connect.py`, `test_dashboard_js_ghe.py` and `test_dashboard.py -k "script or page"`, then the gate and ruff. Expected: PASS.
+- [x] **Step 5: Commit** "Add the form that connects GitHub Enterprise".
 
 ### Task 5: The saved connections
 
