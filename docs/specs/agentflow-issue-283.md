@@ -186,11 +186,14 @@ with the same names and behaviour: `_remote`, `_where`, `_session`, `_project`, 
 def read_blockers(self, numbers: Sequence[str], *, seconds: float = 30) -> dict[str, dict]: ...
 ```
 
-- It returns `{number: {"blockedBy": …, "blocking": …}}` for the cards it read, in the order given, and never raises a
-  `HostError`. `is_blocked_by` fills `blockedBy`, `blocks` fills `blocking`, and `relates_to` is left out.
+- It returns `{number: {"blockedBy": …, "blocking": …}}` for the cards it read or failed to read, in the order given, and
+  never raises a `HostError`. `is_blocked_by` fills `blockedBy`, `blocks` fills `blocking`, and `relates_to` is left out.
+  A card whose own read failed has `{"blockedBy": None, "blocking": None}`. Only the cards the round didn't reach are
+  left out (D40).
 - A link that can't be used (an odd field, an unknown `link_type`, or a URL that doesn't match `any_url`) becomes a node with
   the URL `""`, in both lists when its type is unknown. `_parse_refs` then marks the list as not known, as for GitHub.
-- `not_found` and `refused` leave out that one card and the round goes on. Any other error ends the round. So do `seconds`,
+- `not_found` and `refused` fail that one card's read and the round goes on. Any other error ends the round, and the card
+  it happened on counts as not reached. So do `seconds`,
   checked before each card. The client may still wait for one `Retry-After` (at most 60 seconds) inside a read.
 
 A cached card in `backlog_state.json` keeps its fields and gains one, for GitLab cards only:
@@ -203,7 +206,8 @@ A cached card in `backlog_state.json` keeps its fields and gains one, for GitLab
   lies between 0 and `BLOCKERS_EVERY_S` seconds before now. A fresh card keeps its lists, and every other one is due.
 - `due` returns the due numbers: those without a usable `deps_at` first, in board order, then the oldest `deps_at` first.
 - A due card that wasn't read has empty lists, `deps_complete: false`, its old `deps_at` and a `deps_note`:
-  `UNKNOWN_GITLAB` when the round ended before it, `UNKNOWN_BAD` when its own read failed. The board's `issues_note` holds
+  `UNKNOWN_GITLAB` when the round ended before it (it is missing from the reply), `UNKNOWN_BAD` when its own read failed
+  (its lists are None in the reply, which `_parse_refs` already reads as `UNKNOWN_BAD`). The board's `issues_note` holds
   `UNKNOWN_GITLAB` once when any card has it. `deps_at` never reaches the page.
 
 ```python
@@ -663,6 +667,12 @@ wants findings filed as issues removes the line or sets `issue`.
 | D37 | `read_blockers` stays out of the `Tracker` protocol. | The other hosts send blockers with their cards. |
 | D38 | A 412 for a new label is a failure, though the client gives it the same kind as a 409. | Only a 409 says that the label exists. |
 | D39 | Every fixed text is a constant in `integrations.py` (C9). | issue-280 C6 put them there, and callers must not match parts of a text. |
+
+**From planning** (2026-12-26, answered by a person):
+
+| # | Decision | Why |
+|---|---|---|
+| D40 | `read_blockers` keeps a card whose own read failed in its reply, with both lists None, and leaves out only the cards the round didn't reach. The signature stays. | The caller gets only the reply, and the two cases show different notes (C8). |
 
 ## Open Questions
 
