@@ -350,7 +350,7 @@ def test_any_url(url, found):
 - Consumes: `issue_status.link(run, cfg)`, `hitl.raise_hitl(…, human_only=True)`, `config_trust.run_hosts(run)`, `tracker.for_repo(…).issue`, `forge.for_repo(…).update_pr_body`, `finding_issues.filed_number`, `gitlab_fixture.issue_to_ship`, `FakeGitLab.closes`, `unprepared`.
 - Produces: `issue_link_lane.IssueLinkLane` with `link_issue() -> None`, `issue_refusal() -> str | None`, `stopped_by_issue(key: str) -> bool`; `unclosed_line(events: Sequence[dict]) -> str | None`.
 
-- [ ] **Step 1: Write the failing tests** in `test_issue_link_lane.py`
+- [x] **Step 1: Write the failing tests** in `test_issue_link_lane.py`
 
 ```python
 def test_unclosed_line():
@@ -374,17 +374,17 @@ def test_unclosed_line():
   - `test_no_check_after_the_first_push`: the issue turns confidential after the early draft was opened; `finish` pushes and the run ends `done`.
   - `test_other_runs_ask_nothing`: a GitLab run without an issue, and a GitHub run with one, make no request in `issue_refusal`; on GitHub `link_issue` calls `link` once and sends no description.
   - `test_a_filed_finding_is_linked`: `feature_lane._issue_link` gives ` ([#12](https://gitlab.contoso.com/a/b/c/-/issues/12))` for a state with that `gitlab_host`, `""` for a URL on another host, and today's texts for GitHub, GitHub Enterprise and Azure Boards.
-- [ ] **Step 2: Run it.** pytest `test_issue_link_lane.py`. Expected: FAIL (no module).
-- [ ] **Step 3: Shrink `feature_lane.py` first.** `_issue_link` calls `filed_number`, and its docstring names it instead of the patterns. This pays for step 5.
-- [ ] **Step 4: Write `issue_link_lane.py`.** `link_issue` catches `Exception` around the rewrite only, as `open_early_pr` does. `issue_refusal` catches `HostError`.
-- [ ] **Step 5: Use it.**
+- [x] **Step 2: Run it.** pytest `test_issue_link_lane.py`. Expected: FAIL (no module).
+- [x] **Step 3: Shrink `feature_lane.py` first.** `_issue_link` calls `filed_number`, and its docstring names it instead of the patterns. This pays for step 5.
+- [x] **Step 4: Write `issue_link_lane.py`.** `link_issue` catches `Exception` around the rewrite only, as `open_early_pr` does. `issue_refusal` catches `HostError`.
+- [x] **Step 5: Use it.**
   - Each `link(self.run, self.cfg)` becomes `self.link_issue()`, and both `issue_status` imports go.
   - `finish`: `if not self._vuln_scope(key, sha) or self.stopped_by_issue(key):`.
   - `open_early_pr`: right before `push`, a refusal is raised as `GitError`, so the existing handler records it.
   - `render_pr_body`: `unclosed_line(events)` is the part after `_issue_line_for`'s.
-- [ ] **Step 6: Change the patch in `test_ci.py`** as reading 2 says. No assertion changes: `git diff agentflow/tests/test_ci.py` shows no line with `assert`.
-- [ ] **Step 7: Run** pytest `test_issue_link_lane.py test_ci.py test_issue_status.py test_gitlab_run.py test_gitlab_ci_run.py test_ci_queue_lane.py test_finding_issue_lane.py`. Expected: PASS. `feature_lane.py` has at most 1950 lines and `ci_lane.py` at most 1000.
-- [ ] **Step 8: The closing checks.**
+- [x] **Step 6: Change the patch in `test_ci.py`** as reading 2 says. No assertion changes: `git diff agentflow/tests/test_ci.py` shows no line with `assert`.
+- [x] **Step 7: Run** pytest `test_issue_link_lane.py test_ci.py test_issue_status.py test_gitlab_run.py test_gitlab_ci_run.py test_ci_queue_lane.py test_finding_issue_lane.py`. Expected: PASS. `feature_lane.py` has at most 1950 lines and `ci_lane.py` at most 1000.
+- [x] **Step 8: The closing checks.**
 
 ---
 
