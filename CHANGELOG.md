@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.118] - 2026-12-27
+
+### Removed
+
+- The "Footer mismatches" section of the PR body and the check of each agent's `Next:` line behind it, which reported correct routes as wrong (#301). Runs no longer write `skill_footer` or `footer_mismatch` events; old run logs still load.
+
 ## [3.117] - 2026-12-26
 
 ### Added

@@ -19,7 +19,6 @@ runner commits only on top of the last `HEAD` it recorded (`commit_checks.runner
 from __future__ import annotations
 
 import dataclasses
-import re
 import shlex
 import sys
 import time
@@ -79,15 +78,6 @@ BACKOFF_MAX_S = 900.0
 RESUMABLE = ("running", "waiting_human")
 WAVE_TIMEOUT_MARGIN_MIN = 15  # a wave session does its members' work: this much longer than `defaults.step_timeout_min`
 UNSTARTED_STEP = (None, "pending")
-FOOTER = re.compile(r"^\s*Next:\s*`?([\w.:/-]+)`?\s+(?:—|–|--?)\s", re.MULTILINE)
-
-
-def footer_next(text: str) -> str | None:
-    """The skill named by the last `Next: <skill> — <reason>` footer line in `text`, if any."""
-    found = FOOTER.findall(text or "")
-    return found[-1] if found else None
-
-
 
 
 # --------------------------------------------------------------------------- executor
@@ -685,9 +675,6 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
             for name in dict.fromkeys((str(seen["model"] or sr.model), sr.model)):
                 if self.run.state["context_windows"].get(name) != window:
                     self.run.emit("context_window", model=name, tokens=window)
-        footer = footer_next(outcome.final_text)
-        if footer:
-            self.run.emit("skill_footer", key=sr.key, phase=sr.phase.name, next=footer)
         for denial in outcome.permission_denials:
             by_design = {"read_only": True} if sr.read_only else {}  # `signals` leaves these out: no rule to add
             self.run.emit(
