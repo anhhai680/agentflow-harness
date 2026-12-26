@@ -83,19 +83,108 @@ Each connection is one line: host, organization, the repositories it serves, and
 
 ## Contracts
 
+Made exact by the API review of 2026-12-26. C1 and C2 ship in H1. C3 and C4 ship in H2, and H3 extends them. All of them are additive.
+
+### C1. `integrations.setup` in `GET /api/user-config` (H1)
+
 ```
-GET  /api/user-config            integrations.setup = [{"kind": "github_enterprise" | "azure_devops" | "gitlab" | "gitlab_enterprise" | null,
-                                   "hostname": str, "organization": str, "repos": [str], "state": "off" | "no_connection" | "unknown_host"}]
-POST /api/user-config/connect    {"base_sha256", "kind", "hostname", "organizations": [str], "sign_in": "token" | "az_cli" | "env",
-                                   "token"?, "env_name"?, "store"?: "keychain" | "file", "git_auth"?}
-     200 {"ok": true, "connected": [str], "ready": [str], "diff": str}
-     200 {"ok": false, "checks": [{"organization", "name", "status", "detail", "fix", "action"?}]}    nothing was saved
-     400 a malformed body    409 the file changed on disk
+"setup": [SetupRow]        always present; [] when nothing needs a connection or the user file can't be read
+
+SetupRow = {"kind": "github_enterprise" | "azure_devops" | "gitlab" | "gitlab_enterprise" | null,
+            "hostname": str, "organization": str, "repos": [str],
+            "state": "off" | "no_connection" | "unknown_host"}
 ```
 
-- `setup` holds the host and owner from `Remote`, never the raw `origin`, which can contain a password.
-- `action` comes from a closed list: `open_token_page`, `use_az_cli`, `use_file`.
-- The existing `ghe/*` and `azure/*` routes stay for Check again, Replace token and Remove.
+| `state` | Means | `kind` |
+|---|---|---|
+| `off` | the repository's host is known and its switch is off | that host's kind |
+| `no_connection` | the switch is on and no connection serves the repository | that host's kind |
+| `unknown_host` | agentflow doesn't know the host of `origin`, and `forge.host` is `auto` | the kind guessed from the name, `github_enterprise` or `gitlab_enterprise`; `null` when the name says nothing |
+
+- **One row** per `kind`, `hostname`, `organization` (compared without case, shown as first seen) and `state`, in the order the repositories were first seen. There is no paging: a repository gives at most two rows, one for its unknown `origin` and one for the host it is parked on.
+- **`repos`** holds the names of `GET /api/user-config`'s own `repos` rows, sorted, and is never empty.
+- **`hostname`** is lower-cased. It is `gitlab.com` for `gitlab` and, until H3, `dev.azure.com` for every `azure_devops` row. **`organization`** is the owner, the Azure DevOps organization, or the GitLab group path (`a/b`). Either is `""` when `origin` doesn't give it, as for a GitHub repository with an Azure Boards tracker, whose GitHub owner is never sent as the organization.
+- **Only checked names leave the server.** `hostname` and `organization` come from `Remote`, and each must pass the rule of its kind's connection parser (either parser's for a `null` kind). A parked repository's name that doesn't pass is sent as `""`. The raw `origin`, which can hold a password, is never sent, logged or printed.
+- **Not listed:** GitHub switched off, because it needs no connection; an `origin` no connection could serve (C2, `connectable`); a repository whose config didn't load or whose folder can't be read, which hides no other. A parked repository with no `origin` is still listed, with `""` for the names it lacks.
+- Every request reads the switches and connections again, so a new connection clears its row without a restart. `origin` is read once per process. The list makes no request to a host, reads no token and adds no `gh` call.
+- The rest of the reply, and `integrations` in `GET /api/info`, don't change. The page treats a missing or malformed `setup` as an older server's and draws Integrations as today.
+
+### C2. What other modules call (H1)
+
+```python
+# host_setup.py: pure, reads no file, clock or process
+@dataclass(frozen=True)
+class UnknownHost:
+    hostname: str        # lower-cased
+    organization: str    # "" when not connectable
+    kind: str | None     # "github_enterprise" | "gitlab_enterprise" | None, guessed from the name
+    connectable: bool    # False: agentflow can't use this form of address, or no parser accepts its names
+
+@dataclass(frozen=True)
+class SetupRepo:
+    name: str
+    remote: forge.Remote | None            # origin, parsed with the known hosts
+    unknown: UnknownHost | None
+    forge_set: bool                        # the merged config's forge.host is not "auto"
+    parked: integrations.Parked | None
+
+def unknown_host(url: object, enterprise_hosts: frozenset[str] = frozenset(),
+                 gitlab_hosts: frozenset[str] = frozenset()) -> UnknownHost | None: ...
+def setup_rows(repos: Iterable[SetupRepo]) -> list[dict]: ...      # C1's rows
+
+# integrations_run.py: LayerError propagates
+def forge_set(cfg: Config) -> bool: ...
+def setup_repo(name: str, repo: Path, cfg: Config) -> SetupRepo: ...
+
+# integrations_view.py: the whole `integrations` object, moved from dashboard._user_integrations, plus `setup`
+def live_status(on: Switches, repos: Iterable[tuple[str, Path, Config | None]]) -> dict: ...
+```
+
+- **`unknown_host` never raises.** It answers `None` for a URL `Remote.parse` recognises, a value with no hostname (a path, `file://`, not a string), an alias and a built-in host.
+  - An **alias** is a name with no dot, or one whose last label is neither letters only nor `xn--…` (`github.com-work`).
+  - The **built-in hosts** are github.com, gitlab.com, dev.azure.com, visualstudio.com and every name under them. The connection parsers already refuse the names under github.com and gitlab.com as the host itself.
+- **`connectable`** is true when `Remote.parse`, given the name as an Enterprise host and then as a GitLab host, reads the URL, and that kind's connection parser accepts the hostname and organization. The first kind that does gives `organization`. So `http://`, HTTPS with a port, an SSH user other than `git` and a name no parser takes are all `False`.
+- **`doctor`** gives one `Check("integrations", "warn", detail, fix)` for an unknown host, connectable or not, when the repository isn't parked and `forge_set` is false. `detail` names the hostname and never the URL. A parked repository's row stays `fail`, and every other row stays as it is.
+
+### C3. `POST /api/user-config/connect` (H2, H3)
+
+```
+request  {"base_sha256": str, "kind": str, "hostname": str, "organizations": [str], "sign_in": "token" | "az_cli" | "env",
+          "token"?: str, "env_name"?: str, "store"?: "keychain" | "file", "git_auth"?: str}
+
+200 {"ok": true,  "connected": [str], "ready": [str], "diff": str}
+200 {"ok": false, "checks": [CheckRow]}                                nothing was saved
+400 | 409 | 411 | 415 {"error": str}                                   nothing was saved
+
+CheckRow = {"organization": str, "name": str, "status": "ok" | "warn" | "fail", "detail": str, "fix": str,
+            "action"?: "open_token_page" | "use_az_cli" | "use_file"}
+```
+
+**Request.** It is read by `parse_body`: at most `BODY_MAX` bytes, exact types, no unknown key. The page token and same-site check are those of the other `POST` routes, and a failed one is a 403 with no body. The route answers whether the kind's switch is on or off.
+
+| Field | Rule |
+|---|---|
+| `kind` | H2 takes `github_enterprise` only, and H3 adds `azure_devops`. A kind this version can't connect is a 400. |
+| `organizations` | 1 to 8, with no repeat ignoring case |
+| `sign_in` | `token` needs `token` and may have `store`. `env` needs `env_name` (the name, without `env:`). `az_cli` is for Azure DevOps only and takes none of the three. Any other mix is a 400. |
+| `store` | default: `keychain` where this machine has one, else `file` |
+| `git_auth` | the values of that kind's connections. Default `token` for GitHub Enterprise, `pat` for Azure DevOps. |
+| names and tokens | what that kind's connection parser and token rule accept, else a 400 |
+
+**Answers.**
+
+- `ok: true`: `connected` holds `hostname/organization`, lower-cased, in the request's order. `ready` holds the sorted names of the repositories the new connections serve. `diff` is the user file's, `""` when only the stored token changed.
+- `ok: false`: at least one row is `fail` (for Azure DevOps, a `warn` stops it too, because doctor warns when it couldn't reach the host). `checks` holds every check that ran, in order, so one answer names every problem. `organization` is `""` for a row about the host itself, and `action` is left out when there is no button. A refused keychain is such a row too, with `use_file`.
+- 400: a malformed body, a refused value, a user file that can't be read, or a change that doesn't validate. 409: the user file changed on disk. A malformed body gets a fixed text that repeats no request value. If the stored token could not be removed again after a failed save, `error` says so and names the connection.
+- No answer holds the token, whatever happens.
+
+**Sending it twice.** `base_sha256` is the guard, and there is no idempotency key. A repeat after a save that changed the file is a 409. A repeat that would only store the same token again stores it again. An organization that is already connected is updated in place, never added a second time.
+
+### C4. The routes and fields around it (H2, H3)
+
+- **Replace token** goes through `connect`, so it follows the same rules (§5). `ghe/test` and `azure/test` stay for Check again, and `ghe/remove` and `azure/remove` for Remove. `ghe/token` and `azure/token` keep their contracts for pages that are already open.
+- In H2 each connection of `integrations.github_enterprise.connections` gains `"repos": [str]`, the sorted names it serves.
+- H3 may add optional request fields, `SetupRow` fields and `action` values. It changes no field above, except that an `azure_devops` row then carries the real host of `origin`. The page ignores a field or an `action` it doesn't know.
 
 ## Security
 
@@ -175,3 +264,9 @@ Confirmed with the approval of this spec (2026-12-25):
 ## Open Questions
 
 None.
+
+**Resolved (2026-12-26, API review)**
+
+- No question is open, and no approved decision changed. The review checked "Contracts" against the H1, H2 and H3 plans, `forge.Remote`, the connection parsers of `integrations.py` and `integrations_gitlab.py`, and the `ghe/*` and `azure/*` routes. It wrote out what those already settle: the row rules and H1's module interfaces (C1, C2), and the connect route's fields, defaults and errors (C3).
+- Two points are now stated that were only implied. A name leaves the server only when its connection parser accepts it, so a malformed `origin` can't carry part of a password into `organization`. Every name under github.com or gitlab.com counts as that host, not as an unknown one, because the parsers refuse to connect it.
+- The old text left Replace token on the `ghe/*` and `azure/*` routes. C4 moves it to `connect`, as §5 ("same form, same rules") and the H2 plan's Decision 1 say.
