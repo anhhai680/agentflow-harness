@@ -171,17 +171,17 @@ def used(hosts: Hosts) -> frozenset[str]: ...                           # of "gi
 
 `form_fields(path, *, boards=False, hosts=GITHUB_ONLY)`. Group ids in order: `host` (Hosts, CI), `github` (Issues, Vulnerabilities), `azure` (Azure Boards), `gitlab` (Issues), between `memory` and `dashboard`. `github_enterprise` counts as `github`, and `gitlab_enterprise` as `gitlab`. The three host groups are always returned; an empty one has a section with no fields or rows, so the page has somewhere to say why. The new sections of Task 2's table join their groups: Project in Runs, and Gates and proof with Guardrails and policy in a new group, `gates` ("Gates and guardrails"), after Runs.
 
-- [ ] **Step 1: Write the failing tests** in `test_config_groups.py`, over GitHub, Azure DevOps, GitLab and GitHub with Azure Boards (Review Focus 4):
+- [x] **Step 1: Write the failing tests** in `test_config_groups.py`, over GitHub, Azure DevOps, GitLab and GitHub with Azure Boards (Review Focus 4):
   - `test_no_key_is_listed_twice_or_lost`: the same set of keys for all four.
   - `test_each_host_has_its_own_group`: no `azure_boards.*` key outside `azure`; no `ci.*`, `forge.*` or `tracker.*` key in a host's group.
   - `test_issues_follow_the_tracker`: Issues is in `gitlab` on GitLab, else in `github`; `issues.sync_lane` is in Azure Boards when that is the tracker.
   - `test_used_groups`: `{github}`, `{azure}`, `{gitlab}`, `{github, azure}`, and both Enterprise kinds.
   - `test_section_ids_are_unchanged`: `ci`, `issues`, `vulnerabilities`, `azure-boards`.
   - `test_a_group_holds_at_most_30_fields`: for all four.
-- [ ] **Step 2: Run them.** Expected: FAIL, no module `config_groups`.
-- [ ] **Step 3: Move and extend.** Check `wc -l`: `config_edit.py` at most 1,615, `dashboard.py` at most 1,887.
-- [ ] **Step 4: Run** `PYTEST` on the new file, every `test_config_edit*.py`, `test_config_rows.py` and `test_dashboard.py -k config`, then the gate and ruff. Expected: PASS.
-- [ ] **Step 5: Commit** "Give each host its own Settings group".
+- [x] **Step 2: Run them.** Expected: FAIL, no module `config_groups`.
+- [x] **Step 3: Move and extend.** Check `wc -l`: `config_edit.py` at most 1,615, `dashboard.py` at most 1,887.
+- [x] **Step 4: Run** `PYTEST` on the new file, every `test_config_edit*.py`, `test_config_rows.py` and `test_dashboard.py -k config`, then the gate and ruff. Expected: PASS.
+- [x] **Step 5: Commit** "Give each host its own Settings group".
 
 ### Task 5: The page
 

@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from agentflow import config, config_edit, pack, pipeline
+from agentflow import config, config_edit, config_groups, pack, pipeline
 from agentflow.config import ConfigError, Usage, load_config
 from agentflow.config_edit import Conflict, EditError, Refused
 from agentflow.pipeline import RunOptions
@@ -715,13 +715,13 @@ def _sparse_form(path: Path, *changes) -> config_edit.Proposal:
 
 
 def test_every_catalog_section_maps_to_exactly_one_group():
-    for groups, sections in ((config_edit._GROUPS, [*config_edit._SECTIONS, config_edit._BOARDS_SECTION]),
-                             (config_edit._USER_GROUPS, config_edit._USER_SECTIONS)):
+    for groups, sections in ((config_groups.GROUPS, [*config_edit._SECTIONS, config_edit._BOARDS_SECTION]),
+                             (config_groups.USER_GROUPS, config_edit._USER_SECTIONS)):
         listed = [t for _, _, titles in groups for t in titles]
         catalog, rows_only = {t for t, _, _ in sections}, {"Project", "Gates and proof", "Guardrails and policy", "Hosts", "Other settings"}
         assert len(listed) == len(set(listed)) and catalog <= set(listed) <= catalog | rows_only  # one group each
-    assert config_edit._group_of("Agent: anything", config_edit._GROUPS)[0] == "agents"
-    assert config_edit._group_of("Phases", config_edit._GROUPS)[0] == "approvals"
+    assert config_groups.group_of("Agent: anything", config_groups.GROUPS)[0] == "agents"
+    assert config_groups.group_of("Phases", config_groups.GROUPS)[0] == "approvals"
 
 
 def test_sections_come_in_display_order_with_groups_and_unique_ids(shipped, sparse_repo):
@@ -729,12 +729,12 @@ def test_sections_come_in_display_order_with_groups_and_unique_ids(shipped, spar
         data = config_edit.form_fields(path)
         ids = [s["id"] for s in data["sections"]]
         assert len(ids) == len(set(ids)) and not set(ids) & {"protected", "yaml"}
-        order = [g for g, _, _ in config_edit._GROUPS]
+        order = [g for g, _, _ in config_groups.GROUPS]
         group_ids = [g["id"] for g in data["groups"]]
         assert group_ids == [g for g in order if g in group_ids]                    # display order, empty left out
         assert [s["group"] for s in data["sections"]] == sorted((s["group"] for s in data["sections"]), key=order.index)
         assert {s["group"] for s in data["sections"]} == set(group_ids)
-        assert {g["title"] for g in data["groups"]} <= {t for _, t, _ in config_edit._GROUPS}
+        assert {g["title"] for g in data["groups"]} <= {t for _, t, _ in config_groups.GROUPS}
         for group in group_ids:                                                      # §10: at most 30 fields a group
             assert sum(len(s["fields"]) for s in data["sections"] if s["group"] == group) <= 30
     titles = [s["title"] for s in config_edit.form_fields(shipped)["sections"]]
@@ -747,16 +747,16 @@ def test_section_ids_are_stable_slugs(shipped):
     ids = {s["title"]: s["id"] for s in config_edit.form_fields(shipped)["sections"]}
     assert ids["Run defaults"] == "run-defaults" and ids["Agent: claude"] == "agent-claude" and ids["CI"] == "ci"
     assert ids["Several runs at once"] == "several-runs-at-once" and ids["Human in the loop"] == "human-in-the-loop"
-    assert config_edit.section_id("  Odd -- Title!  ") == "odd-title"
-    assert config_edit.section_id("Agent: My_Agent") == "agent-my-agent"
+    assert config_groups.section_id("  Odd -- Title!  ") == "odd-title"
+    assert config_groups.section_id("Agent: My_Agent") == "agent-my-agent"
 
 
 def test_agent_names_that_slug_alike_and_reserved_ids_get_suffixes():
     sections = [{"title": "Agent: my_agent", "fields": [1]}, {"title": "Agent: my-agent", "fields": [1]}]
-    arranged, _ = config_edit._arrange(sections, config_edit._GROUPS)
+    arranged, _ = config_groups.arrange(sections, config_groups.GROUPS)
     assert [s["id"] for s in arranged] == ["agent-my-agent", "agent-my-agent-2"]
     groups = (("g", "G", ("Protected", "YAML")),)
-    arranged, _ = config_edit._arrange([{"title": "Protected", "fields": [1]}, {"title": "YAML", "fields": [1]}], groups)
+    arranged, _ = config_groups.arrange([{"title": "Protected", "fields": [1]}, {"title": "YAML", "fields": [1]}], groups)
     assert [s["id"] for s in arranged] == ["protected-2", "yaml-2"]
 
 
@@ -767,10 +767,10 @@ def test_the_groups_hold_the_sections_the_spec_names(shipped):
     assert by["Phases"] == by["Autonomy"] == "approvals"
     assert by["Human in the loop"] == "hitl"  # split off: "approvals" held 31 fields, over the 30 a group may hold
     assert by["Parallel build"] == by["Several runs at once"] == by["Usage window"] == "throughput"
-    assert config_edit._group_of("Route", config_edit._GROUPS)[0] == "throughput"
+    assert config_groups.group_of("Route", config_groups.GROUPS)[0] == "throughput"
     assert by["Memory"] == by["Knowledge graph"] == "memory"
-    assert by["Issues"] == by["CI"] == by["Vulnerabilities"] == "github"
-    assert by["Dashboard"] == by["Backlog"] == "dashboard"
+    assert by["Issues"] == by["Vulnerabilities"] == "github" and by["Hosts"] == by["CI"] == "host"
+    assert by["Dashboard"] == by["Backlog"] == "dashboard" and by["Azure Boards"] == "azure"
 
 
 def test_backlog_keys_live_in_their_own_section(shipped):
@@ -795,7 +795,7 @@ def test_phases_are_a_table_with_rows_and_columns(shipped):
 
 def test_the_user_form_has_groups_ids_and_no_pack_only_keys():
     data = config_edit.user_form_fields()
-    assert [g["id"] for g in data["groups"]] == [g for g, _, _ in config_edit._USER_GROUPS if g in
+    assert [g["id"] for g in data["groups"]] == [g for g, _, _ in config_groups.USER_GROUPS if g in
                                                  {s["group"] for s in data["sections"]}]
     by = {s["title"]: (s["id"], s["group"]) for s in data["sections"]}
     assert by["Across repositories"] == ("across-repositories", "workspace")

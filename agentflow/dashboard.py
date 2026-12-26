@@ -1192,7 +1192,7 @@ class _Handler(BaseHTTPRequestHandler):
         elif path == "/api/events":  # `all=1` merges every repository, on the legacy path only
             self._events(quiet=query.get("quiet") == ["1"], merged=not self._scoped and query.get("all") == ["1"])
         elif path == "/api/config":
-            self._json(200, config_edit.form_fields(self._ctx.cfg.path, boards=config_edit.boards_section_on(self._ctx.cfg)))
+            self._json(200, config_edit.form_fields((c := self._ctx.cfg).path, boards=config_edit.boards_section_on(c), hosts=c.hosts))
         elif path == "/api/metrics":
             self._metrics(query)
         elif path == "/api/scorecard":

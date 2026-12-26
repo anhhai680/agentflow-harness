@@ -67,7 +67,7 @@ def test_boards_section_follows_the_flag(boards_pack):
     on, off = config_edit.form_fields(boards_pack, boards=True), config_edit.form_fields(boards_pack)
     assert "Azure Boards" in _titles(on) and "Azure Boards" not in _titles(off)
     assert [f["key"][1] for f in _boards_fields(boards_pack)] == list(BOARDS_FIELDS)
-    assert _titles(on).index("Azure Boards") == _titles(on).index("Issues") + 1
+    assert {s["title"]: s["group"] for s in on["sections"]}["Azure Boards"] == "azure"
     assert [k for k in on["protected"] if k.startswith("azure_boards.")] == [
         "azure_boards.project", "azure_boards.in_progress_tag"]
 

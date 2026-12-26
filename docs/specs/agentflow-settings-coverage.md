@@ -131,6 +131,7 @@ Today the repository's *GitHub* group also holds Azure Boards and CI. Each host 
 | GitLab (`gitlab`) | Issues, on a GitLab repository |
 
 - The three host groups are always in the menu. A host is *used* when the repository's forge or tracker is on it, so a GitHub repository with an Azure Boards tracker uses two. A host that isn't says **not used** in place of its count.
+- The server says which: each host group in `groups` carries `used: true | false`, and the other groups have no such key.
 - Each host section starts with one line: whether this repository uses the host, and a link to Your settings → Integrations, where its connection and token are.
 - **Each key is listed once, under the tracker that reads it.** GitLab has no block of its own: it reads `issues.*`, so the Issues section moves to the GitLab group when the tracker is GitLab. Otherwise that group says why it is empty. `issues.sync_lane`, which Azure Boards also falls back to, is in Azure Boards when that is the tracker, and in Issues otherwise.
 - Only the place changes: no key is renamed, and section ids stay, so `#/settings/repo/ci` and the other addresses still work.

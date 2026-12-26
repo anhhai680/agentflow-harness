@@ -1,8 +1,11 @@
-"""The Settings page's menu: which group holds each section, and each section's id. Pure."""
+"""The Settings page's menu: which group holds each section, and each section's id. Each code host has its own group
+(spec settings-coverage §6, contract C4). Pure."""
 from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+
+from agentflow.integrations import GITLAB_KINDS, Hosts
 
 Groups = tuple[tuple[str, str, tuple[str, ...]], ...]
 
@@ -16,8 +19,10 @@ GROUPS: Groups = (
     ("hitl", "Human in the loop", ("Human in the loop",)),
     ("throughput", "Throughput", ("Parallel build", "Several runs at once", "Usage window", "Route")),
     ("memory", "Memory and graph", ("Memory", "Knowledge graph")),
-    ("host", "Code host and CI", ("Hosts",)),
-    ("github", "GitHub", ("Issues", "Azure Boards", "CI", "Vulnerabilities")),
+    ("host", "Code host and CI", ("Hosts", "CI")),
+    ("github", "GitHub", ("Issues", "Vulnerabilities")),  # GitHub Enterprise too
+    ("azure", "Azure DevOps", ("Azure Boards",)),
+    ("gitlab", "GitLab", ()),  # `Issues` joins it on a GitLab tracker (`by_host`)
     ("dashboard", "Dashboard and backlog", ("Dashboard", "Backlog")),
     ("other", "Other", ("Other settings",)),
 )
@@ -36,8 +41,14 @@ NOTES = {
     "Guardrails and policy": "What a run may not do, and what a finished run must show.",
     "Hosts": "Where the code and the issues are.",
 }
-_RESERVED_IDS = frozenset({"protected", "yaml"})  # the page's own tabs
+RESERVED_IDS = frozenset({"protected", "yaml"})  # the page's own tabs
 _NOT_ID = re.compile(r"[^a-z0-9]+")
+
+HOST_GROUPS = ("github", "azure", "gitlab")  # always in the menu; each says whether the repository uses it
+_HOST_OF = {"github": "github", "github_enterprise": "github", "azure_repos": "azure", "azure_boards": "azure",
+            **dict.fromkeys(GITLAB_KINDS, "gitlab")}
+_SYNC_LANE = ["issues", "sync_lane"]  # Azure Boards falls back to it, so it is listed there on that tracker
+_GITLAB_ISSUES_NOTE = "What a run started from an issue does on GitLab."
 
 
 def section_id(title: str) -> str:
@@ -61,13 +72,48 @@ def group_of(title: str, groups: Sequence[tuple[str, str, tuple[str, ...]]]) -> 
     raise KeyError(title)
 
 
+def used(hosts: Hosts) -> frozenset[str]:
+    """The host groups the repository's forge and tracker are on. The machine's switches don't count."""
+    return frozenset({_HOST_OF[hosts.forge], _HOST_OF[hosts.tracker]})
+
+
+def _sync_lane_to_boards(sections: list[dict]) -> list[dict]:
+    """`issues.sync_lane` as the last field of the Azure Boards section, which is made when there is none."""
+    moved = [field for section in sections for field in section["fields"] if field["key"] == _SYNC_LANE]
+    if not moved:
+        return sections
+    out = [{**s, "fields": [f for f in s["fields"] if f["key"] != _SYNC_LANE]} for s in sections]
+    boards = next((s for s in out if s["title"] == "Azure Boards"), None)
+    if boards is None:
+        boards = {"title": "Azure Boards", "note": "", "fields": [], "rows": []}
+        out.append(boards)
+    boards["fields"] = [*boards["fields"], *moved]
+    return [s for s in out if s["fields"] or s["rows"]]
+
+
+def by_host(sections: list[dict], hosts: Hosts) -> list[dict]:
+    """`sections`, each with its `rows`, as the repository's hosts place them, ready for `arrange`: `Issues` joins the
+    GitLab group on a GitLab tracker, `issues.sync_lane` moves to Azure Boards on that tracker, and a host group left
+    with no section gets an empty one, so the page has somewhere to say why."""
+    if hosts.tracker == "azure_boards":
+        sections = _sync_lane_to_boards(sections)
+    if hosts.tracker in GITLAB_KINDS:
+        sections = [{**s, "group": "gitlab", "note": _GITLAB_ISSUES_NOTE} if s["title"] == "Issues" else s
+                    for s in sections]
+    held = {s.get("group") or group_of(s["title"], GROUPS)[0] for s in sections}
+    empty = [{"title": title, "note": "", "fields": [], "rows": [], "group": gid}
+             for gid, title, _ in GROUPS if gid in HOST_GROUPS and gid not in held]
+    return [*sections, *empty]
+
+
 def arrange(sections: list[dict], groups: Sequence[tuple[str, str, tuple[str, ...]]]) -> tuple[list[dict], list[dict]]:
-    """`sections` in display order (by group, then rank, then catalog order), each stamped with its `group` and a
-    unique `id` (`section_id`, then `-2`, `-3` ... in display order when it is taken or reserved), and the groups
+    """`sections` in display order (by group, then rank, then catalog order), each stamped with its `group` (the one
+    it already names, as `by_host` sets it, else the one that lists its title) and a unique `id` (`section_id`, then `-2`, `-3` ... in display order when it is taken or reserved), and the groups
     that hold a section as `{"id", "title"}`. One call is one namespace."""
     order = {gid: i for i, (gid, _, _) in enumerate(groups)}
-    ranked = sorted(((*group_of(s["title"], groups), s) for s in sections), key=lambda item: (order[item[0]], item[1]))
-    taken = set(_RESERVED_IDS)
+    placed = ((*((s["group"], 0) if "group" in s else group_of(s["title"], groups)), s) for s in sections)
+    ranked = sorted(placed, key=lambda item: (order[item[0]], item[1]))
+    taken = set(RESERVED_IDS)
     arranged = []
     for gid, _, section in ranked:
         base = section_id(section["title"])
@@ -79,6 +125,14 @@ def arrange(sections: list[dict], groups: Sequence[tuple[str, str, tuple[str, ..
         arranged.append({**section, "group": gid, "id": sid})
     held = {s["group"] for s in arranged}
     return arranged, [{"id": gid, "title": title} for gid, title, _ in groups if gid in held]
+
+
+def repo_menu(sections: list[dict], hosts: Hosts) -> tuple[list[dict], list[dict]]:
+    """The repository page's sections and groups: `by_host`, then `arrange`; each host group says whether it is
+    `used`."""
+    arranged, groups = arrange(by_host(sections, hosts), GROUPS)
+    in_use = used(hosts)
+    return arranged, [{**g, "used": g["id"] in in_use} if g["id"] in HOST_GROUPS else g for g in groups]
 
 
 def with_rows(sections: list[dict], rows: dict[str, list[dict]]) -> list[dict]:

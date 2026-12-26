@@ -328,8 +328,6 @@ def _is_reference(key: tuple[str, ...], value: Any) -> bool:
     return isinstance(value, str) and value.startswith("@") and value not in _LITERAL_AT.get(".".join(key), ())
 
 
-_GROUPS, _USER_GROUPS = config_groups.GROUPS, config_groups.USER_GROUPS  # the menu lives in `config_groups`
-_arrange, _group_of, section_id = config_groups.arrange, config_groups.group_of, config_groups.section_id
 _BOARDS_ELSEWHERE = "This repository's tracker is not Azure Boards, so it has no effect here."
 _BOARDS_OFF = "Azure DevOps is switched off, so it has no effect here."
 
@@ -512,12 +510,12 @@ def _options(field_def: dict, raw: dict) -> list[str] | None:
 _INHERITED_ENTRY = "An entry from a lower layer can't be removed here: write `<name>: null` for it in the YAML tab."
 
 
-def form_fields(path: Path, *, boards: bool = False) -> dict:
+def form_fields(path: Path, *, boards: bool = False, hosts: integrations.Hosts = integrations.GITHUB_ONLY) -> dict:
     """What the Settings page shows: the file's text and hash, the form (each field with its effective value, the
     layer it comes from, whether the file states it, and the line comment on it), the read-only rows of every other
     key (`config_rows`), and the protected settings with the layer each comes from when that is not the pack.
-    `boards` (`boards_section_on` of the loaded config) makes the Azure Boards section a form. A pack that does not
-    load is answered too: `load_error` says why, and only what the file states is listed."""
+    `boards` (`boards_section_on` of the loaded config) makes the Azure Boards section a form, and `hosts` (the loaded
+    config's) picks the host groups. A pack that does not load is answered too: `load_error` says why."""
     text, digest = read(path)
     answer = {"path": str(path), "sha256": digest, "text": text, "load_error": None, "groups": [], "sections": [],
               "protected": list(PROTECTED), "protected_sources": {}}
@@ -535,7 +533,7 @@ def form_fields(path: Path, *, boards: bool = False) -> dict:
             sections.append({**section, "fields": fields})
     rows = config_rows.repo_rows(lay.project, lay.merged, lay.origins, lay.comments, config_rows.field_keys(sections),
                                  extra=() if boards else _boards_rows(lay.tracker), unset=lay.load_error is None)
-    sections, groups = _arrange(config_groups.with_rows(sections, rows), _GROUPS)
+    sections, groups = config_groups.repo_menu(config_groups.with_rows(sections, rows), hosts)
     sources = {dotted: _source(lay, tuple(dotted.split("."))) for dotted in _PROTECTED_KEYS}
     return {**answer, "load_error": lay.load_error, "groups": groups, "sections": sections,
             "protected_sources": {dotted: src for dotted, src in sources.items() if src != "project"}}
@@ -1251,7 +1249,7 @@ def user_form_fields(path: Path | None = None) -> dict:
             fields.append(item if editable else {**item, "readonly": error})
         sections.append({**section, "fields": fields})
     rows = config_rows.user_rows(data, config_rows.field_keys(sections))
-    sections, groups = _arrange(config_groups.with_rows(sections, rows), _USER_GROUPS)
+    sections, groups = config_groups.arrange(config_groups.with_rows(sections, rows), config_groups.USER_GROUPS)
     return {"path": str(where) if where is not None else "", "sha256": digest, "exists": exists,
             "editable": editable, "error": error, "groups": groups, "sections": sections}
 
