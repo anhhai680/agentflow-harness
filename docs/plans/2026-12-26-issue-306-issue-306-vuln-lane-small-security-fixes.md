@@ -113,7 +113,6 @@ def test_tiered_says_why_a_gate_is_skipped(tmp_path):
 ### Task 2: The alert's `scope` and `relationship` reach the triage event
 
 **Depends on:** none
-**Parallel group:** A
 
 **Files:**
 - Modify: `agentflow/vuln.py:68,138-170,658-718,776-833` (about 10 lines of room), `agentflow/vuln_batch.py:27,135,202`, `agentflow/flow_control.py:146`
@@ -321,8 +320,9 @@ def test_problems():
 **Parallel group:** B
 
 **Files:**
+- Create: `agentflow/pin_folders.py` (only if the pin lane would pass 500 lines)
 - Modify: `agentflow/pin_lane.py:77-145,187-290`, `agentflow/conformance.py:599`
-- Test: `agentflow/tests/test_vuln_workspace_pins.py` (new)
+- Test: `agentflow/tests/test_vuln_workspace_pins.py` (new), `agentflow/tests/test_vuln_pin_lane.py`, `agentflow/tests/test_vuln_batch_pins.py`
 
 **Interfaces:**
 - Consumes: everything Task 5 produces.
@@ -537,7 +537,6 @@ def test_a_ci_fix_adds_what_the_step_changed():
 ### Task 12: `doctor` compares this machine and the pack with CI
 
 **Depends on:** none
-**Parallel group:** A
 
 **Files:**
 - Create: `agentflow/ci_tools.py`, `agentflow/detect_folders.py`, `agentflow/doctor_ci.py`
@@ -643,7 +642,7 @@ assert pack["gate_sets"]["lockfiles"] == ["web_lockfile"]
 **Parallel group:** A
 
 **Files:**
-- Modify: `agentflow/forge.py:237`, `agentflow/forge_github.py:181-186,398-410`, `agentflow/forge_azure.py:780`, `agentflow/forge_gitlab.py:301`, `agentflow/tests/bin/gh`
+- Modify: `agentflow/forge.py:237`, `agentflow/forge_github.py:181-186,398-410`, `agentflow/forge_azure.py:780`, `agentflow/forge_gitlab.py:301`, `agentflow/gitlab_pipelines.py:218`, `agentflow/tests/bin/gh`
 - Test: `agentflow/tests/test_forge_early_log.py` (new)
 
 **Interfaces:**
@@ -669,7 +668,7 @@ def early_log(self, wt: Path, check: Check) -> str | None:
 ### Task 15: A CI fix starts while other checks still run
 
 **Depends on:** Task 14
-**Parallel group:** B
+**Parallel group:** C
 
 **Files:**
 - Create: `agentflow/ci_early.py`, `agentflow/ci_early_lane.py`
