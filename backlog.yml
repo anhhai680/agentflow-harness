@@ -697,6 +697,7 @@ items:
     depends_on: [connect-hosts-h2]
     notes: "Spec Rollout H3: the Azure sign-in choice, checks and defaults. Try it by hand on a real organization before it ships. Plan and review with security-and-hardening and security-auditor (tokens). GitLab follows in issue #284."
   - id: issue-283
+    spec: docs/specs/agentflow-issue-283.md
     title: "GitHub issue #283"
     status: ready
     issue: 283
