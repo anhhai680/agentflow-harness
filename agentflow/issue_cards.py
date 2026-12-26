@@ -2,13 +2,15 @@
 
 A tracker's reply and the board's cache file are both untrusted input: only checked numbers, state words, repository
 paths, URLs and a cleaned title come out. Which URLs and paths are good is the repository's own host's, held in one
-`IssueHost`. It makes no request and reads no token; `host_for` reads `origin` and, for a self-managed host, the user
-file.
+`IssueHost`. `host_for` reads `origin` and, for a self-managed host, the user file, and no token. The one request is
+`with_blockers`', through the GitLab tracker it is handed: a GitLab card's blockers are read apart from the card.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -18,6 +20,7 @@ from agentflow.forge import GITLAB, Remote
 
 if TYPE_CHECKING:
     from agentflow.config import Config
+    from agentflow.tracker_gitlab import GitLabTracker
 
 LABEL_MAX = 80
 ISSUES_MAX = 100  # the most synced issues the Backlog shows
@@ -55,6 +58,11 @@ class IssueHost(NamedTuple):
 GITHUB_HOST = IssueHost("GitHub", ISSUE_URL, ISSUE_REF_URL, REPO_NAME, REPO_MAX, UNKNOWN_TRUNCATED)
 
 
+def host_name(cfg: Config) -> str:
+    """"GitLab" for a GitLab tracker, else "GitHub": the host's name in a text about an issue. It reads no file."""
+    return "GitLab" if getattr(getattr(cfg, "hosts", None), "tracker", None) in integrations.GITLAB_KINDS else "GitHub"
+
+
 def host_for(cfg: Config, repo: Path) -> IssueHost:
     """`GITHUB_HOST` for every tracker but GitLab's. For GitLab, the patterns of `origin`'s host and project; they match
     nothing when `origin` is not on the tracker's own kind of host, or the user file cannot be read. It never raises
@@ -86,6 +94,12 @@ def _one_line(text: str, limit: int = LABEL_MAX) -> str:
 def _fold(name: str) -> str:
     """A label name as GitHub compares it: without case (NFC first, as `intake.is_epic` does)."""
     return nfc(name).casefold()
+
+
+def _label_names(labels: Any) -> set[str]:
+    """The folded names of a reply's `labels`; anything that is no named label is left out."""
+    return {_fold(label["name"]) for label in (labels if isinstance(labels, list) else [])
+            if isinstance(label, dict) and isinstance(label.get("name"), str)}
 
 
 def _clean_title(value: Any) -> str:
@@ -158,6 +172,26 @@ def _cached_refs(value: Any, host: IssueHost = GITHUB_HOST) -> list[dict] | None
     return out
 
 
+def _cached_card(entry: dict, match: re.Match[str] | None, host: IssueHost) -> dict:
+    """A cached card checked again: `match` is that of its URL with the host's own pattern, and a list that is not
+    exactly as written is unknown."""
+    blocked_by, blocks = _cached_refs(entry.get("blocked_by"), host), _cached_refs(entry.get("blocks"), host)
+    complete = blocked_by is not None and blocks is not None and entry.get("deps_complete") is True
+    note = entry.get("deps_note")
+    return {**entry, "url": entry["url"] if match and match.group(1) == entry["number"] else "",
+            "title": _clean_title(entry.get("title")), "blocked_by": blocked_by or [], "blocks": blocks or [],
+            "deps_complete": complete,
+            "deps_note": "" if complete else note if note in UNKNOWN_REASONS else UNKNOWN_CACHE}
+
+
+def _deps(entry: dict, here: str | None, host: IssueHost) -> dict:
+    """A card's blocker fields from the `blockedBy` and `blocking` of a reply's entry."""
+    blocked_by, why_by = _parse_refs(entry.get("blockedBy"), here, host)
+    blocks, why_blocks = _parse_refs(entry.get("blocking"), here, host)
+    why = UNKNOWN_BAD if UNKNOWN_BAD in (why_by, why_blocks) else why_by or why_blocks
+    return {"blocked_by": blocked_by, "blocks": blocks, "deps_complete": not why, "deps_note": why}
+
+
 def _parse_issues(cfg: Config, reply: Any, *, with_deps: bool = True, host: IssueHost = GITHUB_HOST) -> list[dict]:
     """`gh issue list`'s reply as `{number, title, lane, in_progress, url, blocked_by, blocks, deps_complete,
     deps_note}` entries. Label names are compared and then dropped; an entry with no usable number or no lane is
@@ -185,9 +219,7 @@ def _parse_issues(cfg: Config, reply: Any, *, with_deps: bool = True, host: Issu
             continue
         if ident in seen:
             continue
-        labels = entry.get("labels")
-        names = {_fold(label["name"]) for label in (labels if isinstance(labels, list) else [])
-                 if isinstance(label, dict) and isinstance(label.get("name"), str)}
+        names = _label_names(entry.get("labels"))
         lane = next((lane for name, lane in by_label if name in names), fallback)
         if lane is None:
             continue
@@ -195,14 +227,35 @@ def _parse_issues(cfg: Config, reply: Any, *, with_deps: bool = True, host: Issu
         match = host.own.fullmatch(url) if isinstance(url, str) else None
         seen.add(ident)
         url = url if match and match.group(1) == ident else ""
-        if with_deps:
-            here = _here(url, host)
-            blocked_by, why_by = _parse_refs(entry.get("blockedBy"), here, host)
-            blocks, why_blocks = _parse_refs(entry.get("blocking"), here, host)
-            why = UNKNOWN_BAD if UNKNOWN_BAD in (why_by, why_blocks) else why_by or why_blocks
-        else:
-            blocked_by, blocks, why = [], [], UNKNOWN_OLD_GH
+        deps = (_deps(entry, _here(entry.get("url"), host), host) if with_deps else
+                {"blocked_by": [], "blocks": [], "deps_complete": False, "deps_note": UNKNOWN_OLD_GH})
         out.append({"number": ident, "title": _clean_title(entry.get("title")), "lane": lane,
-                    "in_progress": taken is not None and taken in names, "url": url,
-                    "blocked_by": blocked_by, "blocks": blocks, "deps_complete": not why, "deps_note": why})
+                    "in_progress": taken is not None and taken in names, "url": url, **deps})
+    return out
+
+
+def with_blockers(source: GitLabTracker, cards: list[dict], cached: Sequence[dict], host: IssueHost,
+                  now: datetime) -> list[dict]:
+    """`cards` with their blocker lists and `deps_at`, the time of the last good read (C8). The cards that are due
+    are read from `source`; the others keep what `cached`, the checked cache, has. A due card that was not read has
+    empty lists and keeps its old `deps_at`."""
+    from agentflow import gitlab_issues  # here: only a GitLab repository loads it
+
+    due = gitlab_issues.due(cards, cached, now)
+    read = source.read_blockers(due)
+    before = {row["number"]: row for row in cached}
+    out = []
+    for card in cards:
+        number = card["number"]
+        old = before.get(number, {})
+        if number not in due:
+            kept = ("blocked_by", "blocks", "deps_complete", "deps_note", "deps_at")
+            out.append({**card, **{key: old[key] for key in kept}})
+            continue
+        if number in read:
+            deps = _deps(read[number], _here(card["url"], host), host)
+        else:
+            deps = {"blocked_by": [], "blocks": [], "deps_complete": False, "deps_note": UNKNOWN_GITLAB}
+        at = now.isoformat(timespec="seconds") if deps["deps_complete"] else old.get("deps_at")
+        out.append({**card, **deps, **({"deps_at": at} if isinstance(at, str) else {})})
     return out

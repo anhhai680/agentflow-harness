@@ -164,9 +164,9 @@ def _on_boards(cfg: Config) -> bool:
 
 
 def issue_is_closed(cfg: Config, repo: Path, number: str) -> tuple[bool | None, str]:
-    """Whether issue (work item, on Azure Boards) `number` is closed; `(None, why)` when the host cannot tell: an
-    `AdoError`'s kind, or that it gave no state. Only the state word is read."""
+    """Whether issue (work item, on Azure Boards) `number` is closed, or `(None, why)`: the `AdoError` kind, no state."""
     boards = _on_boards(cfg)
+    who = "GitLab" if str(getattr(getattr(cfg, "hosts", None), "tracker", "")).startswith("gitlab") else "gh"
     try:
         reply = tracker.for_repo(repo, cfg).issue_state(Path(repo), number)
     except HostError as exc:
@@ -174,7 +174,7 @@ def issue_is_closed(cfg: Config, repo: Path, number: str) -> tuple[bool | None, 
         return None, kind if isinstance(kind, str) and kind else str(exc)
     state = reply.get("state") if isinstance(reply, dict) else None
     if not isinstance(state, str) or state.upper() not in ("OPEN", "CLOSED"):
-        return None, f"Azure Boards gave no state for AB#{number}" if boards else f"gh gave no state for issue #{number}"
+        return None, f"Azure Boards gave no state for AB#{number}" if boards else f"{who} gave no state for issue #{number}"
     return state.upper() == "CLOSED", ""
 
 

@@ -57,7 +57,7 @@ Routes:
   on a worker thread, one start at a time. Nothing starts by itself: only these calls start work.
 - `POST /api/backlog/file` (a `backlog` pack: `op` `add` with `item`, `edit` with `id` and `fields`, `move` with
   `id` and `direction`, or `add_issue` with `number`, a synced module-lane issue's number: the server appends the
-  item `issue-<number>` from its cache, and the page sends nothing else, and is 404 with GitHub off; and always
+  item `issue-<number>` from its cache, and the page sends nothing else, and is 404 with issue cards off; and always
   `sha256`, the board's
   `backlog_sha256`) edits `backlog.yml` in the working tree and
   never commits. It answers 200 `{ok, sha256, notes}` (the file's new sha, and the lines about the claim of a `done`
@@ -799,24 +799,24 @@ def live_switches() -> integrations.Switches:
         return integrations.DEFAULT_SWITCHES
 
 
-def _github_synced_off(cfg: Config) -> Config:
-    """`cfg` with the issue and Dependabot syncs turned off, for a repository whose host's user switch is off:
-    the refresh then makes no `gh` call and clears what those syncs cached."""
-    return replace(cfg, issues=replace(cfg.issues, sync_label=""), vuln=replace(cfg.vuln, sync=False))
+def _live_syncs(cfg: Config) -> Config:
+    """`cfg` without the issue sync unless `issue_cards_on`, and without the Dependabot sync unless `hub_on`."""
+    on = live_switches()
+    issues = cfg.issues if integrations.issue_cards_on(cfg.hosts, on) else replace(cfg.issues, sync_label="")
+    vuln = cfg.vuln if integrations.hub_on(cfg.hosts, on) else replace(cfg.vuln, sync=False)
+    return replace(cfg, issues=issues, vuln=vuln)
 
 
 def _board_hosts(data: dict, ctx: RepoContext) -> dict:
-    """The board answer with the repository's `parked` line (None when usable) and, with its host off (`hub_on`), no
-    issue or Dependabot card and no note about either: what `backlog.sync_issues` and `sync_alerts` cached is not shown.
-    A repository whose tracker is Azure Boards keeps its issue cards and note: they are work items, not GitHub's."""
+    """The board answer with the repository's `parked` line (None when usable) and without the cached cards and note of
+    a sync that is off: Dependabot's unless `hub_on`, the issues' unless `issue_cards_on` (Azure Boards keeps its own:
+    they are work items)."""
     data["parked"] = repo_context.parked_line(ctx.cfg, ctx.repo)
-    if not integrations.hub_on(ctx.cfg.hosts, live_switches()):
-        boards = ctx.cfg.hosts.tracker == "azure_boards"
-        data["backlog"] = [card for card in data["backlog"] if card.get("kind") != "alert"
-                           and (boards or card.get("kind") != "issue")]
-        data["alerts_note"] = ""
-        if not boards:
-            data["issues_note"] = ""
+    on = live_switches()
+    if not integrations.hub_on(ctx.cfg.hosts, on):
+        data["backlog"], data["alerts_note"] = [c for c in data["backlog"] if c.get("kind") != "alert"], ""
+    if not integrations.issue_cards_on(ctx.cfg.hosts, on) and ctx.cfg.hosts.tracker != "azure_boards":
+        data["backlog"], data["issues_note"] = [c for c in data["backlog"] if c.get("kind") != "issue"], ""
     return data
 
 
@@ -837,7 +837,7 @@ def _user_integrations() -> dict:
 
 def _refresh(snap: Snapshot, ctx: RepoContext) -> None:
     try:
-        cfg = ctx.cfg if integrations.hub_on(ctx.cfg.hosts, live_switches()) else _github_synced_off(ctx.cfg)
+        cfg = _live_syncs(ctx.cfg)
         if module_queue.backlog_settings(cfg):
             backlog.refresh(cfg, ctx.repo)
         else:
@@ -1400,7 +1400,7 @@ class _Handler(BaseHTTPRequestHandler):
                                    _text(body, "to_phase"))
                 self._json(200, {"ok": True, "key": f"card:{item.id}", "id": item.id})
             elif path == "/api/backlog/file":
-                if body.get("op") == "add_issue" and not integrations.hub_on(ctx.cfg.hosts, live_switches()):  # hidden too
+                if body.get("op") == "add_issue" and not integrations.issue_cards_on(ctx.cfg.hosts, live_switches()):
                     self._error(404, "not found")
                     return
                 new_sha, notes = _file_edit(ctx.cfg, ctx.repo, body)

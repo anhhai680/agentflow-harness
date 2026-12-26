@@ -51,6 +51,11 @@ def hub_on(hosts: Hosts, switches: Switches) -> bool:
     return switches.github_enterprise if hosts.forge == "github_enterprise" else switches.github
 
 
+def issue_cards_on(hosts: Hosts, switches: Switches) -> bool:
+    """Whether a repository's issues may become cards: on a GitLab forge that kind's switch, elsewhere `hub_on`."""
+    return getattr(switches, hosts.forge) if hosts.forge in GITLAB_KINDS else hub_on(hosts, switches)
+
+
 @dataclass(frozen=True)
 class Connection:
     index: int  # its position in azure_devops.connections (messages name it)

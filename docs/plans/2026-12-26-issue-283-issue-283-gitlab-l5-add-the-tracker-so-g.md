@@ -311,7 +311,7 @@ def test_any_url(url, found):
 - Consumes: `GitLabTracker.open_issues`, `read_blockers`, `issue_status_facts`; `gitlab_issues.due`; `host_for`; `FakeGitLab.add_issue`, `links`.
 - Produces: `integrations.issue_cards_on(hosts: Hosts, switches: Switches) -> bool`; `issue_cards.with_blockers(source: GitLabTracker, cards: list[dict], cached: Sequence[dict], host: IssueHost, now: datetime) -> list[dict]`, the cards with C8's lists, `deps_complete`, `deps_note` and `deps_at`; `backlog.TAKEN_GITLAB`, `backlog.ISSUE_RESPONSIBILITY_GITLAB = "GitLab issue #{number}"`.
 
-- [ ] **Step 1: Write the failing tests** in `test_gitlab_cards.py`, on both kinds of host
+- [x] **Step 1: Write the failing tests** in `test_gitlab_cards.py`, on both kinds of host
   - `test_issue_cards_on`: for each of the four forges with its switch on and off; it equals `hub_on` off GitLab, and `hub_on` stays False on GitLab.
   - `test_a_refresh_reads_cards_and_blockers`: issues 1–3, where 2 is blocked by 1 and by `other/deep/project#9`: card 2 has both refs, `deps_complete` and `deps_at`; there is one links read per card. A confidential issue, an incident and one without the label are no card, and the note is `""`.
   - `test_a_second_refresh_within_ten_minutes_reads_no_blockers`, and one after 601 seconds reads them all.
@@ -326,11 +326,11 @@ def test_any_url(url, found):
   - `test_a_start_asks_gitlab_now`: closed gives `issue #12 was closed on GitLab`; the in-progress label gives `issue #12 ` + `TAKEN_GITLAB`; an open blocker is named by number; unreadable links refuse the start although the cached card is free.
   - `test_the_words_say_gitlab`: `leaves_text` (both forms), the responsibility of a new row, and `issue_is_closed`'s `GitLab gave no state for issue #7`. None of them holds `GitHub` or `gh `.
   - `test_the_page_escapes_an_issue_title`: a title `<img src=x onerror=alert(1)>` is in the JSON as text, as for GitHub's cards in `idash`.
-- [ ] **Step 2: Run it.** pytest `test_gitlab_cards.py`. Expected: FAIL.
-- [ ] **Step 3: Implement `issue_cards_on` and `with_blockers`.** The order: `gitlab_issues.due`, then `source.read_blockers`, then the merge. A card in the reply goes through `_parse_refs` for both lists; one that is missing gets `UNKNOWN_GITLAB`; a fresh one keeps its cached lists and `deps_at`; a good read sets `deps_at` to `now` in whole seconds.
-- [ ] **Step 4: Implement the rest.** `sync_issues` calls `with_blockers` for a GitLab tracker only, with `_synced(cfg, state, host)` as `cached`, and builds its note with `host.name`. `TAKEN_GITLAB` is `TAKEN` with "GitLab" in place of "GitHub". In `dashboard.py`, `_github_synced_off` becomes `_live_syncs(cfg)`, which clears the issue sync unless `issue_cards_on` and the Dependabot sync unless `hub_on`; `_board_hosts` splits its two conditions the same way.
-- [ ] **Step 5: Run** pytest `test_gitlab_cards.py test_issue_cards.py test_backlog.py test_backlog_boards.py test_vuln_ghe.py test_module_queue.py test_dashboard.py test_integrations_run_gitlab.py`. Expected: PASS, no other file edited. `backlog.py`, `dashboard.py` and `module_queue.py` didn't grow.
-- [ ] **Step 6: The closing checks.**
+- [x] **Step 2: Run it.** pytest `test_gitlab_cards.py`. Expected: FAIL.
+- [x] **Step 3: Implement `issue_cards_on` and `with_blockers`.** The order: `gitlab_issues.due`, then `source.read_blockers`, then the merge. A card in the reply goes through `_parse_refs` for both lists; one that is missing gets `UNKNOWN_GITLAB`; a fresh one keeps its cached lists and `deps_at`; a good read sets `deps_at` to `now` in whole seconds.
+- [x] **Step 4: Implement the rest.** `sync_issues` calls `with_blockers` for a GitLab tracker only, with `_synced(cfg, state, host)` as `cached`, and builds its note with `host.name`. `TAKEN_GITLAB` is `TAKEN` with "GitLab" in place of "GitHub". In `dashboard.py`, `_github_synced_off` becomes `_live_syncs(cfg)`, which clears the issue sync unless `issue_cards_on` and the Dependabot sync unless `hub_on`; `_board_hosts` splits its two conditions the same way.
+- [x] **Step 5: Run** pytest `test_gitlab_cards.py test_issue_cards.py test_backlog.py test_backlog_boards.py test_vuln_ghe.py test_module_queue.py test_dashboard.py test_integrations_run_gitlab.py`. Expected: PASS, no other file edited. `backlog.py`, `dashboard.py` and `module_queue.py` didn't grow.
+- [x] **Step 6: The closing checks.**
 
 ---
 
