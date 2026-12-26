@@ -133,7 +133,7 @@ Today the repository's *GitHub* group also holds Azure Boards and CI. Each host 
 - The three host groups are always in the menu. A host is *used* when the repository's forge or tracker is on it, so a GitHub repository with an Azure Boards tracker uses two. A host that isn't says **not used** in place of its count.
 - The server says which: each host group in `groups` carries `used: true | false`, and the other groups have no such key.
 - Each host section starts with one line: whether this repository uses the host, and a link to Your settings → Integrations, where its connection and token are.
-- **Each key is listed once, under the tracker that reads it.** GitLab has no block of its own: it reads `issues.*`, so the Issues section moves to the GitLab group when the tracker is GitLab. Otherwise that group says why it is empty. `issues.sync_lane`, which Azure Boards also falls back to, is in Azure Boards when that is the tracker, and in Issues otherwise.
+- **Each key is listed once, under the tracker that reads it.** GitLab has no block of its own: it reads `issues.*`, so the Issues section moves to the GitLab group when the tracker is GitLab. Otherwise that group says why it is empty. `issues.comment` and `issues.sync_lane`, which Azure Boards reads too (the comment of a run that holds no claim, and the lane fallback), are in Azure Boards when that is the tracker, and in Issues otherwise.
 - Only the place changes: no key is renamed, and section ids stay, so `#/settings/repo/ci` and the other addresses still work.
 - A new host-specific key goes in its host's group, never in another host's.
 
@@ -224,7 +224,7 @@ A row never carries `kind`, `target`, `inherited` or `pack_value`, so a page can
 
 - `used` compares `Hosts.forge` and `Hosts.tracker`: `github` and `github_enterprise` are `github`; `azure_repos` and `azure_boards` are `azure`; `gitlab` and `gitlab_enterprise` are `gitlab`. The machine's switches don't count. The page names the hosts in use from the titles of the groups with `used: true`; there is no separate `hosts` key.
 - A host group left with no section gets one, with the group's title, `note: ""`, `fields: []` and `rows: []`. So the GitLab group holds the section `gitlab` until the tracker is GitLab, and `issues` from then on, with a note that names GitLab.
-- `issues.sync_lane` is the last field of Azure Boards when the tracker is `azure_boards`, whatever the switch says.
+- `issues.comment` and `issues.sync_lane` are the last fields of Azure Boards when the tracker is `azure_boards`, whatever the switch says.
 - Section ids follow the slug rule of §4.13 (`project`, `gates-and-proof`, `guardrails-and-policy`, `hosts`, `other-settings`). `protected` and `yaml` stay reserved.
 
 **C5 — Addresses.** `show` takes a third value, `locked`, for the *Read-only* filter, in both scopes. It lists rows only, never a read-only field. `#/settings/repo/protected` is read as the remembered section with `show=locked` and rewritten to that; its `q` is kept.

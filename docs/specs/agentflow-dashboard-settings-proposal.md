@@ -216,7 +216,7 @@ The same pattern is open to any future section whose rows are `<name>: <same fie
 
 ### 4.7 Protected settings
 
-A page of its own, reached from the nav, with a table: **Key** | **Comes from** (the `protected_sources` layer as a chip, or `this pack`) | **How to change it** ("edit `.agentflow/config.yaml`, commit, push", or "edit your user config by hand" for one your user file sets, today `workspace`). The two `agents.<name>` / `phases.<name>` rules are rows too. Search also finds protected keys and shows them read-only with that same sentence.
+**Replaced on 2026-12-26 by `agentflow-settings-coverage.md`.** The Protected page is gone, and `protected` and `protected_sources` left the API. Every key with no form field is a read-only row in its own section, with its value, the layer it comes from, why the form can't change it and how to. A **Read-only** filter lists the rows alone, and `#/settings/repo/protected` opens it. Search covers rows. The same change gave each code host its own menu group. Where this document mentions the Protected page or `protected` / `protected_sources` (§4.1, §4.2, §4.5, §4.9, §4.13, §6 to §8), read it as history.
 
 ### 4.8 YAML mode
 

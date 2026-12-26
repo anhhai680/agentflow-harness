@@ -47,7 +47,7 @@ _NOT_ID = re.compile(r"[^a-z0-9]+")
 HOST_GROUPS = ("github", "azure", "gitlab")  # always in the menu; each says whether the repository uses it
 _HOST_OF = {"github": "github", "github_enterprise": "github", "azure_repos": "azure", "azure_boards": "azure",
             **dict.fromkeys(GITLAB_KINDS, "gitlab")}
-_SYNC_LANE = ["issues", "sync_lane"]  # Azure Boards falls back to it, so it is listed there on that tracker
+_BOARDS_READS = (["issues", "comment"], ["issues", "sync_lane"])  # read on Azure Boards too, so listed there on it
 _GITLAB_ISSUES_NOTE = "What a run started from an issue does on GitLab."
 
 
@@ -77,12 +77,12 @@ def used(hosts: Hosts) -> frozenset[str]:
     return frozenset({_HOST_OF[hosts.forge], _HOST_OF[hosts.tracker]})
 
 
-def _sync_lane_to_boards(sections: list[dict]) -> list[dict]:
-    """`issues.sync_lane` as the last field of the Azure Boards section, which is made when there is none."""
-    moved = [field for section in sections for field in section["fields"] if field["key"] == _SYNC_LANE]
+def _issues_to_boards(sections: list[dict]) -> list[dict]:
+    """The `_BOARDS_READS` fields as the last of the Azure Boards section, which is made when there is none."""
+    moved = [field for section in sections for field in section["fields"] if field["key"] in _BOARDS_READS]
     if not moved:
         return sections
-    out = [{**s, "fields": [f for f in s["fields"] if f["key"] != _SYNC_LANE]} for s in sections]
+    out = [{**s, "fields": [f for f in s["fields"] if f["key"] not in _BOARDS_READS]} for s in sections]
     boards = next((s for s in out if s["title"] == "Azure Boards"), None)
     if boards is None:
         boards = {"title": "Azure Boards", "note": "", "fields": [], "rows": []}
@@ -93,10 +93,10 @@ def _sync_lane_to_boards(sections: list[dict]) -> list[dict]:
 
 def by_host(sections: list[dict], hosts: Hosts) -> list[dict]:
     """`sections`, each with its `rows`, as the repository's hosts place them, ready for `arrange`: `Issues` joins the
-    GitLab group on a GitLab tracker, `issues.sync_lane` moves to Azure Boards on that tracker, and a host group left
-    with no section gets an empty one, so the page has somewhere to say why."""
+    GitLab group on a GitLab tracker, `issues.comment` and `issues.sync_lane` move to Azure Boards on that tracker,
+    and a host group left with no section gets an empty one, so the page has somewhere to say why."""
     if hosts.tracker == "azure_boards":
-        sections = _sync_lane_to_boards(sections)
+        sections = _issues_to_boards(sections)
     if hosts.tracker in GITLAB_KINDS:
         sections = [{**s, "group": "gitlab", "note": _GITLAB_ISSUES_NOTE} if s["title"] == "Issues" else s
                     for s in sections]

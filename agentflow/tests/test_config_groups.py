@@ -17,6 +17,8 @@ SHAPES = {
     "github with boards": (Hosts("github", "azure_boards"), True),
 }
 HOST_GROUPS = ("github", "azure", "gitlab")
+# The issues keys an Azure Boards tracker reads too, in catalog order.
+BOARDS_READS = [("issues", "comment"), ("issues", "sync_lane")]
 
 
 def _form(shape: str) -> dict:
@@ -69,25 +71,26 @@ def test_issues_follow_the_tracker(shape):
     issues = _section(data, "Issues")
     assert issues["group"] == ("gitlab" if tracker == "gitlab" else "github")
     assert issues["note"].endswith("on GitLab." if tracker == "gitlab" else "on GitHub.")
-    lane = ("issues", "sync_lane")
-    holder = next(s for s in data["sections"] if lane in _keys(s))
-    assert holder["title"] == ("Azure Boards" if tracker == "azure_boards" else "Issues")
+    for key in BOARDS_READS:
+        holder = next(s for s in data["sections"] if key in _keys(s))
+        assert holder["title"] == ("Azure Boards" if tracker == "azure_boards" else "Issues"), key
     if tracker == "azure_boards":
-        assert tuple(holder["fields"][-1]["key"]) == lane
+        last = _section(data, "Azure Boards")["fields"][-2:]
+        assert [tuple(f["key"]) for f in last] == BOARDS_READS
 
 
-def test_the_sync_lane_is_in_azure_boards_when_the_switch_is_off():
+def test_what_boards_reads_is_in_azure_boards_when_the_switch_is_off():
     data = config_edit.form_fields(PACK, boards=False, hosts=Hosts("github", "azure_boards"))
-    assert [tuple(f["key"]) for f in _section(data, "Azure Boards")["fields"]] == [("issues", "sync_lane")]
+    assert [tuple(f["key"]) for f in _section(data, "Azure Boards")["fields"]] == BOARDS_READS
 
 
-def test_the_sync_lane_makes_the_azure_boards_section_when_there_is_none():
-    lane = {"key": ["issues", "sync_lane"]}
-    sections = [{"title": "Issues", "note": "n", "fields": [lane], "rows": []}]
+def test_what_boards_reads_makes_the_azure_boards_section_when_there_is_none():
+    moved = [{"key": list(key)} for key in BOARDS_READS]
+    sections = [{"title": "Issues", "note": "n", "fields": moved, "rows": []}]
     arranged = config_groups.by_host(sections, Hosts("azure_repos", "azure_boards"))
     assert [s["title"] for s in arranged] == ["Azure Boards", "GitHub", "GitLab"]  # the emptied Issues goes
-    assert arranged[0]["fields"] == [lane]
-    assert sections[0]["fields"] == [lane], "the input is not changed"
+    assert arranged[0]["fields"] == moved
+    assert sections[0]["fields"] == moved, "the input is not changed"
 
 
 def test_used_groups():

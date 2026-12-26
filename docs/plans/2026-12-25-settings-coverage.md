@@ -206,9 +206,9 @@ What changes: rows sit under "Read-only here (n)". Search, *Set in this pack* an
 
 **Files:** Modify `CLAUDE.md`, `ARCHITECTURES.md`, `docs/agentflow-playbook.md` (§14, §17), `docs/feature-map.md`, `docs/large-files.md` (recount), `docs/specs/agentflow-dashboard-settings-proposal.md` and `agentflow-invariant-checks.md` (fold the outcome in), `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py`.
 
-- [ ] **Step 1: Docs.** The `CLAUDE.md` rule names a `LOCKED` entry instead of a bare `_PROTECTED_KEYS` one, and drops the three gaps that no longer exist (protection passes silently, only the defaults are read, a field with no parent is dropped).
-- [ ] **Step 2: Check the success criteria** of the spec one by one. For the first, compare `bin/agentflow config show --effective` with both responses for this repository.
-- [ ] **Step 3: Review** the whole branch with the `security-auditor` agent, on what the two routes send and what `propose` accepts. Fix findings with a failing test first.
-- [ ] **Step 4: Version.** Take the next number not on `main`, in `pyproject.toml` and `pack.py`, with its changelog entry.
-- [ ] **Step 5: Run** `PYTEST` on `test_packaging.py`, `test_feature_map.py`, `test_dev_guards.py`, the gate, ruff and `bin/agentflow validate`. Expected: PASS, `0 warnings`.
-- [ ] **Step 6: Commit** "Document settings coverage". Open the PR only when asked; CI runs the full suite.
+- [x] **Step 1: Docs.** The `CLAUDE.md` rule names a `LOCKED` entry instead of a bare `_PROTECTED_KEYS` one, and drops the three gaps that no longer exist (protection passes silently, only the defaults are read, a field with no parent is dropped).
+- [x] **Step 2: Check the success criteria** of the spec one by one. For the first, compare `bin/agentflow config show --effective` with both responses for this repository.
+- [x] **Step 3: Review** the whole branch with the `security-auditor` agent, on what the two routes send and what `propose` accepts. Fix findings with a failing test first.
+- [x] **Step 4: Version.** Take the next number not on `main`, in `pyproject.toml` and `pack.py`, with its changelog entry.
+- [x] **Step 5: Run** `PYTEST` on `test_packaging.py`, `test_feature_map.py`, `test_dev_guards.py`, the gate, ruff and `bin/agentflow validate`. Expected: PASS, `0 warnings`.
+- [x] **Step 6: Commit** "Document settings coverage". Open the PR only when asked; CI runs the full suite.

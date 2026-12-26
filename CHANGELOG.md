@@ -7,6 +7,24 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.116] - 2026-12-26
+
+### Added
+
+- The Settings page shows every config key. A key with no form field is a read-only row in its section, with its value, where it comes from, why the form can't change it and how to; a **Read-only** filter lists the rows alone. A value your user file sets is never shown.
+- A form field for `hitl.record_decisions` in Human in the loop, and a `validate` warning for any value other than `record_step` or `commit_body`.
+- A pack that does not load now shows its error in a banner on the Settings page.
+- CI fails a change that adds a config key without deciding how the Settings page treats it.
+
+### Changed
+
+- The repository's Settings menu has one group for each code host (GitHub, Azure DevOps, GitLab), beside **Code host and CI**; a host the repository does not use says **not used**.
+- A form field whose parent block no file sets is now shown as *not set*, instead of being left out.
+
+### Removed
+
+- The separate Protected page. Its old address opens the **Read-only** filter.
+
 ## [3.115] - 2026-12-26
 
 ### Added
