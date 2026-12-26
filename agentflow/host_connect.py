@@ -138,12 +138,18 @@ def _origin_on(conn: GheConnection, repo: Path) -> str | None:
     return url if (remote.hostname, remote.owner.lower()) == (conn.hostname, conn.organization) else None
 
 
-def _checked_repo(conn: GheConnection, repos: Repos) -> Path | None:
-    """The repository an organization is checked against: an HTTPS one, preferring one whose base commit has
-    workflows, because only that one shows that the `workflow` scope is missing."""
-    https = [repo for _, repo, _ in repos
-             if (url := _origin_on(conn, repo)) and urllib.parse.urlsplit(url).scheme.lower() == "https"]
-    return next((repo for repo in https if doctor._needs_workflow_scope(repo)), https[0] if https else None)
+def _preferred(repos: list[Path]) -> Path | None:
+    """The first repository whose base commit has workflows, else the first: only one with workflows shows that the
+    `workflow` scope is missing."""
+    return next((repo for repo in repos if doctor._needs_workflow_scope(repo)), repos[0] if repos else None)
+
+
+def _checked_repos(conn: GheConnection, repos: Repos) -> tuple[Path | None, Path | None]:
+    """The repositories an organization is checked against: for the scopes any of its repositories, for git only one
+    with an HTTPS origin, because an SSH origin takes no token."""
+    found = [(repo, url) for _, repo, _ in repos if (url := _origin_on(conn, repo))]
+    https = [repo for repo, url in found if urllib.parse.urlsplit(url).scheme.lower() == "https"]
+    return _preferred([repo for repo, _ in found]), _preferred(https)
 
 
 def _check(conns: list[GheConnection], secret: str, repos: Repos) -> tuple[list[dict], dict[str, list[str] | None]]:
@@ -159,14 +165,14 @@ def _check(conns: list[GheConnection], secret: str, repos: Repos) -> tuple[list[
     if version is not None:
         rows.append(_row("", version))
     for conn in conns:
-        repo = _checked_repo(conn, repos)
+        scope_repo, git_repo = _checked_repos(conn, repos)
         seen = doctor.ghe_org_row(conn, secret)
-        scope_rows = doctor.ghe_scope_rows(conn, secret, repo)
-        if repo is None:
+        scope_rows = doctor.ghe_scope_rows(conn, secret, scope_repo)
+        if git_repo is None:
             git = Check("ghe git auth", "warn",
                         f"not tried: no repository of {conn.organization} has an HTTPS origin")
         else:
-            git = doctor_ghe.connect_git_row(repo, conn, secret)
+            git = doctor_ghe.connect_git_row(git_repo, conn, secret)
         rows += [_checked_row(conn.organization, check, conn) for check in (seen, *scope_rows, git)]
         scopes[conn.organization] = integrations_view._ghe_scopes_seen(scope_rows)
     return rows, scopes

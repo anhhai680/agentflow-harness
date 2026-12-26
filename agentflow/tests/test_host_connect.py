@@ -598,6 +598,40 @@ def test_a_repository_with_workflows_is_preferred(world, monkeypatch):
     assert [call[0] for call in world.git_calls] == [with_ci]
 
 
+def test_an_ssh_repository_with_workflows_needs_the_workflow_scope(world):
+    world.checkout("app", f"git@{HOST}:fabrikam/app.git", workflows=True)
+
+    _, answer = world.connect()
+
+    assert answer["ok"] is False
+    assert [row["detail"] for row in answer["checks"] if row["status"] == "fail"] == ["missing the workflow scope"]
+    assert [row["status"] for row in answer["checks"] if row["name"] == "ghe git auth"] == ["warn"]
+    assert (world.git_calls, world.saver.saves, stored_files()) == ([], [], [])
+
+
+def test_ssh_workflows_count_beside_a_plain_https_repository(world):
+    plain = world.checkout("plain", f"https://{HOST}/fabrikam/plain.git")
+    world.checkout("ci", f"git@{HOST}:fabrikam/ci.git", workflows=True)
+
+    _, answer = world.connect()
+
+    assert [row["detail"] for row in answer["checks"] if row["status"] == "fail"] == ["missing the workflow scope"]
+    assert [call[0] for call in world.git_calls] == [plain]
+
+
+def test_a_fine_grained_token_is_probed_on_an_ssh_repository(world, monkeypatch):
+    world.checkout("app", f"git@{HOST}:fabrikam/app.git")
+    monkeypatch.delenv("FAKE_GH_SCOPES")
+    monkeypatch.setenv("FAKE_GH_GHE_FAIL", "repos/fabrikam/app repos/fabrikam/app/pulls?per_page=1 "
+                                           "repos/fabrikam/app/issues?per_page=1")
+
+    _, answer = world.connect()
+
+    assert answer["ok"] is False
+    assert [row["name"] for row in answer["checks"] if row["status"] == "fail"] == ["ghe scopes"] * 3
+    assert (world.saver.saves, stored_files()) == ([], [])
+
+
 def test_a_pinned_repository_is_not_ready(world):
     pinned = replace(world.cfg, merged={**world.cfg.merged, "forge": {"host": "github"}})
     named_host = replace(world.cfg, merged={**world.cfg.merged, "forge": {"host": "github_enterprise"}})

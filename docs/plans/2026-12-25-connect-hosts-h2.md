@@ -34,7 +34,7 @@ Task 2 adds 1 to 4 to the spec.
 2. **An earlier token is put back, not deleted.** When a save fails after a token replaced an older one, removing "the token just stored" would break a working connection. So Connect first reads what the chosen place holds, keeps it in memory, and restores it.
 3. **A passing check is logged before the save** as `ghe_connection_tested`, `ok: true`. The user file's rule for turning the switch on already accepts that line, so the save can be previewed before any token is stored, and `config_edit`'s rule doesn't change.
 4. **Each connection in `GET /api/user-config` gains `repos`,** the names it serves. The connection lines in §5 need it.
-5. **The checked repository** of an organization is an HTTPS one, preferring one whose base commit has workflows, because only that one shows that `workflow` is missing. With only SSH origins, or no repository, the git row says it wasn't tried and doesn't fail.
+5. **The checked repositories** of an organization: the scope check takes any of its listed repositories, HTTPS or SSH, and the git check an HTTPS one. Both prefer one whose base commit has workflows, because only that one shows that `workflow` is missing. With only SSH origins, or no repository, the git row says it wasn't tried and doesn't fail.
 6. **Text for the form lives beside the rules** (`ghe_checks.py`), so `doctor`'s own rows keep their wording.
 
 ## Review Focus
@@ -127,7 +127,7 @@ def connect(raw: bytes, preview: Send, save: Send, repos: Repos) -> tuple[int, d
 
 1. Read the user file's connections. An unreadable file is 400 with `USER_FILE_UNREADABLE`.
 2. For `env`, read the variable with `ghe_auth.token`. A refusal is a failed `ghe token` check with its own fix.
-3. Checks: `ghe_valid_row` once; if it fails, stop there. Then `ghe_version_row` once, and for each organization `ghe_org_row`, `ghe_scope_rows` with the checked repository (Decision 5), and `connect_git_row`. All organizations are checked, so one answer names every problem. Any `fail` gives `200 {"ok": false, "checks": […]}`; a `warn` doesn't. `organization` is `""` for host rows.
+3. Checks: `ghe_valid_row` once; if it fails, stop there. Then `ghe_version_row` once, and for each organization `ghe_org_row`, `ghe_scope_rows` with the scope repository and `connect_git_row` with the git one (Decision 5). All organizations are checked, so one answer names every problem. Any `fail` gives `200 {"ok": false, "checks": […]}`; a `warn` doesn't. `organization` is `""` for host rows.
 4. Under one module lock from here on: log `ghe_connection_tested` for each organization (Decision 3), then `preview` the changes. The changes are the whole `github_enterprise.connections` list, with a matching entry updated in place and others appended, untouched entries kept as written, `git_auth` left out when it is the default and wasn't there; and `github_enterprise.enabled: true`. Any other status than 200 is returned as is; `issues` with an error is 400 with the first message.
 5. For `token`: read the token each target holds now (`missing`, `empty` and `malformed` count as none), then `store` each. A refusal undoes the ones already stored and answers `ok: false` with a `ghe token store` check: `no_tool` and `tool_failed` for a keychain carry the action `use_file`.
 6. `save`. Any status but 200 undoes every store and returns that answer. An undo that fails adds to `error`: "the new token for {hostname}/{organization} could not be removed: {fix}".
