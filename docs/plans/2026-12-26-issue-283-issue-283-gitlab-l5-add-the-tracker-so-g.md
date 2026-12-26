@@ -403,7 +403,7 @@ def test_unclosed_line():
 - Consumes: `Validator.issue_policy`, `integrations.GITLAB_KINDS`.
 - Produces: `gitlab_later` with the `claim_ref` rule only; `gitlab_labels(self) -> None` on the same mixin.
 
-- [ ] **Step 1: Write the failing tests.** Every case runs on both kinds, with the switch on and off.
+- [x] **Step 1: Write the failing tests.** Every case runs on both kinds, with the switch on and off.
   - `test_a_label_gitlab_cannot_take`: a comma in `issues.in_progress_label`, `issues.sync_label`, a name of `issues.lane_labels` and an entry of `issues.epic_labels` is one error at that key.
   - `test_words_gitlab_reads_as_a_filter`: `sync_label` as `None`, `none`, `Any` or `ANY` is an error; `anything` isn't.
   - `test_github_keeps_its_rules`: on GitHub a comma in `epic_labels` and `sync_label: Any` give no error.
@@ -411,10 +411,10 @@ def test_unclosed_line():
   - `test_the_page_saves_issue_on_a_gitlab_pack`: saving `autonomy.residual_findings: issue` through `config_edit` passes.
   - `test_the_note_when_github_is_off`: on a GitLab forge the `github.enabled` note holds neither `issues.` nor `findings`; on GitHub with the switch off it is today's text.
   - `test_the_vuln_keys_stay_unchecked_on_gitlab`: `config_validate`'s `vuln()` isn't called there.
-- [ ] **Step 2: Run it.** pytest `test_validate_gitlab.py`. Expected: the new ones FAIL.
-- [ ] **Step 3: Implement.** `issue_policy` runs when `hub_on` or the forge is GitLab, `vuln` only when `hub_on`. `gitlab_labels` adds only what `issue_policy` doesn't say already (the comma in `epic_labels` and the two words), so no key gets two errors for one fault. `LATER_RESIDUAL` goes.
-- [ ] **Step 4: Run** pytest `test_validate_gitlab.py test_config_validate.py test_config_edit.py`, and `bin/agentflow validate`. Expected: PASS and `0 warnings`.
-- [ ] **Step 5: The closing checks.**
+- [x] **Step 2: Run it.** pytest `test_validate_gitlab.py`. Expected: the new ones FAIL.
+- [x] **Step 3: Implement.** `issue_policy` runs when `hub_on` or the forge is GitLab, `vuln` only when `hub_on`. `gitlab_labels` adds only what `issue_policy` doesn't say already (the comma in `epic_labels` and the two words), so no key gets two errors for one fault. `LATER_RESIDUAL` goes.
+- [x] **Step 4: Run** pytest `test_validate_gitlab.py test_config_validate.py test_config_edit.py`, and `bin/agentflow validate`. Expected: PASS and `0 warnings`.
+- [x] **Step 5: The closing checks.**
 
 ---
 
