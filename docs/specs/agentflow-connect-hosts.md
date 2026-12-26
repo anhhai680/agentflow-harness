@@ -55,10 +55,10 @@ Defaults, so that Advanced can stay closed:
 **Connect to `<host>`** checks, then saves. The name of the host the token goes to is on the button.
 
 1. Check the token, the organization, the scopes and, for one listed repository per organization, `git ls-remote` with the chosen sign-in. These are `doctor`'s own checks. SSH origins skip the git check.
-2. If any check fails, save nothing. If all pass, store the token, then add the connections and turn the switch on in one write of the user file.
+2. If any check fails, save nothing. If all pass, record that they passed, store the token, then add the connections and turn the switch on in one write of the user file. The record is a `ghe_connection_tested` line with `ok: true`, the line that the rule for turning the switch on already accepts, so the change is previewed before any token is stored.
 3. Say what was connected and which repositories are ready. The file's diff is one click away.
 
-If the file can't be written, the token just stored is removed again. A file that changed on disk is refused and re-read, as today.
+If the file can't be written, the token just stored is removed again. Where it replaced an earlier token, the earlier one is put back instead, so a working connection stays working: Connect reads what the chosen place holds before it stores, and keeps it in memory only. A file that changed on disk is refused and re-read, as today.
 
 After a failure the token **stays in the field**, so the developer fixes the permission and presses Connect again. It is cleared on success, on close and when the page is left.
 
@@ -78,7 +78,7 @@ After a failure the token **stays in the field**, so the developer fixes the per
 
 ### 5. After it is connected
 
-Each connection is one line: host, organization, the repositories it serves, and when it was last checked. Its actions are **Check again**, **Replace token** (same form, same rules) and **Remove**. The switch stays, so turning a host off keeps its connections and tokens.
+Each connection is one line: host, organization, the repositories it serves, and when it was last checked. Its actions are **Check again**, **Replace token** (same form, same rules, through the same `connect` route) and **Remove**. The switch stays, so turning a host off keeps its connections and tokens.
 
 `env:NAME` stays possible under Advanced: the form then takes a variable name and reads the variable during the check.
 
@@ -179,6 +179,8 @@ CheckRow = {"organization": str, "name": str, "status": "ok" | "warn" | "fail", 
 - 400: a malformed body, a refused value, a user file that can't be read, or a change that doesn't validate. 409: the user file changed on disk. A malformed body gets a fixed text that repeats no request value. If the stored token could not be removed again after a failed save, `error` says so and names the connection.
 - No answer holds the token, whatever happens.
 
+**Order.** Every check runs first. Then, one request at a time: each organization's passing check is logged (`ghe_connection_tested`, `ok: true`), the change is previewed, the token is stored and the user file is saved. A save that isn't a 200 takes every stored token back: an earlier token is put back, and only a place that held none is emptied. An earlier token that can't be read stops the connect as a refused store does, because it could not be put back.
+
 **Sending it twice.** `base_sha256` is the guard, and there is no idempotency key. A repeat after a save that changed the file is a 409. A repeat that would only store the same token again stores it again. An organization that is already connected is updated in place, never added a second time.
 
 ### C4. The routes and fields around it (H2, H3)
@@ -192,7 +194,7 @@ CheckRow = {"organization": str, "name": str, "status": "ok" | "warn" | "fail", 
 Plan and review with `security-and-hardening` and the `security-auditor` agent.
 
 - **A token goes only to the host on the button.** The list comes from `origin`, which a cloned repository controls, so nothing is sent until the developer presses it. An unrecognised host also needs its kind chosen.
-- **No request reaches a host before Connect is pressed.** Listing reads git config only. Pressing it is the act of turning the host on, so it may read the Azure CLI sign-in or a named variable while the switch is still off. This is the one exception to "off reads nothing" (D16, D24), as `env:NAME` already is.
+- **No request reaches a host before Connect is pressed.** Listing reads git config only. Pressing it is the act of turning the host on, so it may read the Azure CLI sign-in or a named variable while the switch is still off. This is the one exception to "off reads nothing" (D16, D24), as `env:NAME` already is. Reading the token that the chosen place already holds, to put it back if the save fails, is part of the same exception. That token is kept in memory only and appears nowhere else.
 - The token is never stored before it passes, and never appears in a reply, log, event, diff or the user file. The page holds it in the field only, not in browser storage.
 - Every field is allow-listed by the parsers that read the user file today. At most 8 organizations per request.
 - Each organization keeps its own connection and stored token, so a token still never serves an owner nobody chose (D4).

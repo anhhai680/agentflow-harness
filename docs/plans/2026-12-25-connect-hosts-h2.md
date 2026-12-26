@@ -134,7 +134,7 @@ def connect(raw: bytes, preview: Send, save: Send, repos: Repos) -> tuple[int, d
 7. Log `ghe_token_replaced` for each stored token. When an updated entry named another place, `forget` the old one; a failure there is ignored, because the connection works.
 8. `200 {"ok": true, "connected": ["host/org"], "ready": [names], "diff": the preview's}`. `ready` is every repository whose `origin` is on a connected pair and whose merged `forge.host` is `auto` or `github_enterprise`, sorted.
 
-- [ ] **Step 1: Write the failing tests** in `test_host_connect.py`, with the `ghe_gh` fixture's fake `gh`, a temporary user file and recording `preview` and `save`:
+- [x] **Step 1: Write the failing tests** in `test_host_connect.py`, with the `ghe_gh` fixture's fake `gh`, a temporary user file and recording `preview` and `save`:
   - `test_a_fresh_file_reaches_a_usable_repository`: one token, two organizations; exact file text, both token files at mode `0600`, `ready` sorted, and `integrations_run.parked` is `None` for the repository.
   - `test_each_failing_check_saves_nothing`, for each fake `gh` failure and a refused git: the file is byte-identical, no token file or keychain call exists, `save` never ran.
   - `test_every_organization_is_checked_before_answering`; `test_a_refused_token_stops_after_one_call`.
@@ -144,11 +144,11 @@ def connect(raw: bytes, preview: Send, save: Send, repos: Repos) -> tuple[int, d
   - `test_env_stores_nothing`; `test_bad_requests`, one case per rule above, none reaching `gh`.
   - `test_ssh_and_missing_repositories_do_not_fail`; `test_a_repository_with_workflows_is_preferred`; `test_a_pinned_repository_is_not_ready`.
   - `test_the_token_is_nowhere`: a sentinel token, for every outcome above, in no reply, log line, `caplog` text, `gh` argv or user file.
-- [ ] **Step 2: Run them.** Expected: FAIL, no module `host_connect`.
-- [ ] **Step 3: Implement.** Raise and return outside `except` blocks that could chain a token, as `token_store` does.
-- [ ] **Step 4: Add Decisions 1 to 4 to the spec:** §3, §5, "Contracts" and "Security" (reading the earlier token is part of the same exception to "off reads nothing").
-- [ ] **Step 5: Run** `PYTEST` on the new file, `test_ghe_auth.py`, `test_ghe_status.py` and `test_host_seams.py`, then ruff. The gate's "every module is reached" check passes only after Task 3, so run it there. Expected: PASS.
-- [ ] **Step 6: Commit** "Add the check-then-save step that connects a host".
+- [x] **Step 2: Run them.** Expected: FAIL, no module `host_connect`.
+- [x] **Step 3: Implement.** Raise and return outside `except` blocks that could chain a token, as `token_store` does.
+- [x] **Step 4: Add Decisions 1 to 4 to the spec:** §3, §5, "Contracts" and "Security" (reading the earlier token is part of the same exception to "off reads nothing").
+- [x] **Step 5: Run** `PYTEST` on the new file, `test_ghe_auth.py`, `test_ghe_status.py` and `test_host_seams.py`, then ruff. The gate's "every module is reached" check passes only after Task 3, so run it there. Expected: PASS.
+- [x] **Step 6: Commit** "Add the check-then-save step that connects a host".
 
 ### Task 3: The route
 
