@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from conftest import ENGINE, NODE, js, js_async
 
-from agentflow import integrations
+from agentflow import config_edit, host_connect, integrations
 
 pytestmark = pytest.mark.skipif(NODE is None, reason="node is not installed")
 
@@ -58,7 +58,7 @@ api = async (path, body) => {
   sent.push([path, body === undefined ? null : body]);
   if (path !== '/api/user-config/connect') return JSON.parse(JSON.stringify(reads.length > 1 ? reads.shift() : reads[0]));
   const answer = answers.length ? answers.shift() : await new Promise((done) => { pending = done; });
-  if (answer.error) { const err = new Error(answer.error); err.status = answer.status; throw err; }
+  if (answer.error && answer.ok === undefined) { const err = new Error(answer.error); err.status = answer.status; throw err; }
   return answer;
 };
 var redraws = 0; renderSettingsPage = () => { redraws++; };
@@ -315,6 +315,34 @@ def test_a_refused_request_is_shown():
     got = run("fill(); await press(); return [said(), field('Token').value];",
               answers=[{"error": "that connection is refused", "status": 400}])
     assert "that connection is refused" in got[0] and "Nothing was saved." in got[0] and got[1] == TOKEN
+
+
+LEFT = host_connect.NOT_REMOVED.format(account=f"{HOST}/fabrikam", fix="Remove <b>it</b> by hand.")
+
+
+def test_a_refused_store_that_was_not_undone_says_so():
+    got = run("fill(); await press(); return [said(), field('Token').value, go().disabled];",
+              answers=[{**FAILED, "error": LEFT}])
+    said, token, disabled = got
+    assert "✗ fabrikam · ghe scopes: the token is missing repo" in said
+    assert LEFT in said and "The connection was not saved." in said
+    assert "Nothing was saved." not in said
+    assert token == TOKEN and not disabled
+
+
+@pytest.mark.parametrize("status", [409, 400])
+def test_a_failed_save_that_was_not_undone_says_so(status):
+    error = f"{config_edit._USER_CONFLICT}; {LEFT}"
+    got = run("fill(); await press(); return [said(), field('Token').value];",
+              answers=[{"error": error, "status": status}])
+    assert error in got[0] and "Nothing was saved." not in got[0] and got[1] == TOKEN
+    assert ("Your user config changed on disk. Press Connect again." in got[0]) is (status == 409)
+    assert ("The connection was not saved." in got[0]) is (status == 400)
+
+
+def test_a_stale_file_alone_shows_the_forms_own_text():
+    got = run("fill(); await press(); return said();", answers=[{"error": config_edit._USER_CONFLICT, "status": 409}])
+    assert "Your user config changed on disk. Press Connect again." in got and config_edit._USER_CONFLICT not in got
 
 
 def test_each_action_button():

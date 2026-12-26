@@ -18,7 +18,8 @@ import test_dashboard_ghe
 import yaml
 from conftest import user_config_file
 
-from agentflow import config_edit, doctor_ghe, ghe_auth, host_connect, integrations_run, integrations_view, pack, token_store
+from agentflow import (config_edit, doctor, doctor_ghe, ghe_auth, git_network, host_connect, integrations_run,
+                       integrations_view, pack, platform_compat, token_store)
 from agentflow.config import Config, load_config
 from agentflow.doctor import Check
 from agentflow.integrations import GheConnection
@@ -213,6 +214,23 @@ def test_a_fresh_file_reaches_a_usable_repository(world, monkeypatch):
     assert gh_calls(world).count("/user") == 3  # one validity check, then the scopes of each organization
 
 
+def test_doctor_passes_for_the_repository_connect_checked(world, monkeypatch):
+    world.checkout(".", f"https://{HOST}/fabrikam/app.git")
+    world.repos[-1] = ("app", world.root, world.cfg)  # the checkout that holds the pack
+    sent: list[bool] = []
+    monkeypatch.setattr(doctor_ghe, "_ls_remote",  # no real host: record only whether git got a token header
+                        lambda repo, env: sent.append(git_network.carries_header(env)) or (0, ""))
+
+    status, answer = world.connect()
+    rows = doctor._ghe_checks(load_config(world.cfg_path), world.root, integrations_run.switches())
+
+    assert (status, answer["ok"]) == (200, True), answer
+    found = {row.name: row.status for row in rows}
+    for name in ("ghe connection", "ghe token", "ghe token valid", "ghe organization", "ghe scopes", "ghe git auth"):
+        assert found[name] == "ok", rows
+    assert sent == [True]  # doctor's git row used the stored token
+
+
 def test_the_keychain_is_the_default_where_there_is_one(world, keychain):
     log = keychain()
 
@@ -360,6 +378,33 @@ def test_a_second_store_that_fails_undoes_the_first(world, monkeypatch):
     assert "action" not in answer["checks"][-1]  # a refused file has no other place to offer
     assert stored_files() == [token_path().name]
     assert token_path().read_text(encoding="utf-8") == OLD + "\n"
+    assert world.saver.saves == [] and user_bytes() is None
+
+
+@pytest.mark.parametrize("earlier", [OLD, None])
+def test_a_store_that_fails_after_writing_is_undone(world, monkeypatch, earlier):
+    if earlier:
+        put_token(earlier)
+    real = platform_compat.make_owner_only
+    refused: list[Path] = []
+
+    def make_owner_only(path: Path, *, directory: bool) -> None:
+        if not directory and not refused:  # once: the token is in the file, its protection fails
+            refused.append(path)
+            raise OSError("access denied")
+        real(path, directory=directory)
+
+    monkeypatch.setattr(platform_compat, "make_owner_only", make_owner_only)
+
+    status, answer = world.connect()
+
+    assert (status, answer["ok"]) == (200, False), answer
+    assert named(answer)[-1] == ("fabrikam", "ghe token store", "fail") and "error" not in answer
+    assert refused == [token_path()]
+    if earlier:
+        assert token_path().read_text(encoding="utf-8") == earlier + "\n"
+    else:
+        assert stored_files() == []
     assert world.saver.saves == [] and user_bytes() is None
 
 

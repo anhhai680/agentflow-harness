@@ -210,16 +210,29 @@ def _held(conn: GheConnection) -> str | None:
 
 def _store(conns: list[GheConnection], secret: str, stored: list[tuple[GheConnection, str | None]],
            ) -> tuple[GheConnection, ghe_auth.GhEnterpriseAuthError] | None:
-    """Store `secret` for each connection, adding each to `stored` with what its place held; the first connection that
-    refuses and why, or None."""
+    """Store `secret` for each connection, adding each one written to `stored` with what its place held; the first
+    connection that refuses and why, or None."""
     for conn in conns:
         try:
             held = _held(conn)
+        except ghe_auth.GhEnterpriseAuthError as exc:
+            return conn, exc
+        try:
             ghe_auth.store(conn, secret)
         except ghe_auth.GhEnterpriseAuthError as exc:
+            if _changed(conn, held):
+                stored.append((conn, held))
             return conn, exc
         stored.append((conn, held))
     return None
+
+
+def _changed(conn: GheConnection, held: str | None) -> bool:
+    """Whether `conn`'s place no longer holds `held`, or cannot be read to say so: a store can fail after it wrote."""
+    try:
+        return _held(conn) != held
+    except ghe_auth.GhEnterpriseAuthError:
+        return True
 
 
 def _undo(stored: list[tuple[GheConnection, str | None]]) -> list[str]:

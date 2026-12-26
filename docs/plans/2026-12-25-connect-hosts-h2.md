@@ -212,10 +212,10 @@ What it does, copying the prototype's layout and words:
 
 **Files:** Modify `docs/agentflow-playbook.md` (§12, §20), `docs/feature-map.md` (`github-enterprise`), `docs/specs/agentflow-github-enterprise-proposal.md` (§6, D7, D16: point to this spec), `ARCHITECTURES.md` (§5), `CLAUDE.md` if a seam sentence changed, `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py`.
 
-- [ ] **Step 1: Write the docs.** §20 starts with the form; setup by hand stays for machines with no browser.
-- [ ] **Step 2: Review the branch** with the `security-auditor` agent. Ask about: where the token can travel, a hostile `origin` or repository config during the git check, undo after each possible failure, and two Connects at once. Fix each finding with a failing test first.
-- [ ] **Step 3: Ask the developer to try a real Enterprise Server** and record the result in the PR: the token page link with its preselected scopes, a classic and a fine-grained token, a wrong token, and `doctor` afterwards. Until someone has, the PR says it is untested. If the link doesn't preselect scopes, drop its query and list them.
-- [ ] **Step 4: Check the spec's success criteria** 1 to 5 for GitHub Enterprise, one by one.
-- [ ] **Step 5: Bump the version** to the next number not on `main`, with its changelog entry.
-- [ ] **Step 6: Run** `PYTEST` on `test_packaging.py`, `test_feature_map.py`, `test_ghe_docs.py`, `test_dev_guards.py` and every new file, then the gate, ruff and `bin/agentflow validate` (`0 warnings`).
-- [ ] **Step 7: Commit** "Document connecting GitHub Enterprise in one step". Open the PR only when asked.
+- [x] **Step 1: Write the docs.** §20 starts with the form; setup by hand stays for machines with no browser.
+- [x] **Step 2: Review the branch** with the `security-auditor` agent. Ask about: where the token can travel, a hostile `origin` or repository config during the git check, undo after each possible failure, and two Connects at once. Fix each finding with a failing test first.
+- [x] **Step 3: Ask the developer to try a real Enterprise Server** and record the result in the PR: the token page link with its preselected scopes, a classic and a fine-grained token, a wrong token, and `doctor` afterwards. Until someone has, the PR says it is untested. If the link doesn't preselect scopes, drop its query and list them.
+- [x] **Step 4: Check the spec's success criteria** 1 to 5 for GitHub Enterprise, one by one.
+- [x] **Step 5: Bump the version** to the next number not on `main`, with its changelog entry.
+- [x] **Step 6: Run** `PYTEST` on `test_packaging.py`, `test_feature_map.py`, `test_ghe_docs.py`, `test_dev_guards.py` and every new file, then the gate, ruff and `bin/agentflow validate` (`0 warnings`).
+- [x] **Step 7: Commit** "Document connecting GitHub Enterprise in one step". Open the PR only when asked.

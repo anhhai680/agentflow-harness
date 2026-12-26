@@ -20,6 +20,7 @@ const CONNECT_KEPT = {
 };
 const CONNECT_SCOPES = "Scopes: repo, and workflow if a repository has GitHub Actions. The link opens with both chosen.";
 const CONNECT_STALE = "Your user config changed on disk. Press Connect again.";
+const CONNECT_LEFT = "could not be removed: ";  // in an `error` that names a stored token not taken back (`host_connect.NOT_REMOVED`)
 const CONNECT_DROPPED = "Your unsaved changes to the GitHub Enterprise settings were dropped, so they can't undo this connection.";
 const CONNECT_MARKS = { ok: ["✓", "st-ok"], warn: ["!", "st-warn"], fail: ["✗", "st-bad"] };
 // The page holds no URL literal and requests nothing from a host: this starts the address the field shows and the token
@@ -289,11 +290,23 @@ function openConnect(start) {
       action ? el("div", { class: "opts" }, action) : null);
   }
 
-  const nothingSaved = () => el("p", { class: "muted", text: "Nothing was saved." });
+  // A token left in its place was saved, so then only the connection was not.
+  const notSaved = (left) => el("p", { class: "muted", text: left ? "The connection was not saved." : "Nothing was saved." });
 
-  function drawFailed(checks) {
+  // `error` beside the checks: a stored token that could not be taken back.
+  function drawFailed(checks, error) {
     const rows = (Array.isArray(checks) ? checks : []).filter((c) => c && typeof c === "object");
-    out.replaceChildren(el("ul", { class: "conchecks" }, rows.map(checkRow)), nothingSaved());
+    out.replaceChildren(el("ul", { class: "conchecks" }, rows.map(checkRow)),
+      ...(error ? [el("p", { class: "st-bad", text: String(error) })] : []), notSaved(Boolean(error)));
+  }
+
+  function drawRefused(failure) {
+    const message = String(failure.message);
+    const left = message.includes(CONNECT_LEFT);
+    const stale = failure.status === 409;
+    out.replaceChildren(...(!stale || left ? [el("p", { class: "st-bad", text: message })] : []),
+      ...(stale ? [el("p", { class: "st-warn", text: CONNECT_STALE })] : []),
+      ...([400, 411, 415].includes(failure.status) ? [notSaved(left)] : []));
   }
 
   function drawDone(answer, dropped) {
@@ -343,12 +356,8 @@ function openConnect(start) {
     if (failure && failure.status === 409) await rereadUserSettings();
     if (state.left) return;
     press();
-    if (!failure) drawFailed(answer.checks);
-    else if (failure.status === 409) out.replaceChildren(el("p", { class: "st-warn", text: CONNECT_STALE }));
-    else {
-      out.replaceChildren(el("p", { class: "st-bad", text: String(failure.message) }),
-        ...([400, 411, 415].includes(failure.status) ? [nothingSaved()] : []));
-    }
+    if (failure) drawRefused(failure);
+    else drawFailed(answer.checks, answer.error);
   }
 
   url.addEventListener("input", () => { out.replaceChildren(); readAddress(); });
