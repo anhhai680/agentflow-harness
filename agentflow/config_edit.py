@@ -266,8 +266,7 @@ _SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str, dict]]]] = [
         (("ci", "fix_rounds"), "Fix rounds", _INT),
         (("ci", "sync_rounds"), "Sync rounds", _INT),
         (("ci", "rerun_rounds"), "Rerun rounds", _INT),
-        (("ci", "watch_max_h"), "Watch pending checks after the timeout for (h, 0 = stop)",
-         {"kind": "number", "min": 0, "max": 720}),
+        (("ci", "watch_max_h"), "Watch pending checks after the timeout for (h, 0 = stop)", {"kind": "number", "min": 0, "max": 720}),
         (("ci", "early_pr_after"), "Open the draft PR after phase (unset = after verify, or at finish with no verify phase; empty = at finish)",
          {"kind": "text", "allow_empty": True}),
         (("ci", "merge_method"), "Auto-merge method", {"kind": "enum", "options": list(MERGE_METHODS)}),
@@ -277,6 +276,7 @@ _SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str, dict]]]] = [
         (("hitl", "park_independent"), "Park a stopped task and go on", {"kind": "bool"}),
         (("hitl", "park_kinds"), "Stops that park a task", {"kind": "list"}),
         (("hitl", "digest"), "One digest line instead of a notification per stop", {"kind": "bool"}),
+        (("hitl", "record_decisions"), "Where each kind of answer is recorded", {"kind": "map", "value_kind": "enum", "options": ["record_step", "commit_body"]}),
     ]),
     ("Dashboard", "The page reads these at once; a new port needs a dashboard restart.", [
         (("dashboard", "port"), "Port (restart)", {"kind": "int", "min": 0, "max": 65535}),
@@ -292,8 +292,7 @@ _SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str, dict]]]] = [
         (("dashboard", "backlog", "sync_base"), "Fast-forward the base branch", {"kind": "bool"}),
         (("dashboard", "backlog", "module_lane"), "Lane for map modules", {"kind": "enum", "options": "@lanes"}),
         (("dashboard", "backlog", "lane_labels"), "Lane labels", {"kind": "map", "value_kind": "text"}),
-        (("backlog", "ignore_specs"), "Spec files that are not backlog items (globs under the specs folder)",
-         {"kind": "list"}),
+        (("backlog", "ignore_specs"), "Spec files that are not backlog items (globs under the specs folder)", {"kind": "list"}),
         (("backlog", "claims"), "Claim an item on origin when a run starts it (on an Azure Boards tracker, a run "
          "from a work item claims it on the work item)", {"kind": "bool"}),
         (("backlog", "claim_ref"), "Where a claim lives on origin (it must be branch on an Azure Repos forge)", {"kind": "enum", "options": list(CLAIM_REFS)}),
@@ -314,8 +313,7 @@ _BOARDS_SECTION: tuple[str, str, list[tuple[tuple[str, ...], str, dict]]] = (
         (("azure_boards", "type_lanes"), "Lane by work item type", {"kind": "map", "value_kind": "text"}),
         (("azure_boards", "tag_lanes"), "Lane by work item tag (beats the type's)", {"kind": "map", "value_kind": "text"}),
         (("azure_boards", "epic_types"), "Epic types (these get a mention, never a close)", {"kind": "list"}),
-        (("azure_boards", "state_on_start"), "State a work item moves to when a run starts (empty = leave it)",
-         _BOARDS_TEXT),
+        (("azure_boards", "state_on_start"), "State a work item moves to when a run starts (empty = leave it)", _BOARDS_TEXT),
         (("azure_boards", "complete_on_merge"), "A merged PR completes the work item", {"kind": "bool"}),
         (("azure_boards", "finding_type"), "Work item type a residual review finding is filed as", {"kind": "text"}),
     ])

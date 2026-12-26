@@ -332,9 +332,17 @@ class _HostChecks:
                            f"{RAMP_SAMPLES_MIN} to {RAMP_SAMPLES_MAX}")
 
     def hitl(self) -> None:
-        """`hitl.park_independent` and `hitl.digest` (bools) and `hitl.park_kinds` (stops a plan task may park, none of
-        them a run's)."""
+        """`hitl.park_independent` and `hitl.digest` (bools), `hitl.park_kinds` (stops a plan task may park, none of
+        them a run's) and `hitl.record_decisions` (where each kind of answer is kept)."""
         hitl = self.cfg.hitl
+        record = hitl.get("record_decisions", {})
+        if not isinstance(record, dict):
+            self.add("warning", "hitl.record_decisions",
+                     "record_decisions maps a question kind to record_step or commit_body; nothing is recorded")
+        for kind, where in record.items() if isinstance(record, dict) else ():
+            if where not in ("record_step", "commit_body"):
+                self.add("warning", f"hitl.record_decisions.{kind}",
+                         f"{where}: must be record_step or commit_body; this answer is not recorded")
         if not isinstance(hitl.get("park_independent", False), bool):
             self.error("hitl.park_independent", "park_independent must be true or false")
         if not isinstance(hitl.get("digest", False), bool):

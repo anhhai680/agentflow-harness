@@ -209,6 +209,11 @@ hitl:
   park_kinds: [needs_human, blocked, blocked_repeat, gate_failed, fix_attempts_exhausted, review_unresolved,
                guard_violation, step_timeout, turn_cap, budget_cap]   # the stops that park; [] parks nothing
   digest: false                # true: each notification is one machine-wide line ("2 items need you; 3 runs progressing"), sent when it changes
+  record_decisions:            # where each kind of answer is kept: record_step (its own Decide … commit in the spec) or commit_body
+    spec_gap: record_step
+    ambiguity: commit_body
+    review_dispute: commit_body
+    boundary: commit_body
 
 dashboard:
   host: 127.0.0.1

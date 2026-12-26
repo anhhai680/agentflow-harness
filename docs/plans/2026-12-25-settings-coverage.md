@@ -61,15 +61,15 @@
 
 **Interfaces — produces:** the default map `hitl.record_decisions` in `defaults/config.yaml`, with the entries `DEFAULT_RECORD` has today. The field in Human in the loop: label "Where each kind of answer is recorded", `{"kind": "map", "value_kind": "enum", "options": ["record_step", "commit_body"]}`. `DEFAULT_RECORD` goes, and its reader uses the merged config.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_the_default_is_what_it_was`: a pack without the key gives `spec_gap: record_step`, and `commit_body` for `ambiguity`, `review_dispute` and every other entry of the old constant.
   - `test_a_pack_entry_changes_only_itself`: `{ambiguity: record_step}` keeps the other defaults.
   - `test_validate_warns_about_another_value`: `{ambiguity: nowhere}` gives one `warning` at `hitl.record_decisions.ambiguity` that names both allowed values; the two allowed values give none.
   - `test_the_form_has_the_field`: also for a pack that writes no `hitl` block; saving one entry writes a file that loads.
-- [ ] **Step 2: Run them.** Expected: FAIL, the key is not in the defaults or the form.
-- [ ] **Step 3: Implement.** Neither `feature_lane.py` nor `config_edit.py` may be longer than before.
-- [ ] **Step 4: Run** `PYTEST` on the new file, `test_config_edit.py`, `test_config_validate.py`, the test files that name `record_decisions` (`grep -l`), then the gate and ruff. Expected: PASS, and `git diff --stat agentflow/tests/fixtures/explain` is empty.
-- [ ] **Step 5: Commit** "Make hitl.record_decisions a form field".
+- [x] **Step 2: Run them.** Expected: FAIL, the key is not in the defaults or the form.
+- [x] **Step 3: Implement.** Neither `feature_lane.py` nor `config_edit.py` may be longer than before.
+- [x] **Step 4: Run** `PYTEST` on the new file, `test_config_edit.py`, `test_config_validate.py`, the test files that name `record_decisions` (`grep -l`), then the gate and ruff. Expected: PASS, and `git diff --stat agentflow/tests/fixtures/explain` is empty.
+- [x] **Step 5: Commit** "Make hitl.record_decisions a form field".
 
 ### Task 2: One decision per key, checked in CI
 
