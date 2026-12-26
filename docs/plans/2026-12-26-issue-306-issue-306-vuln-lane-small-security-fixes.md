@@ -409,7 +409,7 @@ def order(names: Sequence[str], gates: Mapping[str, Gate]) -> list[str]: ...   #
 def cycle(gates: Mapping[str, Gate]) -> list[str]: ...                         # ["a", "b", "a"], or []
 ```
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_order():
@@ -421,10 +421,10 @@ def test_order():
   `test_validate_refuses`, one case each at `gates.<name>.needs`: a string instead of a list; a list holding a number; an unknown gate; the gate itself; a cycle, with the text `a -> b -> a`; a need in another `group`. `test_the_lockfiles_set`: a member without `inputs` is an error at `gate_sets.lockfiles`; the set without `vuln` in `lanes` is a warning; with both right there is no issue, and an absent set gives none.
 
   In `test_config_edit.py`, on the existing lines: `"gates.unit.needs: [lint]"` joins the `change` list of `:1268`, and `["gate_sets", "lockfiles"]` the `key` list of `:1424`.
-- [ ] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gate_needs.py --import-mode=prepend -q`. Expected: FAIL, `Gate` has no `needs`.
-- [ ] **Step 3: Implement.** `order` must end on a cycle (each name once), because a run can meet a config nobody validated.
-- [ ] **Step 4: Run** the new file, `agentflow/tests/test_config_keys.py` and `agentflow/tests/test_explain_golden.py`, then `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit.py --import-mode=prepend -q -k "protected"`. Expected: PASS.
-- [ ] **Step 5:** `bin/agentflow validate` prints "0 warnings", then the gate step.
+- [x] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gate_needs.py --import-mode=prepend -q`. Expected: FAIL, `Gate` has no `needs`.
+- [x] **Step 3: Implement.** `order` must end on a cycle (each name once), because a run can meet a config nobody validated.
+- [x] **Step 4: Run** the new file, `agentflow/tests/test_config_keys.py` and `agentflow/tests/test_explain_golden.py`, then `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit.py --import-mode=prepend -q -k "protected"`. Expected: PASS.
+- [x] **Step 5:** `bin/agentflow validate` prints "0 warnings", then the gate step.
 
 ---
 

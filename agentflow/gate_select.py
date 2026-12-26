@@ -1,4 +1,4 @@
-"""What a gate runs at a step's tier (`gates.py` runs it).
+"""What a gate runs at a step's tier (`gates.py` runs it), and the order `needs` puts gates in.
 
 At `tier="affected"` a gate with an `affected` command runs it on the paths the step changed that its globs take, is
 skipped when there is none, and otherwise runs its whole `run`. One without it is skipped when it declares `inputs` and
@@ -8,7 +8,7 @@ from __future__ import annotations
 import posixpath
 import re
 import shlex
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -21,6 +21,55 @@ MAX_AFFECTED_PATHS = 200
 # (about 128 KiB on Linux), and `Popen` would raise E2BIG rather than fail the gate.
 MAX_AFFECTED_COMMAND_BYTES = 64 * 1024
 _AFFECTED_FIELD = re.compile(r"\{\{|\}\}|\{paths\}")
+LOCKFILES = "lockfiles"  # the gate set of the frozen installs: a set name the engine knows
+
+
+def order(names: Sequence[str], gates: Mapping[str, Gate]) -> list[str]:
+    """`names` and every gate they need, each once: the needed gates before the one that needs them, else the asked
+    order. A need that names no gate is left out, and a cycle ends at the gate already met (`validate` refuses both,
+    but a run can meet a config nobody validated)."""
+    seen: set[str] = set()
+    out: list[str] = []
+
+    def visit(name: str) -> None:
+        if name in seen:
+            return
+        seen.add(name)
+        gate = gates.get(name)
+        for need in gate.needs if gate else ():
+            if need in gates:
+                visit(need)
+        out.append(name)
+
+    for name in names:
+        visit(name)
+    return out
+
+
+def cycle(gates: Mapping[str, Gate]) -> list[str]:
+    """The first cycle of `needs`, from a gate back to itself (`["a", "b", "a"]`), or `[]`."""
+    done: set[str] = set()
+    trail: list[str] = []
+
+    def visit(name: str) -> list[str]:
+        if name in trail:
+            return [*trail[trail.index(name):], name]
+        if name in done or name not in gates:
+            return []
+        trail.append(name)
+        for need in gates[name].needs:
+            found = visit(need)
+            if found:
+                return found
+        trail.pop()
+        done.add(name)
+        return []
+
+    for name in gates:
+        found = visit(name)
+        if found:
+            return found
+    return []
 
 
 @dataclass(frozen=True)

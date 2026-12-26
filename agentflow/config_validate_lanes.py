@@ -4,8 +4,10 @@ from __future__ import annotations
 import posixpath
 import re
 import string
+from dataclasses import replace
 
 from agentflow import feature_map, gitops, integrations, layers, pack, vuln_setup
+from agentflow.gate_select import LOCKFILES, cycle
 from agentflow.guards import has_bash_allow_rule
 from agentflow.vuln import SEVERITIES as VULN_SEVERITIES
 from agentflow.config import (
@@ -85,6 +87,40 @@ class _LaneChecks:
             for i, member in enumerate(members):
                 if member not in self.cfg.gates:
                     self.error(f"gate_sets.{name}[{i}]", f"'{member}' is not a defined gate")
+        self.gate_needs()
+        self.lockfiles_set()
+
+    def gate_needs(self) -> None:
+        """`gates.<name>.needs` names other gates of the same `group` (groups run at the same time), with no cycle."""
+        gates = self.cfg.gates
+        for name, gate in gates.items():
+            path = f"gates.{name}.needs"
+            for need in gate.needs:
+                if need == name:
+                    self.error(path, f"`{name}` needs itself")
+                elif need not in gates:
+                    self.error(path, f"'{need}' is not a defined gate")
+                elif gates[need].group != gate.group:
+                    self.error(path, f"`{need}` is in another `group`, and groups run at the same time: give both gates "
+                               "the same `group`, or none")
+        # A gate that needs itself is reported above; left in, it would hide any other cycle.
+        loop = cycle({n: replace(g, needs=tuple(x for x in g.needs if x != n)) for n, g in gates.items()})
+        if loop:
+            self.error(f"gates.{loop[0]}.needs", f"`needs` goes in a cycle: {' -> '.join(loop)}")
+
+    def lockfiles_set(self) -> None:
+        """`gate_sets.lockfiles`, the frozen installs: each member says which files it reads, and only the vuln lane
+        runs the set."""
+        members = self.cfg.gate_sets.get(LOCKFILES)
+        if members is None:
+            return
+        path = f"gate_sets.{LOCKFILES}"
+        for member in members:
+            gate = self.cfg.gates.get(member)
+            if gate is not None and not gate.inputs:
+                self.error(path, f"`{member}` has no `inputs`: a lockfile gate runs only when a file it reads changed")
+        if "vuln" not in self.cfg.lanes:
+            self.add("warning", path, "only the vuln lane runs this set, and `vuln` is not in `lanes`")
 
     def affected(self, affected: Affected, path: str) -> None:
         """`affected.run` is a non-empty command whose placeholders are `{paths}` and `{slot}` (`{{` and `}}` are braces);

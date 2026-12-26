@@ -129,6 +129,7 @@ class Gate:
     found_exit: tuple[int, ...] = (1,)  # a probe gate: the exit codes of a clean scan that found something
     timeout_min: float | None = None  # this gate's timeout in minutes; None = `defaults.gate_timeout_min`
     report: str | None = None  # a JUnit XML file the gate writes (relative to its cwd): fix rounds start from its failed tests
+    needs: tuple[str, ...] = ()  # the gates whose output this one reads: they run before it (`gate_select.order`)
 
 
 def _gate_inputs(value: Any, path: str) -> list[str]:
@@ -159,6 +160,17 @@ def _gate_affected(value: Any, path: str, inputs: list[str]) -> Affected | None:
     if paths is not None and not isinstance(paths, list):
         raise ConfigError(_join(here, "paths"), "expected a list of globs")
     return Affected(run=_require(value, "run", here, str), paths=list(paths) if paths is not None else list(inputs or ["**"]))
+
+
+def _gate_needs(value: Any, path: str) -> tuple[str, ...]:
+    """A gate's `needs`: a list of gate names (`validate` says which names are wrong); absent or null is none."""
+    from agentflow.config import ConfigError, _join
+
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise ConfigError(_join(path, "needs"), "expected a list of gate names")
+    return tuple(value)
 
 
 def _exit_codes(raw: dict, key: str, path: str, default: tuple[int, ...]) -> tuple[int, ...]:
@@ -197,5 +209,6 @@ def build_gates(data: dict) -> dict[str, Gate]:
             found_exit=_exit_codes(raw, "found_exit", path, (1,)),
             timeout_min=_optional(raw, "timeout_min", path, (int, float), None),  # `validate` refuses a bool or <= 0
             report=_optional(raw, "report", path, str, None),
+            needs=_gate_needs(raw.get("needs"), path),
         )
     return out
