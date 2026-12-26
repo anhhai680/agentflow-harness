@@ -20,7 +20,7 @@ from agentflow.config import (
 from agentflow.config_validate_rules import (
     _graph_pattern_problem, _label_problem, _lane_step_ids, _same_label, _walk_steps,
 )
-from agentflow.vuln_policy import PIN_MODES, SHELL_FAILURE_EXITS, VULN_SOURCES
+from agentflow.vuln_policy import MAJOR_PATHS, PIN_MODES, SHELL_FAILURE_EXITS, VULN_SOURCES
 
 
 class _LaneChecks:
@@ -566,7 +566,8 @@ class _LaneChecks:
         """`vuln`: where the vuln lane's alerts come from, how severe, which gate probes for the advisory, which
         files count as dependency files (the PR names changes outside them), whether the pushed head's dependency
         review gates the ready PR (`dependency_review`, a vuln-lane check) and whether a patch of a transitive package
-        must be pinned (`transitive_pin`); and each gate's `ok_exit` and `found_exit`, which only a probe reads."""
+        must be pinned (`transitive_pin`), which major bumps take the full path (`major_path`); and each gate's `ok_exit`
+        and `found_exit`, which only a probe reads."""
         pol = self.cfg.vuln
         if pol.source not in VULN_SOURCES:
             self.error("vuln.source", "must be `dependabot`, or `\"\"` for no alert intake")
@@ -599,6 +600,12 @@ class _LaneChecks:
         origin = layers.origin_of(self.cfg.layer_origins, "vuln.transitive_pin")
         if "vuln" not in self.cfg.lanes and origin not in (None, "engine"):
             self.add("warning", "vuln.transitive_pin", "is set, but only a run of the `vuln` lane checks the pin, and "
+                     "`vuln` is not in `lanes`")
+        if pol.major_path not in MAJOR_PATHS:
+            self.error("vuln.major_path", "must be `by_risk` or `full`")
+        origin = layers.origin_of(self.cfg.layer_origins, "vuln.major_path")
+        if "vuln" not in self.cfg.lanes and origin not in (None, "engine"):
+            self.add("warning", "vuln.major_path", "is set, but only a run of the `vuln` lane takes this path, and "
                      "`vuln` is not in `lanes`")
         for key in ("dependency_files", "forbid"):
             for i, glob in enumerate(getattr(pol, key)):

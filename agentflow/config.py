@@ -24,7 +24,7 @@ from agentflow.gate_config import AFFECTED_KEYS as AFFECTED_KEYS, BASELINES as B
 from agentflow.gate_config import Affected as Affected, Gate, build_gates, unquoted_paths_word as unquoted_paths_word  # re-exported
 from agentflow.integrations import DEFAULT_SWITCHES, GITHUB_ONLY, HOSTS, Hosts, Switches
 from agentflow.step_agent import step_agent
-from agentflow.vuln_policy import DEPENDENCY_FILES, VulnPolicy, pin_mode
+from agentflow.vuln_policy import DEPENDENCY_FILES, VulnPolicy, major_path, pin_mode
 
 KNOWN_EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 SIZER_STEP_ID = re.compile(r"size(?:-\d+)?")  # the last part of a sizer's key (`sizing.is_sizer_key`): no step's id
@@ -1795,7 +1795,7 @@ def _build(merged: dict, layer_origins: dict, path: Path, disabled: tuple[str, .
             dependency_files=tuple(_string_list(vuln.get("dependency_files", list(DEPENDENCY_FILES)), "vuln.dependency_files")),
             forbid=tuple(_string_list(vuln.get("forbid", []), "vuln.forbid")),
             dependency_review=_optional(vuln, "dependency_review", "vuln", bool, False),
-            transitive_pin=pin_mode(vuln.get("transitive_pin")),
+            transitive_pin=pin_mode(vuln.get("transitive_pin")), major_path=major_path(vuln.get("major_path")),
         ),
         gates=build_gates(_require(raw, "gates", "", dict)),
         gate_sets={name: _string_list(members, f"gate_sets.{name}") for name, members in gate_sets.items()},

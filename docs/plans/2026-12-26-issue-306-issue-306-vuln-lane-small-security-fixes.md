@@ -161,7 +161,7 @@ The one task for this key (vuln spec, "Settings page").
 **Interfaces:**
 - Produces: `VulnPolicy.major_path: str = "by_risk"` (C6), `MAJOR_PATHS = ("by_risk", "full")` beside `PIN_MODES`.
 
-- [ ] **Step 1: Write the failing tests.** In `test_config_validate.py`, beside the `transitive_pin` tests:
+- [x] **Step 1: Write the failing tests.** In `test_config_validate.py`, beside the `transitive_pin` tests:
 
 ```python
 @pytest.mark.parametrize("value, bad", [("by_risk", False), ("full", False), ("short", True), ("", True), (True, True)])
@@ -172,10 +172,10 @@ def test_major_path_without_the_vuln_lane_warns_only_when_set(tmp_cfg): ...
 ```
 
   In `test_vuln_source_probe_and_forbid_are_protected`, add `"vuln.major_path"` to the three existing lists, on their lines.
-- [ ] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_validate.py --import-mode=prepend -q -k major_path`. Expected: FAIL, no `major_path`.
-- [ ] **Step 3: Implement.** Keep a value of another type as its text, so `validate` refuses it. The `Locked` entry, in the `vuln` group: `("major_path", "Path of a major bump", _A_FENCE)`, `change="git"`. The §14 line gives both values, the default, and that changing it during a run can stop that run's audit.
-- [ ] **Step 4: Run** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_validate.py agentflow/tests/test_config_keys.py --import-mode=prepend -q`, then `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit.py --import-mode=prepend -q -k "vuln or protected"`. Expected: PASS.
-- [ ] **Step 5:** `bin/agentflow validate` prints "0 warnings", then the gate step.
+- [x] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_validate.py --import-mode=prepend -q -k major_path`. Expected: FAIL, no `major_path`.
+- [x] **Step 3: Implement.** Keep a value of another type as its text, so `validate` refuses it. The `Locked` entry, in the `vuln` group: `("major_path", "Path of a major bump", _A_FENCE)`, `change="git"`. The §14 line gives both values, the default, and that changing it during a run can stop that run's audit.
+- [x] **Step 4: Run** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_validate.py agentflow/tests/test_config_keys.py --import-mode=prepend -q`, then `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit.py --import-mode=prepend -q -k "vuln or protected"`. Expected: PASS.
+- [x] **Step 5:** `bin/agentflow validate` prints "0 warnings", then the gate step.
 
 ---
 

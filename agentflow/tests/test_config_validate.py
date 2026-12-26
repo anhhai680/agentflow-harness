@@ -145,6 +145,38 @@ def test_transitive_pin_without_the_vuln_lane_warns_only_when_set(tmp_cfg):
     assert [i.level for i in found] == ["warning"] and "`lanes`" in found[0].message
 
 
+def _major_path_issues(path: Path) -> tuple[object, list[Issue]]:
+    cfg = load_config(path)
+    return cfg, [i for i in validate(cfg, path.parent.parent) if i.path == "vuln.major_path"]
+
+
+@pytest.mark.parametrize("value, bad", [("by_risk", False), ("full", False), ("short", True), ("", True), (True, True)])
+def test_major_path_values(tmp_cfg, value, bad):
+    def edit(data):
+        add_vuln_lane(data)
+        data["vuln"] = {"major_path": value}
+
+    cfg, found = _major_path_issues(tmp_cfg(edit))
+    assert cfg.vuln.major_path == str(value)
+    assert [(i.level, i.message) for i in found] == ([("error", "must be `by_risk` or `full`")] if bad else [])
+
+
+def test_major_path_defaults_to_by_risk(tmp_cfg):
+    def edit(data):
+        add_vuln_lane(data)
+        data.pop("vuln", None)
+
+    cfg, found = _major_path_issues(tmp_cfg(edit))
+    assert cfg.vuln.major_path == "by_risk" and found == []
+
+
+def test_major_path_without_the_vuln_lane_warns_only_when_set(tmp_cfg):
+    cfg, found = _major_path_issues(tmp_cfg({}))
+    assert "vuln" not in cfg.lanes and found == []
+    _, found = _major_path_issues(tmp_cfg({"vuln": {"major_path": "full"}}))
+    assert [i.level for i in found] == ["warning"] and "`lanes`" in found[0].message
+
+
 def test_dependency_files_cover_nuget_and_shrinkwrap(tmp_cfg):
     globs = load_config(tmp_cfg({})).vuln.dependency_files
     assert globs == vuln_policy.DEPENDENCY_FILES
