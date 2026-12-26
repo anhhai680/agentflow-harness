@@ -55,6 +55,13 @@ function parkedBadge(line) {
   return "parked";
 }
 
+// Where a parked line that names Your settings → Integrations is fixed: that page, with no search or filter carried
+// over. null for any other line, and in a node test that loads no Settings page.
+function integrationsHref(line) {
+  if (typeof line !== "string" || !line.includes("Your settings → Integrations") || typeof settingsLink !== "function") return null;
+  return settingsLink("you", "integrations", { q: null, show: null });
+}
+
 // The names the badges show for the hosts a repository uses (`{forge, tracker}`, as `/api/repos` rows and `/api/info`
 // give them). It equals `repo_context.HOST_LABELS`; a host with no label here draws no badge.
 const HOST_LABELS = { github: "GitHub", github_enterprise: "GitHub Enterprise", azure_repos: "Azure Repos", azure_boards: "Azure Boards", gitlab: "GitLab", gitlab_enterprise: "GitLab Enterprise" };
@@ -263,8 +270,16 @@ function repoOptionNode(row) {
   row.hosts.map((text) => el("span", { class: "badge host", text })),
   row.preferred ? el("span", { class: "repo-tag", text: "default" }) : null,
   row.disabled ? el("span", { class: "repo-note", text: row.state === "not_set_up" ? "not set up" : row.state }) : null,
-  !row.disabled && row.parked ? el("span", { class: "repo-note", text: row.parked }) : null,
+  !row.disabled && row.parked ? parkedTextNode(row) : null,
   row.waiting > 0 ? el("span", { class: "repo-badge", text: String(row.waiting) }) : null);
+}
+
+// The picker's "needs …" text. When the line names Integrations, a click on it opens that page and does not pick the
+// repository. It is a mouse shortcut: the keyboard's link is in the Board's banner.
+function parkedTextNode(row) {
+  const href = integrationsHref(row.parked_line);
+  return el("span", { class: "repo-note", text: row.parked, "data-link": href ? "integrations" : null,
+    onclick: href ? (ev) => { ev.stopPropagation(); closePicker(true); location.hash = href; } : null });
 }
 
 // The list as the filter shows it, with the active row kept in view and named to assistive technology.

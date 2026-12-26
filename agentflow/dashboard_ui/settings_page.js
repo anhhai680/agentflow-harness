@@ -468,6 +468,9 @@ function renderSettingsBody(model) {
     const group = found ? found.group : null;
     panels = model.sections.filter((s) => s.group === group).map((s) => ({ id: s.id, node: sectionNode(model, s) }));
     nodes = panels.map((p) => p.node);
+    const at = model.scope === "you" ? panels.findIndex((p) => p.id === "integrations") : -1;
+    const setup = at < 0 ? null : setupNode(model.data);
+    if (setup) nodes.splice(at, 0, setup);  // above Integrations; a search or a filter leaves it out
     if (!nodes.length) nodes = [el("p", { class: "muted", text: "Nothing to show." })];
     if (guard === "text-waits") nodes.unshift(textWaitsNode());
   }
