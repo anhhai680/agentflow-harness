@@ -1,4 +1,4 @@
-"""The rules of the `resolutions` pin for a transitive npm patch bump.
+"""The rules of the `resolutions` pin for a transitive npm patch bump, and for a consolidation of major lines.
 
 Pure: it reads no file, clock, git or `gh`; the caller passes manifest texts, triage facts and events in. No function
 raises on repository, alert or triage text. A manifest that cannot be judged, or a workspace pattern that cannot be
@@ -211,10 +211,19 @@ def _floor(target: str, patched: Sequence[str]) -> str:
 # --------------------------------------------------------------------------- the rule and the check
 
 
+def _consolidates(facts: Mapping[str, object]) -> bool:
+    """Whether the triage forces several locked major lines onto one version, which only the pin does."""
+    if str(facts.get("method") or "").strip().lower() != "override":
+        return False
+    # the brackets and quotes are those of a JSON list, which the run keeps as its text
+    versions = (parse_version(part.strip(" []'\"")) for part in str(facts.get("locked_versions") or "").split(","))
+    return len({version[0] for version in versions if version}) > 1
+
+
 def _mode(facts: Mapping[str, object]) -> str:
     if assess(facts).major:
-        return SHAPE
-    label = str(facts.get("bump") or "").strip().lower()
+        return REQUIRED if _consolidates(facts) else SHAPE
+    label =str(facts.get("bump") or "").strip().lower()
     current, target = (parse_version(str(facts.get(key) or "")) for key in ("current_version", "target_version"))
     if label == "minor" and current is not None and target is not None and (current + (0, 0))[:2] != (
             target + (0, 0))[:2]:

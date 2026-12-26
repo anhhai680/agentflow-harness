@@ -428,7 +428,7 @@ def _vuln_transitive_pin(spec: dict, ctx: Ctx) -> tuple[bool | None, str]:
 
     rule = pin_lane.current_rule(ctx.cfg, ctx.run)
     if rule is not None and rule.mode == "required":
-        return True, f"the patch bump of {rule.package} must be pinned in resolutions"
+        return True, f"the bump of {rule.package} must be pinned in resolutions"
     return False, "no resolutions pin is required"
 
 

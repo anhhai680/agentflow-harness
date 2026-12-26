@@ -153,7 +153,7 @@ vuln:                          # the vuln lane (patching Dependabot alerts): whe
                      "**/go.mod", "**/go.sum", "**/Cargo.toml", "**/Cargo.lock", "**/Gemfile", "**/Gemfile.lock",
                      "**/Directory.Packages.props", "**/Directory.Build.props", "**/*.csproj", "**/*.fsproj",
                      "**/*.vbproj", "**/packages.lock.json"]   # files counted as dependency files; changes outside them are named in the PR; a patch may make them, but they, and any MSBuild project, props or targets file, keep ci.auto_merge from merging
-  transitive_pin: required     # required | "off": a patch bump of a transitive npm package must have its exact version in the root package.json resolutions
+  transitive_pin: required     # required | "off": a patch bump of a transitive npm package, or a consolidation of its major lines, must have its exact version in the root package.json resolutions
   forbid: []                   # globs a patch may not touch, added to the engine's fixed list (scanner configs, workflows), never in place of it
   dependency_review: false     # true: before CI marks the PR ready, GitHub's dependency review of the pushed head must name no new advisory at or above min_severity (needs the dependency graph; a 403 or an empty compare stops the run)
 

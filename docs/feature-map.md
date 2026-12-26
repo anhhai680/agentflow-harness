@@ -270,6 +270,7 @@ The `vuln` lane takes a Dependabot alert or an advisory, proves the dependency i
 With `bin/agentflow run vuln --all-alerts` one run takes every open alert that has a patched version into one PR: the probe proves each package, the triage approval can skip one, and the PR lists every alert left open.
 A major-bump upgrade takes the plan, per-task build and branch review path and is never auto-merged (`vuln_bump.py`).
 A patch bump of a transitive npm package must carry its exact version in the root `package.json` `resolutions`: the runner checks the pin (`vuln.transitive_pin`), and the PR's `Pin:` line shows the result.
+When several locked major lines of such a package are vulnerable, the run consolidates them on one version with one pin, on the major path, and the runner requires it.
 - **GitHub:** the Dependabot alert or advisory the run started from, and the PR's Security advisory section
 - **Dashboard:** with `vuln.sync` on, the open alerts appear on the Backlog as one card whose Start runs `--all-alerts` (`vuln.batch`, on by default), or with `vuln.batch: false` as one card per package and manifest
 - **GitHub Enterprise:** the same lane, alert cards and dependency review, with every call made on the connection's host with its token; `bin/agentflow doctor` there prints the `dependabot alerts` and `dependency review` rows. Azure Repos has no vuln lane.
