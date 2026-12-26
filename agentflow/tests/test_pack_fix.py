@@ -305,6 +305,17 @@ def test_the_vuln_triage_entries_are_retired(pack_repo_python):
         assert fixed == [engine("vuln_triage.md") + "\nPack rule.\n"], entry_id
 
 
+def test_the_vuln_triage_consolidation_entry_is_retired(pack_repo_python):
+    entry = next(e for e in pack_fix.RETIRED if e.id == "vuln_triage-consolidate-majors")
+    assert (entry.file, entry.retired_in) == ("vuln_triage.md", "3.117")
+    assert entry.new in engine("vuln_triage.md")
+    old = engine("vuln_triage.md").replace(entry.new, entry.old)
+    put(pack_repo_python, "vuln_triage.md", old)
+    got = found(pack_repo_python)
+    assert [(i.path, i.fixable, entry.id in i.message) for i in got.issues] == [("prompts/vuln_triage.md", True, True)]
+    assert [f.after for f in got.fixes] == [None]  # fixed, it equals the engine's file: the override goes
+
+
 def test_the_vuln_prompts_ask_for_the_pin():
     triage, patch, review = (engine(f"vuln_{name}.md") for name in ("triage", "patch", "review"))
     skill = (pack.ENGINE_PROMPTS.parent / "skills" / "agentflow-patch" / "SKILL.md").read_text(encoding="utf-8")

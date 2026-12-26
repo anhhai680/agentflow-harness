@@ -19,7 +19,7 @@ Stop with `needs_human` and a question (kind `boundary` when the choice is a hum
 - no upgrade path clears every advisory id inside the manifest's constraints;
 - the only fix replaces the package;
 - the target version is newer than the repository's release-age setting allows;
-- `vuln.transitive_pin` is `required` (above), the package needs that pin and the lockfile holds versions of it in more than one major line: one resolutions entry forces every copy to one version (kind boundary).
+- `vuln.transitive_pin` is `required` (above), the package needs that pin and the lockfile holds versions of it in more than one major line: one resolutions entry forces every copy to one version, and the runner accepts no pin per line. When more than one of those lines is vulnerable, this is not a stop: consolidate every copy on the highest patched version with one bare resolutions entry, never below a version the lockfile holds. When only one is vulnerable, ask (kind boundary) and offer only what the runner can accept: consolidate the same way, or leave this package to a person and change nothing for it (with more than one target, its `skip`). A consolidation records one exact `target_version`, `"bump": "major"`, `"method": "override"`, every locked version in `locked_versions`, and in `notes` which parents are forced across a major, and its entry is required although the bump is major.
 Recommend the safest option, and never widen a constraint, add an ignore entry or touch a scanner config to find a path.
 Do not commit.
 

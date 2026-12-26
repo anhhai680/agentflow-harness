@@ -9,6 +9,9 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [3.117] - 2026-12-26
 
+### Fixed
+
+- Vuln lane: a transitive npm package vulnerable in several locked major lines no longer stops at a pin check it could never pass. The triage consolidates it on the highest patched version with one `resolutions` pin, which the runner now requires on the major path. Run `agentflow validate --fix` if your pack overrides `vuln_triage.md` (issue #299).
 ### Added
 
 - GitLab issues work: open issues become Backlog cards with their blockers, `--issue N` starts a run, and the run labels, comments on, links and releases its issue. Review findings can be filed as GitLab issues. A confidential issue never starts or publishes a run.
