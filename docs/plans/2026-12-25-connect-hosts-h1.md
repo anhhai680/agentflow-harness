@@ -117,11 +117,11 @@ In `integrations_check`, after the parked case and only when `forge_set` is fals
 - `fix`, connectable: ``if it is GitHub Enterprise or GitLab, connect it in Your settings → Integrations in `agentflow dashboard`; if it is an SSH alias for github.com, set forge.host: github in the pack``
 - `fix`, not connectable: ``agentflow reads https:// addresses with no port, and ssh addresses with the user git; change origin to one of them``
 
-- [ ] **Step 1: Write the failing tests** in `test_doctor_integrations.py`, clearing `integrations_run._ORIGINS` around each as `test_doctor_ghe.py` does: `test_an_unknown_host_warns`, `test_an_address_that_cannot_be_connected_warns`, `test_an_alias_is_ok`, `test_forge_host_set_is_ok`, `test_a_github_repository_is_ok` (`Check("integrations", "ok", "forge github, tracker github")`), `test_a_parked_repository_still_fails` and `test_the_password_in_origin_is_not_printed`. Each asserts the whole `Check`.
-- [ ] **Step 2: Run them.** Expected: FAIL, the row is `ok`.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** `PYTEST` on `test_doctor_integrations.py`, `test_doctor.py`, `test_doctor_ghe.py`, `test_doctor_gitlab.py`, `test_integrations_run.py` and `test_host_seams.py`, then the gate and ruff. Expected: PASS.
-- [ ] **Step 5: Commit** "Warn in doctor when a repository's host is unknown".
+- [x] **Step 1: Write the failing tests** in `test_doctor_integrations.py`, clearing `integrations_run._ORIGINS` around each as `test_doctor_ghe.py` does: `test_an_unknown_host_warns`, `test_an_address_that_cannot_be_connected_warns`, `test_an_alias_is_ok`, `test_forge_host_set_is_ok`, `test_a_github_repository_is_ok` (`Check("integrations", "ok", "forge github, tracker github")`), `test_a_parked_repository_still_fails` and `test_the_password_in_origin_is_not_printed`. Each asserts the whole `Check`.
+- [x] **Step 2: Run them.** Expected: FAIL, the row is `ok`.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** `PYTEST` on `test_doctor_integrations.py`, `test_doctor.py`, `test_doctor_ghe.py`, `test_doctor_gitlab.py`, `test_integrations_run.py` and `test_host_seams.py`, then the gate and ruff. Expected: PASS.
+- [x] **Step 5: Commit** "Warn in doctor when a repository's host is unknown".
 
 ### Task 3: `integrations.setup` in the API
 
