@@ -7,6 +7,16 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.116] - 2026-12-26
+
+### Added
+
+- Your settings → Integrations lists the repositories that need a connection, found from each `origin` with no host contacted, with a **Set up** link; a parked Board's banner and the repository picker's "needs …" text lead there.
+
+### Changed
+
+- `doctor`'s `integrations` row warns for an `origin` on a host agentflow doesn't know, which is still treated as github.com.
+
 ## [3.115] - 2026-12-26
 
 ### Added

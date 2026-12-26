@@ -165,8 +165,8 @@ What it shows, following the prototype:
 
 **Files:** Modify `docs/agentflow-playbook.md` (§12, §19, §20), `docs/feature-map.md` (`github-enterprise`, `azure-repos`: Dashboard and Code lines), `ARCHITECTURES.md` (§5), `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py`.
 
-- [ ] **Step 1: Write the docs.** The §12 row starts from the symptom: "An Enterprise repository is treated as github.com".
-- [ ] **Step 2: Review the branch** with the `security-auditor` agent. Ask it about the raw `origin` reaching a reply, a page or a terminal, and about any request made before a click. Fix what it finds.
-- [ ] **Step 3: Bump the version** to the next minor above `main`, and move the changelog entry under it.
-- [ ] **Step 4: Run** `PYTEST` on `test_packaging.py`, `test_feature_map.py`, `test_ghe_docs.py`, `test_dev_guards.py` and every new file, then the gate, ruff and `bin/agentflow validate` (`0 warnings`).
-- [ ] **Step 5: Commit** "Document the hosts that need a connection". Open the PR only when asked.
+- [x] **Step 1: Write the docs.** The §12 row starts from the symptom: "An Enterprise repository is treated as github.com".
+- [x] **Step 2: Review the branch** with the `security-auditor` agent. Ask it about the raw `origin` reaching a reply, a page or a terminal, and about any request made before a click. Fix what it finds.
+- [x] **Step 3: Bump the version** to the next minor above `main`, and move the changelog entry under it.
+- [x] **Step 4: Run** `PYTEST` on `test_packaging.py`, `test_feature_map.py`, `test_ghe_docs.py`, `test_dev_guards.py` and every new file, then the gate, ruff and `bin/agentflow validate` (`0 warnings`).
+- [x] **Step 5: Commit** "Document the hosts that need a connection". Open the PR only when asked.

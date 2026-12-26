@@ -55,12 +55,12 @@ function setupRowNode(row) {
     el("div", { class: "side" }, target ? el("a", { href: settingsLink("you", "integrations", { key: target }), "aria-label": "Set up " + name, text: "Set up" }) : null));
 }
 
-// The section, or null when the reply has no `setup` list, or has one with nothing readable in it: the page then draws
-// Integrations as for an older server, and never claims that nothing needs a connection.
+// The section, or null when the reply has no `setup` list, one with nothing readable in it, or an empty one beside the
+// user file's load `error` (nothing was looked up): the page then never claims that nothing needs a connection.
 function setupNode(data) {
   const setup = setupOf(data);
   const rows = setupRows(data);
-  if (!setup || (setup.length && !rows.length)) return null;
+  if (!setup || (!rows.length && (setup.length || data.error))) return null;
   return el("section", { class: "sec", id: "set-sec-you-setup" },
     el("div", { class: "sh" }, el("h3", { text: SETUP_TITLE }), el("p", { text: "Found from your repositories' origin. No host is contacted." })),
     ...(rows.length ? rows.map(setupRowNode)

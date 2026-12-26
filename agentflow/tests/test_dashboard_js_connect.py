@@ -100,6 +100,12 @@ def test_the_empty_state():
     assert anchors(node) == []
 
 
+def test_a_user_file_that_does_not_load_gets_no_empty_state():
+    """The server answers `setup: []` then, and the page shows the load error: nothing was looked up."""
+    assert draw({**reply(), "error": "config.yaml: not YAML"}) is None
+    assert rows_of(draw({**reply(row()), "error": "config.yaml: unknown key"})) != []
+
+
 def test_a_reply_without_setup_draws_nothing():
     for data in (None, {}, {"integrations": None}, {"integrations": "x"}, {"integrations": {}},
                  {"integrations": {"setup": None}}, {"integrations": {"setup": {"kind": "gitlab"}}},
