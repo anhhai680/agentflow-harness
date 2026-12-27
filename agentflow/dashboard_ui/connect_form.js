@@ -2,8 +2,9 @@
 
 // ------------------------------------------------------------------ Integrations: the form that connects a host
 
-// One form and one button (connect-hosts H2, `POST /api/user-config/connect`): an address, the organizations, a token or
-// a variable name, and where the token is kept. The token is held by its password field only: it goes into the one request
+// One form and one button (connect-hosts H2 and H3, `POST /api/user-config/connect`): an address, the organizations, a
+// sign-in (a token, a variable name or, for Azure DevOps, the Azure CLI) and where the token is kept. The token is held by
+// its password field only: it goes into the one request
 // that checks and stores it, and the field is emptied when that succeeds, when the form closes and when the page is left.
 // Nothing here writes browser storage, the address or `userSettings`. Every value a reply holds is set as text.
 // The pure helpers come first and touch no DOM.
@@ -13,15 +14,23 @@ const CONNECT_MAX = 8;  // organizations in one request
 const CONNECT_KINDS = [["", "choose…"], ["github_enterprise", "GitHub Enterprise"], ["gitlab_enterprise", "GitLab"]];
 const CONNECT_STORES = [["keychain", "This computer's keychain"], ["file", "An owner-only file"], ["env", "An environment variable"]];
 const CONNECT_GIT = [["token", "The same token"], ["credential_manager", "My git credential manager"]];
+const AZURE_GIT = [["pat", "The same sign-in"], ["credential_manager", "My git credential manager"]];
+const CONNECT_SIGNS = [["az_cli", "Azure CLI sign-in (no token to create)"], ["token", "Personal access token"]];  // Azure DevOps
 const CONNECT_KEPT = {
   keychain: "The token will be kept in this computer's keychain.",
   file: "The token will be kept in an owner-only file.",
   env: "The token is read from the environment variable; nothing is stored.",
 };
 const CONNECT_SCOPES = "Scopes: repo, and workflow if a repository has GitHub Actions. The link opens with both chosen.";
+const CONNECT_AZ_CLI = "Uses the account you signed in with az login. Nothing is stored.";
+const AZURE_NEEDS = "The token needs Code (Read & write), Work Items (Read & write), Build (Read & execute).";
+const AZURE_ONE_TOKEN = "One token can connect every organization it has access to. If yours covers only one, connect the others with their own.";
+const AZURE_ADDRESS = "Paste the address of the Azure DevOps organization that holds this project.";
 const CONNECT_STALE = "Your user config changed on disk. Press Connect again.";
 const CONNECT_LEFT = "could not be removed: ";  // in an `error` that names a stored token not taken back (`host_connect.NOT_REMOVED`)
-const CONNECT_DROPPED = "Your unsaved changes to the GitHub Enterprise settings were dropped, so they can't undo this connection.";
+const connectDropped = (kind) => "Your unsaved changes to the " + SETUP_LABELS[kind] + " settings were dropped, so they can't undo this connection.";
+// The two user-file keys Connect writes for a kind: an unsaved edit of either would undo it.
+const connectKeys = (kind) => [keyId([kind, "connections"]), keyId([kind, "enabled"])];
 const CONNECT_MARKS = { ok: ["✓", "st-ok"], warn: ["!", "st-warn"], fail: ["✗", "st-bad"] };
 // The page holds no URL literal and requests nothing from a host: this starts the address the field shows and the token
 // page the developer opens.
@@ -40,11 +49,14 @@ function guessKind(host) {
   return host.startsWith("gitlab.") ? "gitlab_enterprise" : null;
 }
 
+const organizationName = (name) => typeof name === "string" && /^[A-Za-z0-9_.-]+$/.test(name) && !/^\.+$/.test(name);
+
 // `{kind, hostname, organization}` of a clone or browser address, or null. A user name or password in it is dropped.
 function readRepoUrl(text) {
   const value = String(text || "").trim();
   let found = /^https:\/\/(?:[^/?#]*@)?([^/?#@]*)(\/\S*)?$/i.exec(value);
-  if (!found) found = /^ssh:\/\/git@([^/?#@:]+)(?::\d+)?(\/\S*)$/i.exec(value) || /^git@([^/?#@:]+):(\S*)$/i.exec(value);
+  if (!found) found = /^ssh:\/\/git@([^/?#@:]+)(?::\d+)?(\/\S*)$/i.exec(value) || /^git@([^/?#@:]+):(\S*)$/i.exec(value)
+    || /^[A-Za-z0-9_.-]+@(vs-ssh\.visualstudio\.com):(\S*)$/i.exec(value);  // `<organization>@`, as Azure DevOps writes it
   if (!found) return null;
   const rest = found[2] || "";
   if (rest.includes("@") || !plainHost(found[1])) return null;  // an "@" further on: the "host" may be part of a password
@@ -52,19 +64,28 @@ function readRepoUrl(text) {
   const path = rest.split(/[?#]/)[0].split("/").filter(Boolean);
   const kind = guessKind(host);
   let organization = path[0];
-  if (kind === "azure_devops") {
-    if (host === "ssh.dev.azure.com" || host.startsWith("vs-ssh.")) { if (path[0] === "v3") organization = path[1]; }
-    else if (host.endsWith(".visualstudio.com")) organization = host.split(".")[0];
-    host = "dev.azure.com";
+  if (kind === "azure_devops") {  // the host `origin` uses, because git sends its token header only there
+    const old = /^([a-z0-9-]+)\.visualstudio\.com$/.exec(host);
+    if (host === "ssh.dev.azure.com" || host === "vs-ssh.visualstudio.com") {
+      organization = path[0] === "v3" ? path[1] : undefined;
+      host = "dev.azure.com";
+    } else if (old) organization = old[1];
+    else if (host !== "dev.azure.com") return null;
   } else if (kind === "github") host = "github.com";
-  if (!organization || !/^[A-Za-z0-9_.-]+$/.test(organization) || /^\.+$/.test(organization)) return null;
+  if (!organizationName(organization)) return null;
   if (path.length === 1 && organization.endsWith(".git")) return null;
-  return { kind: kind, hostname: host, organization: organization };
+  return { kind: kind, hostname: host, organization: kind === "azure_devops" ? organization.toLowerCase() : organization };
 }
 
-// The host's page that makes a token with both scopes chosen, or null when the name isn't a plain DNS name.
-const tokenPage = (hostname) => (plainHost(hostname)
-  ? CONNECT_SCHEME + hostname + "/settings/tokens/new?scopes=repo,workflow&description=agentflow" : null);
+// The host's page that makes a token (GitHub Enterprise: with both scopes chosen; Azure DevOps: the organization's), or
+// null when a name isn't one a URL can safely hold.
+function tokenPage(hostname, organization) {
+  if (!plainHost(hostname)) return null;
+  const host = hostname.toLowerCase();
+  if (host.endsWith(".visualstudio.com")) return CONNECT_SCHEME + hostname + "/_usersSettings/tokens";
+  if (host !== "dev.azure.com") return CONNECT_SCHEME + hostname + "/settings/tokens/new?scopes=repo,workflow&description=agentflow";
+  return organizationName(organization) ? CONNECT_SCHEME + hostname + "/" + organization + "/_usersSettings/tokens" : null;
+}
 
 const sameHost = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 
@@ -76,11 +97,13 @@ function knownKind(data, hostname) {
   return row ? row.kind : null;
 }
 
-// The other organizations of `hostname` that a repository needs, `[{organization, count}]`.
-function otherOrganizations(data, hostname, organization) {
+// The other organizations of `hostname` that a repository needs, `[{organization, count}]`. A row that only a connection
+// naming its project can serve is none of them.
+function otherOrganizations(data, hostname, organization, kind) {
   const found = new Map();
   for (const row of setupRows(data)) {
-    const fits = row.kind === "github_enterprise" || row.state === "unknown_host";
+    const fits = kind === "azure_devops" ? row.kind === kind && !row.project
+      : row.kind === "github_enterprise" || row.state === "unknown_host";
     const name = row.organization.toLowerCase();
     if (!fits || !name || !sameHost(row.hostname, hostname) || name === organization.toLowerCase()) continue;
     const entry = found.get(name) || { organization: row.organization, repos: new Set() };
@@ -114,9 +137,8 @@ async function rereadUserSettings() {
 
 // After a connect: the page and the repositories are read again. An unsaved edit of what Connect wrote is dropped first,
 // because saving it would take the new connection out of the file.
-async function refreshAfterConnect() {
-  userSettings.edits.delete(GHE_CONN_KEY);
-  userSettings.edits.delete(GHE_ON_KEY);
+async function refreshAfterConnect(kind) {
+  for (const key of connectKeys(kind)) userSettings.edits.delete(key);
   ui.workflow = null;
   await rereadUserSettings();
   await loadRepos();
@@ -154,8 +176,16 @@ function connectInput(type, label, placeholder) {
   return input;
 }
 
-const tokenPageLink = (hostname) => (tokenPage(hostname)
-  ? el("a", { href: tokenPage(hostname), target: "_blank", rel: "noopener noreferrer", text: "Create a token on " + hostname + " ↗" }) : null);
+function tokenPageLink(hostname, organization) {
+  const href = tokenPage(hostname, organization);
+  return href ? el("a", { href: href, target: "_blank", rel: "noopener noreferrer", text: "Create a token on " + hostname + " ↗" }) : null;
+}
+
+// The address a row or a saved connection puts in the form; "" when it doesn't name both.
+function connectAddress(start) {
+  if (!start.hostname || !start.organization) return "";
+  return CONNECT_SCHEME + start.hostname + (start.hostname.endsWith(".visualstudio.com") ? "" : "/" + start.organization);
+}
 
 // `start` is a `setup` row, a saved connection (Replace token: its address and organization are fixed), or null.
 function openConnect(start) {
@@ -166,16 +196,18 @@ function openConnect(start) {
   }
   leaveConnect();
   const replace = !!start && start.state === undefined;
+  const azureStart = !!start && (start.kind === "azure_devops" || (replace && typeof start.url === "string"));
+  const project = start && typeof start.project === "string" && start.project ? start.project : null;  // Azure DevOps only
   const keychain = !!integrationsOf(userSettings.data) && integrationsOf(userSettings.data).keychain === true;
   const source = replace ? (gheEnvName(start.token) ? "env" : start.token) : "keychain";
-  const state = { info: null, kind: null, busy: false, left: false };
+  const state = { info: null, kind: null, busy: false, left: false, sign: replace ? "token" : "az_cli", gitKind: undefined };
 
   const url = connectInput("text", "Repository URL", "Paste a repository URL, HTTPS or SSH");
   const token = connectInput("password", "Token", "Paste the token");
   const envName = connectInput("text", "Variable name", "Variable name");
   const store = connectSelect("Keep the token in", CONNECT_STORES.filter(([v]) => v !== "keychain" || keychain),
     source === "keychain" && !keychain ? "file" : source);
-  const git = connectSelect("Git signs in with", CONNECT_GIT, (replace && start.git_auth) || CONNECT_GIT[0][0]);
+  const git = connectSelect("Git signs in with", [], "");
   const read = el("div", { class: "help read" });
   const orgs = el("div", { class: "checks" });
   const sign = el("div");
@@ -185,32 +217,65 @@ function openConnect(start) {
 
   state.wipe = () => { state.left = true; token.value = ""; };
 
-  const ready = () => !!state.info && state.kind === "github_enterprise";
+  const azure = () => state.kind === "azure_devops";
+  const ready = () => !!state.info && (project ? azure() : azure() || state.kind === "github_enterprise");
+  const signIn = () => (azure() && state.sign === "az_cli" ? "az_cli" : store.value === "env" ? "env" : "token");
   const press = () => {
     go.disabled = state.busy || !ready();
     go.textContent = state.info ? "Connect to " + state.info.hostname : "Connect";
   };
 
   // The sign-in parts are built once: redrawing them would shut an open Advanced under the person using it.
+  const radios = CONNECT_SIGNS.map(([value, text]) => {
+    const input = el("input", { type: "radio", name: "connect-sign", value: value, "aria-label": text });
+    input.addEventListener("change", () => setSign(value));
+    return { value: value, input: input, row: el("div", {}, el("label", {}, input, " " + text)) };
+  });
+  const choices = el("div", { role: "radiogroup", "aria-label": "Sign in" }, radios.map((r) => r.row));
+  const cliNote = el("p", { class: "help", text: CONNECT_AZ_CLI });
+  const scopes = el("div");
   const pageLink = el("div", { class: "opts" });
   const secret = el("div");  // the token, or the name of the variable that holds it
   const kept = el("p", { class: "help" });
-  const signParts = [el("h4", { text: "Sign in" }), el("p", { class: "help", text: CONNECT_SCOPES }), pageLink, secret, kept,
-    el("details", {}, el("summary", { text: "Advanced" }), el("label", {}, "Keep the token in ", store),
-      el("label", {}, "Git signs in with ", git))];
+  const tokenParts = el("div", {}, scopes, pageLink, secret, kept);
+  const storeRow = el("div", {}, el("label", {}, "Keep the token in ", store));
+  const heading = el("h4", { text: "Sign in" });
+  const advanced = el("details", {}, el("summary", { text: "Advanced" }), storeRow, el("label", {}, "Git signs in with ", git));
 
   function drawStore() {
     secret.replaceChildren(store.value === "env" ? envName : token);
     kept.replaceChildren(CONNECT_KEPT[store.value]);
   }
 
+  // Each kind has its own values; filled again only when the kind changes, so a choice stays.
+  function drawGit() {
+    if (state.gitKind === state.kind) return;
+    state.gitKind = state.kind;
+    const options = azure() ? AZURE_GIT : CONNECT_GIT;
+    git.replaceChildren(...options.map(([v, text]) => el("option", { value: v, text: text })));
+    git.value = (replace && start.git_auth) || options[0][0];
+  }
+
   function drawSign() {
     press();
     if (!ready()) { sign.replaceChildren(); return; }
-    const link = tokenPageLink(state.info.hostname);
+    drawGit();
+    const cli = azure() && state.sign === "az_cli";
+    for (const radio of radios) radio.input.checked = radio.value === state.sign;
+    scopes.replaceChildren(...(azure() ? [AZURE_NEEDS, AZURE_ONE_TOKEN] : [CONNECT_SCOPES]).map((t) => el("p", { class: "help", text: t })));
+    const link = tokenPageLink(state.info.hostname, state.info.organization);
     pageLink.replaceChildren(...(link ? [link] : []));
     drawStore();
-    sign.replaceChildren(...signParts);
+    storeRow.hidden = cli;
+    sign.replaceChildren(heading, ...(azure() ? [choices] : []), cli ? cliNote : tokenParts, advanced);
+  }
+
+  // Another sign-in starts over: a pasted token never goes with it, and the ticks are its own.
+  function setSign(value) {
+    state.sign = value;
+    token.value = "";
+    drawSign();
+    drawBoxes();
   }
 
   // Why the button stays off for a host this form can't connect.
@@ -219,24 +284,44 @@ function openConnect(start) {
     if (state.kind === "gitlab" || state.kind === "gitlab_enterprise") {
       return [el("p", { class: "muted", text: setupHint({ kind: state.kind }) })];
     }
-    if (state.kind !== "azure_devops") return [];
-    const key = azureOn(userSettings.data) ? "azure_devops.connections" : "azure_devops.enabled";
-    return [el("p", { class: "muted" }, "Azure DevOps isn't connected here yet. ",
-      el("a", { href: settingsLink("you", "integrations", { key: key }), text: "Set up Azure DevOps" }))];
+    return [];
   }
 
-  function drawKind() {
-    drawSign();
+  // The other organizations one request can connect too. A token starts with none: most new Azure DevOps tokens cover one.
+  function drawBoxes() {
+    const info = state.info;
     boxes = [];
-    if (ready() && !replace) {
-      boxes = otherOrganizations(userSettings.data, state.info.hostname, state.info.organization).map((other, i) => {
+    if (ready() && !replace && !project && !info.hostname.endsWith(".visualstudio.com")) {
+      const ticked = !azure() || state.sign === "az_cli";
+      boxes = otherOrganizations(userSettings.data, info.hostname, info.organization, state.kind).map((other, i) => {
         const box = el("input", { type: "checkbox" });
-        box.checked = i < CONNECT_MAX - 1;
+        box.checked = ticked && i < CONNECT_MAX - 1;
         return { box: box, organization: other.organization,
           label: el("label", {}, box, " Also connect " + other.organization + " (" + other.count + ")") };
       });
     }
     orgs.replaceChildren(...(ready() ? boxes.map((b) => b.label) : otherHost()));
+  }
+
+  function drawKind() {
+    drawSign();
+    drawBoxes();
+  }
+
+  // Untick `name`. For the form's own organization a ticked one takes its place; false when none is ticked.
+  function leaveOut(name) {
+    const lower = name.toLowerCase();
+    const named = (b) => b.organization.toLowerCase() === lower;
+    if (state.info.organization.toLowerCase() !== lower) {
+      boxes.filter(named).forEach((b) => { b.box.checked = false; });
+      return true;
+    }
+    const ticked = boxes.filter((b) => b.box.checked).map((b) => b.organization.toLowerCase());
+    if (!ticked.length) return false;
+    url.value = CONNECT_SCHEME + state.info.hostname + "/" + ticked[0];
+    readAddress();
+    boxes.forEach((b) => { b.box.checked = ticked.includes(b.organization.toLowerCase()); });
+    return true;
   }
 
   function drawRead(info, known) {
@@ -258,7 +343,8 @@ function openConnect(start) {
     state.info = replace ? { hostname: start.hostname, organization: start.organization } : readRepoUrl(url.value);
     const info = state.info;
     const builtIn = info && ["github", "gitlab", "azure_devops"].includes(info.kind) ? info.kind : null;
-    const known = !info ? null : replace ? "github_enterprise" : builtIn || knownKind(userSettings.data, info.hostname);
+    const known = !info ? null : replace ? (azureStart ? "azure_devops" : "github_enterprise")
+      : builtIn || knownKind(userSettings.data, info.hostname);
     state.kind = known || (info ? info.kind : null);
     drawRead(info, known);
     drawKind();
@@ -267,24 +353,39 @@ function openConnect(start) {
   function request() {
     const body = { base_sha256: userSettings.data && userSettings.data.sha256, kind: state.kind, hostname: state.info.hostname,
       organizations: [state.info.organization, ...boxes.filter((b) => b.box.checked).map((b) => b.organization)].slice(0, CONNECT_MAX),
-      sign_in: store.value === "env" ? "env" : "token" };
+      sign_in: signIn() };
+    if (project) body.project = project;
     if (body.sign_in === "env") body.env_name = String(envName.value || "").trim();
-    else Object.assign(body, { token: String(token.value || "").trim(), store: store.value });
+    else if (body.sign_in === "token") Object.assign(body, { token: String(token.value || "").trim(), store: store.value });
     body.git_auth = git.value;
     return body;
   }
 
-  const actionNode = (action) => {
-    if (action === "open_token_page") return tokenPageLink(state.info.hostname);
-    if (action !== "use_file") return null;
-    return el("button", { type: "button", text: "Keep the token in an owner-only file",
-      onclick: () => { store.value = "file"; drawStore(); } });
-  };
+  // The button of a failed check: it changes the form and leaves pressing Connect to the developer.
+  function actionNode(action, organization) {
+    if (action === "open_token_page") return tokenPageLink(state.info.hostname, organization || state.info.organization);
+    if (action === "use_file") {
+      return el("button", { type: "button", text: "Keep the token in an owner-only file",
+        onclick: () => { store.value = "file"; drawStore(); } });
+    }
+    if (!azure()) return null;
+    if (action === "use_az_cli") {
+      return el("button", { type: "button", text: "Use the Azure CLI sign-in", onclick: () => setSign("az_cli") });
+    }
+    if (action !== "drop_organization" || !organization) return null;
+    const note = el("div", { class: "help" });
+    const button = el("button", { type: "button", text: "Leave out " + organization, onclick: () => {
+      const left = leaveOut(organization);
+      button.disabled = left;
+      note.replaceChildren(...(left ? [] : ["Tick another organization first."]));
+    } });
+    return el("div", {}, button, note);
+  }
 
   function checkRow(check) {
     const mark = Object.prototype.hasOwnProperty.call(CONNECT_MARKS, check.status) ? CONNECT_MARKS[check.status] : CONNECT_MARKS.warn;
     const org = check.organization ? String(check.organization) + " · " : "";
-    const action = actionNode(check.action);
+    const action = actionNode(check.action, check.organization ? String(check.organization) : "");
     return el("li", { class: mark[1] }, el("span", { text: mark[0] + " " + org + String(check.name) + ": " + String(check.detail) }),
       check.status !== "ok" && check.fix ? el("div", { class: "help", text: String(check.fix) }) : null,
       action ? el("div", { class: "opts" }, action) : null);
@@ -317,7 +418,7 @@ function openConnect(start) {
     const parts = [
       el("p", { class: "st-ok", role: "status", text: "✓ Connected " + made.join(" and ") + "." }),
       names.length ? el("p", { text: "Ready to run: " + names.join(", ") + "." }) : null,
-      dropped ? el("p", { class: "muted", text: CONNECT_DROPPED }) : null,
+      dropped ? el("p", { class: "muted", text: connectDropped(state.kind) }) : null,
       typeof answer.diff === "string" && answer.diff
         ? el("details", {}, el("summary", { text: "What changed in your user file" }), diffNode(answer.diff)) : null,
       el("div", { class: "opts" }, done),
@@ -330,7 +431,7 @@ function openConnect(start) {
     if (state.busy || !ready()) return;
     const body = request();
     const env = body.sign_in === "env";
-    if (!(env ? body.env_name : body.token)) {
+    if (body.sign_in !== "az_cli" && !(env ? body.env_name : body.token)) {
       out.replaceChildren(el("p", { class: "st-bad", text: env ? "Enter a variable name first." : "Paste a token first." }));
       (env ? envName : token).focus();
       return;
@@ -348,9 +449,9 @@ function openConnect(start) {
     state.busy = false;
     if (answer && answer.ok === true) {
       token.value = "";
-      const dropped = userSettings.edits.has(GHE_CONN_KEY) || userSettings.edits.has(GHE_ON_KEY);
+      const dropped = connectKeys(body.kind).some((key) => userSettings.edits.has(key));
       if (!state.left) drawDone(answer, dropped);
-      await refreshAfterConnect();
+      await refreshAfterConnect(body.kind);
       return;
     }
     if (failure && failure.status === 409) await rereadUserSettings();
@@ -363,7 +464,7 @@ function openConnect(start) {
   url.addEventListener("input", () => { out.replaceChildren(); readAddress(); });
   store.addEventListener("change", drawStore);
   if (start) {
-    url.value = start.hostname && start.organization ? CONNECT_SCHEME + start.hostname + "/" + start.organization : "";
+    url.value = connectAddress(start);
     url.disabled = replace;
   }
   if (replace) envName.value = gheEnvName(start.token);
@@ -373,11 +474,13 @@ function openConnect(start) {
   dialogBox.onclose = () => { if (!dialogBox.open) state.wipe(); };  // a late close event must not give up the next form
   connectForm.current = state;
   $("connect-title").textContent = replace ? "Replace the token" : "Connect a host";
-  $("connect-body").replaceChildren(el("h4", { text: "Repository" }), url, read, orgs, sign, out,
+  const about = !project ? [] : [el("p", { text: "Azure Boards project " + project }),
+    ...(replace ? [] : [el("p", { class: "help", text: AZURE_ADDRESS })])];
+  $("connect-body").replaceChildren(el("h4", { text: "Repository" }), ...about, url, read, orgs, sign, out,
     el("div", { class: "opts" }, go, el("button", { type: "button", text: "Cancel", onclick: closeConnect })));
   readAddress();
   dialogBox.showModal();
-  if (start && ready()) token.focus();
+  if (start && ready()) (signIn() === "az_cli" ? go : token).focus();
 }
 
 // Open the form for the repository `name`, from its "needs …" text or the Board's banner; with no row for it, Integrations.
@@ -390,7 +493,7 @@ async function connectRepo(name) {
     }
   }
   const rows = setupRows(userSettings.data).filter((r) => connectable(r) && r.repos.includes(name));
-  const row = rows.find((r) => r.kind === "github_enterprise" && r.state !== "unknown_host") || rows[0];
+  const row = rows.find((r) => r.state !== "unknown_host") || rows[0];  // the host it is parked on first
   if (row) openConnect(row);
   else location.hash = settingsLink("you", "integrations", { q: null, show: null });
 }

@@ -3902,172 +3902,24 @@ CONN_FIELD = {"key": ["azure_devops", "connections"], "label": "Azure DevOps con
               "source": "user", "optional": True, "target": "user"}
 
 
-def _walk_tags(node, tag):
-    return [n for n in walk([node]) if n["tag"] == tag]
-
-
-def test_pat_field_is_write_only():
-    text = (ENGINE / "dashboard_ui" / "user_settings.js").read_text()
-    for line in text.splitlines():
-        code = line.split("//")[0]
-        if re.search(r"\bpat\w*\.value\s*=[^=]", code):
-            assert re.search(r'\.value\s*=\s*"";', code), line  # the field is only ever cleared, never set from anything
-        assert not re.search(r"\.value\s*=\s*(answer|failure|err|data|result)\b", code), line  # no field is filled from a reply
-    assert "console." not in text  # the page never logs the field (or anything else)
-    got = js_async(USER_UI, AZ_EL + """userSettings.data = args.data; var seen = []; var reloaded = 0;
-      refreshIntegrations = async () => { reloaded++; };
-      api = async (path, body) => { seen.push([path, body]); if (body.pat === 'rejectrejectreject1234') throw new Error('refused');
-        return {ok: true, stored: true, checks: [], pat: 'LEAKED', value: 'LEAKED'}; };
-      (async () => {
-        const input = patInput(); const out = el('div', {});
-        input.value = 'abcdefghijklmnopqrstuvwxyz12'; const wait = sendToken(args.conn, input, out); const during = input.value;
-        await wait; const afterOk = input.value;
-        input.value = 'rejectrejectreject1234'; await sendToken(args.conn, input, out); const afterFail = input.value;
-        input.value = 'abcdefghijklmnopqrstuvwxyz12'; await sendTest(args.conn, input, out);
-        const empty = patInput(); await sendToken(args.conn, empty, out);
-        return [input.p.type, input.autocomplete, seen, during, afterOk, afterFail, input.value, reloaded]; })()""",
-                   {"data": _user_data(True), "conn": AZ_CONN})
-    assert got[0] == "password" and got[1] == "off"
-    assert got[2] == [["/api/user-config/azure/token", {"url": AZ_URL, "pat": "abcdefghijklmnopqrstuvwxyz12"}],
-                      ["/api/user-config/azure/token", {"url": AZ_URL, "pat": "rejectrejectreject1234"}],
-                      ["/api/user-config/azure/test", {"url": AZ_URL, "pat": "abcdefghijklmnopqrstuvwxyz12"}]]  # an empty field sends nothing
-    assert got[3:7] == ["abcdefghijklmnopqrstuvwxyz12", "", "", ""]  # cleared once the request is over, whatever it answered
-    assert got[7] == 2  # the two answered requests redraw the status line; the refused one does not
-
-
-def test_panel_hidden_with_azure_off():
-    off = js(USER_UI, AZ_EL + "userSettings.data = args.data; recordsInput(args.field, 'f', scope)",
-             {"data": _user_data(False), "field": CONN_FIELD})
-    assert not _walk_tags(off, "input") and not _walk_tags(off, "button") and not _walk_tags(off, "select")
-    assert "Azure DevOps" in off["c"][0]["p"]["text"]
-    on = js(USER_UI, AZ_EL + "userSettings.data = args.data; recordsInput(args.field, 'f', scope)",
-            {"data": _user_data(True), "field": CONN_FIELD})
-    labels = [n["p"].get("aria-label") for n in _walk_tags(on, "input")]
-    assert "Personal access token" in labels and "Azure DevOps URL" in labels
-    assert [b["p"]["text"] for b in _walk_tags(on, "button")] == ["Test", "Save token", "Remove", "+ Add a connection"]
-    assert js(USER_UI, "[azureOn(args), azureOn({}), azureOn(null)]", _user_data(False)) == [False, False, False]
-
-
 def test_labels_are_text():
-    for name in ("user_settings.js", "repos.js", "board.js", "run.js"):
+    for name in ("user_settings.js", "connect.js", "connect_form.js", "repos.js", "board.js", "run.js"):
         text = (ENGINE / "dashboard_ui" / name).read_text()
         for banned in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function"):
             assert banned not in text, (name, banned)
-    hostile = {**AZ_CONN, "url": "<img src=x onerror=alert(1)>"}  # the stub's innerHTML throws, so a write would fail here
-    field = {**CONN_FIELD, "value": [{"url": "<img src=x onerror=alert(1)>"}]}
-    node = js(USER_UI, AZ_EL + "userSettings.data = args.data; recordsInput(args.field, 'f', scope)",
-              {"data": _user_data(True, [hostile]), "field": field})
-    texts = [n["p"]["text"] for n in walk([node]) if "text" in n["p"]]
-    assert "a token is stored, last checked 2026-12-09, scopes OK" in texts
-    assert all(n["tag"] in ("div", "input", "select", "option", "button", "datalist") for n in walk([node]))  # nothing is parsed into markup
 
 
 def test_a_connection_line_says_what_is_stored_and_what_passed():
     line = "connectionLine(args)"
+    cli = {**AZ_CONN, "token": "az_cli", "stored": False, "checked_at": None, "scopes": None}
+    assert js(USER_UI, line, cli) == "Azure CLI sign-in; nothing is stored"
+    assert js(USER_UI, line, {**cli, "checked_at": "2026-12-09T10:00:00+00:00"}) == \
+        "Azure CLI sign-in; nothing is stored, last checked 2026-12-09"
     assert js(USER_UI, line, AZ_CONN) == "a token is stored, last checked 2026-12-09, scopes OK"
     assert js(USER_UI, line, {**AZ_CONN, "stored": False, "checked_at": None, "scopes": None}) == "no token stored"
     assert js(USER_UI, line, {**AZ_CONN, "scopes": ["Code"]}) == \
         "a token is stored, last checked 2026-12-09, scopes OK: Code (missing Build, Work Items)"
     assert js(USER_UI, line, {**AZ_CONN, "checked_at": None, "scopes": []}) == "a token is stored, no scope passed"
-
-
-AZ_CLI_CONN = {**AZ_CONN, "token": "az_cli", "stored": False, "checked_at": None, "scopes": None}
-AZ_CLI_FIELD = {**CONN_FIELD, "value": [{"url": AZ_URL, "token": "az_cli"}]}
-
-
-def test_token_field_offers_az_cli():
-    node = js(USER_UI, AZ_EL + "userSettings.data = args.data; recordsInput(args.field, 'f', scope)",
-              {"data": _user_data(True), "field": CONN_FIELD})
-    (datalist,) = _walk_tags(node, "datalist")
-    options = [(o["p"]["value"], o["p"].get("label")) for o in _walk_tags(datalist, "option")]
-    assert options == [("keychain", None), ("file", None), ("az_cli", "Azure CLI sign-in")]
-    (field,) = [n for n in _walk_tags(node, "input") if n["p"].get("aria-label") == "Token source"]
-    assert field["p"]["list"] == datalist["p"]["id"] == "conn-token-sources"
-    assert field["p"]["placeholder"] == "keychain, file, az_cli or env:NAME"
-
-
-def test_an_az_cli_row_has_no_pat_and_no_save_token():
-    node = js(USER_UI, AZ_EL + "userSettings.data = args.data; recordsInput(args.field, 'f', scope)",
-              {"data": _user_data(True, [AZ_CLI_CONN]), "field": AZ_CLI_FIELD})
-    assert "Personal access token" not in [n["p"].get("aria-label") for n in _walk_tags(node, "input")]
-    assert not [n for n in _walk_tags(node, "input") if n["p"].get("type") == "password"]
-    assert [b["p"]["text"] for b in _walk_tags(node, "button")] == ["Test", "Remove", "+ Add a connection"]
-    texts = [n["p"]["text"] for n in walk([node]) if "text" in n["p"]]
-    assert "Azure CLI sign-in; nothing is stored" in texts
-    line = "connectionLine(args)"
-    assert js(USER_UI, line, AZ_CLI_CONN) == "Azure CLI sign-in; nothing is stored"
-    assert js(USER_UI, line, {**AZ_CLI_CONN, "checked_at": "2026-12-09T10:00:00+00:00"}) == \
-        "Azure CLI sign-in; nothing is stored, last checked 2026-12-09"
-    assert js(USER_UI, line, {**AZ_CLI_CONN, "checked_at": None}) == "Azure CLI sign-in; nothing is stored"
-
-
-def test_a_keychain_row_keeps_the_pat_input_and_save_token():
-    node = js(USER_UI, AZ_EL + "userSettings.data = args.data; recordsInput(args.field, 'f', scope)",
-              {"data": _user_data(True), "field": CONN_FIELD})
-    assert [n["p"]["type"] for n in _walk_tags(node, "input") if n["p"].get("aria-label") == "Personal access token"] == ["password"]
-    assert "Save token" in [b["p"]["text"] for b in _walk_tags(node, "button")]
-
-
-def test_az_cli_test_sends_no_pat():
-    got = js_async(USER_UI, AZ_EL + """userSettings.data = args.data; var seen = []; refreshIntegrations = async () => {};
-      api = async (path, body) => { seen.push([path, body]); return {ok: true, checks: []}; };
-      (async () => {
-        const node = recordsInput(args.field, 'f', scope);
-        const test = (function find(n) { if (n.p && n.p.text === 'Test') return n; for (const k of n.c || []) { const f = find(k); if (f) return f; } return null; })(node);
-        test.p.onclick(); for (let i = 0; i < 10; i++) await null;
-        return seen; })()""", {"data": _user_data(True, [AZ_CLI_CONN]), "field": AZ_CLI_FIELD})
-    assert got == [["/api/user-config/azure/test", {"url": AZ_URL}]]
-
-
-def test_removing_an_az_cli_connection_says_removed():
-    run = AZ_EL + """userSettings.data = args.data; var ok = null; dialog = (title, body, onOk) => { ok = onOk; };
-      afterUserSave = async () => {}; api = async () => args.answer;
-      (async () => { removeConnection(args.conn); await ok(); return toasts; })()"""
-    got = js_async(USER_UI, run, {"data": _user_data(True), "conn": AZ_CLI_CONN, "answer": {"ok": True, "token_forgotten": False}})
-    assert got == ["Connection removed"]
-    failed = js_async(USER_UI, run, {"data": _user_data(True), "conn": AZ_CONN,
-                                    "answer": {"ok": True, "token_forgotten": False, "error": "the keychain tool failed"}})
-    assert failed == ["Connection removed; its token could not be forgotten: the keychain tool failed"]
-
-
-def test_the_connections_field_sends_the_list_it_shows():
-    got = js(USER_UI, AZ_EL + """userSettings.data = args.data; const node = recordsInput(args.field, 'f', scope);
-      const find = (label) => { const out = []; const go = (n) => { if (n.p && n.p['aria-label'] === label) out.push(n); (n.c || []).forEach(go); };
-        go(node); return out; };
-      const url = find('Azure DevOps URL')[0]; const auth = find('Git sign-in')[0];
-      url.value = 'https://dev.azure.com/acme/other'; url.on.input(); const renamed = [...scope.edits.values()];
-      auth.value = 'pat'; auth.on.change(); const signed = [...scope.edits.values()];
-      const add = node.c.flatMap((k) => k.c || []).concat(node.c).find((n) => n.p && n.p.text === '+ Add a connection'); add.p.onclick();
-      const urls = find('Azure DevOps URL'); urls[1].value = 'https://dev.azure.com/acme/new'; urls[1].on.input();
-      [renamed, signed, [...scope.edits.values()], updated]""",
-             {"data": _user_data(True), "field": CONN_FIELD})
-    assert got[0] == [{"key": ["azure_devops", "connections"], "value": [{"url": "https://dev.azure.com/acme/other", "token": "keychain"}]}]
-    assert got[1][0]["value"] == [{"url": "https://dev.azure.com/acme/other", "token": "keychain", "git_auth": "pat"}]
-    assert got[2][0]["value"] == [{"url": "https://dev.azure.com/acme/other", "token": "keychain", "git_auth": "pat"},
-                                  {"url": "https://dev.azure.com/acme/new"}]  # an added row carries only what was typed
-    assert got[3] == 3
-
-
-def test_turning_azure_on_the_first_time_opens_the_connection_form():
-    cases = [(False, _user_data(True, []), True), (False, _user_data(True), False), (True, _user_data(True, []), False),
-             (False, _user_data(False), False)]
-    for was_on, data, want in cases:
-        assert js(USER_UI, "azureFirstOn(args.was, args.data)", {"was": was_on, "data": data}) is want
-    got = js(USER_UI, AZ_EL + "userSettings.data = args.data; userSettings.openAzureForm = true;"
-             " const node = recordsInput(args.field, 'f', scope); [node.c.length, userSettings.openAzureForm, scope.edits.size]",
-             {"data": _user_data(True, []), "field": {**CONN_FIELD, "value": [], "present": False}})
-    assert got[1:] == [False, 0]  # the blank row is drawn once and is no edit until something is typed
-
-
-def test_removing_a_connection_asks_first_and_then_posts_the_hash_and_the_url():
-    got = js_async(USER_UI, AZ_EL + """userSettings.data = args.data; var seen = []; var ok = null; var shown = null; var after = 0;
-      dialog = (title, body, onOk, label) => { shown = [title, label]; ok = onOk; };
-      afterUserSave = async () => { after++; };
-      api = async (path, body) => { seen.push([path, body]); return {ok: true, token_forgotten: true}; };
-      (async () => { removeConnection(args.conn); const before = seen.length; const done = await ok();
-        return [shown, before, done, seen, after]; })()""", {"data": _user_data(True), "conn": AZ_CONN})
-    assert got[0] == ["Remove this connection?", "Remove"] and got[1] == 0 and got[2] is True
-    assert got[3] == [["/api/user-config/azure/remove", {"base_sha256": "a" * 64, "url": AZ_URL, "confirm": True}]] and got[4] == 1
 
 
 def test_parked_badge():

@@ -209,12 +209,12 @@ What it does:
 - The Board's banner and the picker's "needs …" text open the form for Azure DevOps too.
 - `recordsInput`, `azureRequest`, `sendToken`, `sendTest`, `azureFirstOn`, `openAzureForm`, `patInput` and the token-sources list go. What the lines still use moves to `connect.js`.
 
-- [ ] **Step 1: Write the failing tests** in `test_dashboard_js_connect_azure.py`: `test_addresses`, `test_the_token_page`, `test_azure_cli_is_first_and_sends_no_token`, `test_a_token_sends_every_ticked_organization`, `test_ticks_start_by_sign_in`, `test_leave_out_unticks_and_keeps_the_token`, `test_changing_the_sign_in_empties_the_field`, `test_the_policy_button_switches_to_azure_cli`, `test_a_failed_check_keeps_the_token`, `test_a_boards_row_sends_its_project`, `test_a_boards_row_without_a_project_has_no_button`, `test_lines_while_on_and_off`, `test_replace_is_only_for_a_stored_token`, `test_every_reply_value_is_text`. The old panel's tests go from `test_dashboard_js.py`; those of the switch stay.
-- [ ] **Step 2: Run them.** Expected: FAIL.
-- [ ] **Step 3: Implement,** then search the repository for each removed name: no use is left outside `docs/plans/`, `docs/proposals/` and the changelog.
-- [ ] **Step 4: Run** `PYTEST` on the new file, `test_dashboard_js_connect_form.py`, `test_dashboard_js_connect.py`, `test_dashboard_js_ghe.py`, `test_dashboard_js_keychain.py`, `test_dashboard_js.py -k "settings or integrations or azure"` and `test_packaging.py`, then the gate and ruff. Expected: PASS.
-- [ ] **Step 5: Look at it in a browser** with a temporary user file, throwaway repositories on invented organizations, `FakeAdo` and `fake_az`: light, dark, 600 px, keyboard only. Compare it with the prototype. Use none of the user's own files or sign-ins, and stop only that dashboard.
-- [ ] **Step 6: Commit** "Connect Azure DevOps from the same form".
+- [x] **Step 1: Write the failing tests** in `test_dashboard_js_connect_azure.py`: `test_addresses`, `test_the_token_page`, `test_azure_cli_is_first_and_sends_no_token`, `test_a_token_sends_every_ticked_organization`, `test_ticks_start_by_sign_in`, `test_leave_out_unticks_and_keeps_the_token`, `test_changing_the_sign_in_empties_the_field`, `test_the_policy_button_switches_to_azure_cli`, `test_a_failed_check_keeps_the_token`, `test_a_boards_row_sends_its_project`, `test_a_boards_row_without_a_project_has_no_button`, `test_lines_while_on_and_off`, `test_replace_is_only_for_a_stored_token`, `test_every_reply_value_is_text`. The old panel's tests go from `test_dashboard_js.py`; those of the switch stay.
+- [x] **Step 2: Run them.** Expected: FAIL.
+- [x] **Step 3: Implement,** then search the repository for each removed name: no use is left outside `docs/plans/`, `docs/proposals/` and the changelog.
+- [x] **Step 4: Run** `PYTEST` on the new file, `test_dashboard_js_connect_form.py`, `test_dashboard_js_connect.py`, `test_dashboard_js_ghe.py`, `test_dashboard_js_keychain.py`, `test_dashboard_js.py -k "settings or integrations or azure"` and `test_packaging.py`, then the gate and ruff. Expected: PASS.
+- [x] **Step 5: Look at it in a browser** with a temporary user file, throwaway repositories on invented organizations, `FakeAdo` and `fake_az`: light, dark, 600 px, keyboard only. Compare it with the prototype. Use none of the user's own files or sign-ins, and stop only that dashboard.
+- [x] **Step 6: Commit** "Connect Azure DevOps from the same form".
 
 ### Task 5: Docs, review, a real organization and the version
 

@@ -55,9 +55,9 @@ function parkedBadge(line) {
   return "parked";
 }
 
-// The GitHub Enterprise repository a parked line is about is connected with the form (connect_form.js).
+// The GitHub Enterprise or Azure DevOps repository a parked line is about is connected with the form (connect_form.js).
 const connectsByForm = (line) => typeof connectRepo === "function" && typeof line === "string"
-  && (line.includes("GitHub Enterprise (off)") || line.startsWith("GitHub Enterprise is on"));
+  && ["GitHub Enterprise", "Azure DevOps"].some((host) => line.includes(host + " (off)") || line.startsWith(host + " is on"));
 
 // Where a parked line that names Your settings → Integrations is fixed: that page, with no search or filter carried
 // over. null for any other line, and in a node test that loads no Settings page.

@@ -380,8 +380,8 @@ function fieldInput(field, id, scope, aria) {
   }
   if (kind === "map") return mapInput(field, id, scope);
   if (kind === "table") return tableInput(field, id, scope);
-  if (kind === "records") {  // the connections: user_settings.js (Azure DevOps), connect.js (GitHub Enterprise)
-    return keyId(field.key) === GHE_CONN_KEY ? gheLinesInput(field, id) : recordsInput(field, id, scope);
+  if (kind === "records") {  // the connections of a host, one line each: connect.js
+    return keyId(field.key) === GHE_CONN_KEY ? gheLinesInput(field, id) : azureLinesInput(field, id);
   }
   const input = el("input", { type: "text", id: id, "aria-label": aria, value: current === null || current === undefined ? "" : current,
     placeholder: hold, disabled: ro });

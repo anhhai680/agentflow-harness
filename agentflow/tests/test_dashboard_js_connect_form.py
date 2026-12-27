@@ -116,7 +116,7 @@ def test_addresses():
         "git@ssh.dev.azure.com:v3/contoso/Fabrikam/orders":
             {"kind": "azure_devops", "hostname": "dev.azure.com", "organization": "contoso"},
         "https://contoso.visualstudio.com/Fabrikam/_git/orders":
-            {"kind": "azure_devops", "hostname": "dev.azure.com", "organization": "contoso"},
+            {"kind": "azure_devops", "hostname": "contoso.visualstudio.com", "organization": "contoso"},
     }
     got = js(["connect_form.js"], "args.map(readRepoUrl)", list(cases))
     assert dict(zip(cases, got, strict=True)) == cases
@@ -201,7 +201,7 @@ def test_an_unknown_host_waits_for_a_kind():
     assert disabled and not has_token
     assert "GitLab: set gitlab_enterprise.enabled and gitlab_enterprise.connections in your user config" in said
     assert got["dotcom"][0] and "github.com needs no connection: it uses the GitHub CLI." in got["dotcom"][1]
-    assert got["azure"] == [True, ["#/settings/you/integrations?key=azure_devops.enabled"]]
+    assert got["azure"] == [False, []]  # the Azure CLI sign-in needs no token, so no token page either
     assert got["junk"][:2] == [True, "Connect"]
     assert "That doesn't look like a repository URL." in got["junk"][2]
     assert got["sent"] == []
@@ -490,8 +490,8 @@ def test_the_badge_and_banner_open_the_form():
     assert still_open is False and where == "#/settings/you/integrations"
 
 
-def test_the_badge_opens_the_form_for_a_missing_connection_only_on_github_enterprise():
+def test_the_badge_opens_the_form_only_for_a_host_it_connects():
     lines = [integrations.NO_GHE_CONNECTION_LINE, integrations.PARKED_LINE["azure_devops"],
-             integrations.NO_CONNECTION_LINE]
+             integrations.NO_CONNECTION_LINE, integrations.PARKED_LINE["github"]]
     got = run("return args.lines.map((l) => walkAll(parkedNote(l)).find((n) => n.tag === 'a').p.text);", lines=lines)
-    assert got == ["Connect", "Open Integrations", "Open Integrations"]
+    assert got == ["Connect", "Connect", "Connect", "Open Integrations"]
