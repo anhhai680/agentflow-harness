@@ -13,7 +13,8 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterable, Sequence
+import urllib.parse
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -72,10 +73,11 @@ def _newest(lines: Sequence[dict], org: str, events: tuple[str, ...]) -> dict | 
     return None
 
 
-def _status(index: int, url: str, conn: integrations.Connection, lines: Sequence[dict]) -> dict:
+def _status(index: int, url: str, conn: integrations.Connection, lines: Sequence[dict],
+            repos: Sequence[str]) -> dict:
     """One `ConnectionStatus`. A token is `stored` when the newest `ado_token_replaced`/`ado_token_removed` line of the
     organization is a replacement. `checked_at` and `scopes` come from the newest replacement or test line, and a
-    removal after it clears them."""
+    removal after it clears them. `repos` are the names of the repositories the connection serves."""
     last_set = _newest(lines, conn.org, _SET_EVENTS)
     stored = last_set is not None and last_set.get("event") == "ado_token_replaced"
     checked = _newest(lines, conn.org, _CHECK_EVENTS + ("ado_token_removed",))
@@ -84,25 +86,29 @@ def _status(index: int, url: str, conn: integrations.Connection, lines: Sequence
     at = checked.get("at") if checked is not None else None
     return {"index": index, "url": url, "token": conn.token, "git_auth": conn.git_auth, "stored": stored,
             "checked_at": at if isinstance(at, str) and parse_iso(at) is not None else None,
-            "scopes": _scopes(checked.get("scopes")) if checked is not None else None}
+            "scopes": _scopes(checked.get("scopes")) if checked is not None else None,
+            "organization": conn.org, "project": conn.project,
+            "hostname": urllib.parse.urlsplit(conn.origin).hostname, "repos": list(repos)}
 
 
 def user_status(switches: Switches, connections: object, log_lines: Sequence[dict], gh: str | None,
-                ghe_connections: object = None, keychain: bool = True, repos: Sequence[SetupRepo] = ()) -> dict:
+                ghe_connections: object = None, keychain: bool = True, repos: Sequence[SetupRepo] = (),
+                azure_served: Mapping[int, Sequence[str]] | None = None) -> dict:
     """C7's `integrations` object. `connections` is the user file's `azure_devops.connections` as written (its `url`,
     `token` and `git_auth` are the user's own values, served only on the token-guarded user route); only a valid
     connection is listed, under its position in that list. `gh` is `doctor.gh_sign_in`'s answer, and the caller asks
-    it only when GitHub is on: with GitHub off it is `None` whatever was passed. With Azure DevOps off there are no
-    connections. `ghe_connections` is the user file's `github_enterprise.connections`, listed by `ghe_status.status`
-    in the same way, each with the names of the `repos` it serves. `keychain` is whether this machine's platform has
-    one, so the page offers only sources that work."""
+    it only when GitHub is on: with GitHub off it is `None` whatever was passed. Azure DevOps connections are listed
+    whether its switch is on or off, each with the names `azure_served` gives its position. `ghe_connections` is the
+    user file's `github_enterprise.connections`, listed by `ghe_status.status` in the same way, each with the names of
+    the `repos` it serves. `keychain` is whether this machine's platform has one, so the page offers only sources that
+    work."""
     found: list[dict] = []
-    if switches.azure_devops:
-        valid, _ = integrations.parse_connections(connections)
-        for conn in valid:
-            entry = connections[conn.index] if isinstance(connections, list) else {}
-            url = entry.get("url") if isinstance(entry, dict) else None
-            found.append(_status(conn.index, url if isinstance(url, str) else "", conn, log_lines))
+    valid, _ = integrations.parse_connections(connections)
+    for conn in valid:
+        entry = connections[conn.index] if isinstance(connections, list) else {}
+        url = entry.get("url") if isinstance(entry, dict) else None
+        served = (azure_served or {}).get(conn.index, ())
+        found.append(_status(conn.index, url if isinstance(url, str) else "", conn, log_lines, served))
     # keyword arguments, not a "gh" key: test_host_seams allows no `gh` string constant outside the host modules
     return {"github": dict(enabled=switches.github, gh=gh if switches.github and gh in GH_STATES else None),
             "azure_devops": {"enabled": switches.azure_devops, "connections": found},
@@ -125,6 +131,22 @@ def _setup_repos(repos: Iterable[tuple[str, Path, Config | None]]) -> list[tuple
     return found
 
 
+def _azure_served(repos: Iterable[tuple[str, Path, Config | None]]) -> dict[int, list[str]]:
+    """The sorted names of the repositories each Azure DevOps connection serves, by its position in the user file's
+    list. A repository that cannot be read is left out, as in `_setup_repos`."""
+    from agentflow import integrations_run
+
+    served: dict[int, set[str]] = {}
+    for name, repo, cfg in repos:
+        try:
+            conn = integrations_run.connection_for(repo, cfg) if cfg is not None and repo.is_dir() else None
+        except Exception:  # a hostile pack or folder, or a user file that cannot be read
+            continue
+        if conn is not None:
+            served.setdefault(conn.index, set()).add(name)
+    return {index: sorted(names) for index, names in served.items()}
+
+
 def pinned_elsewhere(cfg: Config) -> bool:
     """True when the merged `forge.host` names another host than GitHub Enterprise, so no connection of it serves the
     repository, whatever its `origin`."""
@@ -135,8 +157,8 @@ def pinned_elsewhere(cfg: Config) -> bool:
 def live_status(on: Switches, repos: Iterable[tuple[str, Path, Config | None]]) -> dict:
     """`GET /api/user-config`'s `integrations` object: `user_status` of the switches `on` and the connections now, the
     newest facts of `integrations.log` and, with GitHub on, one bounded `gh auth status` (nothing from `gh` with it
-    off), plus `setup`, the rows of `repos` (name, folder, config), and the names each GitHub Enterprise connection
-    serves. With a user file that cannot be read there are no connections and `setup` is empty."""
+    off), plus `setup`, the rows of `repos` (name, folder, config), and the names each connection serves. With a user
+    file that cannot be read there are no connections and `setup` is empty."""
     from agentflow import doctor, host_setup, layers, token_store
 
     try:
@@ -146,10 +168,11 @@ def live_status(on: Switches, repos: Iterable[tuple[str, Path, Config | None]]) 
     except layers.LayerError:
         connections = ghe_connections = None
     gh = doctor.gh_sign_in(Path.home()) if on.github else None
-    log = read_log() if on.azure_devops or on.github_enterprise else []
+    log = read_log() if connections or on.azure_devops or on.github_enterprise else []
+    repos = list(repos)
     found = _setup_repos(repos)
     status = user_status(on, connections, log, gh, ghe_connections, token_store.keychain_tool() is not None,
-                         [setup for setup, cfg in found if not pinned_elsewhere(cfg)])
+                         [setup for setup, cfg in found if not pinned_elsewhere(cfg)], _azure_served(repos))
     return {**status, "setup": host_setup.setup_rows(setup for setup, _ in found)}
 
 
@@ -371,6 +394,27 @@ def azure_remove(body: dict, save: Callable[[str, list], tuple[int, dict]]) -> t
     elif forgotten:
         append_log("ado_token_removed", mine.org)
     return 200, answer
+
+
+def azure_post(route: str, raw: bytes, repos: Callable[[], Sequence[tuple[Path, Config]]],
+               save: Callable[[str, list], tuple[int, dict]]) -> tuple[int, dict]:
+    """One of the `test`, `token` and `remove` routes of the Azure DevOps connections, by `route`: `raw` is read by
+    `parse_body` with that route's keys, then answered. `repos` gives the live repositories, asked for `token` only,
+    and `save` is the user save. The caller refuses `test` and `token` while Azure DevOps is off."""
+    keys, required = {
+        "test": ({"url": str, "pat": str}, {"url"}),
+        "token": ({"url": str, "pat": str}, {"url", "pat"}),
+        "remove": ({"base_sha256": str, "url": str, "confirm": bool}, {"base_sha256", "url"}),
+    }[route]
+    try:
+        body = parse_body(raw, keys, required)
+    except BadRequest as exc:
+        return 400, {"error": str(exc)}
+    if route == "test":
+        return azure_test(body)
+    if route == "token":
+        return azure_token(body, repos())
+    return azure_remove(body, save)
 
 
 # --------------------------------------------------------------------------- part 3: the GitHub Enterprise routes (C11)

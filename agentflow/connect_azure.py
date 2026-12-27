@@ -107,11 +107,13 @@ def checks(conn: Connection, token: str, repos: Sequence[tuple[str, Path, Config
     rows = [valid]
     for project, members in _by_project(repos):
         rows += _scope_rows(conn, token, project, members)
-    https = next((repo for _, repo, cfg in repos if _takes_a_token(repo, cfg)), None)
-    if https is None:
-        rows.append(Check("ado git auth", "ok", "not tried: no repository uses https"))
+    https = [repo for _, repo, cfg in repos if _takes_a_token(repo, cfg)]
+    reached = next((repo for repo in https if not _out_of_reach(conn, repo)), None)
+    if reached is None:
+        where = f" on {urllib.parse.urlsplit(conn.origin).hostname}" if https else ""
+        rows.append(Check("ado git auth", "ok", f"not tried: no repository uses https{where}"))
     else:
-        rows.append(doctor_azure.ado_git_row(conn, token, https))
+        rows.append(doctor_azure.ado_git_row(conn, token, reached))
     return rows
 
 
@@ -144,6 +146,15 @@ def _takes_a_token(repo: Path, cfg: Config) -> bool:
     if cfg.hosts.forge != "azure_repos" or _azure_remote(repo) is None:
         return False
     return urllib.parse.urlsplit(integrations_run._origin_url(repo)).scheme.lower() == "https"
+
+
+def _out_of_reach(conn: Connection, repo: Path) -> bool:
+    """Whether `git` cannot use `conn`'s token for `repo`: the header goes to the connection's own host only, and
+    `repo` has an HTTPS Azure Repos `origin` on the organization's other one. A credential manager has no such limit."""
+    if conn.git_auth != "pat" or _azure_remote(repo) is None:
+        return False
+    origin = urllib.parse.urlsplit(integrations_run._origin_url(repo))
+    return origin.scheme.lower() == "https" and origin.hostname != urllib.parse.urlsplit(conn.origin).hostname
 
 
 # --------------------------------------------------------------------------- the adapter
@@ -351,13 +362,16 @@ class AzureAdapter:
                 pass  # the connection works; only the token at its earlier place is left behind
 
     def ready(self, targets: list, repos: host_connect.Repos) -> list[str]:
-        """The sorted names of the repositories a connected organization now serves and nothing parks."""
+        """The sorted names of the repositories a connected organization now serves, git included, and nothing
+        parks."""
         wanted = {_identity(conn) for conn in targets}
         found: set[str] = set()
         for name, repo, cfg in repos:
             try:
                 conn = integrations_run.connection_for(repo, cfg)
-                if conn is not None and _identity(conn) in wanted and integrations_run.parked(cfg, repo) is None:
+                if conn is None or _identity(conn) not in wanted or integrations_run.parked(cfg, repo) is not None:
+                    continue
+                if cfg.hosts.forge != "azure_repos" or not _out_of_reach(conn, repo):  # Boards only: git is elsewhere
                     found.add(name)
             except (layers.LayerError, OSError, ValueError):
                 continue

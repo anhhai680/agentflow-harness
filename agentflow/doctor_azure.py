@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from agentflow import doctor, git_auth, git_network, gitops, integrations
+from agentflow import doctor, git_auth, git_network, gitops, integrations, integrations_run
 from agentflow.doctor import Check
 from agentflow.integrations import Connection
 
@@ -21,7 +21,7 @@ def ado_git_row(conn: Connection, token: str, repo: Path) -> Check:
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     if conn.git_auth == "pat":
         try:
-            env.update(git_auth.azure_header(conn, token))
+            env.update(git_auth.azure_header(conn, token, integrations_run._origin_url(repo)))
         except gitops.GitError as exc:
             return Check(name, "fail", str(exc))
     code, output = doctor.run_bounded(

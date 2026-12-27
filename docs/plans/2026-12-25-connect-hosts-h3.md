@@ -183,11 +183,11 @@ The Azure DevOps adapter:
 - `integrations.azure_devops.connections` is listed whether the switch is on or off, and each entry gains `organization`, `project`, `hostname` and `repos` (names `connection_for` gives it, sorted).
 - `POST /api/user-config/azure/remove` answers while Azure DevOps is off; `test` and `token` stay 404. The dispatch in `_azure_post` moves to `integrations_view.azure_post`, as H2 did for `_ghe_post`.
 
-- [ ] **Step 1: Write the failing tests** in `test_dashboard_connect_azure.py`: `test_connect_turns_azure_on` (the next `GET` has the switch, the connection with its `repos`, and no `setup` row for it), `test_setup_carries_the_real_host_and_project`, `test_boards_without_a_project_says_so`, `test_connections_are_listed_while_off_without_a_token_read`, `test_remove_works_while_off`, `test_check_again_is_404_while_off`, `test_loading_the_page_runs_no_az_and_sends_nothing`, `test_a_stale_hash_is_409`.
-- [ ] **Step 2: Run them.** Expected: FAIL.
-- [ ] **Step 3: Implement.** Correct the assertions of #156 that pin "no connections while off", and only those.
-- [ ] **Step 4: Run** `PYTEST` on the new file, `test_host_setup.py`, `test_dashboard_setup.py`, `test_dashboard_connect.py`, `test_switches.py` and `test_dashboard.py -k "user_config or integrations or azure"`, then the gate and ruff. Expected: PASS.
-- [ ] **Step 5: Commit** "Tell the page what an Azure DevOps connection serves".
+- [x] **Step 1: Write the failing tests** in `test_dashboard_connect_azure.py`: `test_connect_turns_azure_on` (the next `GET` has the switch, the connection with its `repos`, and no `setup` row for it), `test_setup_carries_the_real_host_and_project`, `test_boards_without_a_project_says_so`, `test_connections_are_listed_while_off_without_a_token_read`, `test_remove_works_while_off`, `test_check_again_is_404_while_off`, `test_loading_the_page_runs_no_az_and_sends_nothing`, `test_a_stale_hash_is_409`.
+- [x] **Step 2: Run them.** Expected: FAIL.
+- [x] **Step 3: Implement.** Correct the assertions of #156 that pin "no connections while off", and only those.
+- [x] **Step 4: Run** `PYTEST` on the new file, `test_host_setup.py`, `test_dashboard_setup.py`, `test_dashboard_connect.py`, `test_switches.py` and `test_dashboard.py -k "user_config or integrations or azure"`, then the gate and ruff. Expected: PASS.
+- [x] **Step 5: Commit** "Tell the page what an Azure DevOps connection serves".
 
 ### Task 4: The form and the lines
 

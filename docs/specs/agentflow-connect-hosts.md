@@ -57,7 +57,7 @@ The others start unticked with a token because most new Azure DevOps tokens cove
 
 **Connect to `<host>`** checks, then saves. The name of the host the token goes to is on the button.
 
-1. Check the token, the organization, the scopes and, for one listed repository per organization, `git ls-remote` with the chosen sign-in. These are `doctor`'s own checks. SSH origins skip the git check.
+1. Check the token, the organization, the scopes and, for one listed repository per organization, `git ls-remote` with the chosen sign-in. These are `doctor`'s own checks. With the token for git, the repository tried is one whose `origin` is on the connection's own host, because the token is sent nowhere else. SSH origins skip the git check.
 2. If any check fails, save nothing. If all pass, record that they passed, store the token, then add the connections and turn the switch on in one write of the user file. The record is a `ghe_connection_tested` line with `ok: true`, the line that the rule for turning the switch on already accepts, so the change is previewed before any token is stored.
 3. Say what was connected and which repositories are ready. The file's diff is one click away.
 
@@ -183,7 +183,7 @@ CheckRow = {"organization": str, "name": str, "status": "ok" | "warn" | "fail", 
 
 **Answers.**
 
-- `ok: true`: `connected` holds `hostname/organization`, lower-cased, in the request's order. `ready` holds the sorted names of the repositories the new connections serve. `diff` is the user file's, `""` when only the stored token changed.
+- `ok: true`: `connected` holds `hostname/organization`, lower-cased, in the request's order. `ready` holds the sorted names of the repositories the new connections serve, without an HTTPS one on the organization's other host when the token is what git would use. `diff` is the user file's, `""` when only the stored token changed.
 - `ok: false`: at least one row is `fail` (for Azure DevOps, a `warn` stops it too, because doctor warns when it couldn't reach the host). `checks` holds every check that ran, in order, so one answer names every problem. `organization` is `""` for a row about the host itself, and `action` is left out when there is no button. A refused keychain is such a row too, with `use_file`.
 - 400: a malformed body, a refused value, a user file that can't be read, or a change that doesn't validate. 409: the user file changed on disk. A malformed body gets a fixed text that repeats no request value. If the stored token could not be removed again after a failed save, `error` says so and names the connection.
 - No answer holds the token, whatever happens.

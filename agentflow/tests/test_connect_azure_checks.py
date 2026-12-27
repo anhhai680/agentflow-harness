@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import os
 import ssl
+import subprocess
 import types
 from dataclasses import replace
 from pathlib import Path
@@ -13,8 +14,10 @@ from pathlib import Path
 import fake_az
 import pytest
 from conftest import PYTHON_CONFIG, run_git
+from test_integrations_run import write_user
 
-from agentflow import ado_auth, ado_http, connect_azure, doctor, doctor_azure, host_http, layers
+from agentflow import (ado_auth, ado_http, connect_azure, doctor, doctor_azure, git_auth, host_http, integrations_run,
+                       layers)
 from agentflow.config import Config, load_config
 from agentflow.doctor import Check
 from agentflow.integrations import Connection, Hosts
@@ -329,3 +332,52 @@ def test_an_untrusted_certificate_has_its_own_message(monkeypatch):
     assert (caught.value.kind, str(caught.value), caught.value.message) == ("network", TLS, TLS)
     (row,) = connect_azure.checks(connection(), SENTINEL, [])
     assert connect_azure.connect_fix(row, connection()) == (CERTIFICATE, None)
+
+
+@pytest.mark.parametrize(("source", "token", "header"), [
+    ("env:ADO_PAT", SENTINEL, "Basic " + base64.b64encode(f":{SENTINEL}".encode()).decode("ascii")),
+    ("az_cli", AZ_SENTINEL, f"Bearer {AZ_SENTINEL}"),
+])
+def test_git_sends_the_token_to_a_capitalised_organization(fake, tmp_path, source, token, header):
+    repo = served(fake, tmp_path, header)  # git matches a header's path by case, and Azure DevOps does not
+    run_git(repo, "remote", "set-url", "origin", f"http://127.0.0.1:{fake.port}/Contoso/Fabrikam/_git/repo")
+    integrations_run._ORIGINS.clear()
+    assert doctor_azure.ado_git_row(connection(source), token, repo).status == "ok"
+    assert set(sent(fake)) == {header}
+
+
+def test_the_runner_scopes_the_header_as_origin_spells_the_organization(tmp_path, monkeypatch):
+    url = "https://Contoso@dev.azure.com/Contoso/Fabrikam/_git/r"
+    monkeypatch.setenv("ADO_PAT", SENTINEL)
+    write_user("azure_devops:\n  enabled: true\n  connections:\n    - url: https://dev.azure.com/contoso\n"
+               "      token: env:ADO_PAT\n      git_auth: pat\n")
+    repo = clone(tmp_path, "work", url)
+    integrations_run._ORIGINS.clear()
+    env = git_auth.env_for(repo)
+    matched = subprocess.run(["git", "config", "--get-urlmatch", "http.extraheader", url], cwd=repo,
+                             env={**os.environ, **env}, capture_output=True, text=True, check=False)
+    assert matched.stdout.strip() == env["GIT_CONFIG_VALUE_0"]  # git itself would send it
+
+
+@pytest.mark.parametrize(("origin", "wanted"), [
+    ("https://dev.azure.com", "new"), ("https://contoso.visualstudio.com", "old"),
+])
+def test_git_is_tried_on_a_repository_of_the_connections_host(fake, git_calls, base_cfg, tmp_path, origin, wanted):
+    serve_project(fake, "Alpha", "new")
+    old = clone(tmp_path, "old", "https://contoso.visualstudio.com/Alpha/_git/old")
+    new = azure(tmp_path, base_cfg, "Alpha", "new")
+    integrations_run._ORIGINS.clear()
+    repos = [("old", old, replace(base_cfg, hosts=Hosts("azure_repos", "github"))), new]
+    serve_project(fake, "Alpha", "old")
+    connect_azure.checks(replace(connection(), origin=origin), SENTINEL, repos)
+    assert [cwd.name for _, cwd in git_calls] == ["old" if wanted == "old" else new[1].name]
+
+
+def test_only_the_other_hosts_repositories_leaves_git_untried(fake, git_calls, base_cfg, tmp_path):
+    serve_project(fake, "Alpha", "old")
+    old = clone(tmp_path, "old", "https://contoso.visualstudio.com/Alpha/_git/old")
+    integrations_run._ORIGINS.clear()
+    repos = [("old", old, replace(base_cfg, hosts=Hosts("azure_repos", "github")))]
+    rows = connect_azure.checks(connection(), SENTINEL, repos)
+    assert rows[-1] == Check("ado git auth", "ok", "not tried: no repository uses https on dev.azure.com")
+    assert git_calls == []

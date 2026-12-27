@@ -433,7 +433,7 @@ def test_boards_on_github_connects_its_project(world, fake):
 
 def test_a_visualstudio_origin_keeps_its_host(world, monkeypatch):
     # without the test seam's scope, so the header's key is the one a real git would get
-    monkeypatch.setattr(git_auth, "azure_header", lambda conn, token: ado_auth.git_env(conn, token))
+    monkeypatch.setattr(git_auth, "azure_header", lambda conn, token, url: ado_auth.git_env(conn, token))
     world.checkout("one", "https://contoso.visualstudio.com/Alpha/_git/one", Hosts("azure_repos", "github"))
 
     status, answer = world.connect(hostname="Contoso.visualstudio.com")
@@ -443,6 +443,19 @@ def test_a_visualstudio_origin_keeps_its_host(world, monkeypatch):
     assert listed() == [{"url": "https://contoso.visualstudio.com", "token": "file", "git_auth": "pat"}]
     ((_, _, env),) = world.git
     assert "http.https://contoso.visualstudio.com/.extraheader" in env.values()
+
+
+@pytest.mark.parametrize(("git_auth_choice", "ready"), [(None, ["new"]), ("credential_manager", ["new", "old"])])
+def test_ready_leaves_out_an_https_origin_on_the_other_host(world, fake, git_auth_choice, ready):
+    fake.reply("GET", "/contoso/Alpha/_apis/git/repositories/old", 200, {"name": "old"})
+    fake.reply("GET", "/contoso/Alpha/_apis/git/repositories/new", 200, {"name": "new"})
+    world.checkout("old", "https://contoso.visualstudio.com/Alpha/_git/old", Hosts("azure_repos", "github"))
+    world.azure("Alpha", "new")
+
+    status, answer = world.connect(git_auth=git_auth_choice)
+
+    assert (status, answer["ok"]) == (200, True), answer
+    assert answer["ready"] == ready  # git's header for dev.azure.com never reaches visualstudio.com
 
 
 @pytest.mark.parametrize(("held", "hostname", "name"), [

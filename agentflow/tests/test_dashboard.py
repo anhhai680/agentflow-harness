@@ -4957,13 +4957,13 @@ def test_user_config_integrations_object(dash, gh, tmp_path, monkeypatch):
     assert answer["github"] == {"enabled": False, "gh": None} and not gh.exists()  # GitHub off: `gh` never runs
     assert answer["azure_devops"] == {"enabled": True, "connections": [
         {"index": 0, "url": AZURE_URL, "token": "keychain", "git_auth": "credential_manager", "stored": True,
-         "checked_at": "2026-12-02T10:00:00+00:00", "scopes": ["Code", "Build", "Work Items"]},
-        {"index": 1, "url": "https://dev.azure.com/other", "token": "file", "git_auth": "pat", "stored": False,
-         "checked_at": None, "scopes": None}]}
+         "checked_at": "2026-12-02T10:00:00+00:00", "scopes": ["Code", "Build", "Work Items"], "organization": "contoso",
+         "project": "Fabrikam", "hostname": "dev.azure.com", "repos": []}, {"index": 1, "token": "file",
+         "url": "https://dev.azure.com/other", "git_auth": "pat", "stored": False, "checked_at": None, "scopes": None,
+         "organization": "other", "project": None, "hostname": "dev.azure.com", "repos": []}]}
     assert not keychain.exists()  # the page's facts come from the log, never from the keychain
-    write_user("github:\n  enabled: true\nazure_devops:\n  enabled: false\n  connections:\n"
-               f"    - url: {AZURE_URL}\n")
-    assert asked()["azure_devops"] == {"enabled": False, "connections": []}
+    write_user(f"github:\n  enabled: true\nazure_devops:\n  enabled: false\n  connections:\n    - url: {AZURE_URL}\n")
+    assert (off := asked()["azure_devops"])["enabled"] is False and [c["url"] for c in off["connections"]] == [AZURE_URL]
 
 
 def test_the_integrations_log_is_untrusted(tmp_path):
@@ -5075,7 +5075,7 @@ def test_azure_routes_need_the_token_and_same_site(dash, route):
     assert dash.post(path, body, headers={"Origin": "null"})[0] == 403
 
 
-@pytest.mark.parametrize("route", ["test", "token", "remove"])
+@pytest.mark.parametrize("route", ["test", "token"])  # `remove` answers while off (test_dashboard_connect_azure.py)
 def test_azure_routes_404_with_azure_off(dash, route):
     path = f"/api/user-config/azure/{route}"
     assert dash.get(path)[0] == 404

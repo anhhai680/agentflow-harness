@@ -134,7 +134,7 @@ def test_ghe_routes_answer_with_ghe_off(dash, ghe_gh):
         assert dash.get(route)[0] == 404
     status, body = ghe_post(dash, TEST, {**PAIR, "pat": SENTINEL})  # no user file at all: GHE is off
     assert (status, body["ok"]) == (200, True)
-    for route in ("test", "token", "remove"):  # the Azure routes are still 404 with Azure off
+    for route in ("test", "token"):  # the Azure routes that check a token are still 404 with Azure off
         assert dash.post(f"/api/user-config/azure/{route}", {"url": "https://dev.azure.com/contoso"})[0] == 404
 
 

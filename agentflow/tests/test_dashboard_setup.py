@@ -27,7 +27,7 @@ GHE_ON = ("github_enterprise:\n  enabled: {on}\n  connections:\n"
 
 
 def row(kind: str | None, hostname: str, organization: str, repos: list[str], state: str) -> dict:
-    return {"kind": kind, "hostname": hostname, "organization": organization, "repos": repos, "state": state}
+    return {"kind": kind, "hostname": hostname, "organization": organization, "project": None, "repos": repos, "state": state}
 
 
 @pytest.fixture(autouse=True)
