@@ -59,6 +59,7 @@ MESSAGES: dict[str, str] = {
     "network": "Azure DevOps could not be reached.",
     "refused": "Azure DevOps sent a reply agentflow refuses to use.",
 }
+TLS_MESSAGE = "The host's TLS certificate is not trusted."  # a `network` error's text when that is why
 
 _SEAM = re.compile(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/")
 _ORIGINS = (re.compile(r"https://dev\.azure\.com"), re.compile(r"https://[a-z0-9][a-z0-9-]{0,49}\.visualstudio\.com"))
@@ -67,10 +68,11 @@ _METHODS = ("GET", "POST", "PATCH", "DELETE")
 
 class AdoError(HostError):
     """A call to Azure DevOps failed. `kind` is one of `KINDS`, `status` the HTTP status (None for `network` and
-    `refused`), `message` the fixed text of the kind, plus Retry-After's wait (whole seconds) for `throttled`."""
+    `refused`), `message` the fixed text of the kind, plus Retry-After's wait (whole seconds) for `throttled`, or
+    `TLS_MESSAGE` for a `network` error whose cause is an untrusted certificate."""
 
-    def __init__(self, kind: str, status: int | None = None, wait: int | None = None) -> None:
-        message = MESSAGES[kind]
+    def __init__(self, kind: str, status: int | None = None, wait: int | None = None, message: str | None = None) -> None:
+        message = message or MESSAGES[kind]
         if kind == "throttled" and wait is not None:
             message = f"{message} Retry after {wait} seconds."
         super().__init__(message)
@@ -80,8 +82,9 @@ class AdoError(HostError):
 
 
 def _fail(kind: str) -> AdoError:
-    """The `fail` of the shared exchange. Azure DevOps has no `tls` kind: an untrusted certificate is `network`."""
-    return AdoError("network" if kind == "tls" else kind)
+    """The `fail` of the shared exchange. Azure DevOps has no `tls` kind: an untrusted certificate is `network`, with a
+    message of its own."""
+    return AdoError("network", message=TLS_MESSAGE) if kind == "tls" else AdoError(kind)
 
 
 def _seam_port() -> str | None:

@@ -21,6 +21,7 @@ import os
 import re
 import urllib.parse
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -355,13 +356,34 @@ def _azure_env(url: str, remote: forge.Remote) -> dict[str, str]:
         return {}
     if conn is None or conn.git_auth != "pat":
         return {}
-    index = _next_index()
-    from agentflow import ado_auth, ado_http  # here: with Azure off, nothing of Azure DevOps loads
+    _next_index()  # a `GIT_CONFIG_COUNT` git would refuse stops here, before any token is read
+    from agentflow import ado_auth  # here: with Azure off, nothing of Azure DevOps loads
 
     try:
         token = ado_auth.token(conn)
     except ado_auth.AdoAuthError as exc:
         raise _git_error(ado_auth.stop_text(exc)) from exc  # an Azure CLI error carries its fix: what the person does next
+    return azure_header(conn, token, url)
+
+
+def _as_spelled(conn: integrations.Connection, url: str | None) -> integrations.Connection:
+    """`conn` with its organization as the path of `url` spells it: git matches a header's path by case, and Azure
+    DevOps does not. A path that starts with something else leaves `conn` as it is."""
+    try:
+        first = urllib.parse.unquote(urllib.parse.urlsplit(url or "").path.lstrip("/").split("/", 1)[0])
+    except ValueError:
+        return conn
+    return replace(conn, org=first) if first.isascii() and first.lower() == conn.org else conn
+
+
+def azure_header(conn: integrations.Connection, token: str, url: str | None) -> dict[str, str]:
+    """The variables that give one `git` subprocess `token` for `conn`'s organization at `url` (its `origin`), after
+    the runner's own `GIT_CONFIG_*` entries. It reads no user file, so a connection that is not saved yet has one.
+    Raises `GitError` for a `GIT_CONFIG_COUNT` git itself would refuse."""
+    index = _next_index()
+    conn = _as_spelled(conn, url)
+    from agentflow import ado_auth, ado_http  # here: with Azure off, nothing of Azure DevOps loads
+
     env = ado_auth.git_env(conn, token, index)
     if ado_http._seam_port() is not None:  # the test seam: the header's scope is the seam's URL, as ado_http's is
         env[f"GIT_CONFIG_KEY_{index}"] = f"http.{ado_http.base_url(conn)}.extraheader"

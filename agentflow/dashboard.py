@@ -1493,36 +1493,20 @@ class _Handler(BaseHTTPRequestHandler):
         self._user_save(path, base, changes)
 
     def _azure_post(self, path: str) -> None:
-        """One of the three Azure DevOps routes of Your settings. With Azure DevOps off (read now) it is 404 before the
-        body is read; the body is at most `integrations_view.BODY_MAX` bytes and is never logged or echoed. The pasted
-        PAT stays in `integrations_view`'s locals: the answer holds check rows only."""
-        if not live_switches().azure_devops:
+        """The three Azure DevOps routes of Your settings (`integrations_view.azure_post`). With Azure DevOps off (read
+        now) `test` and `token` are 404 before the body is read; `remove` still answers. The body is at most
+        `integrations_view.BODY_MAX` bytes and is never logged or echoed."""
+        route = path.rsplit("/", 1)[-1]
+        if route != "remove" and not live_switches().azure_devops:
             self.close_connection = True  # the body is left unread
             self._error(404, "not found")
             return
         raw = self._raw_body(integrations_view.BODY_MAX)
         if raw is None:
             return
-        route = path.rsplit("/", 1)[-1]
-        keys, required = {
-            "test": ({"url": str, "pat": str}, {"url"}),
-            "token": ({"url": str, "pat": str}, {"url", "pat"}),
-            "remove": ({"base_sha256": str, "url": str, "confirm": bool}, {"base_sha256", "url"}),
-        }[route]
-        try:
-            body = integrations_view.parse_body(raw, keys, required)
-        except integrations_view.BadRequest as exc:
-            self._error(400, str(exc))
-            return
-        if route == "test":
-            answer = integrations_view.azure_test(body)
-        elif route == "token":
-            answer = integrations_view.azure_token(
-                body, [(ctx.repo, ctx.cfg) for ctx in self.server.live_contexts(self._snap)])
-        else:
-            answer = integrations_view.azure_remove(
-                body, lambda base, changes: self._user_save_answer("/api/user-config/save", base, changes))
-        self._json(*answer)
+        self._json(*integrations_view.azure_post(
+            route, raw, lambda: [(ctx.repo, ctx.cfg) for ctx in self.server.live_contexts(self._snap)],
+            lambda base, changes: self._user_save_answer("/api/user-config/save", base, changes)))
 
     def _ghe_post(self, path: str) -> None:
         """`connect` (`host_connect`) and the three GitHub Enterprise routes (`integrations_view.ghe_post`), switch on

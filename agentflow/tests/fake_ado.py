@@ -1190,7 +1190,7 @@ class FakeAdo:
                     "headers": {name.lower(): value for name, value in self.headers.items()},
                 }
                 fake._record(request)
-                if fake._git is not None and path.startswith(GIT_PREFIX):
+                if fake._git is not None and path.lower().startswith(GIT_PREFIX.lower()):  # any case
                     self._git(path[len(GIT_PREFIX) :], query, raw)
                     return
                 with fake._lock:

@@ -529,7 +529,7 @@ ENV = {"sign_in": "env", "env_name": "MY_GHE", "token": None, "store": None}
 
 
 @pytest.mark.parametrize("over, error", [
-    ({"kind": "azure_devops"}, "this version connects GitHub Enterprise only"),
+    ({"kind": "gitlab"}, "this version connects GitHub Enterprise and Azure DevOps only"),
     ({"organizations": []}, ORGANIZATIONS),
     ({"organizations": [f"org{n}" for n in range(9)]}, ORGANIZATIONS),
     ({"organizations": [7]}, ORGANIZATIONS),

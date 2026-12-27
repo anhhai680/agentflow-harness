@@ -387,29 +387,6 @@ def _scrubbed(text: str, token: str) -> str:
     return text
 
 
-def _git_auth_row(conn: Connection, token: str, repo: Path) -> Check:
-    """`ado git auth`: `git ls-remote origin HEAD` with prompts off. With `git_auth: pat` the token reaches git through
-    its environment (`ado_auth.git_env`), never argv."""
-    from agentflow import ado_auth, ado_http
-
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-    if conn.git_auth == "pat":
-        env.update(ado_auth.git_env(conn, token))
-        if ado_http._seam_port() is not None:  # the test seam: the header's scope is the seam's URL, as git_auth's is
-            env["GIT_CONFIG_KEY_0"] = f"http.{ado_http.base_url(conn)}.extraheader"
-    code, output = run_bounded(["git", "ls-remote", "origin", "HEAD"], repo, env)
-    if code == 0:
-        return Check("ado git auth", "ok", f"git reads origin ({conn.git_auth})")
-    detail = "timed out" if code is None and output == "timed out" else (_last_line(_scrubbed(output, token)) or f"exit {code}")
-    if conn.git_auth == "credential_manager":
-        fix = "sign in with your git credential manager, or set `git_auth: pat` on this connection"
-    elif conn.token == integrations.AZ_CLI:
-        fix = "run `az login`, and check that your account can read the repository"
-    else:
-        fix = "check that the token has the Code scope and that origin is right"
-    return Check("ado git auth", "fail", f"git could not read origin: {detail}", fix)
-
-
 def _github_git_auth_row(repo: Path) -> Check | None:
     """`github git auth`: `git ls-remote origin HEAD` with prompts off, given the token header the runner would give
     it (`gitops._origin_env`). None unless GitHub is on and `origin` is a `github.com` HTTPS remote."""
@@ -602,7 +579,7 @@ def _ado_checks(cfg: Config, repo: Path) -> list[Check]:
     """The Azure DevOps rows (the user's Azure DevOps switch is on): the test seam warning, then, when this repository
     needs Azure DevOps, the connection, its token, whether Azure DevOps accepts it, each needed scope and git's access.
     A failed connection, token or acceptance row skips the rows after it, so no request is made without a token."""
-    from agentflow import ado_http
+    from agentflow import ado_http, doctor_azure  # here: `doctor_azure` imports this module
 
     rows: list[Check] = []
     if ado_http.seam_ignored():
@@ -654,7 +631,7 @@ def _ado_checks(cfg: Config, repo: Path) -> list[Check]:
         conn = replace(conn, project=remote.project)
     rows.extend(ado_scope_rows(conn, token, ado_needed_scopes(cfg.hosts), remote.repo if remote is not None else None))
     if cfg.hosts.forge == "azure_repos":
-        rows.append(_git_auth_row(conn, token, repo))
+        rows.append(doctor_azure.ado_git_row(conn, token, repo))
         names = [name for name, due in ((_CI_NAME, _ado_ci_due(cfg)), (_MERGE_NAME, _ado_merge_due(cfg))) if due]
         claims_due = _ado_claims_due(cfg)
         if (names or claims_due) and remote is not None:

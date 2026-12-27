@@ -236,7 +236,7 @@ marker path { fill: var(--muted); }
   <label><input type="checkbox" id="p-new"> Simulate a forgotten new key</label>
   <label><input type="checkbox" id="p-err"> Simulate a pack that does not load</label>
   <label>This repository is on <select id="p-host"><option value="github">GitHub</option><option value="azure">Azure DevOps</option><option value="gitlab">GitLab</option></select></label>
-  <label>Connect: the host answers <select id="p-answer"><option value="ok">all good</option><option value="scope">permission missing</option><option value="expired">token refused</option><option value="policy">policy or single sign-on</option><option value="cert">private certificate</option><option value="net">unreachable</option><option value="git">git refused</option></select></label>
+  <label>Connect: the host answers <select id="p-answer"><option value="ok">all good</option><option value="scope">permission missing</option><option value="expired">token refused</option><option value="drop">token refused by one organization (Azure DevOps)</option><option value="policy">policy or single sign-on</option><option value="cert">private certificate</option><option value="net">unreachable</option><option value="git">git refused</option></select></label>
   <label>Theme <select id="p-theme"><option value="">system</option><option>light</option><option>dark</option></select></label>
   <pre id="p-ci" hidden></pre></div>
 <header>
@@ -689,7 +689,8 @@ const ANSWERS = {
 };
 function connectDialog(start, replace) {
   const dlg = $("connect"), body = $("connect-body");
-  const state = { kind: start ? start.kind : null, info: start, az: false };
+  const state = { kind: start ? start.kind : null, info: start, az: !replace };
+  const az = () => state.kind === "azure" && state.az;  // only Azure DevOps has the Azure CLI sign-in
   const url = el("input", { type: "text", value: start ? start.url : "", placeholder: "Paste a repository URL, HTTPS or SSH", "aria-label": "Repository URL", disabled: replace, spellcheck: "false" });
   const read = el("div", { class: "help" }), orgs = el("div", { class: "checks" }), sign = el("div"), out = el("div", { "aria-live": "polite" });
   const token = el("input", { type: "password", "aria-label": "Token", placeholder: "Paste the token", autocomplete: "off" });
@@ -705,24 +706,31 @@ function connectDialog(start, replace) {
     read.replaceChildren(...(i ? [el("span", { class: "st-ok", text: "✓ " }), i.kind === "github" ? "github.com needs no connection: it uses the GitHub CLI." : (i.kind && !guessed ? KIND[i.kind] + " · " : "") + "host " + i.host + " · organization " + i.org + (kindPick ? "." : ""), kindPick].filter(Boolean)
       : [url.value ? "That doesn't look like a repository URL." : "agentflow reads the host and organization from it."]));
     if (guessed && kindPick) kindPick.querySelector("select").value = "ghe";
-    orgs.replaceChildren(...(i && !replace ? others.map((n) => el("label", {}, el("input", { type: "checkbox", value: n.org, checked: true }), "Also connect " + n.org + " (" + n.repos.length + ")")) : []));
+    orgs.replaceChildren(...(i && !replace ? others.map((n) => el("label", {}, el("input", { type: "checkbox", value: n.org }), "Also connect " + n.org + " (" + n.repos.length + ")")) : []));
+    resetTicks();
     refreshSign();
   }
+  // Ticked with the Azure CLI sign-in (one account), unticked with a token, which may cover only one organization.
+  function resetTicks() {
+    for (const box of orgs.querySelectorAll("input")) box.checked = state.kind !== "azure" || az();
+  }
+  function setAz(on) { state.az = on; token.value = ""; out.replaceChildren(); resetTicks(); refreshSign(); }
   function refreshSign() {
     const k = state.kind, ready = state.info && (k === "ghe" || k === "azure");
     go2.disabled = !ready;
     go2.textContent = state.info ? "Connect to " + state.info.host : "Connect";
     if (!ready) { sign.replaceChildren(...(k === "gitlab" ? [el("p", { class: "muted", text: "GitLab uses this form once issue #284 ships." })] : [])); return; }
-    const radio = (az, text) => { const r = el("input", { type: "radio", name: "sign", checked: state.az === az }); r.addEventListener("change", () => { state.az = az; refreshSign(); }); return el("label", {}, r, text); };
+    const radio = (on, text) => { const r = el("input", { type: "radio", name: "sign", checked: state.az === on }); r.addEventListener("change", () => setAz(on)); return el("label", {}, r, text); };
     sign.replaceChildren(el("h4", { text: "Sign in" }), k === "azure" && !replace ? el("div", { class: "checks" }, radio(true, "Azure CLI sign-in (no token to create)"), radio(false, "Personal access token")) : "",
-      ...(state.az ? [el("p", { class: "help", text: "Uses the account you signed in with az login. Nothing is stored." })]
-        : [el("div", { class: "help", text: k === "azure" ? "Scopes: Code (Read & write), Work Items (Read & write), Build (Read & execute)." : "Scopes: repo, and workflow if a repository has GitHub Actions. The link opens with both chosen." }), el("div", { class: "opts" }, page()), token]),
-      el("details", {}, el("summary", { text: "Advanced" }), state.az ? "" : el("label", {}, "Keep the token in ", store), el("label", {}, "Git signs in with ", git)));
+      ...(az() ? [el("p", { class: "help", text: "Uses the account you signed in with az login. Nothing is stored." })]
+        : [el("div", { class: "help", text: k === "azure" ? "Scopes: Code (Read & write), Work Items (Read & write), Build (Read & execute). One token can connect every organization it has access to." : "Scopes: repo, and workflow if a repository has GitHub Actions. The link opens with both chosen." }), el("div", { class: "opts" }, page()), token]),
+      el("details", {}, el("summary", { text: "Advanced" }), az() ? "" : el("label", {}, "Keep the token in ", store), el("label", {}, "Git signs in with ", git)));
   }
   async function run() {
-    if (!state.az && !token.value) { out.replaceChildren(el("p", { class: "st-bad", text: "Paste a token first." })); token.focus(); return; }
+    if (!az() && !token.value) { out.replaceChildren(el("p", { class: "st-bad", text: "Paste a token first." })); token.focus(); return; }
     const picked = [state.info.org, ...[...orgs.querySelectorAll("input")].filter((b) => b.checked).map((b) => b.value)];
-    const a = ANSWERS[$("p-answer").value], bad = a && !(state.az && ["scope", "expired", "policy"].includes($("p-answer").value)) ? a.any || a[state.kind] : null;
+    const a = ANSWERS[$("p-answer").value], bad = a && !(az() && ["scope", "expired", "policy"].includes($("p-answer").value)) ? a.any || a[state.kind] : null;
+    const refused = $("p-answer").value === "drop" && state.kind === "azure" && !az() && picked.length > 1 ? picked[picked.length - 1] : null;
     const steps = ["Host", "Secure connection", "Token", "Organization", "Permissions", "Git"], list = el("ul", { class: "conchecks" });
     out.replaceChildren(list);
     go2.disabled = true;
@@ -730,21 +738,30 @@ function connectDialog(start, replace) {
       await new Promise((r) => setTimeout(r, 120));
       if (bad && bad[0] === s) {
         list.append(el("li", { class: "st-bad" }, "✗ " + s + ": " + bad[1], el("div", { class: "help", text: bad[2] }), bad[3] === "page" ? el("div", { class: "opts" }, page()) : null,
-          bad[3] === "az" ? el("div", { class: "opts" }, btn("Use Azure CLI sign-in", () => { state.az = true; out.replaceChildren(); refreshSign(); })) : null));
+          bad[3] === "az" ? el("div", { class: "opts" }, btn("Use the Azure CLI sign-in", () => setAz(true))) : null));
         out.append(el("p", { class: "muted", text: "Nothing was saved." }));
         go2.disabled = false;
         return;
       }
       list.append(el("li", { class: "st-ok", text: "✓ " + s }));
     }
-    const how = state.az ? "Azure CLI sign-in" : store.selectedIndex === 0 ? "token in the keychain" : store.selectedIndex === 1 ? "token in an owner-only file" : "token from the environment";
+    if (refused) {
+      // the button only unticks: the token stays in its field, and pressing Connect is left to the developer
+      list.append(el("li", { class: "st-bad" }, "✗ " + refused + " · Token: the host refused the token.",
+        el("div", { class: "help", text: "This token works for the other organizations but not for " + refused + ". Leave " + refused + " out and connect it with its own token, or paste a token that covers all of them." }),
+        el("div", { class: "opts" }, btn("Leave out " + refused, () => { for (const box of orgs.querySelectorAll("input")) if (box.value === refused) box.checked = false; }))));
+      out.append(el("p", { class: "muted", text: "Nothing was saved." }));
+      go2.disabled = false;
+      return;
+    }
+    const how = az() ? "Azure CLI sign-in": store.selectedIndex === 0 ? "token in the keychain" : store.selectedIndex === 1 ? "token in an owner-only file" : "token from the environment";
     const made = picked.map((org) => { const n = hosts.need.find((x) => x.host === state.info.host && x.org === org); return { kind: state.kind, host: state.info.host, org: org, repos: n ? n.repos : replace ? start.repos : [], url: url.value, how: how }; });
     hosts.done = hosts.done.filter((d) => !made.some((x) => x.host === d.host && x.org === d.org)).concat(made);
     hosts.need = hosts.need.filter((n) => !made.some((x) => x.host === n.host && x.org === n.org));
     hosts.off.delete(state.kind);
     token.value = "";
     const names = made.flatMap((x) => x.repos), key = state.kind === "ghe" ? "github_enterprise" : "azure_devops";
-    const diff = "+" + key + ":\n+  enabled: true\n+  connections:\n" + made.map((x) => (state.kind === "ghe" ? "+    - hostname: " + x.host + "\n+      organization: " + x.org : "+    - url: https://dev.azure.com/" + x.org) + "\n+      token: " + (state.az ? "az_cli" : ["keychain", "file", "env:NAME"][store.selectedIndex]) + (state.kind === "azure" ? "\n+      git_auth: " + (git.selectedIndex ? "credential_manager" : "pat") : git.selectedIndex ? "\n+      git_auth: credential_manager" : "")).join("\n");
+    const diff = "+" + key + ":\n+  enabled: true\n+  connections:\n" + made.map((x) => (state.kind === "ghe" ? "+    - hostname: " + x.host + "\n+      organization: " + x.org : "+    - url: https://dev.azure.com/" + x.org) + "\n+      token: " + (az() ? "az_cli" :["keychain", "file", "env:NAME"][store.selectedIndex]) + (state.kind === "azure" ? "\n+      git_auth: " + (git.selectedIndex ? "credential_manager" : "pat") : git.selectedIndex ? "\n+      git_auth: credential_manager" : "")).join("\n");
     body.replaceChildren(el("p", { class: "st-ok", text: "✓ Connected " + made.map((x) => x.host + " / " + x.org).join(" and ") + "." }), names.length ? el("p", { text: "Ready to run: " + names.join(", ") + "." }) : "",
       replace ? "" : el("details", {}, el("summary", { text: "What changed in your user file" }), el("pre", { class: "diff", text: diff })), el("div", { class: "opts" }, btn("Done", () => dlg.close(), "primary")));
     redrawHosts();

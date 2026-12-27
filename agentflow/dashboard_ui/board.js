@@ -300,7 +300,7 @@ function parkedLine() {
 }
 
 // The banner above the columns: the server's fixed line, as text, and a link to Integrations when the line names it. For a
-// GitHub Enterprise repository the link opens the form that connects it.
+// GitHub Enterprise or Azure DevOps repository the link opens the form that connects it.
 function parkedNote(line) {
   if (typeof line !== "string" || !line) return null;
   const href = typeof integrationsHref === "function" ? integrationsHref(line) : null;  // a node test loads this file alone

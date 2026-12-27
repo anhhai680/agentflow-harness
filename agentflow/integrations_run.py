@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 import os
 import subprocess
+import urllib.parse
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -181,13 +182,25 @@ def _hosts_now(cfg: Config, repo: Path) -> Hosts:
         return getattr(exc, "hosts", integrations.GITHUB_ONLY)
 
 
+def _azure_hostname(url: str | None) -> str:
+    """The host of an HTTPS Azure Repos `origin` on `<organization>.visualstudio.com`, else `dev.azure.com`."""
+    remote = forge.Remote.parse(url)
+    if remote is not None and remote.host == forge.AZURE_REPOS:
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme.lower() == "https" and (parts.hostname or "").endswith(".visualstudio.com"):
+            return parts.hostname
+    return "dev.azure.com"
+
+
 def setup_repo(name: str, repo: Path, cfg: Config) -> host_setup.SetupRepo:
     """What `host_setup.setup_rows` needs to know of `repo`. It reads no token; a `LayerError` propagates."""
     known, self_managed = enterprise_hosts(), gitlab_hosts()
     cfg = replace(cfg, hosts=_hosts_now(cfg, repo))
     url = _origin_url(repo)
+    project = None if cfg.hosts.forge == "azure_repos" else boards_project(repo, cfg)
     return host_setup.SetupRepo(name, forge.Remote.parse(url, known, self_managed),
-                                host_setup.unknown_host(url, known, self_managed), forge_set(cfg), parked(cfg, repo))
+                                host_setup.unknown_host(url, known, self_managed), forge_set(cfg), parked(cfg, repo),
+                                _azure_hostname(url), project)
 
 
 def start_line(cfg: Config, repo: Path) -> str | None:

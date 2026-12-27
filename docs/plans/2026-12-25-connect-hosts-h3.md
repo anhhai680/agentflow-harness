@@ -104,7 +104,7 @@ def checks(conn: Connection, token: str, repos: Sequence[tuple[str, Path, Config
 | `ado git auth`, `az_cli` | Azure DevOps accepted your sign-in but git did not. Check that your account can read this repository, or let your git credential manager sign in, under Advanced. | – |
 | Anything else that isn't `ok` | Check your network, VPN and proxy, then press Connect again. | – |
 
-- [ ] **Step 1: Write the failing tests** in `test_connect_azure_checks.py`, with `FakeAdo` and `fake_az`:
+- [x] **Step 1: Write the failing tests** in `test_connect_azure_checks.py`, with `FakeAdo` and `fake_az`:
   - `test_each_failure_has_its_fix`: the table, row by row, exact text and action.
   - `test_a_sign_in_page_reads_as_a_bad_token` (Review Focus 1): `connectionData` answers 302, and in a second case 203 with HTML.
   - `test_another_tenant_names_the_tenant` (Review Focus 2).
@@ -115,10 +115,10 @@ def checks(conn: Connection, token: str, repos: Sequence[tuple[str, Path, Config
   - `test_the_repository_credential_helper_never_runs`: a `credential.helper` in `.git/config` that writes a marker file; no marker.
   - `test_a_refused_git_row_is_redacted`: neither the token nor its base64 is in the `Check`.
   - `test_an_untrusted_certificate_has_its_own_message`: `kind` is still `network`.
-- [ ] **Step 2: Run them.** Expected: FAIL, no module `connect_azure`.
-- [ ] **Step 3: Implement.** `wc -l agentflow/doctor.py` is lower than before.
-- [ ] **Step 4: Run** `PYTEST` on the new file, `test_ado_http.py`, `test_ado_auth.py`, `test_host_seams.py`, `test_switches.py` and `test_doctor.py -k "ado or azure or az"`, then ruff. An existing assertion may change only where it pins the certificate message. The "every module is reached" part of the gate passes from Task 2 on. Expected: PASS.
-- [ ] **Step 5: Commit** "Let the Azure DevOps checks run before a connection is saved".
+- [x] **Step 2: Run them.** Expected: FAIL, no module `connect_azure`.
+- [x] **Step 3: Implement.** `wc -l agentflow/doctor.py` is lower than before.
+- [x] **Step 4: Run** `PYTEST` on the new file, `test_ado_http.py`, `test_ado_auth.py`, `test_host_seams.py`, `test_switches.py` and `test_doctor.py -k "ado or azure or az"`, then ruff. An existing assertion may change only where it pins the certificate message. The "every module is reached" part of the gate passes from Task 2 on. Expected: PASS.
+- [x] **Step 5: Commit** "Let the Azure DevOps checks run before a connection is saved".
 
 ### Task 2: The adapter
 
@@ -153,7 +153,7 @@ The Azure DevOps adapter:
 - **After the save.** Log `ado_token_replaced` for a stored token, else `ado_connection_tested` with `ok: true`, each with the scopes that passed for every project. When the entry moved to another place or to `az_cli`, `ado_auth.forget` the earlier one with the new list as `remaining`; a failure is ignored.
 - **Ready.** Each repository `connection_for` gives one of the targets and `parked` doesn't hold back, sorted.
 
-- [ ] **Step 1: Write the failing tests** in `test_connect_azure.py`, with a temporary user file:
+- [x] **Step 1: Write the failing tests** in `test_connect_azure.py`, with a temporary user file:
   - `test_a_fresh_file_reaches_a_usable_repository_by_token` and `…_by_azure_cli`: exact file text (`git_auth: pat`), the token file at mode `0600` or none at all, and `doctor._ado_checks` afterwards has no `fail`.
   - `test_several_organizations_connect_at_once`, for `token`, `env` and `az_cli`: one entry each, and for `token` one stored token each.
   - `test_a_token_that_covers_one_of_two_saves_neither`: both are checked, the refused one carries `drop_organization`, and the same request without it connects the other.
@@ -167,11 +167,11 @@ The Azure DevOps adapter:
   - `test_other_connections_and_comments_are_kept`; `test_env_stores_nothing`; `test_bad_requests`, one case per rule.
   - `test_azure_modules_load_only_on_an_azure_request`, by `sys.modules` in a child process, as `test_switches.py` does.
   - `test_the_token_is_nowhere`: a sentinel PAT and a sentinel Entra token, for every outcome above, in no reply, log line, `caplog` text, argv or user file.
-- [ ] **Step 2: Run them.** Expected: FAIL, 400 for the kind.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Add Decisions 1 to 6 to the spec:** §2 (the organizations row), §3, §5, "Contracts" (`project`, `hostname`, the action `drop_organization`) and "Decisions".
-- [ ] **Step 5: Run** `PYTEST` on the new file, `test_host_connect.py`, `test_connect_azure_checks.py`, `test_ado_auth.py`, `test_switches.py` and `test_host_seams.py`, then the gate and ruff. Expected: PASS.
-- [ ] **Step 6: Commit** "Connect Azure DevOps through the check-then-save step".
+- [x] **Step 2: Run them.** Expected: FAIL, 400 for the kind.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Add Decisions 1 to 6 to the spec:** §2 (the organizations row), §3, §5, "Contracts" (`project`, `hostname`, the action `drop_organization`) and "Decisions".
+- [x] **Step 5: Run** `PYTEST` on the new file, `test_host_connect.py`, `test_connect_azure_checks.py`, `test_ado_auth.py`, `test_switches.py` and `test_host_seams.py`, then the gate and ruff. Expected: PASS.
+- [x] **Step 6: Commit** "Connect Azure DevOps through the check-then-save step".
 
 ### Task 3: What the page is told
 
@@ -183,11 +183,11 @@ The Azure DevOps adapter:
 - `integrations.azure_devops.connections` is listed whether the switch is on or off, and each entry gains `organization`, `project`, `hostname` and `repos` (names `connection_for` gives it, sorted).
 - `POST /api/user-config/azure/remove` answers while Azure DevOps is off; `test` and `token` stay 404. The dispatch in `_azure_post` moves to `integrations_view.azure_post`, as H2 did for `_ghe_post`.
 
-- [ ] **Step 1: Write the failing tests** in `test_dashboard_connect_azure.py`: `test_connect_turns_azure_on` (the next `GET` has the switch, the connection with its `repos`, and no `setup` row for it), `test_setup_carries_the_real_host_and_project`, `test_boards_without_a_project_says_so`, `test_connections_are_listed_while_off_without_a_token_read`, `test_remove_works_while_off`, `test_check_again_is_404_while_off`, `test_loading_the_page_runs_no_az_and_sends_nothing`, `test_a_stale_hash_is_409`.
-- [ ] **Step 2: Run them.** Expected: FAIL.
-- [ ] **Step 3: Implement.** Correct the assertions of #156 that pin "no connections while off", and only those.
-- [ ] **Step 4: Run** `PYTEST` on the new file, `test_host_setup.py`, `test_dashboard_setup.py`, `test_dashboard_connect.py`, `test_switches.py` and `test_dashboard.py -k "user_config or integrations or azure"`, then the gate and ruff. Expected: PASS.
-- [ ] **Step 5: Commit** "Tell the page what an Azure DevOps connection serves".
+- [x] **Step 1: Write the failing tests** in `test_dashboard_connect_azure.py`: `test_connect_turns_azure_on` (the next `GET` has the switch, the connection with its `repos`, and no `setup` row for it), `test_setup_carries_the_real_host_and_project`, `test_boards_without_a_project_says_so`, `test_connections_are_listed_while_off_without_a_token_read`, `test_remove_works_while_off`, `test_check_again_is_404_while_off`, `test_loading_the_page_runs_no_az_and_sends_nothing`, `test_a_stale_hash_is_409`.
+- [x] **Step 2: Run them.** Expected: FAIL.
+- [x] **Step 3: Implement.** Correct the assertions of #156 that pin "no connections while off", and only those.
+- [x] **Step 4: Run** `PYTEST` on the new file, `test_host_setup.py`, `test_dashboard_setup.py`, `test_dashboard_connect.py`, `test_switches.py` and `test_dashboard.py -k "user_config or integrations or azure"`, then the gate and ruff. Expected: PASS.
+- [x] **Step 5: Commit** "Tell the page what an Azure DevOps connection serves".
 
 ### Task 4: The form and the lines
 
@@ -209,21 +209,21 @@ What it does:
 - The Board's banner and the picker's "needs …" text open the form for Azure DevOps too.
 - `recordsInput`, `azureRequest`, `sendToken`, `sendTest`, `azureFirstOn`, `openAzureForm`, `patInput` and the token-sources list go. What the lines still use moves to `connect.js`.
 
-- [ ] **Step 1: Write the failing tests** in `test_dashboard_js_connect_azure.py`: `test_addresses`, `test_the_token_page`, `test_azure_cli_is_first_and_sends_no_token`, `test_a_token_sends_every_ticked_organization`, `test_ticks_start_by_sign_in`, `test_leave_out_unticks_and_keeps_the_token`, `test_changing_the_sign_in_empties_the_field`, `test_the_policy_button_switches_to_azure_cli`, `test_a_failed_check_keeps_the_token`, `test_a_boards_row_sends_its_project`, `test_a_boards_row_without_a_project_has_no_button`, `test_lines_while_on_and_off`, `test_replace_is_only_for_a_stored_token`, `test_every_reply_value_is_text`. The old panel's tests go from `test_dashboard_js.py`; those of the switch stay.
-- [ ] **Step 2: Run them.** Expected: FAIL.
-- [ ] **Step 3: Implement,** then search the repository for each removed name: no use is left outside `docs/plans/`, `docs/proposals/` and the changelog.
-- [ ] **Step 4: Run** `PYTEST` on the new file, `test_dashboard_js_connect_form.py`, `test_dashboard_js_connect.py`, `test_dashboard_js_ghe.py`, `test_dashboard_js_keychain.py`, `test_dashboard_js.py -k "settings or integrations or azure"` and `test_packaging.py`, then the gate and ruff. Expected: PASS.
-- [ ] **Step 5: Look at it in a browser** with a temporary user file, throwaway repositories on invented organizations, `FakeAdo` and `fake_az`: light, dark, 600 px, keyboard only. Compare it with the prototype. Use none of the user's own files or sign-ins, and stop only that dashboard.
-- [ ] **Step 6: Commit** "Connect Azure DevOps from the same form".
+- [x] **Step 1: Write the failing tests** in `test_dashboard_js_connect_azure.py`: `test_addresses`, `test_the_token_page`, `test_azure_cli_is_first_and_sends_no_token`, `test_a_token_sends_every_ticked_organization`, `test_ticks_start_by_sign_in`, `test_leave_out_unticks_and_keeps_the_token`, `test_changing_the_sign_in_empties_the_field`, `test_the_policy_button_switches_to_azure_cli`, `test_a_failed_check_keeps_the_token`, `test_a_boards_row_sends_its_project`, `test_a_boards_row_without_a_project_has_no_button`, `test_lines_while_on_and_off`, `test_replace_is_only_for_a_stored_token`, `test_every_reply_value_is_text`. The old panel's tests go from `test_dashboard_js.py`; those of the switch stay.
+- [x] **Step 2: Run them.** Expected: FAIL.
+- [x] **Step 3: Implement,** then search the repository for each removed name: no use is left outside `docs/plans/`, `docs/proposals/` and the changelog.
+- [x] **Step 4: Run** `PYTEST` on the new file, `test_dashboard_js_connect_form.py`, `test_dashboard_js_connect.py`, `test_dashboard_js_ghe.py`, `test_dashboard_js_keychain.py`, `test_dashboard_js.py -k "settings or integrations or azure"` and `test_packaging.py`, then the gate and ruff. Expected: PASS.
+- [x] **Step 5: Look at it in a browser** with a temporary user file, throwaway repositories on invented organizations, `FakeAdo` and `fake_az`: light, dark, 600 px, keyboard only. Compare it with the prototype. Use none of the user's own files or sign-ins, and stop only that dashboard.
+- [x] **Step 6: Commit** "Connect Azure DevOps from the same form".
 
 ### Task 5: Docs, review, a real organization and the version
 
 **Files:** Modify `docs/agentflow-playbook.md` (§12, §19 parts 1 to 4, 11 and 12), `docs/feature-map.md`, `docs/specs/agentflow-azure-devops-proposal.md` (§0, D24: point to this spec), `docs/specs/agentflow-connect-hosts.md` (`Status: done` once H1 to H3 are on `main`), the prototype (the Azure DevOps ticks and "Leave out"), `ARCHITECTURES.md` (§5), `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py`.
 
-- [ ] **Step 1: Write the docs.** §19 starts with the form; setup by hand stays for machines with no browser. Part 12 no longer says that moving to `az_cli` leaves the old token behind. Name the January 27, 2027 date where §19 speaks of tokens.
-- [ ] **Step 2: Review the branch** with the `security-auditor` agent. Ask about: where each token can travel, a hostile `origin` or `.git/config` during the git check, undo when two connections share a token, `az` started by a request, and what loads while Azure DevOps is off. Fix each finding with a failing test first.
-- [ ] **Step 3: Ask the developer to try a real organization** and record the result in the PR: the token page link, a good token, one token on two organizations, an expired one, one without Build, Azure CLI in the right and in another tenant, and `doctor` afterwards. Write down the status Azure DevOps answers a bad token with; Task 1 covers 401, 302 and 203, because Microsoft's documentation doesn't say which. Until someone has tried, the PR says it is untested.
-- [ ] **Step 4: Check the spec's success criteria** 1 to 5 for Azure DevOps, one by one, and every row of its failure table.
-- [ ] **Step 5: Bump the version** to the next number not on `main`, with its changelog entry.
-- [ ] **Step 6: Run** `PYTEST` on `test_packaging.py`, `test_feature_map.py`, `test_dev_guards.py` and every new file, then the gate, ruff and `bin/agentflow validate` (`0 warnings`).
-- [ ] **Step 7: Commit** "Document connecting Azure DevOps in one step". Open the PR only when asked.
+- [x] **Step 1: Write the docs.** §19 starts with the form; setup by hand stays for machines with no browser. Part 12 no longer says that moving to `az_cli` leaves the old token behind. Name the January 27, 2027 date where §19 speaks of tokens.
+- [x] **Step 2: Review the branch** with the `security-auditor` agent. Ask about: where each token can travel, a hostile `origin` or `.git/config` during the git check, undo when two connections share a token, `az` started by a request, and what loads while Azure DevOps is off. Fix each finding with a failing test first.
+- [x] **Step 3: Ask the developer to try a real organization** and record the result in the PR: the token page link, a good token, one token on two organizations, an expired one, one without Build, Azure CLI in the right and in another tenant, and `doctor` afterwards. Write down the status Azure DevOps answers a bad token with; Task 1 covers 401, 302 and 203, because Microsoft's documentation doesn't say which. Until someone has tried, the PR says it is untested.
+- [x] **Step 4: Check the spec's success criteria** 1 to 5 for Azure DevOps, one by one, and every row of its failure table.
+- [x] **Step 5: Bump the version** to the next number not on `main`, with its changelog entry.
+- [x] **Step 6: Run** `PYTEST` on `test_packaging.py`, `test_feature_map.py`, `test_dev_guards.py` and every new file, then the gate, ruff and `bin/agentflow validate` (`0 warnings`).
+- [x] **Step 7: Commit** "Document connecting Azure DevOps in one step". Open the PR only when asked.

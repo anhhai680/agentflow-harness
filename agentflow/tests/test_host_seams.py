@@ -329,6 +329,7 @@ AZURE_CLIENT = {"ado_http", "ado_auth"}
 AZURE_CLIENT_IMPORTERS = {
     "doctor.py", "integrations_view.py", "forge_azure.py", "git_auth.py", "tracker_azure.py", "claims_boards.py",
     "intake.py",  # reads a work item; imports the client inside `_work_item` only (issue-160, Task 5)
+    "connect_azure.py", "doctor_azure.py",  # Connect's checks and the git row (connect-hosts H3)
 }
 # git_auth.py arrives with the push slice; claims_boards.py imports the client inside its actors (issue-160, Task 7)
 AZURE_CLIENT_REQUIRED = {"doctor.py", "integrations_view.py", "forge_azure.py", "tracker_azure.py", "claims_boards.py"}

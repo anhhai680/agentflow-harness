@@ -71,23 +71,16 @@ def buttons(node) -> list[dict]:
     return [n["p"] for n in elements(node) if n["tag"] == "button"]
 
 
-def test_set_up_opens_the_right_field():
-    cases = [(row("azure_devops", "off"), "azure_devops.enabled"),
-             (row("azure_devops", "no_connection"), "azure_devops.connections")]
-    for entry, want in cases:
-        assert js(PAGE, "setupTarget(args)", entry) == want, entry
-        node = draw(reply(entry))
-        assert [(a["href"], a["text"], a["aria-label"]) for a in anchors(node)] == \
-            [(f"#/settings/you/integrations?key={want}", "Set up", "Set up github.contoso.com / fabrikam")], entry
-        assert buttons(node) == [], entry
+def test_a_gitlab_row_says_what_to_set():
     for kind in ("gitlab", "gitlab_enterprise"):
         node = draw(reply(row(kind, "off")))
         assert f"GitLab: set {kind}.enabled and {kind}.connections in your user config" in texts(node)
         assert anchors(node) == [] and buttons(node) == [], kind
 
 
-def test_connect_is_offered_for_github_enterprise_and_an_unknown_kind():
+def test_connect_is_offered_for_github_enterprise_azure_devops_and_an_unknown_kind():
     for entry in (row(), row(state="no_connection"), row(state="unknown_host"),
+                  row("azure_devops", "off"), row("azure_devops", "no_connection"),
                   row("gitlab_enterprise", "unknown_host"), row(None, "unknown_host")):
         node = draw(reply(entry))
         assert [(b["text"], b["aria-label"], b["class"]) for b in buttons(node)] == \
