@@ -7,6 +7,25 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.121] - 2026-12-27
+
+### Added
+
+- `vuln.major_path` (`by_risk`, the default, or `full`): which major bumps of the vuln lane take the plan, the plan approval and the branch review. `triage.md` and the approval page name the path and why.
+- `gates.<name>.needs`: a gate that runs also runs the gates it needs, and theirs, before it. A needed gate whose last run is a reusable pass is not run again.
+- `gate_sets.lockfiles`: frozen installs that the vuln lane runs when a file matching a member's `inputs` changed, so a manifest and a lockfile that disagree are found before CI.
+- The vuln lane checks `pnpm-workspace.yaml` in each folder that has an npm target: a non-empty `resolutions` must hold every override of that file with the same value, and a target's override must be the target version. A fix may not add, remove or change another package's override there (a folder with a major target leaves that to the reviewer). `vuln.transitive_pin: "off"` turns the check off.
+- Three `doctor` rows against the CI workflows on the base branch: a tool version that differs from CI's, CI checks with no gate, and, in a pack with the vuln lane, a lockfile with no frozen install. They warn and never fail.
+- `init` gives a gate found in a subfolder with its own lockfile and no workspace above it `inputs`, and with the vuln lane it proposes the frozen-install gates it can in `gate_sets.lockfiles`.
+
+### Changed
+
+- Vuln lane: by default, a major bump of a development, transitive package whose versions parse takes the short path, with no plan, plan approval or branch review. It is still never auto-merged. Set `vuln.major_path: full` to send every major bump down the full path.
+- Vuln lane: a plan with more than one target has one task for all the patch and minor targets and one per major package. Run `agentflow validate --fix` if your pack overrides `vuln_plan.md`, `vuln_plan_review.md`, `vuln_patch.md` or `vuln_review.md`.
+- At the `affected` tier, a gate with `inputs` and no `affected` command is skipped when no changed file matches its `inputs`. A setup gate never is.
+- The `ci` step can start a fix when a check has failed and its log can be read, while other checks still run.
+- `init` names every CI job that runs tests (up to 10) in the commented `verify.ci_checks` line, not just one.
+
 ## [3.117] - 2026-12-26
 
 ### Added

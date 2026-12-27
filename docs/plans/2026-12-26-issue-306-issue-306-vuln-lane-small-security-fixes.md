@@ -763,10 +763,10 @@ def test_ready_early():
 - Modify: `pyproject.toml:7`, `agentflow/pack.py:27`, `CHANGELOG.md`, `agentflow/pack_fix.py` (only if the version moved on)
 - Test: `agentflow/tests/test_packaging.py` (run, not changed)
 
-- [ ] **Step 1: Pick the version.** The next minor past `main`: `3.118` while `main` is at `3.117` (`git show origin/main:pyproject.toml`). Set the same number in both files and in the `retired_in` of Task 7's entries. Leave the pack's `version:` alone.
-- [ ] **Step 2: Changelog.** Under `## [Unreleased]`: *Added* `vuln.major_path`, `gates.<name>.needs`, `gate_sets.lockfiles`, the check of `pnpm-workspace.yaml`, the three `doctor` rows, `init`'s new proposals. *Changed* the path of a development, transitive major; the grouped upgrade tasks; the skip by `inputs`; the early CI fix. Then rename the heading to `## [3.118] - <today>` and add a fresh, empty `## [Unreleased]` above it.
-- [ ] **Step 3: Run** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_pack_fix.py agentflow/tests/test_explain_golden.py --import-mode=prepend -q`. Expected: PASS.
-- [ ] **Step 4:** `bin/agentflow validate` prints "0 warnings"; `bin/agentflow explain vuln` still works; `git diff --stat origin/main -- agentflow/tests/fixtures/explain` prints nothing; then the gate step.
+- [x] **Step 1: Pick the version.** The next minor past `main`: `3.118` while `main` is at `3.117` (`git show origin/main:pyproject.toml`). Set the same number in both files and in the `retired_in` of Task 7's entries. Leave the pack's `version:` alone.
+- [x] **Step 2: Changelog.** Under `## [Unreleased]`: *Added* `vuln.major_path`, `gates.<name>.needs`, `gate_sets.lockfiles`, the check of `pnpm-workspace.yaml`, the three `doctor` rows, `init`'s new proposals. *Changed* the path of a development, transitive major; the grouped upgrade tasks; the skip by `inputs`; the early CI fix. Then rename the heading to `## [3.118] - <today>` and add a fresh, empty `## [Unreleased]` above it.
+- [x] **Step 3: Run** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_packaging.py agentflow/tests/test_pack_fix.py agentflow/tests/test_explain_golden.py --import-mode=prepend -q`. Expected: PASS.
+- [x] **Step 4:** `bin/agentflow validate` prints "0 warnings"; `bin/agentflow explain vuln` still works; `git diff --stat origin/main -- agentflow/tests/fixtures/explain` prints nothing; then the gate step.
 
 ## For a person, before the PR is marked ready
 

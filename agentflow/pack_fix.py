@@ -343,7 +343,7 @@ RETIRED: tuple[Retired, ...] = (
     Retired(
         id="vuln_plan-grouped-tasks",
         file="vuln_plan.md",
-        retired_in="3.118",
+        retired_in="3.121",
         detect="one upgrade task per target in place of Task 1",
         old="write one upgrade task per target in place of Task 1, leaving out the ones `triage.md` marks `Skip:`.",
         new=("write these upgrade tasks in place of Task 1: one task for all targets whose bump is patch or minor, "
@@ -354,7 +354,7 @@ RETIRED: tuple[Retired, ...] = (
     Retired(
         id="vuln_plan-left-out",
         file="vuln_plan.md",
-        retired_in="3.118",
+        retired_in="3.121",
         detect="Each task's text says: if",
         old=("Each task's text says: if `{run_dir}/targets.md` lists this target under `## Left out`, change nothing "
              "and finish as done."),
@@ -365,7 +365,7 @@ RETIRED: tuple[Retired, ...] = (
     Retired(
         id="vuln_plan-workspace-copy",
         file="vuln_plan.md",
-        retired_in="3.118",
+        retired_in="3.121",
         detect="no entry for a package that is not a target.",
         old="adds or changes no entry for a package that is not a target.",
         new=("adds or changes no entry for a package that is not a target, other than an unchanged copy of a "
@@ -374,7 +374,7 @@ RETIRED: tuple[Retired, ...] = (
     Retired(
         id="vuln_plan-pnpm-pin",
         file="vuln_plan.md",
-        retired_in="3.118",
+        retired_in="3.121",
         detect="pnpm 9–10 may mirror it there too",
         old=("npm and pnpm 11 only record `resolutions`, so there the task also adds the manager's own override at the "
              "same version (`overrides` for npm, `pnpm-workspace.yaml` for pnpm 11; pnpm 9–10 may mirror it there "
@@ -384,7 +384,7 @@ RETIRED: tuple[Retired, ...] = (
     Retired(
         id="vuln_plan_review-grouped-tasks",
         file="vuln_plan_review.md",
-        retired_in="3.118",
+        retired_in="3.121",
         detect="a target with no upgrade task",
         old=("look also for a target with no upgrade task, a skipped target that has one, and an upgrade task without "
              "this sentence: if `{run_dir}/targets.md` lists this target under `## Left out`, change nothing and finish "
@@ -398,7 +398,7 @@ RETIRED: tuple[Retired, ...] = (
     Retired(
         id="vuln_patch-workspace-copy",
         file="vuln_patch.md",
-        retired_in="3.118",
+        retired_in="3.121",
         detect="a target of this run, and do not lower or remove one",
         old="Add no entry for a package that is not a target of this run, and do not lower or remove one.",
         new=_PATCH_NO_OTHER_ENTRY_NOW,
@@ -406,7 +406,7 @@ RETIRED: tuple[Retired, ...] = (
     Retired(
         id="vuln_patch-pnpm-pin",
         file="vuln_patch.md",
-        retired_in="3.118",
+        retired_in="3.121",
         detect="Yarn and pnpm 9–10 apply it",
         old=("Yarn and pnpm 9–10 apply it. npm and pnpm 11 only record it, so there the parent upgrade, the lockfile "
              "refresh or the manager's own override at the same version clears the audit."),
@@ -418,7 +418,7 @@ RETIRED: tuple[Retired, ...] = (
     Retired(
         id="vuln_review-major-without-change",
         file="vuln_review.md",
-        retired_in="3.118",
+        retired_in="3.121",
         detect="with no code or test change is a finding.",
         old="A major bump with no code or test change is a finding.",
         new=("A major bump with no code or test change is a finding unless the summary shows, from the release notes, "
@@ -427,7 +427,7 @@ RETIRED: tuple[Retired, ...] = (
     Retired(
         id="vuln_review-workspace-copy",
         file="vuln_review.md",
-        retired_in="3.118",
+        retired_in="3.121",
         detect="a parent upgrade the triage named and an override",
         old=("The only other manifest changes beside it are a parent upgrade the triage named and an override of the "
              "same package at the same version, in `overrides` or `pnpm.overrides` of `package.json` (npm does not read "
@@ -440,7 +440,7 @@ RETIRED: tuple[Retired, ...] = (
     Retired(
         id="vuln_review-reads-workspace-file",
         file="vuln_review.md",
-        retired_in="3.118",
+        retired_in="3.121",
         detect="The runner does not read `pnpm-workspace.yaml`",
         old="The runner does not read `pnpm-workspace.yaml`, so check the version there yourself.",
         new=("The runner compares that file's `overrides` with `resolutions` unless `vuln.transitive_pin` is `off`. "

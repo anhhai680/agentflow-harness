@@ -347,7 +347,7 @@ OLD_VULN_SENTENCES = [  # (entry id, engine prompt, the sentence it shipped befo
 @pytest.mark.parametrize("entry_id, name, old", OLD_VULN_SENTENCES, ids=[s[0] for s in OLD_VULN_SENTENCES])
 def test_the_vuln_batch_sentences_are_retired(pack_repo_python, entry_id, name, old):
     entry = next(e for e in pack_fix.RETIRED if e.id == entry_id)
-    assert (entry.file, entry.retired_in, entry.old) == (name, "3.118", old)
+    assert (entry.file, entry.retired_in, entry.old) == (name, "3.121", old)
     assert entry.new and entry.new in engine(name)
     put(pack_repo_python, name, engine(name).replace(entry.new, old) + "\nPack rule.\n")
     got = found(pack_repo_python)
