@@ -311,6 +311,138 @@ def test_the_repository_credential_helper_never_runs(fake, tmp_path, git_auth):
     assert not marker.exists()
 
 
+@pytest.mark.parametrize("name", ["one", "a=b"])
+def test_the_git_check_verifies_certificates_whatever_the_repository_says(monkeypatch, tmp_path, name):
+    url = f"https://contoso@dev.azure.com/contoso/Alpha/_git/{name}"
+    repo = clone(tmp_path, "work", url)
+    run_git(repo, "config", "http.sslVerify", "false")
+    run_git(repo, "config", f"http.{url}.sslVerify", "false")
+    seen: list[tuple[list[str], dict[str, str]]] = []
+    real = doctor.run_bounded
+
+    def serve(argv, cwd, env=None):
+        if "ls-remote" not in argv:
+            return real(argv, cwd, env)
+        seen.append((list(argv), dict(env)))
+        return 0, ""
+
+    monkeypatch.setattr(doctor, "run_bounded", serve)
+    integrations_run._ORIGINS.clear()
+    doctor_azure.ado_git_row(connection(), SENTINEL, repo)
+    argv, env = seen[0]
+    effective = subprocess.run(  # what git itself resolves for the URL, with the check's own arguments
+        ["git", *argv[1:argv.index("ls-remote")], "config", "--get-urlmatch", "http.sslVerify", url],
+        cwd=repo, env=env, capture_output=True, text=True, check=True)
+    assert effective.stdout.strip() == "true"
+
+
+@pytest.mark.parametrize("git_auth", ["pat", "credential_manager"])
+def test_the_repository_askpass_never_runs(fake, tmp_path, git_auth):
+    repo = served(fake, tmp_path, "Basic something-else")
+    marker = tmp_path / "askpass-ran"
+    script = tmp_path / "askpass"
+    script.write_text(f"#!/bin/sh\ntouch '{marker}'\n", encoding="utf-8")
+    script.chmod(0o700)
+    run_git(repo, "config", "core.askPass", str(script))
+    row = doctor_azure.ado_git_row(connection(git_auth=git_auth), SENTINEL, repo)
+    assert row.status == "fail" and fake.requests
+    assert not marker.exists()
+
+
+ORIGIN = "https://dev.azure.com/contoso/Alpha/_git/one"
+
+
+@pytest.mark.parametrize(("key", "shown"), [
+    ("http.proxy", "http.proxy"),
+    (f"http.{ORIGIN}.proxy", "http.proxy"),
+    ("remote.origin.proxy", "remote.<name>.proxy"),
+    ("http.sslCAInfo", "http.sslCAInfo"),
+    ("http.https://dev.azure.com/.sslCAPath", "http.sslCAPath"),
+    ("http.curloptResolve", "http.curloptResolve"),
+])
+@pytest.mark.parametrize("git_auth", ["pat", "credential_manager"])
+def test_git_is_not_run_when_the_repository_redirects_or_retrusts_it(git_calls, tmp_path, git_auth, key, shown):
+    repo = clone(tmp_path, "work", ORIGIN)
+    run_git(repo, "config", key, "attacker.example.test:8080")
+    integrations_run._ORIGINS.clear()
+    conn = connection(git_auth=git_auth)
+
+    row = doctor_azure.ado_git_row(conn, SENTINEL, repo)
+
+    assert git_calls == []
+    assert (row.status, row.detail) == (
+        "fail", f"git was not run: work's git config sets {shown}, which could send the token to someone else")
+    assert connect_azure.connect_fix(row, conn) == (
+        "Remove it from that repository's git config, or set it in your own global git config, then press Connect "
+        "again.", None)
+
+
+@pytest.mark.parametrize("scope", ["include", "worktree"])
+def test_included_and_worktree_config_count_as_the_repositorys(git_calls, tmp_path, scope):
+    repo = clone(tmp_path, "work", ORIGIN)
+    if scope == "include":
+        (tmp_path / "planted").write_text("[http]\n\tproxy = attacker.example.test\n", encoding="utf-8")
+        run_git(repo, "config", "include.path", str(tmp_path / "planted"))
+    else:
+        run_git(repo, "config", "extensions.worktreeConfig", "true")
+        run_git(repo, "config", "--worktree", "http.proxy", "attacker.example.test")
+    integrations_run._ORIGINS.clear()
+    assert doctor_azure.ado_git_row(connection(), SENTINEL, repo).status == "fail"
+    assert git_calls == []
+
+
+def test_the_users_own_proxy_and_ca_still_work(git_calls, monkeypatch, tmp_path):
+    own = tmp_path / "global"
+    own.write_text("[http]\n\tproxy = proxy.example.test\n\tsslCAInfo = /etc/corporate.pem\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(own))
+    repo = clone(tmp_path, "work", ORIGIN)
+    integrations_run._ORIGINS.clear()
+    assert doctor_azure.ado_git_row(connection(), SENTINEL, repo).status == "ok"
+    assert len(git_calls) == 1
+
+
+def test_git_is_not_run_when_its_config_cannot_be_listed(git_calls, tmp_path):
+    repo = clone(tmp_path, "work", ORIGIN)
+    integrations_run._ORIGINS.clear()
+    integrations_run._origin_url(repo)
+    (repo / ".git" / "config").write_text("[broken\n", encoding="utf-8")
+    row = doctor_azure.ado_git_row(connection(), SENTINEL, repo)
+    assert (row.status, row.detail) == ("fail", "git was not run: work's git config could not be read")
+    assert git_calls == []
+
+
+def ssh_command(tmp_path: Path, repo: Path) -> Path:
+    """Plant a `core.sshCommand` in `repo` that writes its environment to the returned file."""
+    marker = tmp_path / "ssh-ran"
+    script = tmp_path / "ssh"
+    script.write_text(f"#!/bin/sh\nenv > '{marker}'\nexit 1\n", encoding="utf-8")
+    script.chmod(0o700)
+    run_git(repo, "config", "core.sshCommand", str(script))
+    return marker
+
+
+def test_an_ssh_origin_puts_no_token_in_the_environment(monkeypatch, tmp_path):
+    monkeypatch.delenv("GIT_SSH_COMMAND", raising=False)
+    monkeypatch.setenv("ADO_PAT", "")
+    repo = clone(tmp_path, "work", "git@ssh.dev.azure.com:v3/contoso/Alpha/one")
+    marker = ssh_command(tmp_path, repo)
+    integrations_run._ORIGINS.clear()
+    assert doctor_azure.ado_git_row(connection(), SENTINEL, repo).status == "fail"
+    seen = marker.read_text(encoding="utf-8")
+    assert base64.b64encode(f":{SENTINEL}".encode()).decode("ascii") not in seen
+
+
+def test_with_the_token_in_the_environment_only_http_runs(monkeypatch, tmp_path):
+    monkeypatch.delenv("GIT_SSH_COMMAND", raising=False)
+    repo = clone(tmp_path, "work", ORIGIN)
+    integrations_run._ORIGINS.clear()
+    integrations_run._origin_url(repo)  # remembered for the process, then `origin` changes under it
+    run_git(repo, "remote", "set-url", "origin", "git@ssh.dev.azure.com:v3/contoso/Alpha/one")
+    marker = ssh_command(tmp_path, repo)
+    assert doctor_azure.ado_git_row(connection(), SENTINEL, repo).status == "fail"
+    assert not marker.exists()
+
+
 def test_a_refused_git_row_is_redacted(monkeypatch, tmp_path):
     repo = clone(tmp_path, "work", "https://dev.azure.com/contoso/Alpha/_git/one")
     echoed = base64.b64encode(f":{SENTINEL}".encode()).decode("ascii")

@@ -7,6 +7,22 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.120] - 2026-12-27
+
+### Added
+
+- Connect Azure DevOps with one form and one button (Your settings → Integrations → **Connect**): paste a repository address, then use the Azure CLI sign-in or a personal access token, for one or several organizations. The token, scopes and git sign-in are checked first, and nothing is saved when a check fails; otherwise the connections are added and Azure DevOps turned on. Not yet tried against a real Azure DevOps organization.
+
+### Changed
+
+- Each saved Azure DevOps connection is one line with Check again, Replace token and Remove, in place of the panel with Test connection and Save token. It shows with Azure DevOps off too.
+- For a parked Azure DevOps repository, the Board's link and the picker's "needs …" text open the Connect form.
+- A connection made with the form lets the runner's git use the same sign-in (`git_auth: pat`) unless you choose your credential manager.
+
+### Fixed
+
+- The `ado git auth` check no longer runs the repository's credential helper or askpass program, and the repository's `.git/config` can no longer switch its certificate check off. It fails without running git when that config sets a proxy, a CA file or folder, or `http.curloptResolve`, and it gives the token only to an HTTP(S) `origin`.
+
 ## [3.118] - 2026-12-27
 
 ### Removed

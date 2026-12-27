@@ -87,6 +87,9 @@ def connect_fix(row: Check, conn: Connection, *, others_ok: bool = False) -> tup
         if detail == ado_http.MESSAGES["not_found"]:
             return f"You can't see {project} or its repository. Ask a project administrator for access.", None
     if row.name == "ado git auth":
+        if detail.startswith(doctor_azure.NOT_RUN):
+            return ("Remove it from that repository's git config, or set it in your own global git config, then press "
+                    "Connect again.", None)
         if az:
             return ("Azure DevOps accepted your sign-in but git did not. Check that your account can read this "
                     "repository, or let your git credential manager sign in, under Advanced.", None)

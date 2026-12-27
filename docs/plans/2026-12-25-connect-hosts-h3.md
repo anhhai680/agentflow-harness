@@ -220,10 +220,10 @@ What it does:
 
 **Files:** Modify `docs/agentflow-playbook.md` (§12, §19 parts 1 to 4, 11 and 12), `docs/feature-map.md`, `docs/specs/agentflow-azure-devops-proposal.md` (§0, D24: point to this spec), `docs/specs/agentflow-connect-hosts.md` (`Status: done` once H1 to H3 are on `main`), the prototype (the Azure DevOps ticks and "Leave out"), `ARCHITECTURES.md` (§5), `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py`.
 
-- [ ] **Step 1: Write the docs.** §19 starts with the form; setup by hand stays for machines with no browser. Part 12 no longer says that moving to `az_cli` leaves the old token behind. Name the January 27, 2027 date where §19 speaks of tokens.
-- [ ] **Step 2: Review the branch** with the `security-auditor` agent. Ask about: where each token can travel, a hostile `origin` or `.git/config` during the git check, undo when two connections share a token, `az` started by a request, and what loads while Azure DevOps is off. Fix each finding with a failing test first.
-- [ ] **Step 3: Ask the developer to try a real organization** and record the result in the PR: the token page link, a good token, one token on two organizations, an expired one, one without Build, Azure CLI in the right and in another tenant, and `doctor` afterwards. Write down the status Azure DevOps answers a bad token with; Task 1 covers 401, 302 and 203, because Microsoft's documentation doesn't say which. Until someone has tried, the PR says it is untested.
-- [ ] **Step 4: Check the spec's success criteria** 1 to 5 for Azure DevOps, one by one, and every row of its failure table.
-- [ ] **Step 5: Bump the version** to the next number not on `main`, with its changelog entry.
-- [ ] **Step 6: Run** `PYTEST` on `test_packaging.py`, `test_feature_map.py`, `test_dev_guards.py` and every new file, then the gate, ruff and `bin/agentflow validate` (`0 warnings`).
-- [ ] **Step 7: Commit** "Document connecting Azure DevOps in one step". Open the PR only when asked.
+- [x] **Step 1: Write the docs.** §19 starts with the form; setup by hand stays for machines with no browser. Part 12 no longer says that moving to `az_cli` leaves the old token behind. Name the January 27, 2027 date where §19 speaks of tokens.
+- [x] **Step 2: Review the branch** with the `security-auditor` agent. Ask about: where each token can travel, a hostile `origin` or `.git/config` during the git check, undo when two connections share a token, `az` started by a request, and what loads while Azure DevOps is off. Fix each finding with a failing test first.
+- [x] **Step 3: Ask the developer to try a real organization** and record the result in the PR: the token page link, a good token, one token on two organizations, an expired one, one without Build, Azure CLI in the right and in another tenant, and `doctor` afterwards. Write down the status Azure DevOps answers a bad token with; Task 1 covers 401, 302 and 203, because Microsoft's documentation doesn't say which. Until someone has tried, the PR says it is untested.
+- [x] **Step 4: Check the spec's success criteria** 1 to 5 for Azure DevOps, one by one, and every row of its failure table.
+- [x] **Step 5: Bump the version** to the next number not on `main`, with its changelog entry.
+- [x] **Step 6: Run** `PYTEST` on `test_packaging.py`, `test_feature_map.py`, `test_dev_guards.py` and every new file, then the gate, ruff and `bin/agentflow validate` (`0 warnings`).
+- [x] **Step 7: Commit** "Document connecting Azure DevOps in one step". Open the PR only when asked.

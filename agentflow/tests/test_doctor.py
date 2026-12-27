@@ -915,8 +915,8 @@ def ado(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     def serve(argv, cwd, env=None):
         seen.append((list(argv), env))
-        if argv[-3:] == ["ls-remote", "origin", "HEAD"]:
-            argv = [*argv[:-2], fake.git_remote, argv[-1]]
+        if argv[-3:] == ["ls-remote", "origin", "HEAD"]:  # to a local path, a transport the check itself refuses
+            argv, env = [*argv[:-2], fake.git_remote, argv[-1]], {**env, "GIT_ALLOW_PROTOCOL": "https:http:file"}
         return real(argv, cwd, env)
 
     monkeypatch.setattr(doctor, "run_bounded", serve)
