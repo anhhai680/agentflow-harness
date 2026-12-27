@@ -44,6 +44,9 @@ when it declares `inputs` and no changed file matches them, unless it is a `setu
 `affected`, and one that would take more than `MAX_AFFECTED_PATHS` paths or render a command over
 `MAX_AFFECTED_COMMAND_BYTES`, runs its whole `run`, as an ordinary full-tier result; so does one whose `{paths}` is not
 its own unquoted word (`validate` refuses that).
+
+Needs: a gate that runs also runs the gates it `needs`, and theirs, each once and before it, with their own `run` at the
+full tier, also outside the asked set (`gate_select.choose`).
 """
 
 from __future__ import annotations
@@ -60,7 +63,7 @@ import re
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
@@ -73,7 +76,9 @@ from agentflow.gate_select import MAX_AFFECTED_COMMAND_BYTES as MAX_AFFECTED_COM
 from agentflow.gate_select import MAX_AFFECTED_PATHS as MAX_AFFECTED_PATHS
 from agentflow.gate_select import _render_affected as _render_affected
 from agentflow.gate_select import affected_gate as affected_gate
-from agentflow.gate_select import tiered
+from agentflow.gate_select import carried_trees as carried_trees
+from agentflow.gate_select import choose, needed, order, settled_needs
+from agentflow.gate_select import reusable_passes as reusable_passes
 from agentflow.guards import HARDENED, path_matches, snapshot
 
 if TYPE_CHECKING:
@@ -475,7 +480,7 @@ def _collect(futures: list[Future]) -> None:
 def run_gates(cfg: Config, names: str | list[str], cwd: Path, log_dir: Path, *,
               env_base: Mapping[str, str] | None = None, tier: str = "full",
               changed: Sequence[str] = (), on_start: Callable[[GateStart], None] | None = None,
-              run_id: str | None = None) -> list[GateResult]:
+              run_id: str | None = None, settled: Collection[str] = ()) -> list[GateResult]:
     """Run gates (all of them, even after a failure) with `cwd` as the worktree root.
 
     A `str` names a `gate_sets` entry. Each gate's full output goes to `<log_dir>/<gate>.log`
@@ -485,7 +490,8 @@ def run_gates(cfg: Config, names: str | list[str], cwd: Path, log_dir: Path, *,
 
     The gates with no `group` form one group of their own. One group runs in set order, in this thread. With
     several, each group runs in its own thread (in set order inside it). A gate with a `resource` holds that name's
-    lock (`resource_lock`, across runs) while its command runs, on either path. The results are in set order. Leaving
+    lock (`resource_lock`, across runs) while its command runs, on either path. A gate that runs brings the gates it
+    needs, except those in `settled`; "set order" here, and the results, are `choose`'s: needed gates first. Leaving
     early (an exception, Ctrl-C) kills every gate's process group, whichever thread started it.
 
     At `tier="affected"` a gate with `affected` runs that command on the paths of `changed` it takes (`tiered`), and
@@ -507,7 +513,7 @@ def run_gates(cfg: Config, names: str | list[str], cwd: Path, log_dir: Path, *,
     turn = run_cap.current()
     phase = (turn.run.state.get("phase") if turn is not None else None) or "run"
     with run_cap.working(f"{phase}/{run_cap.CAP_STEP}", stop_on_halt=False):  # a pause ends the wait: the set runs
-        return _run_resolved(cfg, gates, cwd, log_dir, env_base, tier, changed, on_start, run_id)
+        return _run_resolved(cfg, gates, cwd, log_dir, env_base, tier, changed, on_start, run_id, settled)
 
 
 def _repo_id(cwd: Path) -> str:
@@ -520,13 +526,13 @@ def _repo_id(cwd: Path) -> str:
 
 def _run_resolved(cfg: Config, gates: list[Gate], cwd: Path, log_dir: Path, env_base: Mapping[str, str], tier: str,
                   changed: Sequence[str], on_start: Callable[[GateStart], None] | None = None,
-                  run_id: str | None = None) -> list[GateResult]:
+                  run_id: str | None = None, settled: Collection[str] = ()) -> list[GateResult]:
     """`run_gates`' work on the gates its names resolved to."""
-    setup = setup_gate_names(cfg)
-    choices = [tiered(g, tier, changed, cwd, setup=g.name in setup) for g in gates]
+    choices = choose([g.name for g in gates], cfg.gates, tier, changed, cwd, setup=setup_gate_names(cfg),
+                     settled=settled)
     groups: dict[str | None, list[int]] = {}
-    for i, gate in enumerate(gates):
-        groups.setdefault(gate.group, []).append(i)
+    for i, choice in enumerate(choices):
+        groups.setdefault(choice.gate.group, []).append(i)
 
     repo = _repo_id(cwd) if any(not c.skip and c.tier == "full" for c in choices) else ""
 
@@ -556,7 +562,7 @@ def _run_resolved(cfg: Config, gates: list[Gate], cwd: Path, log_dir: Path, env_
         return replace(result, tier=job_tier, waited_s=round(waited, 3))
 
     if len(groups) <= 1:  # no `group` anywhere, or all in one: today's plain loop
-        return [run(i) for i in range(len(gates))]
+        return [run(i) for i in range(len(choices))]
     live = _Live()
     results: dict[int, GateResult] = {}
 
@@ -575,7 +581,7 @@ def _run_resolved(cfg: Config, gates: list[Gate], cwd: Path, log_dir: Path, env_
     finally:
         live.kill_all()  # whatever still runs (an interrupt, a crashed thread), every group's
         pool.shutdown(wait=True)
-    return [results[i] for i in range(len(gates))]
+    return [results[i] for i in range(len(choices))]
 
 
 def setup_gate_names(cfg: Config) -> set[str]:
@@ -584,56 +590,6 @@ def setup_gate_names(cfg: Config) -> set[str]:
         return {g.name for g in _resolve(cfg, "setup")} if "setup" in cfg.gate_sets else set()
     except KeyError:
         return set()
-
-
-def carried_trees(events: list[dict], tree: str | None) -> frozenset[str]:
-    """The trees whose gate results count for `tree`: `tree` itself, plus the `before_tree` of every `backlog_updated`
-    event with `change: "done"` whose `tree` is already in the set, followed to a fixpoint. Empty for no `tree`.
-
-    Pure. The runner's `status: done` commit (`backlog_writes.mark_done`, in `finish`) changes one line of the backlog
-    file and nothing a gate checks, so gate evidence carries across it. No other change carries: every other runner
-    write to the backlog file happens before `verify`."""
-    if not tree:
-        return frozenset()
-    edges = [(str(e["before_tree"]), str(e["tree"])) for e in events
-             if e.get("type") == "backlog_updated" and e.get("change") == "done" and e.get("before_tree") and e.get("tree")]
-    found = {tree}
-    grew = True
-    while grew:
-        grew = False
-        for before, after in edges:
-            if after in found and before not in found:
-                found.add(before)
-                grew = True
-    return frozenset(found)
-
-
-def reusable_passes(events: list[dict], gates: list[Gate], tree: str | None, digests: Mapping[str, str],
-                    never: set[str] | frozenset[str] = frozenset(),
-                    hashes: Mapping[str, str] | None = None) -> dict[str, dict]:
-    """Gate name -> the latest `gate_result` that passed (not skipped) on `tree` (or on a tree whose evidence carries
-    to it, `carried_trees`) with the digest in `digests`, or, for a gate in `hashes` (its input hash on `tree`), whose
-    `input_hash` equals that one, on whatever tree.
-
-    Pure. A gate in `never`, an event with no `tree` or no `cmd` (older runs), a failure, a skip and an affected-tier
-    result (`tier: "affected"`: it checked only the paths a step changed) never count."""
-    if not tree:
-        return {}
-    wanted = {g.name for g in gates if g.name not in never and g.name in digests}
-    hashes = hashes or {}
-    trees = carried_trees(events, tree)
-    found: dict[str, dict] = {}
-    for e in events:
-        if e.get("type") != "gate_result" or not e.get("passed") or e.get("skipped") or e.get("tier") == "affected":
-            continue
-        name = e.get("gate")
-        if name not in wanted:
-            continue
-        same_tree = e.get("tree") in trees and e.get("cmd") and e.get("cmd") == digests[name]
-        same_inputs = bool(e.get("input_hash")) and e.get("input_hash") == hashes.get(name)
-        if same_tree or same_inputs:
-            found[name] = e
-    return found
 
 
 def run_gates_reusing(cfg: Config, run: Run, key: str, names: str | list[str], cwd: Path, log_dir: Path,
@@ -650,24 +606,30 @@ def run_gates_reusing(cfg: Config, run: Run, key: str, names: str | list[str], c
 
     `tier` and `changed` go to `run_gates` for the gates not reused. Reuse comes first at either tier, and only a
     full-tier pass is ever reused; an affected-tier result carries no `input_hash`, so nothing takes it for the
-    gate's whole check."""
-    gates = _resolve(cfg, names)
+    gate's whole check.
+
+    A gate that a running gate needs has its result here too, and is reused only when its last real run is
+    that reusable pass (`settled_needs`); a reused gate calls for none."""
+    asked = [g.name for g in _resolve(cfg, names)]
+    gates = [cfg.gates[name] for name in order(asked, cfg.gates)]  # with every gate they may pull in
     env = cfg.defaults.env
     digests = {g.name: command_digest(g, env) for g in gates}
     hashes = input_hashes(cfg, gates, cwd, tree) if tree else {}
     events = run.events.read()
     reused = reusable_passes(events, gates, tree, digests, setup_gate_names(cfg), hashes)
     trees = carried_trees(events, tree)
-    fresh = iter(run_gates(cfg, [g.name for g in gates if g.name not in reused], cwd, log_dir, tier=tier,
-                           changed=changed, on_start=started_emitter(run, key), run_id=run.id)
-                 if len(reused) < len(gates) else [])
+    fresh = {r.name: r for r in run_gates(
+        cfg, [name for name in asked if name not in reused], cwd, log_dir, tier=tier, changed=changed,
+        on_start=started_emitter(run, key), run_id=run.id, settled=settled_needs(events, reused))}
+    pulled = needed([name for name, r in fresh.items() if not r.skipped], cfg.gates, Path(cwd))
+    reused = {name: e for name, e in reused.items() if name not in fresh and (name in asked or name in pulled)}
     results: list[GateResult] = []
     for g in gates:
-        e = reused.get(g.name)
-        if e is None:
-            result = next(fresh)
+        if (result := fresh.get(g.name)) is not None:
             full = result.tier != "affected"
             results.append(replace(result, input_hash=hashes[g.name]) if full and g.name in hashes else result)
+            continue
+        if (e := reused.get(g.name)) is None:  # nothing that ran needs it
             continue
         log = Path(e["log"]) if e.get("log") else None
         results.append(GateResult(g.name, True, False, f"reused: passed on this tree in {e.get('key')}", log, "",

@@ -1,4 +1,5 @@
-"""What a gate runs at a step's tier (`gates.py` runs it), and the order `needs` puts gates in.
+"""What a gate runs at a step's tier (`gates.py` runs it), the gates it pulls in through `needs` and the order that
+puts them in, and which earlier pass stands for a run.
 
 At `tier="affected"` a gate with an `affected` command runs it on the paths the step changed that its globs take, is
 skipped when there is none, and otherwise runs its whole `run`. One without it is skipped when it declares `inputs` and
@@ -8,7 +9,7 @@ from __future__ import annotations
 import posixpath
 import re
 import shlex
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -160,3 +161,89 @@ def tiered(gate: Gate, tier: str, changed: Sequence[str], cwd: Path, *, setup: b
     if len(run.encode("utf-8", "surrogateescape")) > MAX_AFFECTED_COMMAND_BYTES:
         return Choice(gate, "full")
     return Choice(replace(gate, run=run), "affected")
+
+
+def needed(names: Sequence[str], gates: Mapping[str, Gate], cwd: Path) -> set[str]:
+    """The gates that running `names` calls for: what each of them needs, and theirs. A gate whose `when_exists` target is
+    missing in `cwd` is skipped, so it calls for nothing."""
+    found: set[str] = set()
+    queue = list(names)
+    while queue:
+        gate = gates[queue.pop()]
+        if gate.when_exists and not (cwd / gate.when_exists).exists():
+            continue
+        for need in gate.needs:
+            if need in gates and need not in found:
+                found.add(need)
+                queue.append(need)
+    return found
+
+
+def choose(names: Sequence[str], gates: Mapping[str, Gate], tier: str, changed: Sequence[str], cwd: Path, *,
+           setup: Collection[str] = (), settled: Collection[str] = ()) -> list[Choice]:
+    """What runs for the asked gates `names` and for the ones they pull in, each once, in `order`: `tiered`'s choice for
+    an asked gate, and the gate's own `run` at the full tier for one that a gate that runs needs (`needed`), whatever
+    `tiered` said of it. A gate of `settled` is never pulled in (what it needs still is); asked for, it runs as ever."""
+    chosen = {name: tiered(gates[name], tier, changed, cwd, setup=name in setup) for name in names}
+    for name in needed([name for name, choice in chosen.items() if not choice.skip], gates, cwd):
+        if name not in settled:
+            chosen[name] = Choice(gates[name], "full")
+    return [chosen[name] for name in order(names, gates) if name in chosen]
+
+
+def carried_trees(events: list[dict], tree: str | None) -> frozenset[str]:
+    """The trees whose gate results count for `tree`: `tree` itself, plus the `before_tree` of every `backlog_updated`
+    event with `change: "done"` whose `tree` is already in the set, followed to a fixpoint. Empty for no `tree`.
+
+    Pure. The runner's `status: done` commit (`backlog_writes.mark_done`, in `finish`) changes one line of the backlog
+    file and nothing a gate checks, so gate evidence carries across it. No other change carries: every other runner
+    write to the backlog file happens before `verify`."""
+    if not tree:
+        return frozenset()
+    edges = [(str(e["before_tree"]), str(e["tree"])) for e in events
+             if e.get("type") == "backlog_updated" and e.get("change") == "done" and e.get("before_tree") and e.get("tree")]
+    found = {tree}
+    grew = True
+    while grew:
+        grew = False
+        for before, after in edges:
+            if after in found and before not in found:
+                found.add(before)
+                grew = True
+    return frozenset(found)
+
+
+def reusable_passes(events: list[dict], gates: list[Gate], tree: str | None, digests: Mapping[str, str],
+                    never: set[str] | frozenset[str] = frozenset(),
+                    hashes: Mapping[str, str] | None = None) -> dict[str, dict]:
+    """Gate name -> the latest `gate_result` that passed (not skipped) on `tree` (or on a tree whose evidence carries
+    to it, `carried_trees`) with the digest in `digests`, or, for a gate in `hashes` (its input hash on `tree`), whose
+    `input_hash` equals that one, on whatever tree.
+
+    Pure. A gate in `never`, an event with no `tree` or no `cmd` (older runs), a failure, a skip and an affected-tier
+    result (`tier: "affected"`: it checked only the paths a step changed) never count."""
+    if not tree:
+        return {}
+    wanted = {g.name for g in gates if g.name not in never and g.name in digests}
+    hashes = hashes or {}
+    trees = carried_trees(events, tree)
+    found: dict[str, dict] = {}
+    for e in events:
+        if e.get("type") != "gate_result" or not e.get("passed") or e.get("skipped") or e.get("tier") == "affected":
+            continue
+        name = e.get("gate")
+        if name not in wanted:
+            continue
+        same_tree = e.get("tree") in trees and e.get("cmd") and e.get("cmd") == digests[name]
+        same_inputs = bool(e.get("input_hash")) and e.get("input_hash") == hashes.get(name)
+        if same_tree or same_inputs:
+            found[name] = e
+    return found
+
+
+def settled_needs(events: list[dict], reused: Mapping[str, dict]) -> set[str]:
+    """The gates of `reused` (`reusable_passes` of the same `events`) that a needed gate may stand on: the reusable pass
+    is the gate's last `gate_result` that wasn't skipped. Any later run, a failure or a pass on another tree or of the
+    affected tier, may have left other output behind, so the gate runs again."""
+    last = {e.get("gate"): e for e in events if e.get("type") == "gate_result" and not e.get("skipped")}
+    return {name for name, e in reused.items() if last.get(name) is e}

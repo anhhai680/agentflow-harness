@@ -483,7 +483,7 @@ def test_a_ci_fix_adds_what_the_step_changed():
 - Produces: `gate_select.choose(names, gates, tier, changed, cwd, *, setup: Collection[str] = (), settled: Collection[str] = ()) -> list[Choice]`. It returns the asked gates and the ones they pull in, in `order`. `settled` names needed gates that must not run again.
 - Changes: `run_gates(..., settled: Collection[str] = ())`. Results come in `choose` order, so a single asked gate is last.
 
-- [ ] **Step 1: Write the failing tests**, on gates that append their name to a file:
+- [x] **Step 1: Write the failing tests**, on gates that append their name to a file:
 
 | Test | Expected |
 |---|---|
@@ -498,10 +498,10 @@ def test_a_ci_fix_adds_what_the_step_changed():
 | `test_the_sync_baseline_ignores_a_need` | a failing `build` in the sync lane's baseline of `types`: only `types` is compared |
 | `test_a_single_gate_result_is_the_asked_one` | the probe of a vuln run needs `build`: the verdict reads the probe's output |
 
-- [ ] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gate_needs.py --import-mode=prepend -q`. Expected: FAIL, `build` never runs.
-- [ ] **Step 3: Implement.** In `choose`, decide the asked gates first. Then add the needs of every gate that runs, until nothing is added: a needed gate becomes `Choice(gate, "full")`, even when it was asked for and would be skipped or use `affected`. In `run_gates_reusing`, take digests and hashes over the closure, and reuse a needed gate only when `reusable_passes` has it **and** its last `gate_result` that wasn't skipped is a pass. Hand those names to `run_gates` as `settled`, and match its results by name rather than with `next(fresh)`. The three callers that unpack one result (`vuln.py`, `init.py` twice) take the last one, and `sync_lane.py:370` keeps only the result whose name it asked for. The other callers read every result and stay as they are. Every needed gate that ran gets its own `gate_result`.
-- [ ] **Step 4: Run them again with** `agentflow/tests/test_gates.py agentflow/tests/test_gate_live.py agentflow/tests/test_vuln_lane.py agentflow/tests/test_verify_ci.py`, then `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_init.py --import-mode=prepend -q -k baseline`. Expected: PASS.
-- [ ] **Step 5: The gate step.**
+- [x] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_gate_needs.py --import-mode=prepend -q`. Expected: FAIL, `build` never runs.
+- [x] **Step 3: Implement.** In `choose`, decide the asked gates first. Then add the needs of every gate that runs, until nothing is added: a needed gate becomes `Choice(gate, "full")`, even when it was asked for and would be skipped or use `affected`. In `run_gates_reusing`, take digests and hashes over the closure, and reuse a needed gate only when `reusable_passes` has it **and** its last `gate_result` that wasn't skipped is a pass. Hand those names to `run_gates` as `settled`, and match its results by name rather than with `next(fresh)`. The three callers that unpack one result (`vuln.py`, `init.py` twice) take the last one, and `sync_lane.py:370` keeps only the result whose name it asked for. The other callers read every result and stay as they are. Every needed gate that ran gets its own `gate_result`.
+- [x] **Step 4: Run them again with** `agentflow/tests/test_gates.py agentflow/tests/test_gate_live.py agentflow/tests/test_vuln_lane.py agentflow/tests/test_verify_ci.py`, then `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_init.py --import-mode=prepend -q -k baseline`. Expected: PASS.
+- [x] **Step 5: The gate step.**
 
 ---
 

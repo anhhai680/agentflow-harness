@@ -481,7 +481,7 @@ def _run_all(cfg: Config, setup: list[Gate], checks: list[Gate], worktree: Path,
         if absent is not None:
             rows.append(BaselineRow(gate.name, gate.run, "not run", 0.0, f"`{absent}` is not on PATH"))
         else:
-            (result,) = run_gates(cfg, [gate.name], worktree, logs, env_base=env)
+            result = run_gates(cfg, [gate.name], worktree, logs, env_base=env)[-1]  # after what it needs
             if result.passed or result.skipped:
                 rows.append(_row(gate, result))
                 continue
@@ -492,7 +492,7 @@ def _run_all(cfg: Config, setup: list[Gate], checks: list[Gate], worktree: Path,
         if absent is not None:
             rows.append(BaselineRow(gate.name, gate.run, "not run", 0.0, f"`{absent}` is not on PATH"))
             continue
-        (result,) = run_gates(cfg, [gate.name], worktree, logs, env_base=env)
+        result = run_gates(cfg, [gate.name], worktree, logs, env_base=env)[-1]
         rows.append(_row(gate, result))
     return rows
 
