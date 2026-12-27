@@ -63,7 +63,7 @@ class Dash:
 
     def request(self, method: str, path: str, body: bytes | dict | None = None, headers: dict | None = None,
                 token: str | None = TOKEN) -> tuple[int, dict, bytes]:
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)  # only stops a hang; CI can be 5x slower
         sent = dict(headers or {})
         if token is not None and "X-Agentflow-Token" not in sent:
             sent["X-Agentflow-Token"] = token
