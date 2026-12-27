@@ -286,3 +286,251 @@ def test_the_token_field_is_empty_after_success_and_after_closing():
       nodes.connect.close();
       return [afterSuccess, second.value];""", answers=[OK])
     assert got == ["", ""]
+
+
+# ---- the saved connections: one line each (section 5)
+
+KINDS = ["gitlab", "gitlab_enterprise"]
+LABELS = {"gitlab": "GitLab", "gitlab_enterprise": "GitLab Enterprise"}
+HOSTS = {"gitlab": "gitlab.com", "gitlab_enterprise": "gitlab.example.org"}
+PATH = "fabrikam/team"
+ROUTES = "/api/user-config/gitlab/"
+ADD = "+ Connect another host"
+HAND = "agentflow can't read this: edit your user file by hand."
+# `draw` renders the field as the page does; `click` presses a button by its text and lets what it started finish.
+LINES = """
+var draw = () => fieldInput(args.field, 'f', userSettings, 'Connections');
+var rowsOf = (n) => walkAll(n).filter((x) => x.p.class === 'conn-row');
+var buttonsOf = (n) => walkAll(n).filter((x) => x.tag === 'button');
+var labels = (n) => buttonsOf(n).map((x) => x.p.text);
+var click = async (n, text) => { await buttonsOf(n).find((x) => x.p.text === text).on.click(); await tick(); };
+var posted = () => sent.filter((s) => s[1] !== null);
+var saves = 0; afterUserSave = async () => { saves++; };
+var conflicts = []; conflictDialog = (who, message) => { conflicts.push([who, message]); };
+"""
+
+
+def conn(kind, **over) -> dict:
+    """A status object of P3."""
+    return {"kind": kind, "index": 0, "hostname": HOSTS[kind], "path": PATH, "token": "keychain", "git_auth": "token",
+            "stored": True, "checked_at": "2026-12-09T10:00:00+00:00", "scopes": ["api"], "repos": ["api", "web"],
+            **over}
+
+
+def record(kind, path=PATH, **over) -> dict:
+    """The entry of the user file."""
+    host = {"hostname": HOSTS[kind]} if kind == "gitlab_enterprise" else {}
+    return {**host, "path": path, "token": "keychain", **over}
+
+
+def saved(kind, *records, **over) -> dict:
+    return {"key": [kind, "connections"], "label": f"{LABELS[kind]} connections", "kind": "records", "target": "user",
+            "fields": ["hostname", "path", "token", "git_auth"], "max": 32, "present": True, "source": "user",
+            "value": list(records) if records else [record(kind)], "optional": True, "help": "", **over}
+
+
+def listed(kind, *conns, enabled=True, **over) -> dict:
+    found = data(**over)
+    found["integrations"][kind] = {"enabled": enabled, "connections": list(conns) if conns else [conn(kind)]}
+    return found
+
+
+def lines(kind, script, state=None, field=None, **args):
+    """`run` on a page whose user file holds `field`, with `state` as what the server says of it."""
+    return run(LINES + script, data=state or listed(kind), field=field or saved(kind), kind=kind, **args)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_line_shows_the_connection(kind):
+    got = lines(kind, "return rowsOf(draw()).map(texts);")
+    (row_texts,) = got
+    assert row_texts[:3] == [f"{HOSTS[kind]} / {PATH}", "Serves api, web",
+                             "a token is stored in the keychain, last checked 2026-12-09, api scope OK"]
+
+
+@pytest.mark.parametrize("over, line", [
+    ({"token": "file", "checked_at": None, "scopes": None}, "a token is stored in an owner-only file"),
+    ({"token": "env:MY_PAT", "stored": False, "checked_at": None, "scopes": None},
+     "the token is read from the environment variable MY_PAT"),
+    ({"token": "env:MY_PAT", "stored": False, "scopes": []},
+     "the token is read from the environment variable MY_PAT, last checked 2026-12-09, missing the api scope"),
+    ({"stored": False, "checked_at": None, "scopes": None}, "no token stored"),
+])
+def test_where_the_token_is_kept(over, line):
+    got = lines("gitlab", "return rowsOf(draw()).map(texts);", state=listed("gitlab", conn("gitlab", **over)))
+    assert line in got[0]
+
+
+def test_a_keychain_token_without_a_keychain_says_what_to_do():
+    got = lines("gitlab", "return rowsOf(draw()).map(texts);", state=listed("gitlab", keychain=False))
+    assert [t for t in got[0] if "no keychain on this computer" in t]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_actions_of_a_line(kind):
+    script = "const node = draw(); return [labels(rowsOf(node)[0]), labels(node).slice(-1)[0]];"
+    assert lines(kind, script) == [["Check again", "Replace token", "Remove"], ADD]
+    assert lines(kind, script, state=listed(kind, enabled=False)) == [["Replace token", "Remove"], ADD]
+    env = lines(kind, script, state=listed(kind, conn(kind, token="env:MY_PAT")),
+                field=saved(kind, record(kind, token="env:MY_PAT")))
+    assert env == [["Check again", "Remove"], ADD]
+    shut = lines(kind, "return buttonsOf(draw()).map((b) => [b.p.text, !!b.p.disabled]);",
+                 field=saved(kind, readonly=True))
+    assert shut == [["Check again", False], ["Replace token", True], ["Remove", True], [ADD, True]]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_replace_token_and_connect_another_open_the_form(kind):
+    got = lines(kind, """
+      const node = draw();
+      await click(node, 'Replace token');
+      const replace = [nodes['connect-title'].textContent, field('Repository URL').value, field('Repository URL').disabled];
+      await click(node, args.add);
+      return [replace, nodes['connect-title'].textContent, field('Repository URL').value];""", add=ADD)
+    assert got == [["Replace the token", f"https://{HOSTS[kind]}/{PATH}", True], "Connect a host", ""]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_refused_entry_has_no_action(kind):
+    # the server lists only the first; the last is a repeat of it
+    field_ = saved(kind, record(kind), record(kind, path="a b"), "not a mapping", record(kind, path=PATH.upper()))
+    got = lines(kind, "const node = draw(); return [rowsOf(node).map(texts), rowsOf(node).map(labels)];", field=field_)
+    shown, actions = got
+    assert actions[0] and actions[1:] == [[], [], []]
+    assert shown[1:] == [[f"{HOSTS[kind]} / a b", HAND], ["Entry 3", HAND],
+                         [f"{HOSTS[kind]} / {PATH.upper()}", HAND]]
+
+
+def test_a_value_that_is_no_list_is_shown_for_gitlab():
+    got = lines("gitlab", "return texts(draw());", field=saved("gitlab", value="oops"))
+    assert HAND in got
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_check_again_posts_the_pair_and_shows_the_rows(kind):
+    got = lines(kind, """
+      api = async (path, body) => { sent.push([path, body === undefined ? null : body]);
+        return body === undefined ? args.data
+          : {ok: true, checks: [{name: 'gitlab token valid', status: 'ok', detail: '<b>x</b>', fix: ''}]}; };
+      const node = draw();
+      await click(node, 'Check again');
+      return [sent.map((s) => s), texts(node), texts(draw()), toasts];""")
+    requests, now, again, toasts = got
+    assert requests == [[ROUTES + "test", {"kind": kind, "hostname": HOSTS[kind], "path": PATH}],
+                        ["/api/user-config", None]]  # and the status is read again
+    assert "gitlab token valid: <b>x</b>" in now and "gitlab token valid: <b>x</b>" in again  # kept across a redraw
+    assert toasts == ["The connection passed"]
+
+
+def test_a_check_that_fails_shows_the_409_text():
+    text = "GitLab is off; press Connect to check the connection"
+    got = lines("gitlab", """
+      api = async () => { const e = new Error(args.text); e.status = 409; throw e; };
+      const node = draw();
+      await click(node, 'Check again');
+      return [texts(node), texts(draw())];""", text=text)
+    assert text in got[0] and text in got[1]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_remove_asks_first(kind):
+    got = lines(kind, """
+      var answer = {ok: true, token_forgotten: true};
+      api = async (path, body) => { sent.push([path, body]);
+        if (answer.fail) { const e = new Error(answer.fail); e.status = 409; throw e; } return answer; };
+      await click(draw(), 'Remove');
+      const asked = [posted().length, saves, dialogs[0].title, dialogs[0].okText];
+      const done = await dialogs[0].onOk();
+      const after = [done, saves, toasts.slice()];
+      answer = {fail: 'the file changed'};
+      const stale = await dialogs[0].onOk();
+      return [asked, after, posted()[0], stale, conflicts, saves];""")
+    asked, after, first, stale, conflicts, saves = got
+    assert asked == [0, 0, "Remove this connection?", "Remove"]
+    assert after == [True, 1, ["Connection removed"]]
+    assert first == [ROUTES + "remove", {"base_sha256": "a" * 64, "kind": kind, "hostname": HOSTS[kind], "path": PATH,
+                                         "confirm": True}]
+    assert stale is False and conflicts == [["you", "the file changed"]] and saves == 1
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_last_connection_text_is_a_message(kind):
+    text = f"Turn {LABELS[kind]} off first, or add another connection."
+    got = lines(kind, """
+      api = async (path, body) => { sent.push([path, body === undefined ? null : body]);
+        const e = new Error(args.text); e.status = 409; throw e; };
+      await click(draw(), 'Remove');
+      const done = await dialogs[0].onOk();
+      return [done, conflicts, saves, toasts, sent.length];""", text=text)
+    assert got == [False, [], 0, [f"Not removed: {text}"], 1]  # the settings are not read again
+
+
+def test_a_token_left_behind_is_shown():
+    got = lines("gitlab", """
+      api = async () => ({ok: true, token_forgotten: false, error: 'delete it in your keychain'});
+      await click(draw(), 'Remove');
+      await dialogs[0].onOk();
+      return toasts;""")
+    assert got == ["Connection removed; its token could not be forgotten: delete it in your keychain"]
+
+
+def _note(name, organization=PATH) -> dict:
+    return {"organization": organization, "name": name, "status": "warn", "detail": f"{name} detail",
+            "fix": f"{name} fix"}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_notes_stay_on_the_line(kind):
+    other = conn(kind, index=1, path="fabrikam/other", repos=[])
+    notes = [_note("gitlab version", ""), _note("gitlab git auth"), _note("gitlab project", "ops")]
+    done = {"ok": True, "connected": [f"{HOSTS[kind]}/{PATH}"], "ready": [], "diff": ""}
+    got = lines(kind, """
+      const notesOn = () => rowsOf(draw()).map((r) => texts(r).filter((t) => t.startsWith('gitlab ') || t.startsWith('Fix:')));
+      const before = notesOn();
+      openConnect(null);
+      type('Repository URL', args.address);
+      field('Token').value = args.token;
+      await press();
+      const after = notesOn();
+      const redrawn = notesOn();
+      openConnect(null);
+      type('Repository URL', args.address);
+      field('Token').value = args.token;
+      await press();
+      return [before, after, redrawn, notesOn()];""",
+                state=listed(kind, conn(kind, path="Fabrikam/Team"), other),
+                field=saved(kind, record(kind, path="Fabrikam/Team"), record(kind, path="fabrikam/other")),
+                address=f"https://{HOSTS[kind]}/{PATH}/api", answers=[{**done, "notes": notes}, done])
+    before, after, redrawn, cleared = got
+    shown = ["gitlab version: gitlab version detail", "Fix: gitlab version fix",
+             "gitlab git auth: gitlab git auth detail", "Fix: gitlab git auth fix"]
+    assert before == [[], []]
+    assert after == redrawn == [shown, []]  # the host's own rows and this path's, for that connection only
+    assert cleared == [[], []]  # a later connect without notes replaces them
+
+
+def test_a_removed_connection_keeps_no_notes():
+    got = lines("gitlab", """
+      keepGitlabNotes(['gitlab.com/' + args.path], [args.note]);
+      api = async () => ({ok: true, token_forgotten: true});
+      const before = texts(draw()).includes('gitlab git auth: gitlab git auth detail');
+      await click(draw(), 'Remove');
+      await dialogs[0].onOk();
+      return [before, texts(draw()).includes('gitlab git auth: gitlab git auth detail')];""",
+                path=PATH, note=_note("gitlab git auth"))
+    assert got == [True, False]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_hostile_path_is_text(kind):
+    path = "<img src=x>"
+    state = listed(kind, conn(kind, path=path, repos=["<b>r</b>"]))
+    for field_ in (saved(kind, record(kind, path=path)), saved(kind, record(kind, path=path + "!"))):  # listed, refused
+        got = lines(kind, """
+          keepGitlabNotes([args.host + '/' + args.path], [{organization: '', name: '<i>n</i>', detail: '<u>', fix: ''}]);
+          const node = draw();
+          return [texts(node), walkAll(node).every((n) => !['img', 'b<', 'i', 'u'].includes(n.tag)
+            && !('innerHTML' in n) && !('innerHTML' in n.p))];""",
+                    state=state, field=field_, host=HOSTS[kind], path=path)
+        shown, clean = got
+        assert clean and [t for t in shown if t.startswith(f"{HOSTS[kind]} / {path}")]

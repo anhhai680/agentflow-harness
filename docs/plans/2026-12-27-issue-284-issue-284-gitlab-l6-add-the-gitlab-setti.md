@@ -594,7 +594,7 @@ Change the old cases that say GitLab can't be connected: the two setup rows now 
 - Consumes: P3's objects; the routes of Task 7; `lineNodes`, `connectionButton`, `confirmRemove`, `checkAgain`, `CONN_BROKEN` in `connect.js`.
 - Produces: `gitlabRow(rec, index, status, broken, readonly, kind)`; `keepGitlabNotes(connected, notes)`, in memory until the page is reloaded.
 
-- [ ] **Step 1: Write the failing tests**, for both kinds
+- [x] **Step 1: Write the failing tests**, for both kinds
 
 ```python
 def test_a_line_shows_the_connection():     # "gitlab.com / fabrikam/team", "Serves api, web", the token's place, the last check
@@ -611,10 +611,10 @@ def test_the_notes_stay_on_the_line(): ...  # after a connect with notes, for th
 def test_a_hostile_path_is_text(): ...      # path "<img src=x>" comes out as a text node
 ```
 
-- [ ] **Step 2: Run tests** on the two files. Expected: FAIL.
-- [ ] **Step 3: Implement** on the model of `gheRow`. `settings.js` picks the row by the key (GitHub Enterprise, the two GitLab lists, else Azure DevOps). `confirmRemove` takes the "last connection" texts as a list. `gitlabShown` works as `gheShown` does.
-- [ ] **Step 4: Run tests** on the two files and `agentflow/tests/test_dashboard_js_connect_form.py agentflow/tests/test_dashboard_js_connect_azure.py`. Expected: PASS.
-- [ ] **Step 5: Portability gate and ruff, then hand over.** Message: `Show the GitLab connections with their actions`
+- [x] **Step 2: Run tests** on the two files. Expected: FAIL.
+- [x] **Step 3: Implement** on the model of `gheRow`. `settings.js` picks the row by the key (GitHub Enterprise, the two GitLab lists, else Azure DevOps). `confirmRemove` takes the "last connection" texts as a list. `gitlabShown` works as `gheShown` does.
+- [x] **Step 4: Run tests** on the two files and `agentflow/tests/test_dashboard_js_connect_form.py agentflow/tests/test_dashboard_js_connect_azure.py`. Expected: PASS.
+- [x] **Step 5: Portability gate and ruff, then hand over.** Message: `Show the GitLab connections with their actions`
 
 ---
 

@@ -436,6 +436,7 @@ function openConnect(start) {
     if (answer && answer.ok === true) {
       token.value = "";
       const dropped = connectKeys(body.kind).some((key) => userSettings.edits.has(key));
+      if (isGitlab(body.kind)) keepGitlabNotes(answer.connected, answer.notes);  // the connection's line shows them
       if (!state.left) drawDone(answer, dropped);
       await refreshAfterConnect(body.kind);
       return;

@@ -207,3 +207,16 @@ def test_the_picker_badge_does_not_pick_the_repository():
     assert js(PAGE, PICK, view) == ["#/settings/you/integrations", [], 1, "needs GitHub Enterprise (off)"]
     gitlab = {"repos": [{"id": "a", "name": "a", "state": "live", "parked": integrations.PARKED_LINE["gitlab"]}]}
     assert js(PAGE, PICK, gitlab) == ["#/settings/you/integrations", [], 1, "parked"]
+
+
+def test_a_connections_field_draws_the_lines_of_its_own_host():
+    entries = {"github_enterprise": {"hostname": "ghe.contoso.com", "organization": "fabrikam", "token": "file"},
+               "azure_devops": {"url": "written-by-hand", "token": "file"},
+               "gitlab": {"path": "fabrikam/team", "token": "file"},
+               "gitlab_enterprise": {"hostname": "git.contoso.com", "path": "tools", "token": "file"}}
+    fields = [{"key": [kind, "connections"], "kind": "records", "target": "user", "value": [entry], "present": True}
+              for kind, entry in entries.items()]
+    got = js(PAGE[:-4] + ["connect_gitlab.js", "connect.js"],
+             "args.map((f) => texts(fieldInput(f, 'f', userSettings, 'a'))[0])", fields)
+    assert got == ["ghe.contoso.com / fabrikam", "written-by-hand", "gitlab.com / fabrikam/team",
+                   "git.contoso.com / tools"]

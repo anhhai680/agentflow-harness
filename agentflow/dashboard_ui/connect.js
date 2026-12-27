@@ -70,7 +70,9 @@ function setupNode(data) {
 const GHE_PATH = "/api/user-config/ghe/";
 const AZURE_PATH = "/api/user-config/azure/";
 const GHE_CONN_KEY = keyId(["github_enterprise", "connections"]);
-const GHE_LAST_TEXT = "Turn GitHub Enterprise off first, or add another connection.";  // the server's refusal of the last connection
+// The server's refusals of removing the last connection of a host that is on.
+const LAST_TEXTS = ["GitHub Enterprise", "GitLab", "GitLab Enterprise"]
+  .map((host) => "Turn " + host + " off first, or add another connection.");
 const CONN_BROKEN = "agentflow can't read this: edit your user file by hand.";
 const CONN_NO_KEYCHAIN = "agentflow has no keychain on this computer; press Replace token and keep it in a file.";
 const GHE_KEPT = { keychain: "in the keychain", file: "in an owner-only file" };
@@ -209,7 +211,7 @@ function confirmRemove(name, path, which, forget) {
     try {
       answer = await api(path, { base_sha256: userSettings.data.sha256, ...which, confirm: true }, null);
     } catch (err) {
-      if (err.status === 409 && err.message !== GHE_LAST_TEXT) { $("dlg").close(); conflictDialog("you", err.message); return false; }
+      if (err.status === 409 && !LAST_TEXTS.includes(err.message)) { $("dlg").close(); conflictDialog("you", err.message); return false; }
       toast("Not removed: " + err.message);
       return false;
     }
@@ -312,26 +314,6 @@ function azureLinesInput(field, id) {
 }
 
 // ------------------------------------------------------------------ the page after a connect
-
-// The user file is read again with the unsaved edits kept, without the "changed on disk" message. Off the Settings page
-// only the data is read: drawing that page would rewrite the address.
-async function rereadUserSettings() {
-  const before = new Map(userSettings.edits);
-  if (ui.view === "settings") {
-    await loadUserSettings();
-    if (userSettings.failed) return;
-  } else {
-    try {
-      userSettings.data = await api("/api/user-config", undefined, null);
-    } catch (err) {
-      console.warn("agentflow: user config unavailable", err);
-      return;
-    }
-  }
-  userSettings.edits.clear();
-  for (const [id, edit] of keptEdits(before, userSettings.data)) userSettings.edits.set(id, edit);
-  if (ui.view === "settings") renderSettingsPage();
-}
 
 // After a connect: the page and the repositories are read again. An unsaved edit of what Connect wrote is dropped first,
 // because saving it would take the new connection out of the file.

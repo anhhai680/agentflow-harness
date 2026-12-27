@@ -1,10 +1,10 @@
 "use strict";
 
-// ------------------------------------------------------------------ Integrations: what only GitLab has in the Connect form
+// ------------------------------------------------------------------ Integrations: what only GitLab has
 
 // connect_form.js calls these for the two GitLab kinds (issue-284, section 1). A GitLab connection is a host and the path
 // of a group, subgroup or project, so the form offers the paths of an address in one select. The helpers up to the picker
-// are pure and touch no DOM.
+// are pure and touch no DOM. The lines of the saved connections come last (section 5); they use connect.js.
 
 const GITLAB_COM = "gitlab.com";
 const GITLAB_SCOPES = "The token needs the api scope and the Developer role. A token made for the group or project "
@@ -114,3 +114,95 @@ const gitlabLinks = (hostname, path, found) => gitlabTokenPages(hostname, path, 
 
 // Replace token: a saved connection names a `path` where the form reads an `organization`.
 const gitlabReplace = (conn) => ({ ...conn, organization: conn.path });
+
+// ------------------------------------------------------------------ the saved connections: one line each
+
+// `gitlab.connections` and `gitlab_enterprise.connections`, drawn as the other hosts' lines are (connect.js).
+// `GET /api/user-config` lists each entry agentflow accepts, with the switch on or off. Every value is set as text.
+
+const GITLAB_PATH = "/api/user-config/gitlab/";
+const gitlabNotes = new Map();  // "hostname/path" -> the warnings of its connect, until the page is reloaded
+
+const gitlabKey = (hostname, path) => (String(hostname) + "/" + String(path)).toLowerCase();
+
+const gitlabStateOf = (data, kind) => {
+  const on = integrationsOf(data);
+  return on && on[kind] && typeof on[kind] === "object" ? on[kind] : null;
+};
+
+// The status of the connection a line shows: the listed one at this position with this host and path, else null.
+function gitlabStatusFor(data, kind, index, rec) {
+  const state = gitlabStateOf(data, kind);
+  if (!state || !Array.isArray(state.connections) || !rec || typeof rec.path !== "string") return null;
+  const written = gitlabKey(kind === "gitlab" ? GITLAB_COM : rec.hostname, rec.path);
+  return state.connections.find((c) => c.index === index && gitlabKey(c.hostname, c.path) === written) || null;
+}
+
+// What is stored for a connection: "a token is stored in the keychain, last checked 2026-12-09, api scope OK".
+function gitlabLine(c) {
+  const env = gheEnvName(c.token);
+  if (!env && c.stored !== true) return "no token stored";
+  const parts = [env ? "the token is read from the environment variable " + env : "a token is stored " + GHE_KEPT[c.token]];
+  if (typeof c.checked_at === "string") parts.push("last checked " + c.checked_at.slice(0, 10));
+  if (Array.isArray(c.scopes)) parts.push(c.scopes.includes("api") ? "api scope OK" : "missing the api scope");
+  return parts.join(", ");
+}
+
+// The warnings of a connect (`notes`), for each connection of `connected` ("hostname/path"): the rows about its path and
+// about the host itself (no `organization`). A later connect of the same connection replaces them.
+function keepGitlabNotes(connected, notes) {
+  const rows = (Array.isArray(notes) ? notes : []).filter((n) => n && typeof n === "object");
+  for (const name of Array.isArray(connected) ? connected : []) {
+    const key = String(name).toLowerCase();
+    const path = key.slice(key.indexOf("/") + 1);
+    const own = rows.filter((n) => !n.organization || String(n.organization).toLowerCase() === path);
+    if (own.length) gitlabNotes.set(key, own);
+    else gitlabNotes.delete(key);
+  }
+}
+
+const gitlabNoteNodes = (key) => (gitlabNotes.get(key) || []).flatMap((n) => [
+  el("div", { class: "st-warn", text: String(n.name) + ": " + String(n.detail) }),
+  n.fix ? el("div", { class: "muted", text: "Fix: " + String(n.fix) }) : null,
+]);
+
+// One connection of the file. `status` is what the server lists for it; a `broken` entry has no action.
+function gitlabRow(rec, index, status, broken, readonly, kind) {
+  const written = rec && typeof rec.path === "string" && rec.path
+    ? [kind === "gitlab" ? GITLAB_COM : rec.hostname, rec.path] : [];
+  const named = status ? [status.hostname, status.path] : written;
+  const name = named.filter((v) => typeof v === "string" && v).join(" / ") || "Entry " + (index + 1);
+  const title = el("b", { text: name });
+  if (broken) return el("div", { class: "conn-row" }, title, el("div", { class: "st-warn", text: CONN_BROKEN }));
+  const key = gitlabKey(status.hostname, status.path);
+  const which = { kind: kind, hostname: status.hostname, path: status.path };
+  const repos = Array.isArray(status.repos) ? status.repos : [];
+  const state = gitlabStateOf(userSettings.data, kind);
+  const out = el("div", { class: "conn-out", "aria-live": "polite" }, lineNodes(userSettings.gitlabShown.get(key) || []));
+  const action = connectionButton(name);
+  const forget = () => { userSettings.gitlabShown.delete(key); gitlabNotes.delete(key); };
+  return el("div", { class: "conn-row" }, title,
+    repos.length ? el("div", { class: "help", text: "Serves " + repos.join(", ") }) : null,
+    el("div", { class: "help", text: gitlabLine(status) }),
+    status.token === "keychain" && !hasKeychain(userSettings.data) ? el("div", { class: "st-warn", text: CONN_NO_KEYCHAIN }) : null,
+    gitlabNoteNodes(key),
+    el("div", { class: "opts" },
+      state && state.enabled === true  // a check reads the stored token: only while on
+        ? action("Check again", { onclick: () => checkAgain(userSettings.gitlabShown, key, out, GITLAB_PATH + "test", which) }) : null,
+      gheEnvName(status.token) ? null : action("Replace token", { disabled: readonly,
+        onclick: () => { userSettings.gitlabShown.delete(key); openConnect(status); } }),
+      action("Remove", { class: "danger", disabled: readonly,
+        onclick: () => confirmRemove(name, GITLAB_PATH + "remove", which, forget) })),
+    out);
+}
+
+// The `gitlab.connections` and `gitlab_enterprise.connections` fields.
+function gitlabLinesInput(field, id) {
+  const kind = field.key[0];
+  const value = valueOf(field, userSettings);
+  const rows = (Array.isArray(value) ? value : []).map((rec, index) => {
+    const status = gitlabStatusFor(userSettings.data, kind, index, rec);
+    return gitlabRow(rec, index, status, !status, !!field.readonly, kind);
+  });
+  return connectionLines(field, id, value, rows);
+}
