@@ -81,7 +81,7 @@ Changed modules:
 - Consumes: `token_store.save_keychain`, `write_file`, `remove_file`, `clear_keychain`, `keychain_tool`; `gitlab_auth.token_file`, `TOKEN`, `drop_cached`. Models: `ghe_auth.store` and `ghe_auth.forget`.
 - Produces: `store(conn: GitLabConnection, token: str) -> None`; `forget(conn: GitLabConnection) -> bool`; `GitLabAuthError.kind` may be `env_source`.
 
-- [ ] **Step 1: Write the failing tests**, with the file's own connection helper and fake keychain tool
+- [x] **Step 1: Write the failing tests**, with the file's own connection helper and fake keychain tool
 
 ```python
 SENTINEL = "GL-SENTINEL-TOKEN-store-51d0"
@@ -106,10 +106,10 @@ def test_an_env_connection_stores_and_forgets_nothing(...):
 def test_no_keychain_tool(...):                      # keychain_tool() is None: store raises kind "no_tool"
 ```
 
-- [ ] **Step 2: Run tests** on `agentflow/tests/test_gitlab_auth.py`. Expected: FAIL, `gitlab_auth` has no `store`.
-- [ ] **Step 3: Implement** `store` and `forget`. Take the keychain item (service, account, attributes, label) out of `_read` into `_item(conn)`, so the readers and the writers use one name; the names are a storage format and don't change. Check the token before the source, and both before any tool. Correct the module docstring, which says nothing here stores a token.
-- [ ] **Step 4: Run tests** on the same file. Expected: PASS. It also runs in CI's `windows` job, so nothing in it may need POSIX without the file's existing guard.
-- [ ] **Step 5: Portability gate and ruff, then hand over.** Message: `Store and forget a GitLab token`
+- [x] **Step 2: Run tests** on `agentflow/tests/test_gitlab_auth.py`. Expected: FAIL, `gitlab_auth` has no `store`.
+- [x] **Step 3: Implement** `store` and `forget`. Take the keychain item (service, account, attributes, label) out of `_read` into `_item(conn)`, so the readers and the writers use one name; the names are a storage format and don't change. Check the token before the source, and both before any tool. Correct the module docstring, which says nothing here stores a token.
+- [x] **Step 4: Run tests** on the same file. Expected: PASS. It also runs in CI's `windows` job, so nothing in it may need POSIX without the file's existing guard.
+- [x] **Step 5: Portability gate and ruff, then hand over.** Message: `Store and forget a GitLab token`
 
 ---
 
