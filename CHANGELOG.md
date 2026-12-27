@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.119] - 2026-12-26
+
+### Fixed
+
+- A repository whose Claude Code hooks are Python scripts that import a helper no longer blocks every retro with "the retro session changed files: .claude/hooks/__pycache__/". The runner sets `PYTHONDONTWRITEBYTECODE=1` for the retro, `ask` and sizing sessions, which stop on any new file, ignored ones too.
+
 ## [3.117] - 2026-12-26
 
 ### Added

@@ -479,7 +479,8 @@ class SizingLane:
                 result_path=self.run.agent_result_path(key), transcript_path=self.run.transcript_path(key, 1),
                 add_dirs=list(add_dirs or []), runs_root=self.run.dir.parent, timeout_s=timeout_s,
                 resume_session=None,  # always fresh: a resumed Codex session keeps its own sandbox
-                agent_profile=None, context_window=self.context_window_for(key, model), env=self.cfg.defaults.env,
+                agent_profile=None, context_window=self.context_window_for(key, model),
+                env=run_env.leave_no_bytecode(self.cfg).defaults.env,  # a repository hook in Python is no edit
                 env_base=run_env.base(self.cfg), forbidden_paths=list(self.cfg.guardrails.forbidden_paths),
                 max_turns=turns, read_only=True, self_contained=True,
                 usage_windows=dict(self.run.state.get("usage_window") or {}), on_reading=self._on_reading,
