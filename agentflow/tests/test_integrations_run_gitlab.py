@@ -431,18 +431,17 @@ def test_start_on_the_page_is_a_409_with_the_line(host, name, idash, monkeypatch
     assert idash.fake.calls == []  # no agent call, no run
 
 
-def test_the_page_shows_the_pair_and_no_new_switch(dash, monkeypatch):
+def test_the_page_shows_the_pair_and_the_switches(dash, monkeypatch):
     def shown(path: str) -> dict:
         return test_dashboard.payload(dash.get(path)[2])
 
-    before = set(shown("/api/user-config")["integrations"])
     line = case("gitlab", "off")
     gitlab_page(dash, monkeypatch, "gitlab")
     info = shown("/api/info")
     assert info["hosts"] == {"forge": "gitlab", "tracker": "gitlab"}
-    assert set(info["integrations"]) == {"github", "azure_devops", "github_enterprise"}
-    assert set(shown("/api/user-config")["integrations"]) == before
-    assert not {"gitlab", "gitlab_enterprise"} & before
+    switches = {"github", "azure_devops", "github_enterprise", "gitlab", "gitlab_enterprise"}
+    assert set(info["integrations"]) == switches
+    assert switches <= set(shown("/api/user-config")["integrations"])
     assert [repo["parked"] for repo in shown("/api/repos")["repos"]] == [line]
 
 

@@ -158,23 +158,35 @@ def pinned_elsewhere(cfg: Config, kind: str = integrations.GHE) -> bool:
 def live_status(on: Switches, repos: Iterable[tuple[str, Path, Config | None]]) -> dict:
     """`GET /api/user-config`'s `integrations` object: `user_status` of the switches `on` and the connections now, the
     newest facts of `integrations.log` and, with GitHub on, one bounded `gh auth status` (nothing from `gh` with it
-    off), plus `setup`, the rows of `repos` (name, folder, config), and the names each connection serves. With a user
-    file that cannot be read there are no connections and `setup` is empty."""
-    from agentflow import doctor, host_setup, layers, token_store
+    off), plus `setup`, the rows of `repos` (name, folder, config), and the names each connection serves, and the two
+    GitLab objects (`gitlab_status.status`). With a user file that cannot be read there are no connections and `setup`
+    is empty."""
+    from agentflow import doctor, gitlab_status, host_setup, layers, token_store
 
+    gitlab: dict[str, object] = {}
     try:
         settings = layers.load_user_settings()
         connections = settings.azure_devops.get("connections")
         ghe_connections = settings.github_enterprise.get("connections")
+        gitlab = {kind: getattr(settings, kind).get("connections") for kind in integrations.GITLAB_KINDS}
     except layers.LayerError:
         connections = ghe_connections = None
     gh = doctor.gh_sign_in(Path.home()) if on.github else None
-    log = read_log() if connections or on.azure_devops or on.github_enterprise else []
+    listed = connections or any(gitlab.values())
+    log = read_log() if listed or on.azure_devops or on.github_enterprise else []
     repos = list(repos)
     found = _setup_repos(repos)
     status = user_status(on, connections, log, gh, ghe_connections, token_store.keychain_tool() is not None,
                          [setup for setup, cfg in found if not pinned_elsewhere(cfg)], _azure_served(repos))
+    for kind in integrations.GITLAB_KINDS:
+        status[kind] = gitlab_status.status(kind, getattr(on, kind), gitlab.get(kind), log,
+                                            [setup for setup, cfg in found if not pinned_elsewhere(cfg, kind)])
     return {**status, "setup": host_setup.setup_rows(setup for setup, _ in found)}
+
+
+def info(on: Switches) -> dict[str, bool]:
+    """The `integrations` object of `GET /api/info`: every host's switch."""
+    return asdict(on)
 
 
 # --------------------------------------------------------------------------- part 2: the Azure routes (C7)

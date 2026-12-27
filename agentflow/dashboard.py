@@ -1158,15 +1158,13 @@ class _Handler(BaseHTTPRequestHandler):
             refresh, shown = info_numbers(settings)
             graph = (graph_view.info(ctx.repo, ctx.cfg) if ctx is not None and ctx.cfg is not None
                      else {"enabled": False, "repos": False})
-            on = live_switches()
             self._json(200, {"name": "agentflow-harness", "version": pack.ENGINE_VERSION,
                              "board_refresh_s": self.server.battery.scaled(refresh), "done_shown": shown,
                              "inbox_legacy": isinstance(settings, dict) and settings.get("inbox_legacy") is True,
                              "graph": graph,
                              "hosts": ({"forge": ctx.cfg.hosts.forge, "tracker": ctx.cfg.hosts.tracker}
                                        if ctx is not None and ctx.cfg is not None else None),
-                             "integrations": {"github": on.github, "azure_devops": on.azure_devops,
-                                              "github_enterprise": on.github_enterprise}})
+                             "integrations": integrations_view.info(live_switches())})
         elif path == "/api/graph":  # a blank value counts, so the shared parse is not used
             status, body = graph_view.diagram(self._ctx.repo, self._ctx.cfg,
                                               parse_qs(urlsplit(self.path).query, keep_blank_values=True))

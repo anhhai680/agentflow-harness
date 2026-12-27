@@ -262,7 +262,7 @@ The page links any line that names Your settings → Integrations, so two page t
 - Consumes: `ghe_status.log_matches`; `host_setup.gitlab_served`; `pinned_elsewhere(cfg, kind)`.
 - Produces: `gitlab_status.status(...)` and `gitlab_status.turn_on_allowed(...)` (P6); `integrations_view.info(on: Switches) -> dict[str, bool]`, the `integrations` object of `/api/info` with all five switches (P4); P3's `integrations.gitlab` and `integrations.gitlab_enterprise`.
 
-- [ ] **Step 1: Write the failing tests** in `test_gitlab_status.py` (no file, no fake server)
+- [x] **Step 1: Write the failing tests** in `test_gitlab_status.py` (no file, no fake server)
 
 ```python
 CONN = {"path": "Fabrikam/Team", "token": "keychain"}
@@ -299,7 +299,7 @@ def test_status_lists_the_valid_entries():
 def test_scopes_are_shown_only_in_the_known_shapes(scopes, shown): ...
 ```
 
-- [ ] **Step 2: Write the failing HTTP tests** in `test_dashboard_gitlab.py`, on the `add_repo` and `serve` fixtures of `test_dashboard_setup.py`
+- [x] **Step 2: Write the failing HTTP tests** in `test_dashboard_gitlab.py`, on the `add_repo` and `serve` fixtures of `test_dashboard_setup.py`
 
 ```python
 def test_info_names_the_five_switches(...):     # the integrations object of /api/info, gitlab True, the rest as the user file says
@@ -313,11 +313,11 @@ def test_status_loads_no_gitlab_client(...):    # a fresh process, both switches
 
 Replace the switch assertions of `test_the_page_shows_the_pair_and_no_new_switch` with the five names, and rename it `test_the_page_shows_the_pair_and_the_switches`.
 
-- [ ] **Step 3: Run tests** on the three files. Expected: FAIL, no module `gitlab_status`.
-- [ ] **Step 4: Implement `gitlab_status.py`.** Import `integrations_gitlab`, `host_setup` and `ghe_status` only. The newest line is picked and `stored` and `checked_at` are filled by GitHub Enterprise's rules (`ghe_status`).
-- [ ] **Step 5: Wire it.** `live_status` adds the two objects as it adds `setup`, passing each kind the repositories `pinned_elsewhere(cfg, kind)` doesn't leave out. It reads the log also when a GitLab connection is listed. Move the `/api/info` dict into `integrations_view.info`; `test_host_seams` allows no `"gh"` constant there. `wc -l agentflow/dashboard.py` must print less than 1845.
-- [ ] **Step 6: Run tests** on the three files and `agentflow/tests/test_dashboard_setup.py agentflow/tests/test_dashboard_ghe.py agentflow/tests/test_switches.py`. Expected: PASS.
-- [ ] **Step 7: Portability gate and ruff, then hand over.** Message: `Show the GitLab connections in the user settings reply`
+- [x] **Step 3: Run tests** on the three files. Expected: FAIL, no module `gitlab_status`.
+- [x] **Step 4: Implement `gitlab_status.py`.** Import `integrations_gitlab`, `host_setup` and `ghe_status` only. The newest line is picked and `stored` and `checked_at` are filled by GitHub Enterprise's rules (`ghe_status`).
+- [x] **Step 5: Wire it.** `live_status` adds the two objects as it adds `setup`, passing each kind the repositories `pinned_elsewhere(cfg, kind)` doesn't leave out. It reads the log also when a GitLab connection is listed. Move the `/api/info` dict into `integrations_view.info`; `test_host_seams` allows no `"gh"` constant there. `wc -l agentflow/dashboard.py` must print less than 1845.
+- [x] **Step 6: Run tests** on the three files and `agentflow/tests/test_dashboard_setup.py agentflow/tests/test_dashboard_ghe.py agentflow/tests/test_switches.py`. Expected: PASS.
+- [x] **Step 7: Portability gate and ruff, then hand over.** Message: `Show the GitLab connections in the user settings reply`
 
 ---
 
