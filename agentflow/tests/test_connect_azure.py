@@ -151,7 +151,8 @@ def test_a_fresh_file_reaches_a_usable_repository_by_token(world):
         "enabled": True}}
     assert stored() == {"ado-contoso.token": SENTINEL}
     assert stat.S_IMODE(os.stat(ado_auth.token_file("contoso")).st_mode) == 0o600
-    assert events() == [{"event": "ado_token_replaced", "org": "contoso", "scopes": ["Code", "Build"]}]
+    assert events() == [{"event": "ado_token_replaced", "org": "contoso", "scopes": ["Code", "Build"],
+                         "probed": ["Code", "Build"]}]
     assert [row for row in doctor._ado_checks(cfg, repo) if row.status == "fail"] == []
 
 
@@ -164,7 +165,8 @@ def test_a_fresh_file_reaches_a_usable_repository_by_azure_cli(world, az):
     assert answer["ready"] == ["one"]
     assert listed() == [{"url": "https://dev.azure.com/contoso", "token": "az_cli", "git_auth": "pat"}]
     assert stored() == {}
-    assert events() == [{"event": "ado_connection_tested", "org": "contoso", "ok": True, "scopes": ["Code", "Build"]}]
+    assert events() == [{"event": "ado_connection_tested", "org": "contoso", "ok": True, "scopes": ["Code", "Build"],
+                         "probed": ["Code", "Build"]}]
     assert [row for row in doctor._ado_checks(cfg, repo) if row.status == "fail"] == []
 
 

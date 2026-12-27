@@ -153,8 +153,9 @@ function connectionLine(c) {
   const parts = [env ? "the token is read from the environment variable " + env : "a token is stored"];
   if (typeof c.checked_at === "string") parts.push("last checked " + c.checked_at.slice(0, 10));
   if (Array.isArray(c.scopes)) {
-    const missing = AZURE_SCOPES.filter((s) => !c.scopes.includes(s));
-    if (!missing.length) parts.push("scopes OK");
+    const probed = Array.isArray(c.probed) ? c.probed : AZURE_SCOPES; // a scope nothing tried is not missing
+    const missing = probed.filter((s) => !c.scopes.includes(s));
+    if (!missing.length) parts.push(AZURE_SCOPES.every((s) => c.scopes.includes(s)) ? "scopes OK" : "scopes OK: " + c.scopes.join(", "));
     else parts.push(c.scopes.length ? "scopes OK: " + c.scopes.join(", ") + " (missing " + missing.join(", ") + ")" : "no scope passed");
   }
   return parts.join(", ");

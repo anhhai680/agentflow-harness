@@ -3,8 +3,8 @@
 
 `user_status` is pure: the switches, the user file's connections, the log's lines and the `gh` answer go in, one JSON
 object comes out. It never reads a keychain or a token file, and no token, header or reply body is in what it builds:
-a connection's `stored`, `checked_at` and `scopes` are the newest `integrations.log` line's facts about its
-organization. The log is untrusted input (a file in the user's state folder): `read_log` skips a line that does not
+a connection's `stored`, `checked_at`, `scopes` and `probed` are the newest `integrations.log` line's facts about its
+organization (`scopes` passed, null when none was tried; `probed` names those tried, null for all of them). The log is untrusted input (a file in the user's state folder): `read_log` skips a line that does not
 parse, and `user_status` takes only values of the shapes it expects. `live_status` gathers what `user_status` takes and
 adds `setup`, the repositories that need a connection (connect-hosts H1); it reads no token either.
 """
@@ -76,7 +76,7 @@ def _newest(lines: Sequence[dict], org: str, events: tuple[str, ...]) -> dict | 
 def _status(index: int, url: str, conn: integrations.Connection, lines: Sequence[dict],
             repos: Sequence[str]) -> dict:
     """One `ConnectionStatus`. A token is `stored` when the newest `ado_token_replaced`/`ado_token_removed` line of the
-    organization is a replacement. `checked_at` and `scopes` come from the newest replacement or test line, and a
+    organization is a replacement. `checked_at`, `scopes` and `probed` come from the newest replacement or test line, and a
     removal after it clears them. `repos` are the names of the repositories the connection serves."""
     last_set = _newest(lines, conn.org, _SET_EVENTS)
     stored = last_set is not None and last_set.get("event") == "ado_token_replaced"
@@ -87,6 +87,7 @@ def _status(index: int, url: str, conn: integrations.Connection, lines: Sequence
     return {"index": index, "url": url, "token": conn.token, "git_auth": conn.git_auth, "stored": stored,
             "checked_at": at if isinstance(at, str) and parse_iso(at) is not None else None,
             "scopes": _scopes(checked.get("scopes")) if checked is not None else None,
+            "probed": _scopes(checked.get("probed")) if checked is not None else None,
             "organization": conn.org, "project": conn.project,
             "hostname": urllib.parse.urlsplit(conn.origin).hostname, "repos": list(repos)}
 
@@ -218,7 +219,7 @@ def parse_body(raw: bytes, keys: dict[str, type], required: set[str]) -> dict:
 
 def append_log(event: str, org: str, **fields: object) -> None:
     """One line of `integrations.log`: `event`, the lower-cased `org`, the time and `fields` (the scope names that
-    passed, `ok`: never a token, a header or a reply). A log that cannot be written is skipped: it holds the panel's
+    passed, those probed, `ok`: never a token, a header or a reply). A log that cannot be written is skipped: it holds the panel's
     facts only."""
     line = {"event": event, "org": org.lower(), "at": now_iso(), **fields}
     try:
@@ -246,17 +247,18 @@ def _user_connection(wanted: integrations.Connection) -> integrations.Connection
     return next((conn for conn in conns if _identity(conn) == _identity(wanted)), None)
 
 
-def _rows(conn: integrations.Connection, token: str) -> tuple[list[Check], list[str]]:
+def _rows(conn: integrations.Connection, token: str) -> tuple[list[Check], list[str] | None]:
     """The check rows of a token and the scopes that passed: `connectionData`, then, for a connection with a project,
     one `ado scopes` row per scope; an organization-only one has a single `warn` row, as its scopes depend on the
-    repository (doctor checks them there)."""
+    repository (doctor checks them there). The passed scopes are None when nothing was learned about them (no scope
+    was probed), and empty for a refused token."""
     from agentflow import doctor
 
     valid = doctor.ado_valid_row(conn, token)
     if valid.status != "ok":
-        return [valid], []
+        return [valid], [] if valid.status == "fail" else None
     if conn.project is None:
-        return [valid, doctor.Check("ado scopes", "warn", "checked per repository by doctor")], []
+        return [valid, doctor.Check("ado scopes", "warn", "checked per repository by doctor")], None
     scoped = doctor.ado_scope_rows(conn, token, doctor.SCOPES, None)
     return [valid, *scoped], [scope for scope, row in zip(doctor.SCOPES, scoped) if row.status == "ok"]
 

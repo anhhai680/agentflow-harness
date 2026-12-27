@@ -22,6 +22,7 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 ### Fixed
 
 - The `ado git auth` check no longer runs the repository's credential helper or askpass program, and the repository's `.git/config` can no longer switch its certificate check off. It fails without running git when that config sets a proxy, a CA file or folder, or `http.curloptResolve`, and it gives the token only to an HTTP(S) `origin`.
+- An Azure DevOps connection's line no longer calls a scope missing, or says no scope passed, when Connect or **Check again** never probed it.
 
 ## [3.118] - 2026-12-27
 

@@ -12,7 +12,8 @@ import test_connect_azure_checks as checked
 import test_dashboard_ghe
 import test_dashboard_setup
 import yaml
-from conftest import user_config_file
+from conftest import NODE, js, user_config_file
+from test_dashboard_js_ghe import UI
 from test_integrations_run import configure, write_user
 
 from agentflow import ado_auth, doctor, integrations_run, integrations_view, repo_context
@@ -69,6 +70,13 @@ def boards(add_repo, name: str, project: str | None) -> repo_context.RepoContext
     if project is not None:
         blocks["azure_boards"] = {"project": project}
     cfg, stamp = repo_context.load_stamped(configure(loaded.repo, **blocks))
+    return replace(loaded, cfg=cfg, stamp=stamp)
+
+
+def github_issues(add_repo, name: str, url: str) -> repo_context.RepoContext:
+    """A repository of Azure Repos whose work items are GitHub issues."""
+    loaded = add_repo(name, url)
+    cfg, stamp = repo_context.load_stamped(configure(loaded.repo, tracker={"kind": "github"}))
     return replace(loaded, cfg=cfg, stamp=stamp)
 
 
@@ -132,9 +140,9 @@ def test_connections_are_listed_while_off_without_a_token_read(fake, add_repo, s
     assert found == {"enabled": False, "connections": [
         {"index": 0, "url": "https://dev.azure.com/Contoso/Alpha", "token": "keychain",
          "git_auth": "credential_manager", "stored": True, "checked_at": CHECKED_AT, "scopes": ["Code"],
-         "organization": "contoso", "project": "Alpha", "hostname": "dev.azure.com", "repos": ["one", "web"]},
+         "probed": None, "organization": "contoso", "project": "Alpha", "hostname": "dev.azure.com", "repos": ["one", "web"]},
         {"index": 1, "url": "https://fabrikam.visualstudio.com", "token": "file", "git_auth": "pat", "stored": False,
-         "checked_at": None, "scopes": None, "organization": "fabrikam", "project": None,
+         "checked_at": None, "scopes": None, "probed": None, "organization": "fabrikam", "project": None,
          "hostname": "fabrikam.visualstudio.com", "repos": []}]}
     assert not keychain_marker.exists() and fake.requests == []
 
@@ -195,3 +203,52 @@ def test_a_stale_hash_is_409(fake, add_repo, serve):
     assert (connect[0], remove[0]) == (409, 409)
     assert user_config_file().read_bytes() == written
     assert ado_auth.token_file("contoso").read_text(encoding="utf-8").strip() == EARLIER
+
+
+def line(dash) -> str:
+    """The one saved connection as the page words it: the real `connectionLine` on what `GET` answers."""
+    (shown,) = state(dash)["integrations"]["azure_devops"]["connections"]
+    return js(UI, "connectionLine(args)", shown)
+
+
+def check_again(dash) -> str:
+    post(dash, "/api/user-config/azure/test", {"url": "https://dev.azure.com/contoso"})
+    return line(dash)
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+@pytest.mark.parametrize(("kind", "ending"), [
+    ("repos", ", scopes OK: Code, Build"),
+    ("boards", ", scopes OK: Work Items"),
+    ("none", ""),
+])
+def test_the_line_calls_no_unprobed_scope_missing(fake, add_repo, serve, kind, ending):
+    checked.serve_project(fake, "Alpha", "one")
+    repo = {"repos": lambda: github_issues(add_repo, "one", ONE), "boards": lambda: boards(add_repo, "web", "Alpha"),
+            "none": lambda: add_repo("web", "https://github.com/fabrikam/web")}[kind]()
+    dash = serve(repo)
+    over = {"project": "Alpha"} if kind == "boards" else {}
+
+    status, answer = post(dash, CONNECT, request(state(dash)["sha256"], **over))
+
+    assert (status, answer["ok"]) == (200, True), answer
+    (shown,) = state(dash)["integrations"]["azure_devops"]["connections"]
+    assert line(dash) == f"a token is stored, last checked {shown['checked_at'][:10]}{ending}"
+    if kind != "boards":  # Check again on an organization-wide connection probes no scope
+        again = check_again(dash)
+        assert "missing" not in again and "scope" not in again, again
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+@pytest.mark.parametrize(("status", "said"), [(401, True), (500, False)])
+def test_check_again_says_no_scope_passed_only_for_a_refused_token(fake, add_repo, serve, status, said):
+    ado_auth.store(Connection(0, "contoso", None, "https://dev.azure.com", "file", "pat"), SENTINEL)
+    user(True, {"url": "https://dev.azure.com/contoso", "token": "file"})
+    integrations_view.append_log("ado_token_replaced", "contoso")
+    fake._replies.clear()
+    fake.reply("GET", checked.VALID, status, {})
+    dash = serve(add_repo("one", ONE))
+
+    again = check_again(dash)
+
+    assert ("no scope passed" in again) is said and ("scope" in again) is said, again

@@ -4957,10 +4957,10 @@ def test_user_config_integrations_object(dash, gh, tmp_path, monkeypatch):
     assert answer["github"] == {"enabled": False, "gh": None} and not gh.exists()  # GitHub off: `gh` never runs
     assert answer["azure_devops"] == {"enabled": True, "connections": [
         {"index": 0, "url": AZURE_URL, "token": "keychain", "git_auth": "credential_manager", "stored": True,
-         "checked_at": "2026-12-02T10:00:00+00:00", "scopes": ["Code", "Build", "Work Items"], "organization": "contoso",
-         "project": "Fabrikam", "hostname": "dev.azure.com", "repos": []}, {"index": 1, "token": "file",
-         "url": "https://dev.azure.com/other", "git_auth": "pat", "stored": False, "checked_at": None, "scopes": None,
-         "organization": "other", "project": None, "hostname": "dev.azure.com", "repos": []}]}
+         "checked_at": "2026-12-02T10:00:00+00:00", "scopes": ["Code", "Build", "Work Items"], "probed": None,
+         "organization": "contoso", "project": "Fabrikam", "hostname": "dev.azure.com", "repos": []}, {"index": 1,
+         "token": "file", "url": "https://dev.azure.com/other", "git_auth": "pat", "stored": False, "checked_at": None,
+         "scopes": None, "probed": None, "organization": "other", "project": None, "hostname": "dev.azure.com", "repos": []}]}
     assert not keychain.exists()  # the page's facts come from the log, never from the keychain
     write_user(f"github:\n  enabled: true\nazure_devops:\n  enabled: false\n  connections:\n    - url: {AZURE_URL}\n")
     assert (off := asked()["azure_devops"])["enabled"] is False and [c["url"] for c in off["connections"]] == [AZURE_URL]

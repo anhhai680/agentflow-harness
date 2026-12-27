@@ -244,7 +244,7 @@ class AzureAdapter:
     passing = ("ok",)
 
     def __init__(self) -> None:
-        self._scopes: dict[str, list[str]] = {}  # what each organization passed, for every project
+        self._scopes: dict[str, list[str] | None] = {}  # what each organization passed; None when none was probed
         self._stored: set[str] = set()
         self._signed_in = False
 
@@ -314,7 +314,7 @@ class AzureAdapter:
             else:
                 rows = checks(target, token, _repos_of(target, new, repos))
             self._scopes[target.org] = [scope for scope in doctor.SCOPES
-                                        if any(row.detail == f"{scope} scope ok" for row in rows)]
+                                        if any(row.detail == f"{scope} scope ok" for row in rows)] or None
             found.append((target, rows))
         return _form_rows(found)
 
@@ -350,10 +350,11 @@ class AzureAdapter:
 
     def after_save(self, listed: list, targets: list) -> None:
         for conn in targets:
+            scopes = self._scopes[conn.org]  # a save means every row is ok, so what passed is what was probed
             if conn.org in self._stored:
-                integrations_view.append_log("ado_token_replaced", conn.org, scopes=self._scopes[conn.org])
+                integrations_view.append_log("ado_token_replaced", conn.org, scopes=scopes, probed=scopes)
             else:
-                integrations_view.append_log("ado_connection_tested", conn.org, ok=True, scopes=self._scopes[conn.org])
+                integrations_view.append_log("ado_connection_tested", conn.org, ok=True, scopes=scopes, probed=scopes)
         held, remaining = _parsed(listed), _parsed(_entries(listed, targets))
         for target in targets:
             old = _same(held, target)
