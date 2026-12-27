@@ -137,11 +137,6 @@ LOCKED: tuple[Locked, ...] = (
            change="user"),
     Locked("workspace.calls", "Across repositories", "Calls between repositories",
            "The form has no control for this shape.", change="user"),
-    *(entry for host, title in (("gitlab", "GitLab"), ("gitlab_enterprise", "GitLab self-managed")) for entry in (
-        Locked(f"{host}.enabled", "Integrations", f"{title} switched on", "It decides whether a token is read.",
-               change="user"),
-        Locked(f"{host}.connections", "Integrations", f"{title} connections",
-               "They decide where your token is sent.", change="user"))),
 )
 
 

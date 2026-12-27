@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from agentflow import integrations, layers
+import functools
+import os
+from collections.abc import Sequence
+
+from agentflow import integrations, integrations_gitlab, layers
 from agentflow.power_rules import FLOOR_MAX, FLOOR_MIN
 
 # --------------------------------------------------------------------------- the user file: Your settings
@@ -72,17 +76,55 @@ _USER_SECTIONS: list[tuple[str, str, list[tuple[tuple[str, ...], str | None, dic
         (("github_enterprise", "connections"), "GitHub Enterprise connections",
          {"kind": "records", "fields": ["hostname", "organization", "token", "git_auth"],
           "max": integrations.MAX_CONNECTIONS}),
+        (("gitlab", "enabled"), "GitLab", {"kind": "bool"}),
+        (("gitlab", "connections"), "GitLab connections",
+         {"kind": "records", "fields": ["path", "token", "git_auth"], "max": integrations.MAX_CONNECTIONS}),
+        (("gitlab_enterprise", "enabled"), "GitLab Enterprise", {"kind": "bool"}),
+        (("gitlab_enterprise", "connections"), "GitLab Enterprise connections",
+         {"kind": "records", "fields": ["hostname", "path", "token", "git_auth"],
+          "max": integrations.MAX_CONNECTIONS}),
     ]),
 ]
 USER_FIELD_KEYS: tuple[tuple[str, ...], ...] = tuple(key for _, _, rows in _USER_SECTIONS for key, _, _ in rows)
 
-_CONNECTION_PARSERS = {("azure_devops", "connections"): integrations.parse_connections,
-                       ("github_enterprise", "connections"): integrations.parse_ghe_connections}
+_CONNECTION_PARSERS = {
+    ("azure_devops", "connections"): integrations.parse_connections,
+    ("github_enterprise", "connections"): integrations.parse_ghe_connections,
+    ("gitlab", "connections"): functools.partial(integrations_gitlab.parse_connections, "gitlab"),
+    ("gitlab_enterprise", "connections"): functools.partial(integrations_gitlab.parse_connections,
+                                                            "gitlab_enterprise"),
+}
 
 
 def connection_problem(key: tuple[str, ...], value: object) -> str | None:
-    """`"<path> <message>"` of the first problem in an Azure DevOps or GitHub Enterprise connections list (the dotted
-    path and the reason, never the value), else None (also for any other key)."""
+    """`"<path> <message>"` of the first problem in a connections list of Azure DevOps, GitHub Enterprise or GitLab (the
+    dotted path and the reason, never the value), else None (also for any other key)."""
     parse = _CONNECTION_PARSERS.get(key)
     errors = parse(value)[1] if parse else []
     return f"{errors[0][0]} {errors[0][1]}" if errors else None
+
+
+# The page turns one of these hosts on only when a connection the candidate file lists has a token stored or a passing
+# check in the integrations log (C11; the rule that draws the switch).
+_TURN_ON_HOSTS = ("github_enterprise", "gitlab", "gitlab_enterprise")
+_TURN_ON_REFUSAL = "Connect a host first: press Connect in Your settings → Integrations"
+
+
+def turn_on_problem(candidate: dict, changes: Sequence[dict]) -> str | None:
+    """The refusal when `changes` turns one of `_TURN_ON_HOSTS` on and no connection `candidate` (the user file as it
+    would be saved) lists is ready, else None."""
+    for host in _TURN_ON_HOSTS:
+        if not any(tuple(c["key"]) == (host, "enabled") and c["value"] is True for c in changes):
+            continue
+        from agentflow import ghe_status, gitlab_status, integrations_view  # inside: no new import at load
+
+        block = candidate.get(host)
+        connections = block.get("connections") if isinstance(block, dict) else None
+        lines = integrations_view.read_log()
+        if host == "github_enterprise":
+            allowed = ghe_status.turn_on_allowed(connections, lines, os.environ)
+        else:
+            allowed = gitlab_status.turn_on_allowed(host, connections, lines)
+        if not allowed:
+            return _TURN_ON_REFUSAL
+    return None

@@ -333,7 +333,7 @@ Replace the switch assertions of `test_the_page_shows_the_pair_and_no_new_switch
 - Consumes: `gitlab_status.turn_on_allowed`, `ghe_status.turn_on_allowed`, `integrations_view.read_log`.
 - Produces: `config_edit_user.turn_on_problem(candidate: dict, changes: Sequence[dict]) -> str | None`; the four keys in `USER_FIELD_KEYS`; `connection_problem` for both GitLab lists.
 
-- [ ] **Step 1: Write the failing tests**, one per key and one per refusal
+- [x] **Step 1: Write the failing tests**, one per key and one per refusal
 
 ```python
 REFUSAL = "Connect a host first: press Connect in Your settings → Integrations"
@@ -356,11 +356,11 @@ def test_turn_on_problem_looks_only_at_a_switch_going_on():
 
 The four fields have §7's labels and kinds: "GitLab" and "GitLab Enterprise" (`bool`); "GitLab connections" (`records`, fields `path, token, git_auth`) and "GitLab Enterprise connections" (`records`, fields `hostname, path, token, git_auth`), both with `max` 32. Assert them in one test, placed after `github_enterprise.connections` in Integrations. Replace `test_a_gitlab_key_is_protected_and_not_on_the_page` with its opposite. A pack that sets one of the keys is still a `validate` error: keep that test as it is.
 
-- [ ] **Step 2: Run tests** on the two files. Expected: FAIL.
-- [ ] **Step 3: Implement.** Add the fields and the two parsers (`functools.partial(integrations_gitlab.parse_connections, kind)`); take the four keys out of `_PROTECTED_KEYS` and out of `config_keys`' `Locked` loop. Move the GitHub Enterprise rule into `turn_on_problem` with its text and its use of `os.environ`; `config_edit` raises `Refused` with the text it returns. Keep the imports of the status modules inside the function. `wc -l agentflow/config_edit.py` must print less than 1554.
-- [ ] **Step 4: Correct playbook §14** for the four keys: "Protected. Not on the Settings page" goes, and each names its field in Your settings → Integrations. `test_invariants.py` reads these lines.
-- [ ] **Step 5: Run tests** on the two files and `agentflow/tests/test_ghe_status.py agentflow/tests/test_validate_gitlab.py`. Expected: PASS.
-- [ ] **Step 6: Portability gate, ruff and `bin/agentflow validate` (`0 warnings`), then hand over.** Message: `Put the GitLab switches and connections on the Settings page`
+- [x] **Step 2: Run tests** on the two files. Expected: FAIL.
+- [x] **Step 3: Implement.** Add the fields and the two parsers (`functools.partial(integrations_gitlab.parse_connections, kind)`); take the four keys out of `_PROTECTED_KEYS` and out of `config_keys`' `Locked` loop. Move the GitHub Enterprise rule into `turn_on_problem` with its text and its use of `os.environ`; `config_edit` raises `Refused` with the text it returns. Keep the imports of the status modules inside the function. `wc -l agentflow/config_edit.py` must print less than 1554.
+- [x] **Step 4: Correct playbook §14** for the four keys: "Protected. Not on the Settings page" goes, and each names its field in Your settings → Integrations. `test_invariants.py` reads these lines.
+- [x] **Step 5: Run tests** on the two files and `agentflow/tests/test_ghe_status.py agentflow/tests/test_validate_gitlab.py`. Expected: PASS.
+- [x] **Step 6: Portability gate, ruff and `bin/agentflow validate` (`0 warnings`), then hand over.** Message: `Put the GitLab switches and connections on the Settings page`
 
 ---
 
