@@ -561,7 +561,7 @@ VS = "contoso.visualstudio.com"
     ({"store": "env:ADO_PAT"}, "store must be keychain or file"),
     ({"git_auth": "token"}, "git_auth must be pat or credential_manager"),
     ({**ENV, "env_name": "my-pat"}, "env_name must be a variable name: capitals, digits and _"),
-    ({"kind": "gitlab"}, "this version connects GitHub Enterprise and Azure DevOps only"),
+    ({"kind": "bitbucket"}, "this version can't connect that kind of host"),
     ({"kind": "github_enterprise", "hostname": "github.contoso.com", "project": "Alpha"},
      "project is for Azure DevOps only"),
 ])

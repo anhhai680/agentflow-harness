@@ -461,7 +461,7 @@ One parametrised test covers P2's refusal order: a body with two faults answers 
 - Consumes: `check_rows`, `gitlab_auth.store`, `forget` and `token`; `host_connect.token_source`, `swap_token`, `not_stored`, `Refused`, `NotStored`; `ghe_checks.connect_fix`; `doctor_gitlab.error_kind`, `_tls_fix`.
 - Produces: `connect_gitlab.GitLabAdapter`; `Adapter.notes: bool`; `check_project` in the request and `notes` in the reply (P1).
 
-- [ ] **Step 1: Write the failing tests** in `test_connect_gitlab.py`, for both kinds where it can
+- [x] **Step 1: Write the failing tests** in `test_connect_gitlab.py`, for both kinds where it can
 
 ```python
 def test_connect_from_an_empty_user_file(kind, world):
@@ -499,16 +499,16 @@ def test_the_credential_manager_is_saved_and_gets_no_header(world): ...
 
 In `test_host_connect.py`: `check_project` with `github_enterprise` or `azure_devops` answers `check_project is for GitLab only`; a warning row for GitHub Enterprise gives a reply with no `notes` key; the `KIND_REFUSED` case uses a kind that doesn't exist. In `test_dashboard_gitlab.py`: one connect over HTTP per kind, then a turn-off and a turn-on of the switch by a plain save, and the sentinel search; a body over 4096 bytes answers 400.
 
-- [ ] **Step 2: Run tests** on the three files. Expected: FAIL, `this version can't connect that kind of host`.
-- [ ] **Step 3: Extend `host_connect.py`.** `_KEYS` gains `check_project`; `adapter` imports `connect_gitlab` for the two kinds; `_apply` adds `notes`, the `warn` rows, when the adapter's `notes` is true and there are any. `notes` is false on the other two adapters.
-- [ ] **Step 4: Implement `GitLabAdapter`** on the model of `_Ghe`, with these differences:
+- [x] **Step 2: Run tests** on the three files. Expected: FAIL, `this version can't connect that kind of host`.
+- [x] **Step 3: Extend `host_connect.py`.** `_KEYS` gains `check_project`; `adapter` imports `connect_gitlab` for the two kinds; `_apply` adds `notes`, the `warn` rows, when the adapter's `notes` is true and there are any. `notes` is false on the other two adapters.
+- [x] **Step 4: Implement `GitLabAdapter`** on the model of `_Ghe`, with these differences:
   - `passing = ("ok", "warn")`, `notes = True`. `targets` checks every text of P1 and, for `gitlab_enterprise`, reads the user file for the hosts of GitHub Enterprise connections. A file it can't read is no refusal here: `connect` answers `USER_FILE_UNREADABLE` itself right after.
   - An existing entry is found by equal hostname and path, never by `match_path`.
   - `checks` gives `check_rows` the connections as they stand in the **new** list, parsed from the entries it would write, so `index` and the longest path are right. Then it puts Connect's fix and action on each `fail` row.
   - `ready` takes the names `gitlab_served` gives the connected paths in that new list.
-- [ ] **Step 5: Add `connect_gitlab.py`** to `test_host_seams.py:361`.
-- [ ] **Step 6: Run tests** on the four files and `agentflow/tests/test_connect_azure.py agentflow/tests/test_dashboard_connect.py`. Expected: PASS, with no expected reply of the other hosts changed.
-- [ ] **Step 7: Portability gate and ruff, then hand over.** Message: `Connect GitLab with one request`
+- [x] **Step 5: Add `connect_gitlab.py`** to `test_host_seams.py:361`.
+- [x] **Step 6: Run tests** on the four files and `agentflow/tests/test_connect_azure.py agentflow/tests/test_dashboard_connect.py`. Expected: PASS, with no expected reply of the other hosts changed.
+- [x] **Step 7: Portability gate and ruff, then hand over.** Message: `Connect GitLab with one request`
 
 ---
 

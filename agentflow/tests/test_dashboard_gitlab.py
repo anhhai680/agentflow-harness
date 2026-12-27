@@ -14,7 +14,7 @@ import yaml
 from conftest import user_config_file
 from test_integrations_run import configure
 
-from agentflow import doctor_gitlab, gitlab_auth, integrations_gitlab, integrations_view, repo_context
+from agentflow import doctor_gitlab, gitlab_auth, integrations_gitlab, integrations_view, repo_context, token_store
 from agentflow.doctor import Check
 from agentflow.tests import fake_gitlab
 from agentflow.tests.fake_gitlab import FakeGitLab
@@ -373,6 +373,57 @@ def test_the_texts_name_the_kind(kind, panel):
 def test_there_is_no_token_route(panel):
     body = {**ASK, "token": "x"}
     assert panel.post("/api/user-config/gitlab/token", body) == panel.post("/api/user-config/gitlab/nope", body)
+
+
+CONNECT = "/api/user-config/connect"
+SAVE = "/api/user-config/save"
+
+
+@pytest.mark.parametrize("kind", ["gitlab", "gitlab_enterprise"])
+def test_connect_then_turn_the_switch_off_and_on_again(kind, panel):
+    panel.answers("/api/v4/projects/fabrikam%2Fteam", 404)
+    panel.answers("/api/v4/groups/fabrikam%2Fteam/projects", 200, [{"id": 1}])
+    body = {"base_sha256": panel.sha(), "kind": kind, "hostname": HOSTS[kind], "organizations": ["fabrikam/team"],
+            "sign_in": "token", "token": SENTINEL, "store": "file"}
+
+    status, answer = panel.post(CONNECT, body)
+
+    assert status == 200 and answer["ok"] is True, answer
+    assert answer["connected"] == [f"{HOSTS[kind]}/fabrikam/team"]
+    assert answer["ready"] == (["api"] if kind == "gitlab" else [])
+    assert yaml.safe_load(user_text())[kind]["enabled"] is True
+    for on in (False, True):  # the plain save, which the page's toggle uses; the log still allows the turn-on
+        changes = [{"key": [kind, "enabled"], "value": on}]
+        status, answer = panel.post(SAVE, {"base_sha256": panel.sha(), "changes": changes})
+        assert status == 200, answer
+        assert yaml.safe_load(user_text())[kind]["enabled"] is on
+
+
+@pytest.mark.parametrize("kind", ["gitlab", "gitlab_enterprise"])
+@pytest.mark.parametrize("tool, asked", [(None, {"store": "keychain"}),  # native Windows
+                                         ("no-such-keychain-tool", {})])  # Linux without `secret-tool`, no store named
+def test_connect_with_no_usable_keychain_offers_the_file(kind, tool, asked, panel, monkeypatch):
+    panel.answers("/api/v4/projects/fabrikam%2Fteam", 404)
+    panel.answers("/api/v4/groups/fabrikam%2Fteam/projects", 200, [{"id": 1}])
+    monkeypatch.setattr(token_store, "keychain_tool", lambda platform=None: tool)
+    body = {"base_sha256": panel.sha(), "kind": kind, "hostname": HOSTS[kind], "organizations": ["fabrikam/team"],
+            "sign_in": "token", "token": SENTINEL, **asked}
+
+    status, answer = panel.post(CONNECT, body)
+
+    assert status == 200 and answer["ok"] is False, answer
+    row = answer["checks"][-1]
+    assert (row["organization"], row["name"], row["status"], row["action"]) == (
+        "fabrikam/team", "gitlab token store", "fail", "use_file")
+    assert row["fix"] and user_text() == ""
+
+
+def test_a_connect_body_over_the_limit_is_400(panel):
+    body = {"base_sha256": panel.sha(), "kind": "gitlab", "hostname": "gitlab.com",
+            "organizations": ["fabrikam"], "sign_in": "token", "token": SENTINEL, "check_project": "x" * 4100}
+
+    assert panel.post(CONNECT, body) == (400, {"error": "the body must be at most 4096 bytes"})
+    assert panel.fake.requests == []
 
 
 @pytest.mark.parametrize("route", [TEST, REMOVE])

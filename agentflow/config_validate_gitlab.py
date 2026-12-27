@@ -29,13 +29,9 @@ class _GitLabChecks:
                 origin = layers.origin_of(self.cfg.layer_origins, f"{kind}.{key}")
                 if origin is not None and (origin == "project" or origin.startswith("starter")):
                     self.error(f"{kind}.{key}", IN_PACK)
-        try:
-            user = layers.load_user_settings()
-        except layers.LayerError:  # reported by the config load and by `integrations`
-            return
-        ghe = integrations.parse_ghe_connections(user.github_enterprise.get("connections"))[0]
-        for kind, block in zip(integrations.GITLAB_KINDS, (user.gitlab, user.gitlab_enterprise)):
-            raw = block.get("connections")
+        ghe = integrations.parse_ghe_connections(self._user_connections("github_enterprise"))[0]
+        for kind in integrations.GITLAB_KINDS:
+            raw = self._user_connections(kind)
             conns, errors = integrations_gitlab.parse_connections(kind, [] if raw is None else raw)
             for path, message in errors:
                 self.error(path, message)
@@ -50,6 +46,12 @@ class _GitLabChecks:
                 for conn in conns:
                     if conn.token == "keychain":
                         self.error(f"{kind}.connections[{conn.index}].token", f"token: {problem}")
+
+    def _user_connections(self, block: str) -> object:
+        """`<block>.connections` as the loaded config has it, not as the file on disk does: the Settings page validates
+        a candidate user file this way."""
+        found = self.cfg.merged.get(block)
+        return found.get("connections") if isinstance(found, dict) else None
 
     def gitlab_vuln(self) -> None:
         """D8: the vuln lane and the two `vuln.*` keys on a GitLab forge. They are checked here because

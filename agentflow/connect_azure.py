@@ -242,6 +242,7 @@ class AzureAdapter:
     a warning too, stops Connect."""
 
     passing = ("ok",)
+    notes = False
 
     def __init__(self) -> None:
         self._scopes: dict[str, list[str] | None] = {}  # what each organization passed; None when none was probed

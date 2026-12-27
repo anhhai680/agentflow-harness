@@ -1,16 +1,22 @@
-"""The rows Connect and Check again share for GitLab (issue-284, section 2): `connect_gitlab.check_rows`. GitLab is
-`FakeGitLab` and the git row is stubbed (`test_doctor_gitlab.py` runs the real one)."""
+"""The rows Connect and Check again share for GitLab (issue-284, section 2): `connect_gitlab.check_rows`, and Connect
+itself (P1), `connect_gitlab.GitLabAdapter` through `host_connect.connect`. GitLab is `FakeGitLab` and the git row is
+stubbed (`test_doctor_gitlab.py` runs the real one)."""
 
 from __future__ import annotations
 
+import json
 import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+import test_host_connect
+import yaml
+from conftest import user_config_file
 
-from agentflow import connect_gitlab, doctor_gitlab, gitlab_auth, integrations_gitlab, integrations_run
+from agentflow import (config_edit, connect_gitlab, doctor_gitlab, git_network, gitlab_auth, gitlab_http, host_connect,
+                       integrations, integrations_gitlab, integrations_run, integrations_view, pack, token_store)
 from agentflow.config import Config, load_config
 from agentflow.doctor import Check
 from agentflow.tests import fake_gitlab
@@ -72,7 +78,7 @@ class World:
 
     def checkout(self, name: str, url: str, cfg: object = None) -> Path:
         path = self.root / name
-        path.mkdir()
+        path.mkdir(exist_ok=True)  # "." is the root, which holds the pack
         for argv in (["init", "-q", "-b", "main"], ["remote", "add", "origin", url]):
             subprocess.run(["git", *argv], cwd=path, check=True, capture_output=True)
         integrations_run._ORIGINS.clear()
@@ -290,3 +296,442 @@ def test_no_row_holds_the_token(world):
         world.fake._replies.pop(("GET", SELF))
         world.fake.reply("GET", SELF, status, {"message": SENTINEL})
         assert SENTINEL not in repr(world.check())
+
+
+# --------------------------------------------------------------------------- Connect (P1)
+
+REAL_GIT_ROW = doctor_gitlab.connect_git_row
+NEW_TOKEN = "Make a new token and paste it here."
+WAIT = "GitLab didn't answer. Nothing was saved. Press Connect again."
+OLD = "old-token-0001"
+EXPECTED = {"gitlab": {"path": "fabrikam", "token": "file"},
+            "gitlab_enterprise": {"hostname": "gitlab.contoso.com", "path": "fabrikam", "token": "file"}}
+
+
+@dataclass
+class ConnectWorld(World):
+    saver: test_host_connect.Saver = field(default_factory=test_host_connect.Saver)
+    patch: pytest.MonkeyPatch | None = None
+
+    def connect(self, **over) -> tuple[int, dict]:
+        """A request for `fabrikam` with the sentinel token in the file store; a None value leaves its key out."""
+        data = {"base_sha256": config_edit.user_sha256(), "kind": self.kind, "hostname": self.host,
+                "organizations": ["fabrikam"], "sign_in": "token", "token": SENTINEL, "store": "file", **over}
+        raw = json.dumps({key: value for key, value in data.items() if value is not None}).encode()
+        return host_connect.connect(raw, self.saver.preview, self.saver.save, self.repos)
+
+    def group(self, path: str) -> None:
+        """A group `path` with a project the token reaches: what a path with no local repository asks for."""
+        self.fake.reply("GET", f"/api/v4/groups/{path.replace('/', '%2F')}/projects", 200, [{"id": 1}])
+
+    def entry(self, path: str = "fabrikam", token: str = "file", **more: str) -> dict:
+        host = {"hostname": self.host} if self.kind == "gitlab_enterprise" else {}
+        return {**host, "path": path, "token": token, **more}
+
+    def write_user(self, *entries: dict, enabled: bool = True) -> None:
+        block = {self.kind: {"enabled": enabled, "connections": list(entries)}}
+        user_config_file().write_text(yaml.safe_dump(block, sort_keys=False), encoding="utf-8")
+
+    def listed(self) -> list[dict]:
+        return yaml.safe_load(user_text())[self.kind]["connections"]
+
+    def conn(self, path: str = "fabrikam", token: str = "file") -> integrations_gitlab.GitLabConnection:
+        (found,), _ = integrations_gitlab.parse_connections(self.kind, [self.entry(path, token)])
+        return found
+
+    def put(self, value: str, path: str = "fabrikam") -> None:
+        gitlab_auth.store(self.conn(path), value)
+
+    def held(self, path: str = "fabrikam") -> str | None:
+        file = gitlab_auth.token_file(self.conn(path))
+        return file.read_text(encoding="utf-8").strip() if file.exists() else None
+
+
+@pytest.fixture
+def connecting(world, monkeypatch) -> ConnectWorld:
+    return ConnectWorld(world.root, world.cfg, world.kind, world.fake, world.repos, world.git_calls,
+                        patch=monkeypatch)
+
+
+def user_text() -> str:
+    path = user_config_file()
+    return path.read_text(encoding="utf-8") if path.exists() else ""
+
+
+def events() -> list[tuple[str, str]]:
+    return [(line["event"], line["org"]) for line in integrations_view.read_log()]
+
+
+def stored_files() -> list[str]:
+    folder = pack.user_state_root() / "secrets"
+    return sorted(path.name for path in folder.iterdir()) if folder.is_dir() else []
+
+
+def change_the_file() -> None:
+    user_config_file().write_text(user_text() + "# edited meanwhile\n", encoding="utf-8")
+
+
+def test_connect_from_an_empty_user_file(kind, connecting):
+    connecting.served("app", "fabrikam/app")
+
+    status, answer = connecting.connect()
+
+    assert status == 200 and answer["ok"] is True, answer
+    assert answer["connected"] == [f"{HOSTNAMES[kind]}/fabrikam"] and answer["ready"] == ["app"]
+    assert "notes" not in answer and f"+{kind}:" in answer["diff"]
+    written = yaml.safe_load(user_text())[kind]
+    assert written == {"enabled": True, "connections": [EXPECTED[kind]]}
+    assert list(written["connections"][0]) == list(EXPECTED[kind])  # hostname first for Enterprise, no git_auth
+    assert connecting.held() == SENTINEL
+    assert events() == [("gitlab_connection_tested", "fabrikam"), ("gitlab_token_replaced", "fabrikam")]
+    tested, replaced = integrations_view.read_log()
+    assert (tested["host"], tested["ok"], tested["scopes"]) == (HOSTNAMES[kind], True, ["api"])
+    assert (replaced["host"], replaced["scopes"]) == (HOSTNAMES[kind], ["api"])
+
+
+def test_doctor_passes_for_the_repository_connect_checked(connecting, monkeypatch):
+    connecting.fake.reply("GET", project("fabrikam/app"), 200, {**ROLE, "ci_config_path": None})
+    connecting.checkout(".", f"https://{connecting.host}/fabrikam/app.git")
+    connecting.repos[-1] = ("app", connecting.root, connecting.cfg)  # the checkout that holds the pack
+    monkeypatch.setattr(doctor_gitlab, "_ls_remote", lambda repo, env: (0, ""))
+
+    status, answer = connecting.connect()
+    cfg = load_config(connecting.root / ".agentflow" / "config.yaml")
+    rows = doctor_gitlab.gitlab_checks(cfg, connecting.root, integrations_run.switches())
+
+    assert status == 200 and answer["ok"] is True, answer
+    assert rows and {row.status for row in rows} == {"ok"}, rows
+
+
+REFUSED_ADDRESS = "that is not a GitLab hostname and path"
+TOKEN_SHAPE = "token must be 1 to 512 letters, digits, _, - and . and must not start with -"
+NOT_UNDER = "check_project must be one of the organizations or a path under one"
+REFUSALS = [
+    ({"hostname": "bad host"}, REFUSED_ADDRESS),
+    ({"hostname": "gitlab.example.org:8443"}, REFUSED_ADDRESS),
+    ({"organizations": ["../nope"]}, REFUSED_ADDRESS),
+    ({"organizations": ["fabrikam", "team/app.git"]}, REFUSED_ADDRESS),
+    ({"token": "bad token"}, TOKEN_SHAPE),
+    ({"token": "-dash"}, TOKEN_SHAPE),
+    ({"token": "x" * 513}, TOKEN_SHAPE),
+    ({"check_project": "../x"}, NOT_UNDER),
+    ({"check_project": "contoso/app"}, NOT_UNDER),
+    ({"check_project": "fabrikamx"}, NOT_UNDER),
+    ({"project": "Payments"}, host_connect.PROJECT_REFUSED),
+    ({"sign_in": "az_cli", "token": None, "store": None}, host_connect.SIGN_IN_REFUSED),
+    ({"sign_in": "env", "env_name": "my-gl", "token": None, "store": None}, host_connect.ENV_NAME_REFUSED),
+    ({"git_auth": "ssh"}, host_connect.GIT_AUTH_REFUSED),
+]
+
+
+@pytest.mark.parametrize("body, text", REFUSALS)
+def test_a_request_that_is_refused_asks_nothing(body, text, connecting):
+    assert connecting.connect(**body) == (400, {"error": text})
+    assert connecting.fake.requests == [] and events() == [] and stored_files() == []
+    assert connecting.saver.previews == []
+
+
+def test_each_kind_takes_only_its_own_hostname(kind, connecting):
+    other = "gitlab.contoso.com" if kind == "gitlab" else "gitlab.com"
+
+    assert connecting.connect(hostname=other) == (400, {"error": REFUSED_ADDRESS})
+    assert connecting.fake.requests == []
+
+
+def test_a_host_of_github_enterprise_is_refused_first(connecting):
+    if connecting.kind != "gitlab_enterprise":
+        pytest.skip("gitlab.com is no GitHub Enterprise host")
+    ghe = {"hostname": connecting.host, "organization": "fabrikam", "token": "keychain"}
+    user_config_file().write_text(yaml.safe_dump({"github_enterprise": {"connections": [ghe]}}), encoding="utf-8")
+
+    assert connecting.connect() == (
+        400, {"error": "a GitHub Enterprise connection already uses that host; remove it first"})
+    assert connecting.fake.requests == [] and events() == [] and stored_files() == []
+
+
+def test_check_project_is_never_saved(connecting):
+    connecting.fake.reply("GET", project("fabrikam/Hidden-One"), 200, ROLE)
+
+    status, answer = connecting.connect(check_project="fabrikam/Hidden-One")
+
+    assert status == 200 and answer["ok"] is True, answer
+    assert project("fabrikam/Hidden-One") in connecting.asked()
+    for text in (user_text(), json.dumps(integrations_view.read_log()), json.dumps(connecting.saver.previews)):
+        assert "hidden-one" not in text.lower()
+
+
+def self_answers(status: int, body: object = None):
+    def script(world: ConnectWorld) -> None:
+        world.fake._replies.pop(("GET", SELF))
+        world.fake.reply("GET", SELF, status, body)
+
+    return script
+
+
+def project_answers(status: int, body: object = None):
+    def script(world: ConnectWorld) -> None:
+        world.fake._replies.pop(("GET", project("fabrikam/app")))
+        world.fake.reply("GET", project("fabrikam/app"), status, body)
+
+    return script
+
+
+def not_a_developer(world: ConnectWorld) -> None:
+    project_answers(200, {"permissions": {"project_access": {"access_level": 20}}})(world)
+    world.fake.reply("GET", f"{project('fabrikam/app')}/members/all/7", 200, {"access_level": 20})
+
+
+def untrusted(world: ConnectWorld) -> None:
+    def get(*args, **kwargs):
+        raise gitlab_http.GitLabError("tls")
+
+    world.patch.setattr(gitlab_http, "get", get)
+
+
+def git_refuses(world: ConnectWorld) -> None:
+    failed = Check("gitlab git auth", "fail", "git could not read origin: exit 128", "doctor's own fix")
+    world.patch.setattr(doctor_gitlab, "connect_git_row", lambda repo, conn, token: failed)
+
+
+OPEN = "open_token_page"
+NOT_SEEN = ("This token can't see `fabrikam/app`. Use a token that covers it, or choose a path that leaves it out.")
+LOW = "Give the token the Developer role in `fabrikam/app`, or choose a path that leaves it out."
+OFF_IN_PROJECT = "Turn them on in `fabrikam/app`'s settings, or choose a path that leaves it out."
+FAILURES = [
+    (self_answers(401), "gitlab token valid", NEW_TOKEN, OPEN),
+    (self_answers(200, {**DESCRIPTION, "revoked": True}), "gitlab token valid", NEW_TOKEN, OPEN),
+    (self_answers(200, {**DESCRIPTION, "active": False}), "gitlab token valid", NEW_TOKEN, OPEN),
+    (self_answers(200, {**DESCRIPTION, "scopes": ["read_api"]}), "gitlab scopes",
+     "Make a token with the `api` scope and paste it here.", OPEN),
+    (project_answers(404), "gitlab project", NOT_SEEN, OPEN),
+    (not_a_developer, "gitlab project", LOW, None),
+    (project_answers(200, {**ROLE, "merge_requests_access_level": "disabled"}), "gitlab project", OFF_IN_PROJECT, None),
+    (project_answers(200, {**ROLE, "issues_enabled": False}), "gitlab project", OFF_IN_PROJECT, None),
+    (untrusted, "gitlab token valid", doctor_gitlab._tls_fix(), None),
+    (self_answers(429), "gitlab token valid", WAIT, None),
+    (project_answers(500), "gitlab project", WAIT, None),
+    (git_refuses, "gitlab git auth",
+     "The host accepted the token but git did not. Check that the token may read this repository, or let your git "
+     "credential manager sign in, under Advanced.", None),
+    # a server too old to describe a token can't show the scope
+    (self_answers(404), "gitlab token valid",
+     "Upgrade GitLab to 15.6 or newer, or write the connection by hand (playbook §14).", None),
+    # a failure outside the table keeps doctor's fix
+    (self_answers(200, {key: value for key, value in DESCRIPTION.items() if key != "scopes"}), "gitlab scopes",
+     "give the token of HOST/fabrikam the `api` scope", None),
+]
+
+
+@pytest.mark.parametrize("answers, name, fix, action", FAILURES)
+def test_a_failure_saves_and_stores_nothing(answers, name, fix, action, connecting):
+    connecting.served("app", "fabrikam/app")
+    answers(connecting)
+
+    status, answer = connecting.connect()
+
+    assert status == 200 and answer["ok"] is False, answer
+    assert connecting.saver.previews == [] and connecting.saver.saves == [] and stored_files() == []
+    assert user_text() == "" and events() == []
+    (row,) = [row for row in answer["checks"] if row["status"] == "fail"]
+    assert (row["name"], row["fix"], row.get("action")) == (name, fix.replace("HOST", connecting.host), action)
+    assert row["organization"] == ("fabrikam" if name in ("gitlab project", "gitlab git auth") else "")
+
+
+def test_notes_are_the_warn_rows(connecting):
+    soon = datetime.now(timezone.utc).date() + timedelta(days=3)
+    described(connecting, expires_at=soon.isoformat())
+    connecting.fake._replies.pop(("GET", VERSION))
+    connecting.fake.reply("GET", VERSION, 200, {"version": "15.5.0"})
+    connecting.fake.reply("GET", project("fabrikam/app"), 200, ROLE)
+    connecting.checkout("app", f"git@{connecting.host}:fabrikam/app.git")
+
+    status, answer = connecting.connect()
+
+    assert status == 200 and answer["ok"] is True, answer
+    assert [(row["organization"], row["name"], row["status"]) for row in answer["notes"]] == [
+        ("", "gitlab token valid", "warn"), ("", "gitlab version", "warn"), ("fabrikam", "gitlab git auth", "warn")]
+    assert connecting.held() == SENTINEL and len(connecting.saver.saves) == 1
+
+
+def test_an_entry_is_updated_in_place(connecting):
+    other = connecting.entry("contoso", "env:OTHER", git_auth="credential_manager")
+    old = connecting.entry("Fabrikam", "env:OLD_ONE", git_auth="token")
+    connecting.write_user(other, old)
+    connecting.group("fabrikam")
+
+    status, answer = connecting.connect(organizations=["FABRIKAM"])
+
+    assert status == 200 and answer["ok"] is True, answer
+    assert connecting.listed() == [other, {**old, "token": "file"}]
+    assert answer["connected"] == [f"{connecting.host}/fabrikam"]
+
+
+def test_a_refused_entry_stays_as_written(connecting):
+    connecting.write_user(connecting.entry("../nope"))
+    connecting.group("fabrikam")
+    before = user_text()
+
+    status, answer = connecting.connect()
+
+    assert status == 400 and answer["error"].startswith(f"{connecting.kind}.connections[0].path ")
+    assert user_text() == before and stored_files() == [] and connecting.saver.saves == []
+
+
+@pytest.mark.parametrize("path, other", [("fabrikam", "fabrikam/team"), ("fabrikam/team", "fabrikam")])
+def test_reconnecting_a_group_leaves_its_subgroup_alone(path, other, connecting):
+    connecting.write_user(connecting.entry(other), connecting.entry(path, "env:OLD_ONE"))
+    connecting.put(OLD, other)
+    connecting.group(path)
+
+    status, answer = connecting.connect(organizations=[path])
+
+    assert status == 200 and answer["ok"] is True, answer
+    assert connecting.listed() == [connecting.entry(other), connecting.entry(path)]
+    assert connecting.held(other) == OLD and connecting.held(path) == SENTINEL
+
+
+def test_two_paths_share_one_token(connecting):
+    connecting.group("fabrikam")
+    connecting.group("contoso")
+
+    status, answer = connecting.connect(organizations=["fabrikam", "contoso"])
+
+    assert status == 200 and answer["ok"] is True, answer
+    assert answer["connected"] == [f"{connecting.host}/fabrikam", f"{connecting.host}/contoso"]
+    assert connecting.listed() == [connecting.entry("fabrikam"), connecting.entry("contoso")]
+    assert connecting.held("fabrikam") == connecting.held("contoso") == SENTINEL
+    assert events() == [("gitlab_connection_tested", "fabrikam"), ("gitlab_connection_tested", "contoso"),
+                        ("gitlab_token_replaced", "fabrikam"), ("gitlab_token_replaced", "contoso")]
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_moving_to_the_file_forgets_the_keychain(fails, connecting, monkeypatch):
+    connecting.write_user(connecting.entry(token="keychain"))
+    connecting.group("fabrikam")
+    forgotten: list[tuple[str, int]] = []  # each source forgotten, and how many saves had been asked for by then
+    monkeypatch.setattr(gitlab_auth, "forget",
+                        lambda conn: forgotten.append((conn.token, len(connecting.saver.saves))) or False)
+    if fails:
+        connecting.saver.save_answer = (409, {"error": "your user config changed"})
+
+    status, _ = connecting.connect()
+
+    assert status == (409 if fails else 200)
+    assert [one for one in forgotten if one[0] == "keychain"] == ([] if fails else [("keychain", 1)])
+
+
+@pytest.mark.parametrize("answer", [(409, {"error": "changed"}), (400, {"error": "x"}), RuntimeError("disk")])
+def test_a_failed_save_puts_the_old_token_back(answer, connecting):
+    connecting.write_user(connecting.entry())
+    connecting.put(OLD)
+    connecting.group("fabrikam")
+    during: list[str | None] = []
+
+    def saving() -> None:
+        during.append(connecting.held())
+        if isinstance(answer, Exception):
+            raise answer
+
+    connecting.saver.before_save = saving
+    if isinstance(answer, Exception):
+        with pytest.raises(RuntimeError, match="disk"):
+            connecting.connect()
+    else:
+        connecting.saver.save_answer = answer
+        assert connecting.connect() == answer
+
+    assert during == [SENTINEL] and connecting.held() == OLD
+    assert gitlab_auth.token(connecting.conn()) == OLD
+    assert events() == [("gitlab_connection_tested", "fabrikam")]
+
+
+def test_the_second_token_cannot_be_stored(connecting, monkeypatch):
+    connecting.put(OLD)
+    connecting.group("fabrikam")
+    connecting.group("contoso")
+    real = gitlab_auth.store
+
+    def store(conn, token: str) -> None:
+        if conn.path == "contoso":
+            raise gitlab_auth.GitLabAuthError("refused_file", "look at the file", "the token file was refused")
+        real(conn, token)
+
+    monkeypatch.setattr(gitlab_auth, "store", store)
+
+    status, answer = connecting.connect(organizations=["fabrikam", "contoso"])
+
+    assert status == 200 and answer["ok"] is False, answer
+    assert answer["checks"][-1] == {"organization": "contoso", "name": "gitlab token store", "status": "fail",
+                                    "detail": "the token file was refused", "fix": "look at the file"}
+    assert connecting.held("fabrikam") == OLD and connecting.held("contoso") is None
+    assert connecting.saver.saves == [] and user_text() == ""
+
+
+def test_no_keychain_offers_the_file(connecting, monkeypatch):
+    connecting.group("fabrikam")
+    monkeypatch.setattr(token_store, "platform_name", lambda: "win32")
+
+    status, answer = connecting.connect(store="keychain")
+
+    assert status == 200 and answer["ok"] is False, answer
+    row = answer["checks"][-1]
+    assert (row["organization"], row["name"], row["action"]) == ("fabrikam", "gitlab token store", "use_file")
+    assert row["fix"] and connecting.saver.saves == [] and user_text() == ""
+
+
+def test_an_environment_variable(connecting, monkeypatch):
+    monkeypatch.setenv("MY_GL", SENTINEL)
+    connecting.served("app", "fabrikam/app")
+
+    status, answer = connecting.connect(sign_in="env", env_name="MY_GL", token=None, store=None)
+
+    assert status == 200 and answer["ok"] is True, answer
+    assert connecting.listed() == [connecting.entry(token="env:MY_GL")]
+    assert stored_files() == [] and events() == [("gitlab_connection_tested", "fabrikam")]
+    assert [call[3] for call in connecting.git_calls] == [SENTINEL]
+
+
+def test_an_unset_variable_is_one_row(connecting, monkeypatch):
+    monkeypatch.delenv("MY_GL", raising=False)
+
+    status, answer = connecting.connect(sign_in="env", env_name="MY_GL", token=None, store=None)
+
+    assert status == 200 and answer["ok"] is False, answer
+    (row,) = answer["checks"]
+    assert (row["organization"], row["name"], row["status"]) == ("", "gitlab token", "fail")
+    assert "MY_GL" in row["fix"] and connecting.fake.requests == [] and user_text() == ""
+
+
+def test_ready_leaves_out_a_repository_of_a_narrower_connection(connecting):
+    connecting.write_user(connecting.entry("fabrikam/team", "env:TEAM"))
+    connecting.served("web", "fabrikam/web")
+    connecting.served("app", "fabrikam/app")
+    connecting.served("api", "fabrikam/team/api")
+
+    status, answer = connecting.connect()
+
+    assert status == 200 and answer["ok"] is True, answer
+    assert answer["ready"] == ["app", "web"]
+    assert project("fabrikam/team/api") not in connecting.asked()
+
+
+def test_the_credential_manager_is_saved_and_gets_no_header(connecting, monkeypatch):
+    connecting.served("app", "fabrikam/app")
+    sent: list[bool] = []
+    monkeypatch.setattr(doctor_gitlab, "connect_git_row", REAL_GIT_ROW)
+    monkeypatch.setattr(doctor_gitlab, "_ls_remote",
+                        lambda repo, env: sent.append(git_network.carries_header(env)) or (0, ""))
+
+    status, answer = connecting.connect(git_auth="credential_manager")
+
+    assert status == 200 and answer["ok"] is True, answer
+    assert connecting.listed() == [connecting.entry(git_auth="credential_manager")] and sent == [False]
+    connecting.connect()
+    assert sent == [False, True]  # with git_auth token the pasted token is the header
+
+
+def test_the_kinds_connect_knows():
+    assert integrations.GITLAB_KINDS == ("gitlab", "gitlab_enterprise")
+    for kind in integrations.GITLAB_KINDS:
+        found = host_connect.adapter(kind)
+        assert isinstance(found, connect_gitlab.GitLabAdapter) and found.notes is True
