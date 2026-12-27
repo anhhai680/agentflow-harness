@@ -125,6 +125,19 @@ def test_an_unreadable_file_the_same_as_the_base_cannot_run(flow_repo, gh_alerts
     assert (event["ok"], event["status"], row(event)["status"]) == (False, "cannot_run", "cannot_run")
 
 
+def test_a_repair_in_the_work_tree_does_not_clear_an_unreadable_base_file(flow_repo, gh_alerts):
+    run = npm_run(flow_repo, gh_alerts, files={WS: ALIAS})
+    event = check(flow_repo, run, {"package.json": resolved(FIXED), WS: workspace(FIXED)})
+    assert (event["ok"], row(event)["status"]) == (False, "cannot_run")
+    assert f"{WS} at the merge base" in row(event)["reason"]
+
+
+def test_the_workspace_file_need_not_override_the_target(flow_repo, gh_alerts):
+    run = npm_run(flow_repo, gh_alerts, files={WS: workspace({"semver": "6.3.1"})})
+    event = check(flow_repo, run, {"package-lock.json": lock("4.17.21"), "package.json": resolved(FIXED)})
+    assert (event["ok"], row(event)["status"], row(event)["keys"]) == (True, "ok", 1)
+
+
 def test_a_head_symlink_is_never_followed(flow_repo, gh_alerts, tmp_path):
     run = npm_run(flow_repo, gh_alerts, files={WS: workspace(BASE)})
     outside = tmp_path / "outside.yaml"

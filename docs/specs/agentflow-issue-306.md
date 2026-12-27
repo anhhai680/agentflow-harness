@@ -399,9 +399,13 @@ Tests come first, with the fake agent and the `gh` stand-in. No test calls a mod
 Before the PR is marked ready, whoever builds this records the result here:
 
 - **Frozen install.** A toy repository with two workspace overrides and a complete copy in `resolutions`: a frozen install
-  passes on pnpm 10, 11 and 12, and the partial copy fails on pnpm 10. **Result: pending.**
+  passes on pnpm 10, 11 and 12, and the partial copy fails on pnpm 10. **Result: passes** (2026-12-27; pnpm 10.34.10,
+  11.29.1 and 12.31.0; `install --frozen-lockfile --ignore-scripts` of a lockfile each version wrote from the workspace
+  file alone). The full copy installed on all three. The partial copy failed on pnpm 10 with
+  `ERR_PNPM_LOCKFILE_CONFIG_MISMATCH`, and installed on 11 and 12.
 - **Unusual values.** The same with an override whose value is `-`, `catalog:` or `$name`. If a copy of one doesn't install,
-  the rule for that value goes back to a person. **Result: pending.**
+  the rule for that value goes back to a person. **Result: passes** (same date and versions): each complete copy
+  installed. pnpm 11 and 12 warn that `$name` is deprecated in favour of `catalog:`.
 
 ## For a person to do: the Renovate trial
 
