@@ -380,7 +380,7 @@ The four fields have §7's labels and kinds: "GitLab" and "GitLab Enterprise" (`
   - `gitlab_view.gitlab_post(route, raw, on, repos, save) -> tuple[int, dict]`
   - `integrations_view.host_post(path: str, raw: bytes, on: Switches, repos: Repos, preview: Send, save: Send) -> tuple[int, dict]`: answers `connect`, the three `ghe/*` and the two `gitlab/*` routes. Each module is imported for its own route.
 
-- [ ] **Step 1: Write the failing tests of `check_rows`** in `test_connect_gitlab.py`, on `FakeGitLab` for both kinds. Take the `World` of `test_host_connect.py` as the model, and clear `integrations_run._ORIGINS` and `gitlab_auth._CACHE` around each test. Stub `doctor_gitlab.connect_git_row` here; Task 2 tested the real one.
+- [x] **Step 1: Write the failing tests of `check_rows`** in `test_connect_gitlab.py`, on `FakeGitLab` for both kinds. Take the `World` of `test_host_connect.py` as the model, and clear `integrations_run._ORIGINS` and `gitlab_auth._CACHE` around each test. Stub `doctor_gitlab.connect_git_row` here; Task 2 tested the real one.
 
 ```python
 def names(rows): return [(path, row.name, row.status) for path, row in rows]
@@ -413,7 +413,7 @@ def test_unreadable_and_pinned_repositories_are_left_out(world):     # a deleted
 def test_no_row_holds_the_token(world): ...           # every failure above, repr(rows)
 ```
 
-- [ ] **Step 2: Write the failing route tests** in `test_dashboard_gitlab.py`
+- [x] **Step 2: Write the failing route tests** in `test_dashboard_gitlab.py`
 
 ```python
 def test_test_answers_the_rows_and_logs_one_line(...):
@@ -439,13 +439,13 @@ One parametrised test covers P2's refusal order: a body with two faults answers 
 
 **Security check:** one helper, used by every test of this file, posts and then searches the reply, the user file, `integrations.log` and the captured output for the sentinel.
 
-- [ ] **Step 3: Run tests** on `test_connect_gitlab.py` and `test_dashboard_gitlab.py`. Expected: FAIL.
-- [ ] **Step 4: Implement `check_rows`** by §2. The repositories come from `origin` parsed with the hostnames of `listed`, then `gitlab_served`; one that raises is left out. A `warn` becomes `fail` (D9) when `valid_row` gave an error kind, when the scopes couldn't be read, and for every `gitlab project` row; the expiry, version, git and "left out" rows stay `warn`. The fixes stay `doctor`'s.
-- [ ] **Step 5: Implement `gitlab_view.py`** with P2's texts as constants. A listed connection is found by equal hostname and path, never by `match_path`. `remove` follows `ghe_remove`: the save first, then `forget`.
-- [ ] **Step 6: Route it.** Move the body of `Dashboard._ghe_post` that picks a module into `integrations_view.host_post`, and write `GHE_ROUTES` out by name (it is a slice of the last three `USER_ROUTES` today) with the two new routes. `wc -l agentflow/dashboard.py` must print less than 1845.
-- [ ] **Step 7: Update the fences.** `test_host_seams.py:361` gains `gitlab_view.py`; `ABSENT` gains `connect_gitlab` and `gitlab_view`.
-- [ ] **Step 8: Run tests** on the four files and `agentflow/tests/test_dashboard_ghe.py agentflow/tests/test_dashboard_connect.py`. Expected: PASS.
-- [ ] **Step 9: Portability gate and ruff, then hand over.** Message: `Check and remove a GitLab connection from the dashboard`
+- [x] **Step 3: Run tests** on `test_connect_gitlab.py` and `test_dashboard_gitlab.py`. Expected: FAIL.
+- [x] **Step 4: Implement `check_rows`** by §2. The repositories come from `origin` parsed with the hostnames of `listed`, then `gitlab_served`; one that raises is left out. A `warn` becomes `fail` (D9) when `valid_row` gave an error kind, when the scopes couldn't be read, and for every `gitlab project` row; the expiry, version, git and "left out" rows stay `warn`. The fixes stay `doctor`'s.
+- [x] **Step 5: Implement `gitlab_view.py`** with P2's texts as constants. A listed connection is found by equal hostname and path, never by `match_path`. `remove` follows `ghe_remove`: the save first, then `forget`.
+- [x] **Step 6: Route it.** Move the body of `Dashboard._ghe_post` that picks a module into `integrations_view.host_post`, and write `GHE_ROUTES` out by name (it is a slice of the last three `USER_ROUTES` today) with the two new routes. `wc -l agentflow/dashboard.py` must print less than 1845.
+- [x] **Step 7: Update the fences.** `test_host_seams.py:361` gains `gitlab_view.py`; `ABSENT` gains `connect_gitlab` and `gitlab_view`.
+- [x] **Step 8: Run tests** on the four files and `agentflow/tests/test_dashboard_ghe.py agentflow/tests/test_dashboard_connect.py`. Expected: PASS.
+- [x] **Step 9: Portability gate and ruff, then hand over.** Message: `Check and remove a GitLab connection from the dashboard`
 
 ---
 

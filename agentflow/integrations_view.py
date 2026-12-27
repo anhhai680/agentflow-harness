@@ -607,3 +607,24 @@ def ghe_remove(body: dict, save: Callable[[str, list], tuple[int, dict]], enable
     elif forgotten:
         append_log("ghe_token_removed", mine.organization, host=mine.hostname)
     return 200, answer
+
+
+# --------------------------------------------------------------------------- part 4: the routes by host
+
+
+def host_post(path: str, raw: bytes, on: Switches, repos: Sequence[tuple[str, Path, Config]],
+              preview: Callable[[str, list], tuple[int, dict]],
+              save: Callable[[str, list], tuple[int, dict]]) -> tuple[int, dict]:
+    """Answers `connect` (`host_connect`), the three `ghe/*` routes and the two `gitlab/*` routes (`gitlab_view`), by
+    the request's `path`, switch on or off. Each host's module is imported for its own route only. `repos` holds the
+    name, folder and config of each repository, and `preview` and `save` are the dashboard's user save."""
+    area, route = path.split("/")[-2:]
+    if route == "connect":
+        from agentflow import host_connect
+
+        return host_connect.connect(raw, preview, save, repos)
+    if area == "ghe":
+        return ghe_post(route, raw, on.github_enterprise, save)
+    from agentflow import gitlab_view
+
+    return gitlab_view.gitlab_post(route, raw, on, repos, save)
