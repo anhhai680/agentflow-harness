@@ -295,13 +295,15 @@ No row writes anything to GitLab.
 
 ### 9. Dashboard, `init` and detection
 
-- **Your settings → Integrations** gains two toggles, each with the GitHub Enterprise panel's behaviour: a write-only
-  token field, Test connection before the first save, read-only identity once saved, and a refusal to remove the last
-  connection while the switch is on.
-- Routes: `POST /api/user-config/gitlab/test|token|remove`. The body names which of the two switches it is for.
+- **Your settings → Integrations** gains two toggles and one line per saved connection. A connection is added, and its token
+  replaced, in the shared Connect form (`agentflow-connect-hosts.md`): the form offers which path the token covers (D49),
+  checks the token, stores it and turns the switch on, and saves nothing when a check fails (D51). A toggle turns on only when
+  a listed connection has passed a check (D50). The last connection can't be removed while its switch is on.
+- Routes: `POST /api/user-config/connect` takes both kinds, and `POST /api/user-config/gitlab/test|remove` serve a saved
+  connection. The body names which of the two switches it is for. There is no `gitlab/token` route (D53).
 - Badges read `GitLab` and `GitLab Enterprise`. MR links render for `https://<hostname>/<group…>/<project>/-/merge_requests/N`.
-- User-facing text on a GitLab repository says "merge request" where it is host-specific. Event names, config keys and
-  function names keep `pr`.
+- Dashboard pages about one GitLab run or repository say "merge request" (D54). Event names, config keys and function names
+  keep `pr`.
 - `init` proposes `backlog.claim_ref: branch`, and `detect.py` reads `.gitlab-ci.yml` job scripts to propose gates, as it
   reads workflow steps today. It reads that one file from the base branch and never follows an `include:`.
 
@@ -448,7 +450,7 @@ Each slice is one PR on the feature lane, with its own version bump.
 | **L3** forge: CI | checks, evidence, logs, child pipelines, `ci_manual_job`, retry, the `ci_paths` floor | the fix loop and `verify.evidence: ci` pass |
 | **L4** forge: merge | `ci.auto_merge`, `sync-prs`, worktree cleanup, the merge-settings row | auto-merge works, and is skipped with a reason for a mismatch or a merge train |
 | **L5** tracker | intake, cards, blockers, labels, links, findings, custom claim refs | an issue card starts a run and is released at its end |
-| **L6** dashboard | panels, routes, badges | a switch turns on only after Test connection passes |
+| **L6** dashboard | the Connect form for GitLab, routes, badges | a switch turns on only after a check passed (D50) |
 | **L7** setup and docs | `init`, `detect.py`, playbook §21, feature map, `ARCHITECTURES.md` | `test_feature_map.py` passes |
 
 L6 can run in parallel with L2–L5 once L1 is merged.
@@ -485,6 +487,11 @@ token that may not merge. A result is recorded here.
 **None was run (2026-12-26).** L5 is built on the fake server's tests, and claims stay on branches because check 2 above was
 not run. The list is in `agentflow-issue-283.md`, "Checks by hand": which issue types the API returns, a confidential issue the
 token may not read, when `closes_issues` is complete, labels, and the roles a token needs. A result is recorded here.
+
+### Checks by hand (L6)
+
+**None was run (2026-12-27).** L6 is built on the fake server's tests (D55). The list is in `agentflow-issue-284.md`, "Checks
+by hand": one connect on gitlab.com, one on a self-managed server, and the token page links. A result is recorded here.
 
 ## Boundaries
 
@@ -589,11 +596,19 @@ token may not read, when `closes_issues` is complete, labels, and the roles a to
 | D46 | `--issue N` accepts any type GitLab's issues API returns for that number, unless it is confidential. A number it doesn't return, such as an epic's, gets a clear "not found" error. Cards are type `issue` only (developer, 2026-12-26). |
 | D47 | A card's blockers are read at most once every 10 minutes. A card marked unknown is tried again at the next refresh, and a start still checks the current state. The interval is fixed, with no setting (developer, 2026-12-26). |
 | D48 | An issue's confidentiality is checked once more right before the run's branch is first pushed. If it is confidential, or GitLab can't be read, the run stops as `blocked` with nothing pushed, and a retry checks again. There is no check after that push (developer, 2026-12-26). |
+| D49 | The Connect form offers a choice of path, with the group that directly holds the project preselected. The developer can pick that project alone or a group further up (developer, 2026-12-27). |
+| D50 | A toggle turns on when at least one listed connection has passed a check. A token stored by Connect counts, because Connect checks it first. A variable that is only set doesn't count (developer, 2026-12-27). |
+| D51 | A failed check always stops Connect, and so does a token, scope or access that couldn't be checked. Expiry within 7 days, a GitLab older than 15.6 and no local repository to try git on are shown and don't stop it (developer, 2026-12-27). |
+| D52 | The form links to the personal token page with the `api` scope filled in and to the chosen group's or project's token page, and recommends the second where it is available (developer, 2026-12-27). |
+| D53 | There is no `gitlab/token` route: tokens go only through the shared `connect` route. This narrows the route list first written in section 9 (developer, 2026-12-27). |
+| D54 | Dashboard pages about one GitLab run or repository say "merge request", with "MR" on short links. Shared command-line and Inbox texts, and totals that can mix hosts, keep "pull request" (developer, 2026-12-27). |
+| D55 | L6 ships on the fake server's tests, with its checks by hand listed as not run (developer, 2026-12-27). |
 
 D20–D22 come from the macOS and Windows review on 2026-12-23, after the first approval; the developer approved them the
 same day. D23–D25 answer the idea questions of L1 (`agentflow-issue-279.md`), D26–D28 those of L2
 (`agentflow-issue-280.md`), D29–D36 those of L3 (`agentflow-issue-281.md`, D35–D36 from its API review), D37–D44 those of
-L4 (`agentflow-issue-282.md`, which records D44 as its D32), and D45–D48 those of L5 (`agentflow-issue-283.md`).
+L4 (`agentflow-issue-282.md`, which records D44 as its D32), D45–D48 those of L5 (`agentflow-issue-283.md`), and D49–D55
+those of L6 (`agentflow-issue-284.md`).
 
 D3–D19 were put to the developer with a recommendation, and each was accepted (grilling, 2026-12-23).
 
