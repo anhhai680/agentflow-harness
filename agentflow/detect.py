@@ -23,7 +23,7 @@ from typing import Any
 
 import yaml
 
-from agentflow import backlog_file, layers
+from agentflow import backlog_file, detect_folders, layers
 
 MAX_BYTES = 1024 * 1024  # a larger file is not read
 MAX_STEPS = 500  # a workflow file with more steps (across its jobs) is not read: YAML aliases can repeat a list cheaply
@@ -44,7 +44,6 @@ _INSTALL = re.compile(
 _PIPED_INTO_SHELL = re.compile(r"\|\s*(sudo\s+)?(ba)?sh\b")
 _GATE_WORDS = re.compile(r"\b(test|tests|pytest|unittest|jest|vitest|tox|lint|ruff|eslint|flake8|mypy|pyright|tsc"
                          r"|typecheck|check|vet|clippy)\b", re.IGNORECASE)
-_FAST_WORDS = re.compile(r"\b(lint|ruff|eslint|flake8|mypy|pyright|tsc|typecheck|vet|clippy)\b", re.IGNORECASE)
 _AUDIT_WORDS = re.compile(r"\b(pip-audit|npm\s+audit|pnpm\s+audit|yarn\s+audit|osv-scanner|govulncheck|cargo\s+audit"
                           r"|bundle(r)?[\s-]+audit|trivy\s+fs)\b", re.IGNORECASE)
 _AUDIT_REWRITES = re.compile(r"\b(audit|osv-scanner)\s+fix\b", re.IGNORECASE)  # `npm audit fix` edits the lockfile
@@ -83,8 +82,9 @@ class Detected:
     notes: list[str] = field(default_factory=list)
     probe: str | None = None  # `AUDIT` when a CI audit step was found: the pack then writes `vuln.probe`
     backlog_file: bool = False  # a regular `backlog.yml` is at the root of the base branch (read through git)
-    ci_test_job: str | None = None  # the CI job (its `name:`, else its id) of the first proposed verify gate that
-    # came from CI and is no fast check: workflow text, so untrusted, and only ever written inside a `#` comment
+    ci_test_jobs: tuple[str, ...] = ()  # the CI jobs (`name:`, else id) behind the verify gates that are no fast
+    # check: workflow text, so untrusted, and only ever written inside a `#` comment
+    lockfile_gates: dict[str, dict] = field(default_factory=dict)  # the frozen installs, for a pack with the vuln lane
 
 
 # --- reading the repository -----------------------------------------------------------------------------------------
@@ -884,7 +884,8 @@ def _with_workers(gates: dict[str, dict], starter_gates: dict[str, dict], stand:
 
 
 def _gate_sets(names: list[str], gates: dict[str, dict], notes: list[str]) -> dict[str, list[str]]:
-    build = [n for n in names if _FAST_WORDS.search(n) or _FAST_WORDS.search(gates.get(n, {}).get("run", ""))]
+    fast = detect_folders.FAST_WORDS
+    build = [n for n in names if fast.search(n) or fast.search(gates.get(n, {}).get("run", ""))]
     if not build:
         build = list(names)
         notes.append("no fast gate found: build runs the full verify set")
@@ -960,22 +961,14 @@ def detect(repo: Path, starter: str | None = None) -> Detected:
         gates[AUDIT], probe = found.audit, AUDIT
         notes.extend(_audit_notes(found))
     gate_sets = _gate_sets([*standing, *found.items], {**_starter_gates(picked), **gates}, notes) if found.items else {}
+    frozen = detect_folders.propose(src, found.items, gates, {*gates, *_starter_gates(picked)}, notes)
     return Detected(
         base_branch=branch, base_ref=ref, starter=picked, gates=gates, gate_sets=gate_sets, gate_source=source,
         docs=_docs(src, notes),
         skills=[n for n in src.ls(".claude/skills") if src.exists(f".claude/skills/{n}/SKILL.md")],
         agent_docs=[n for n in ("CLAUDE.md", "AGENTS.md") if src.exists(n)], notes=_capped(notes), probe=probe,
-        backlog_file=src.is_file(backlog_file.FILE),
-        ci_test_job=_ci_test_job(gate_sets.get("verify", []), gates, found.jobs))
-
-
-def _ci_test_job(verify: list[str], gates: dict[str, dict], jobs: dict[str, str | None]) -> str | None:
-    """The CI job of the first gate in the verify set that came from a CI job and is no fast check, else None."""
-    for name in verify:
-        job = jobs.get(name)
-        if job is not None and not _FAST_WORDS.search(name) and not _FAST_WORDS.search(gates.get(name, {}).get("run", "")):
-            return job
-    return None
+        backlog_file=src.is_file(backlog_file.FILE), lockfile_gates=frozen,
+        ci_test_jobs=detect_folders.ci_test_jobs(gate_sets.get("verify", []), gates, found.jobs))
 
 
 def _audit_notes(found: _Gates) -> list[str]:

@@ -147,14 +147,15 @@ gate_sets:
   version goes into a command, so it must match `[0-9]+(\.[0-9]+){0,2}` in full. With no such version, `init` leaves the gate
   out and says so. A person confirms the result, as every proposed gate (`gates_confirmed`).
 
-| Manager | Command | Checked so far |
+| Manager | Command | Check by hand (below) |
 |---|---|---|
-| pnpm | `npx --yes pnpm@<v> install --frozen-lockfile --lockfile-only --ignore-scripts` | each flag is documented; **the combination is not**, and must be tested |
-| npm | `npx --yes npm@<v> ci --dry-run --ignore-scripts` | npm 11.20.0's source compares the lockfile before it installs, and keeps `node_modules` in a dry run |
-| Yarn 2+ | `yarn install --immutable --mode=skip-build` | documented; it writes the install state, so it must be tested |
-| uv | `uv lock --check` | the flag exists in uv's own help |
+| pnpm | `npx --yes pnpm@<v> install --frozen-lockfile --lockfile-only --ignore-scripts` | passed |
+| npm | `npx --yes npm@<v> ci --dry-run --ignore-scripts` | passed |
+| Yarn 2+ | `yarn install --immutable --mode=skip-build` | failed: it writes to the work tree, so `init` does not propose it |
+| uv | `uv lock --check` | passed |
 
-A manager without a tested command is not proposed, only noted.
+A manager without a tested command is not proposed, only noted. At a workspace's root, the proposed `inputs` also name the
+members' manifests (`**/package.json`, or `**/pyproject.toml` for uv), so a member's change runs the gate.
 
 ## Part 6: start the CI fix early
 
@@ -327,8 +328,17 @@ Tests come first. No test calls a model, a forge or a package manager.
 Before the PR is marked ready, whoever builds this records the result here:
 
 - **pnpm.** On 10, 11 and 12, the command of 5.3 fails on a lockfile that doesn't match and passes on one that does, and
-  writes nothing to the work tree. **Result: pending.**
-- **npm and Yarn.** The same for their commands. A command that fails the check is not proposed by `init`. **Result: pending.**
+  writes nothing to the work tree. **Result: passes** (2026-12-27; pnpm 10.4.1, 10.34.10, 11.29.1 and 12.31.0, on a toy
+  project with one dependency and a `preinstall` script, run with `--dir`). The match exits 0; the stale one exits 1 with
+  `ERR_PNPM_OUTDATED_LOCKFILE`; `git status --ignored` shows no new or changed file, and the script did not run.
+- **npm and Yarn.** The same for their commands. A command that fails the check is not proposed by `init`.
+  - **npm. Result: passes** (npm 10.9.11, 11.21.3 and 12.2.3, run with `--prefix`): exit 0 on the match, exit 1 (`EUSAGE`)
+    on the stale lockfile, nothing written, no script run.
+  - **Yarn. Result: fails** (Yarn 4.6.0, run with `--cwd`): it passes on the match and fails on the stale lockfile, but on a
+    checkout without them it writes `.pnp.cjs` and `.yarn/install-state.gz`, which git shows unless the repository ignores
+    them. **`init` does not propose it** (`detect_folders.TESTED`).
+- **uv. Result: passes** (uv 0.13.8, `uv lock --check`, run with `--directory`): exit 0 on the match, exit 1 on a changed
+  requirement, nothing written.
 - **GitHub's job log during a run.** REST returns the log of a finished job while its workflow run is still going. GitHub's
   documentation doesn't say, and this step's `gh` call to look at a live run was denied. If it returns none, a fix can start
   early only when the failed job is in another workflow run that has finished. **Result: pending.**

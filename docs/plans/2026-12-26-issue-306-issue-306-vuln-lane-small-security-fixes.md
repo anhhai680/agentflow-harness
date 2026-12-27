@@ -611,8 +611,8 @@ def ci_test_jobs(verify: list[str], gates: Mapping[str, dict], jobs: Mapping[str
 def frozen_gates(found: Sequence[Lockfile], versions: Sequence[Stated], taken: Collection[str], read) -> tuple[dict[str, dict], list[str]]: ...
 ```
 
-- [ ] **Step 1: Check the commands by hand** and write each result under "Checks by hand" of the all-lanes spec. In a toy project in a temporary folder outside the worktree, run each command of the spec's table 5.3 on a matching and on a stale lockfile, on pnpm 10, 11 and 12, and compare the folder before and after. `TESTED` holds only the managers that passed on the match, failed on the stale one and wrote nothing git would show. If a command can't be run here (no network, or denied), write "not run: <why>", leave that manager out of `TESTED`, and go on.
-- [ ] **Step 2: Write the failing tests**
+- [x] **Step 1: Check the commands by hand** and write each result under "Checks by hand" of the all-lanes spec. In a toy project in a temporary folder outside the worktree, run each command of the spec's table 5.3 on a matching and on a stale lockfile, on pnpm 10, 11 and 12, and compare the folder before and after. `TESTED` holds only the managers that passed on the match, failed on the stale one and wrote nothing git would show. If a command can't be run here (no network, or denied), write "not run: <why>", leave that manager out of `TESTED`, and go on.
+- [x] **Step 2: Write the failing tests**
   - `test_a_subfolder_with_its_own_lockfile_gets_inputs`: `web/package.json` and `web/pnpm-lock.yaml`, a CI step in `web`: the gate has `inputs: ["web/**"]`, and the pack's comment asks to check it before `gates_confirmed: true`.
   - `test_a_workspace_member_only_gets_a_note`: a root `package.json` with `workspaces`, a root `pnpm-workspace.yaml`, a `[tool.uv.workspace]`, a `go.work`: no `inputs`, one note each. The same for a subfolder with no lockfile. A root gate gets neither.
   - `test_every_ci_test_job_is_listed`: `#   ci_checks: ["unit", "e2e"]`; distinct, in order, at most 10; no fast check; one unsafe name is left out and keeps `CI_NAME_NOTE`.
@@ -629,10 +629,10 @@ assert pack["gate_sets"]["lockfiles"] == ["web_lockfile"]
   - `test_yarn_needs_a_stated_yarn_2`: `packageManager: yarn@4.1.0` gives the gate; `yarn@1.22.0` and no `packageManager` give a note.
   - `test_no_proposal`: a manager not in `TESTED` gives a note; a pack with no probe gate, without `vuln` in its lanes, or on Azure Repos gets neither gate nor set.
   - `test_the_written_pack_validates`: `validate` on the result has no error.
-- [ ] **Step 3: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_init_folders.py --import-mode=prepend -q`. Expected: FAIL.
-- [ ] **Step 4: Implement.** Test the version with `re.fullmatch(r"[0-9]+(\.[0-9]+){0,2}", version)` right where the command is built. Name the gate `<folder>_lockfile`, with `/` and other characters as `_`, `root_lockfile` at the root, and a number added when taken. A folder that YAML, a glob or a shell could read in another way gets a note, not a gate. Paths come from `gitops.verified_tree_paths` at the base ref. "The pack gets the vuln lane" is the test `vuln_setup.vuln_block` uses (a probe found or in the starter), plus `vuln` in the merged `lanes` and a forge that isn't Azure Repos.
-- [ ] **Step 5: Run them again with** `agentflow/tests/test_detect.py agentflow/tests/test_vuln_init.py agentflow/tests/test_plug_and_play.py`, then `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_init.py --import-mode=prepend -q -k "ci_ or pack or render"`. Expected: PASS.
-- [ ] **Step 6: The gate step.**
+- [x] **Step 3: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_init_folders.py --import-mode=prepend -q`. Expected: FAIL.
+- [x] **Step 4: Implement.** Test the version with `re.fullmatch(r"[0-9]+(\.[0-9]+){0,2}", version)` right where the command is built. Name the gate `<folder>_lockfile`, with `/` and other characters as `_`, `root_lockfile` at the root, and a number added when taken. A folder that YAML, a glob or a shell could read in another way gets a note, not a gate. Paths come from `gitops.verified_tree_paths` at the base ref. "The pack gets the vuln lane" is the test `vuln_setup.vuln_block` uses (a probe found or in the starter), plus `vuln` in the merged `lanes` and a forge that isn't Azure Repos.
+- [x] **Step 5: Run them again with** `agentflow/tests/test_detect.py agentflow/tests/test_vuln_init.py agentflow/tests/test_plug_and_play.py`, then `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_init.py --import-mode=prepend -q -k "ci_ or pack or render"`. Expected: PASS.
+- [x] **Step 6: The gate step.**
 
 ---
 
