@@ -52,7 +52,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any, TextIO
 
-from . import backlog_file, forge, pack, platform_compat, prompt_build, safeio, views, workspace
+from . import backlog_file, forge, pack, platform_compat, prompt_build, run_env, safeio, views, workspace
 from .agents import ADAPTERS, make_agents
 from .conditions import fmt, make_ctx
 from .config import (ASK_PIPELINE, PR_SYNC_PIPELINE, RETRO_PIPELINE, Config, Phase, Step, backlog_path,
@@ -1212,10 +1212,10 @@ class _Retro:
             guarded.append((backlog_guard[0], backlog_guard[1], backlog_file.FILE_MAX))
         shared, tree = git_state(worktree, branch), tree_state(worktree)
 
-        executor = Executor(cfg, run, make_agents(cfg), _ctx(cfg, run, worktree), {}, briefs=False)  # no run brief
+        quiet = run_env.leave_no_bytecode(cfg)  # a hook of the repository written in Python is no change either
+        executor = Executor(quiet, run, make_agents(cfg), _ctx(cfg, run, worktree), {}, briefs=False)  # no run brief
         plain = Phase(name=RETRO_PIPELINE, agent=None, model=None, skip_if=None, steps=[])
-        if executor.run_agent_step(plain, self.step, KEY, role=self.step.role,
-                                   size=False) != "done":
+        if executor.run_agent_step(plain, self.step, KEY, role=self.step.role, size=False) != "done":
             return RetroOutcome(run.id, None, f"the retro session stopped: see `agentflow inbox` ({run.id})")
 
         why = self.untouched(worktree, branch, shared, tree, guarded)

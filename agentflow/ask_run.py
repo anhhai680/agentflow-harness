@@ -26,6 +26,7 @@ from agentflow import (
     pipeline,
     platform_compat,
     retro,
+    run_env,
     safeio,
     workspace,
 )
@@ -193,6 +194,7 @@ class _Ask:
         run.emit("run_updated", worktree=str(worktree), base_sha=commit)
         shared, tree = gitops.git_state(worktree, None), gitops.tree_state(worktree)
 
+        cfg = run_env.leave_no_bytecode(cfg)
         local = dataclasses.replace(
             cfg, defaults=dataclasses.replace(cfg.defaults, step_timeout_min=max(1, ASK_TIMEOUT_S // 60)),
             hitl={**cfg.hitl, "notify": []})  # the person is at the terminal: a stop notifies nobody
