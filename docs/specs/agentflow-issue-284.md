@@ -66,13 +66,19 @@ The `GitLab` and `GitLab Enterprise` host badges already exist and are equal in 
 **P1. `POST /api/user-config/connect` takes GitLab** (extends connect-hosts C3)
 
 ```
-request   "kind": "gitlab" | "gitlab_enterprise", "hostname": str, "organizations": [str],
-          "sign_in": "token" | "env", "token"?, "env_name"?, "store"?, "git_auth"?, "check_project"?: str
+request  {"base_sha256": str, "kind": "gitlab" | "gitlab_enterprise", "hostname": str, "organizations": [str],
+          "sign_in": "token" | "env", "token"?: str, "env_name"?: str, "store"?: "keychain" | "file",
+          "git_auth"?: "token" | "credential_manager", "check_project"?: str}
 
 200 {"ok": true, "connected": [str], "ready": [str], "diff": str, "notes"?: [CheckRow]}
 200 {"ok": false, "checks": [CheckRow]}            nothing was saved
 400 | 409 | 411 | 415 {"error": str}               nothing was saved
+
+CheckRow = {"organization": str, "name": str, "status": "ok" | "warn" | "fail", "detail": str, "fix": str,
+            "action"?: "open_token_page" | "use_file"}
 ```
+
+What C3 says about the body, the refused page token (403, no body), the order, the undo and sending it twice holds unchanged.
 
 | Field | Rule for GitLab |
 |---|---|
@@ -85,6 +91,22 @@ request   "kind": "gitlab" | "gitlab_enterprise", "hostname": str, "organization
 | `check_project` | **new, optional, GitLab only.** The full path the pasted address named. It must pass the parser and equal, or lie under, one of the paths, else 400. It is only used for the access check (D11) and never saved |
 | `project` | refused: it is Azure DevOps's |
 
+Each refusal is a 400 with one fixed text. Those that are new:
+
+| Case | `error` |
+|---|---|
+| hostname or a path the parser refuses | `that is not a GitLab hostname and path` |
+| a host a GitHub Enterprise connection names | `a GitHub Enterprise connection already uses that host; remove it first` |
+| `token` | `token must be 1 to 512 letters, digits, _, - and . and must not start with -` |
+| `check_project` refused by the parser, or under none of the paths | `check_project must be one of the organizations or a path under one` |
+| `check_project` with another kind | `check_project is for GitLab only` |
+
+- **`organization` in a `CheckRow`** is the connection's path, lower-cased, and `""` for a row about the token or the server.
+- **`name`** is one of `gitlab token` (a variable that can't be read), `gitlab token valid`, `gitlab scopes`, `gitlab version`,
+  `gitlab project`, `gitlab git auth` and `gitlab token store`. The rows come in that order: those of the request first, then
+  for each path, in the request's order, its projects by name and its git row.
+- A path can have several `gitlab project` rows, so the `detail` of each starts with the project's full path and `: `. The row
+  that says how many repositories weren't checked is a `warn` with that name too.
 - `connected` holds `hostname/path`, lower-cased. `ready` holds the sorted names of the workspace repositories the new
   connections serve: for each repository the longest matching path of the **new** list wins, and a pinned `forge.host` of
   another kind leaves it out.
@@ -98,17 +120,37 @@ request   "kind": "gitlab" | "gitlab_enterprise", "hostname": str, "organization
 
 ```
 POST /api/user-config/gitlab/test     {"kind": str, "hostname": str, "path": str}
-  200 {"ok": bool, "checks": [{"name", "status", "detail", "fix"}]}
+  200 {"ok": bool, "checks": [{"name": str, "status": "ok" | "warn" | "fail", "detail": str, "fix": str}]}
 POST /api/user-config/gitlab/remove   {"base_sha256": str, "kind": str, "hostname": str, "path": str, "confirm": true}
-  200 the user save's answer, plus "token_forgotten": bool and, when the token stayed behind, "error": str
+  200 {"ok": true, "sha256": str, "restart": [str], "rescanned": bool, "token_forgotten": bool, "error"?: str}
 both: 400 | 409 {"error": str}, and 411 | 415 as for the other POST routes
 ```
 
-- `kind` names the switch. Any other value, a hostname or path the parser refuses, a body `parse_body` refuses, and a
-  connection the user file doesn't list are each a 400 with a fixed text that repeats no request value.
-- `test` reads the stored token, so with that kind's switch off it is a 409 that says to press Connect, and reads nothing.
-- `remove` works with the switch on or off. With the switch on, the last **valid** connection of that kind stays: 409
-  "Turn GitLab off first, or add another connection." (or "GitLab Enterprise"). A stale `base_sha256` is a 409 too.
+- Both read the body with `parse_body` (at most `BODY_MAX` bytes, exact types, no unknown key). `kind` names the switch.
+  `hostname` is always sent, and is `gitlab.com` for `gitlab`. The connection is found by host and path, ignoring case.
+- The first refusal that fits is the answer, in this order. No text repeats a request value.
+
+| Order | Case | Answer |
+|---|---|---|
+| 1 | a body `parse_body` refuses | 400, its text |
+| 2 | `remove` without `confirm: true` | 400 `NEEDS_CONFIRM` |
+| 3 | another `kind` | 400 `kind must be gitlab or gitlab_enterprise` |
+| 4 | a hostname or path the parser refuses | 400 `that is not a GitLab hostname and path` |
+| 5 | `test` with that kind's switch off | 409 `GitLab is off; press Connect to check the connection`. Nothing is read |
+| 6 | a user file that can't be read | 400 `USER_FILE_UNREADABLE` |
+| 7 | a connection the user file doesn't list | 400 `no GitLab connection in your user config has that hostname and path` |
+| 8 | `remove` of the last **valid** connection with the switch on | 409 `Turn GitLab off first, or add another connection.` |
+| 9 | `remove` with a stale `base_sha256`, or a save that is refused | the user save's 409 or 400 |
+
+  The texts of 5, 7 and 8 say `GitLab Enterprise` for that kind.
+- **`test`** makes the rows of section 2 for that one connection, against the repositories it serves now. A row has no
+  `organization`, and `fix` is `doctor`'s, because there is no token field to paste into (`ghe/test` does the same). `ok` is true
+  when no row is `fail`. It logs one `gitlab_connection_tested` line with that `ok`. A stored token that can't be read is one
+  failed `gitlab token` row with `ok: false` and no log line.
+- **`remove`** works with the switch on or off. The entry leaves the file first, and then its token is forgotten.
+  `token_forgotten` is false when there was none (always for `env:NAME`) and when it couldn't be removed; only then `error` holds
+  the fix, and the connection is gone either way. `gitlab_token_removed` is logged only when it is true.
+- Sending `test` twice only checks again. A second `remove` is a 400, because the connection is no longer listed.
 - There is no `gitlab/token` route (D5).
 
 **P3. `GET /api/user-config`: two more objects in `integrations`**
@@ -124,20 +166,38 @@ GitLabConnectionStatus = {"kind": str, "index": int, "hostname": str, "path": st
 - `token` is the source's name as written (`keychain`, `file`, `env:NAME`), never a token.
 - Only valid entries are listed, under their position in the user file's list, with the switch on **or off** (as Azure DevOps),
   because the last connection can only be removed while the switch is off.
-- `stored`, `checked_at` and `scopes` come from `integrations.log` alone. `scopes` holds `"api"` or nothing.
+- `kind` repeats the object's own name, so a line can be sent to P2's routes as it is. `index` counts in that kind's list.
+  `hostname` and `path` are lower-cased, and `hostname` is `gitlab.com` for `gitlab`.
+- `stored`, `checked_at` and `scopes` come from `integrations.log` alone, by the rules `github_enterprise` follows: `stored` is
+  true when the newest of `gitlab_token_replaced` and `gitlab_token_removed` is a replacement. `checked_at` is the time of the
+  newest replacement or test, and `null` when there is none or a removal came after it. `scopes` is `["api"]`, `[]` (known to be
+  missing) or `null` (not known).
+- `repos` holds the sorted names of the workspace repositories the connection serves: the longest matching path wins, and a
+  repository whose `forge.host` pins another kind is left out.
+- Both objects are always present. With a user file that can't be read, `connections` is `[]`. The page treats a missing object as
+  an older server's. The list isn't paged: a file holds at most 32 connections of a kind.
 
-**P4. `GET /api/info`:** `integrations` gains the booleans `gitlab` and `gitlab_enterprise`.
+**P4. `GET /api/info`:** `integrations` gains the booleans `gitlab` and `gitlab_enterprise`, always present.
 
 **P5. `integrations.setup` rows** (extends connect-hosts C1): a row whose `kind` is `gitlab`, `gitlab_enterprise` or `null`
-gains `"projects": [str]`, the sorted full paths of its repositories as `origin` spells them. Each passes the GitLab path rule
-or is left out. Rows of other kinds don't have the field.
+gains `"projects": [str]`, the sorted full paths of its repositories as `origin` spells them, with no repeat ignoring case. Each
+passes the GitLab path rule or is left out, so the list can be `[]`. Rows of other kinds don't have the field.
 
 **P6. What other modules call**
 
 ```python
 # gitlab_auth.py
-def store(conn: GitLabConnection, token: str) -> None: ...     # GitLabAuthError; "env_source" for an env:NAME connection
-def forget(conn: GitLabConnection) -> bool: ...                # True when a stored token was removed
+def store(conn: GitLabConnection, token: str) -> None: ...     # GitLabAuthError, raised before any tool runs for the first two:
+                                                               # "malformed" (not a TOKEN, or a leading "-"), "env_source" (new)
+def forget(conn: GitLabConnection) -> bool: ...                # True when a stored token was removed; False for env:NAME
+
+# gitlab_view.py: imported only for a request to P2's routes
+def gitlab_post(route: str, raw: bytes, on: Switches, repos: Repos, save: Send) -> tuple[int, dict]: ...    # "test" | "remove"
+
+# connect_gitlab.py: imported only for a GitLab request; the rows Connect and Check again share (D20)
+class GitLabAdapter: ...                                       # host_connect.Adapter for both kinds
+def check_rows(conns: Sequence[GitLabConnection], listed: Sequence[GitLabConnection], token: str, repos: Repos,
+               check_project: str = "") -> tuple[list[tuple[str, Check]], list[str] | None]: ...
 
 # gitlab_status.py: pure; imports neither gitlab_auth nor gitlab_http
 def status(kind: str, enabled: bool, connections: object, log_lines: Sequence[dict], repos: Sequence[SetupRepo]) -> dict: ...
@@ -145,21 +205,51 @@ def turn_on_allowed(kind: str, connections: object, log_lines: Sequence[dict]) -
 
 # host_setup.py
 def gitlab_served(repos: Iterable[SetupRepo], conns: Sequence[GitLabConnection]) -> dict[int, list[str]]: ...
+# UnknownHost gains a last field, `project: str = ""`: the full path, "" when the GitLab path rule refuses it
+
+# integrations_view.py
+def pinned_elsewhere(cfg: Config, kind: str = integrations.GHE) -> bool: ...     # `kind` is new
+
+# config_edit_user.py: config_edit raises Refused with the text; None means the change may go on
+def turn_on_problem(candidate: dict, changes: Sequence[dict]) -> str | None: ...
 
 # git_auth.py: split out of `_gitlab_env`, which calls it
 def gitlab_header(hostname: str, token: str) -> dict[str, str]: ...
 
-# doctor_gitlab.py
-def connect_git_row(repo: Path, conn: GitLabConnection, token: str) -> Check: ...        # reads no user file
-def path_row(conn: GitLabConnection, token: str, path: str) -> Check: ...                # access with no local repository
+# doctor_gitlab.py: the first four are today's private functions under public names, with today's rows
+def valid_row(conn: GitLabConnection, token: str) -> tuple[Check, dict | None, str | None]: ...   # row, description, error kind
+def scopes_row(conn: GitLabConnection, description: dict | None, kind: str | None) -> Check: ...
+def project_row(conn: GitLabConnection, token: str, path: str, description: dict | None) -> Check: ...
+def version_row(conn: GitLabConnection, token: str) -> Check: ...
+def path_row(conn: GitLabConnection, token: str, path: str, description: dict | None) -> Check: ...  # access, no local repository
+def connect_git_row(repo: Path, conn: GitLabConnection, token: str) -> Check: ...                 # reads no user file
+def error_kind(row: Check) -> str | None: ...                  # the gitlab_http.KINDS member whose fixed text `detail` holds,
+                                                               # also after a project's path was put in front
 ```
 
-`doctor_gitlab`'s token, scopes, project and version rows get public names, so Connect reuses them. What `doctor` prints
-doesn't change, except for the fixes that follow the new parked lines (P8).
+- **`check_rows`** gives `(path, Check)` pairs, with `""` for a row about the token or the server, and the scopes for the log.
+  `conns` are the connections to check, and `listed` the whole list of that kind that decides which repository belongs to which.
+  Its fixes are `doctor`'s; the adapter puts Connect's in their place. A check that couldn't be done is already `fail` (D9).
+- **`gitlab_served`** takes connections of one kind and `SetupRepo`s whose `remote` was parsed with their hostnames, and is keyed by
+  `index`. Its callers leave out what `pinned_elsewhere(cfg, kind)` names. During a Connect the new host is in no user file yet, so
+  the adapter parses `origin` with it.
+- **`Adapter`** gains `notes: bool`, true for GitLab only: whether a successful reply carries its `warn` rows. The adapter keeps
+  `check_project` from `targets`, which also reads the user file for the hosts of GitHub Enterprise (D13).
+- **`turn_on_problem`** looks only at a change that sets `github_enterprise.enabled`, `gitlab.enabled` or
+  `gitlab_enterprise.enabled` to true, and returns section 4's line.
+- `integrations_view.user_status` keeps its signature: `live_status` adds the two GitLab objects, as it adds `setup`.
+- What `doctor` prints doesn't change, except for the fixes that follow the new parked lines (P8).
 
-**P7. Lines in `integrations.log`:** `gitlab_connection_tested` (`ok`, `scopes`), `gitlab_token_replaced` (`scopes`) and
-`gitlab_token_removed`. Each carries `host` (the hostname) and `org` (the path), both lower-cased. None holds a token, its
-length, a prefix or a reply's text.
+**P7. Lines in `integrations.log`**
+
+| Event | Written when | Fields |
+|---|---|---|
+| `gitlab_connection_tested` | Connect's checks passed, once per path and before the preview; and after each `gitlab/test` that ran | `ok: bool`, `scopes` |
+| `gitlab_token_replaced` | a connect saved a pasted token, once per path and after the save | `scopes` |
+| `gitlab_token_removed` | `gitlab/remove` forgot a token | – |
+
+Each also carries `at`, `host` (the hostname) and `org` (the path), the last two lower-cased. `scopes` is `["api"]`, `[]` or `null`,
+as in P3. None holds a token, its length, a prefix or a reply's text.
 
 **P8. The fixed lines** (`integrations.py`), used by the CLI, `doctor` and the page:
 
@@ -177,13 +267,17 @@ used it take `SETTINGS_FIX`, as the other hosts' do.
 |---|---|
 | GitLab spec §9 | the panel is the Connect form, and `gitlab/token` isn't built (D49, D53 there) |
 | connect-hosts C1, C3 | `projects`, `check_project` and `notes` are added; nothing is removed |
+| connect-hosts C2 | `UnknownHost` gains `project`, with a default |
+| `host_connect.Adapter` | gains `notes`, false for the other two hosts |
+| L1's `GitLabAuthError` | `kind` gains `env_source`, as issue-279 said it would |
 | L1 (issue-279): "the page has no GitLab" | `test_config_edit_user.py:45` and `test_integrations_run_gitlab.py:445` asserted it and are replaced |
 | `test_host_seams.py:364`, and CLAUDE.md's sentence | `connect_gitlab.py` and `gitlab_view.py` join the modules that may import `gitlab_auth` |
 
 ### Contracts this module needs
 
 - `host_connect.connect` and its `Adapter`, `token_source`, `swap_token` and `not_stored`.
-- `integrations_view.parse_body`, `append_log`, `read_log`, `NEEDS_CONFIRM` and `USER_FILE_UNREADABLE`.
+- `integrations_view.parse_body`, `append_log`, `read_log`, `BODY_MAX`, `NEEDS_CONFIRM` and `USER_FILE_UNREADABLE`.
+- `dashboard._user_save_answer`, handed over as `save`: its 200 is the body of `remove`'s 200 before `token_forgotten`.
 - `integrations_gitlab.parse_connections`, `match_path` and `shared_hostnames`.
 - `token_store.write_file`, `save_keychain`, `remove_file` and `clear_keychain`.
 - `forge_gitlab`'s `pr_url_pattern()`, which already accepts nested MR URLs on the repository's own host and project.
@@ -251,8 +345,9 @@ function gives the rows for Connect and for Check again, so the two can't disagr
   it lies under the path, else the path itself. A 404 is followed by
   `GET groups/<p>/projects?include_subgroups=true&min_access_level=30`; one project in the reply is enough. Otherwise Connect
   stops, and the fix asks for the address of a project under the path.
-- A failed `gitlab token valid` ends the list after one request. A `network`, `tls` or `throttled` error ends it too, so a dead
-  host isn't asked again for every repository.
+- A failed `gitlab token valid` ends the list after one request. A `gitlab project` row that failed with a `network`, `tls` or
+  `throttled` error (`error_kind`) ends it too, so a dead host isn't asked again for every repository. The version row never ends
+  it: it is only a `warn`, and a list that ended there would save a connection whose access wasn't checked.
 - `gitlab git auth` uses the pasted token through `gitlab_header`, or no header for `credential_manager`. It runs in the
   repository with prompts off, and its output is redacted.
 
@@ -267,9 +362,10 @@ Each failed row carries Connect's own fix:
 | merge requests or issues disabled | Turn them on in `<project>`'s settings, or choose a path that leaves it out. | – |
 | certificate not trusted | the platform's fix from `doctor_gitlab._tls_fix` | – |
 | GitLab busy, failing or unreachable | GitLab didn't answer. Nothing was saved. Press Connect again. | – |
+| git can't read `origin` | GitHub Enterprise's text: the host accepted the token but git did not (`ghe_checks.connect_fix`) | – |
 | keychain refused | the store's own fix | `use_file` |
 
-`open_token_page` opens the personal token page.
+`open_token_page` opens the personal token page. A failure that isn't in the table, and every `warn` row, keeps `doctor`'s fix.
 
 ### 3. Storing and saving
 
@@ -549,7 +645,18 @@ them the overlay may not start by itself for this slice, and only this spec asks
 
 None.
 
+**Resolved (2026-12-27, API review)**
+
+- P1–P8 were checked against connect-hosts C1–C4, the GitHub Enterprise and Azure DevOps routes, and L1's functions. They reuse
+  those conventions: `{"error": str}` with fixed texts, `base_sha256` and no idempotency key, no paging, and additive changes only.
+  No other spec's "Contracts this module needs" names `issue-284`, and no decision changed.
+- Made exact, each from an existing rule: the full request with `base_sha256`; every new refusal text and the order of P2's
+  refusals; `CheckRow`'s `organization`, `name` and order; `scopes` as `["api"]`, `[]` or `null`; when each log line is written;
+  and the signatures `connect_gitlab.py`, `gitlab_view.py`, `doctor_gitlab.py` and `config_edit_user.py` give to their callers.
+- One gap closed: a version request that fails doesn't end the check list. It is only a `warn`, so ending there would have saved
+  a connection whose access wasn't checked, against D3.
+- `gitlab/test` shows `doctor`'s fixes and Connect its own, as `ghe/test` and Connect do for GitHub Enterprise.
+
 ## Next step
 
-After approval: `api-and-interface-design` (this spec defines routes), then `writing-plans` with `security-and-hardening`
-(lane: feature).
+After approval: `writing-plans` with `security-and-hardening` (lane: feature). The API review is done.
