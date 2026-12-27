@@ -148,11 +148,11 @@ def _azure_served(repos: Iterable[tuple[str, Path, Config | None]]) -> dict[int,
     return {index: sorted(names) for index, names in served.items()}
 
 
-def pinned_elsewhere(cfg: Config) -> bool:
-    """True when the merged `forge.host` names another host than GitHub Enterprise, so no connection of it serves the
+def pinned_elsewhere(cfg: Config, kind: str = integrations.GHE) -> bool:
+    """True when the merged `forge.host` names another host than `kind`, so no connection of that kind serves the
     repository, whatever its `origin`."""
     block = cfg.merged.get("forge")
-    return isinstance(block, dict) and block.get("host", "auto") not in ("auto", integrations.GHE)
+    return isinstance(block, dict) and block.get("host", "auto") not in ("auto", kind)
 
 
 def live_status(on: Switches, repos: Iterable[tuple[str, Path, Config | None]]) -> dict:

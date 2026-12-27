@@ -26,8 +26,10 @@ GHE_ON = ("github_enterprise:\n  enabled: {on}\n  connections:\n"
           "    - hostname: {host}\n      organization: fabrikam\n      token: keychain\n")
 
 
-def row(kind: str | None, hostname: str, organization: str, repos: list[str], state: str) -> dict:
-    return {"kind": kind, "hostname": hostname, "organization": organization, "project": None, "repos": repos, "state": state}
+def row(kind: str | None, hostname: str, organization: str, repos: list[str], state: str,
+        projects: list[str] | None = None) -> dict:
+    found = {"kind": kind, "hostname": hostname, "organization": organization, "project": None, "repos": repos, "state": state}
+    return found if projects is None else {**found, "projects": projects}
 
 
 @pytest.fixture(autouse=True)
@@ -88,7 +90,7 @@ def test_setup_lists_each_state(add_repo, serve):
     assert integrations_of(dash)["setup"] == [
         row("azure_devops", "dev.azure.com", "contoso", ["boards"], "off"),
         row("github_enterprise", "ghe.contoso.com", "contoso", ["other"], "no_connection"),
-        row(None, "git.contoso.com", "fabrikam", ["api"], "unknown_host"),
+        row(None, "git.contoso.com", "fabrikam", ["api"], "unknown_host", ["fabrikam/api"]),
     ]
 
 
@@ -113,7 +115,7 @@ def test_a_password_in_origin_is_not_in_the_reply(add_repo, serve):
 
 def test_a_new_connection_clears_the_row_at_once(add_repo, serve):
     dash = serve(add_repo("api", UNKNOWN_URL))
-    assert integrations_of(dash)["setup"] == [row(None, "git.contoso.com", "fabrikam", ["api"], "unknown_host")]
+    assert integrations_of(dash)["setup"] == [row(None, "git.contoso.com", "fabrikam", ["api"], "unknown_host", ["fabrikam/api"])]
     write_user(GHE_ON.format(on="true", host="git.contoso.com"))
     assert integrations_of(dash)["setup"] == []
 
@@ -141,7 +143,7 @@ def test_one_broken_repository_hides_no_other(add_repo, serve, monkeypatch):
         return real(name, repo, cfg)
 
     monkeypatch.setattr(integrations_run, "setup_repo", setup_repo)
-    assert integrations_of(dash)["setup"] == [row(None, "git.contoso.com", "fabrikam", ["api"], "unknown_host")]
+    assert integrations_of(dash)["setup"] == [row(None, "git.contoso.com", "fabrikam", ["api"], "unknown_host", ["fabrikam/api"])]
 
 
 def test_an_unreadable_user_file_gives_an_empty_list(add_repo, serve):

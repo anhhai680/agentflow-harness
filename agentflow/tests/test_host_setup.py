@@ -8,7 +8,7 @@ import pytest
 from conftest import run_git
 from test_integrations_run import configure
 
-from agentflow import forge, integrations_run
+from agentflow import forge, host_setup, integrations_run, integrations_view
 from agentflow.config import load_config
 from agentflow.host_setup import SetupRepo, UnknownHost, setup_rows, unknown_host
 from agentflow.integrations import (
@@ -18,6 +18,7 @@ from agentflow.integrations import (
     PARKED_LINE,
     Parked,
 )
+from agentflow.integrations_gitlab import parse_connections
 
 HOSTNAME = "git.contoso.com"
 
@@ -28,8 +29,10 @@ def repo_row(name: str, url: str, parked: Parked | None = None, forge_set: bool 
     return SetupRepo(name, forge.Remote.parse(url, enterprise), unknown_host(url, enterprise), forge_set, parked)
 
 
-def row(kind: str | None, hostname: str, organization: str, repos: list[str], state: str) -> dict:
-    return {"kind": kind, "hostname": hostname, "organization": organization, "project": None, "repos": repos, "state": state}
+def row(kind: str | None, hostname: str, organization: str, repos: list[str], state: str,
+        projects: list[str] | None = None) -> dict:
+    found = {"kind": kind, "hostname": hostname, "organization": organization, "project": None, "repos": repos, "state": state}
+    return found if projects is None else {**found, "projects": projects}
 
 
 @pytest.mark.parametrize("url", [
@@ -39,7 +42,7 @@ def row(kind: str | None, hostname: str, organization: str, repos: list[str], st
     "https://GitHub.Contoso.com/fabrikam/api",
 ])
 def test_unknown_host_reads_every_form(url):
-    assert unknown_host(url) == UnknownHost("github.contoso.com", "fabrikam", "github_enterprise", True)
+    assert unknown_host(url) == UnknownHost("github.contoso.com", "fabrikam", "github_enterprise", True, "fabrikam/api")
 
 
 @pytest.mark.parametrize(("hostname", "kind"), [
@@ -50,11 +53,11 @@ def test_unknown_host_reads_every_form(url):
     ("git.xn--p1ai", None),
 ])
 def test_the_kind_is_guessed_from_the_name(hostname, kind):
-    assert unknown_host(f"https://{hostname}/o/r") == UnknownHost(hostname, "o", kind, True)
+    assert unknown_host(f"https://{hostname}/o/r") == UnknownHost(hostname, "o", kind, True, "o/r")
 
 
 def test_a_gitlab_subgroup_is_the_organization():
-    assert unknown_host(f"https://{HOSTNAME}/a/b/repo.git") == UnknownHost(HOSTNAME, "a/b", None, True)
+    assert unknown_host(f"https://{HOSTNAME}/a/b/repo.git") == UnknownHost(HOSTNAME, "a/b", None, True, "a/b/repo")
 
 
 @pytest.mark.parametrize("url", [
@@ -116,7 +119,7 @@ def test_an_address_that_cannot_be_connected(url):
 
 def test_a_password_never_survives():
     found = unknown_host(f"https://u:sentinel@{HOSTNAME}/o/r")
-    assert found == UnknownHost(HOSTNAME, "o", None, True)
+    assert found == UnknownHost(HOSTNAME, "o", None, True, "o/r")
     assert "sentinel" not in repr(found)
 
 
@@ -137,8 +140,9 @@ def test_rows_are_grouped():
         repo_row("api", f"https://{HOSTNAME.upper()}/fabrikam/api"),
     ])
     assert rows == [
-        row(None, HOSTNAME, "Fabrikam", ["api", "web"], "unknown_host"),
-        row(None, HOSTNAME, "contoso", ["other"], "unknown_host"),
+        row(None, HOSTNAME, "Fabrikam", ["api", "web"], "unknown_host",
+            ["Fabrikam/web", "fabrikam/api"]),
+        row(None, HOSTNAME, "contoso", ["other"], "unknown_host", ["contoso/other"]),
     ]
 
 
@@ -167,7 +171,7 @@ def test_an_azure_repository_carries_its_organization(url):
 
 def test_an_unknown_host_is_listed_while_github_is_off():
     rows = setup_rows([repo_row("api", f"https://{HOSTNAME}/fabrikam/api", Parked("github", PARKED_LINE["github"]))])
-    assert rows == [row(None, HOSTNAME, "fabrikam", ["api"], "unknown_host")]
+    assert rows == [row(None, HOSTNAME, "fabrikam", ["api"], "unknown_host", ["fabrikam/api"])]
 
 
 def test_forge_host_set_is_not_unknown():
@@ -192,8 +196,8 @@ def test_gitlab_com_is_always_the_gitlab_hostname():
     none = repo_row("api", f"https://{HOSTNAME}/a/b/api", Parked("gitlab", NO_GITLAB_CONNECTION_LINE["gitlab"]),
                     forge_set=True)
     assert setup_rows([off, none]) == [
-        row("gitlab", "gitlab.com", "a/b", ["web"], "off"),
-        row("gitlab", "gitlab.com", "a/b", ["api"], "no_connection"),
+        row("gitlab", "gitlab.com", "a/b", ["web"], "off", ["a/b/web"]),
+        row("gitlab", "gitlab.com", "a/b", ["api"], "no_connection", ["a/b/api"]),
     ]
 
 
@@ -202,7 +206,7 @@ def test_a_repository_can_give_two_rows():
     rows = setup_rows([repo_row("api", f"https://{HOSTNAME}/fabrikam/api", parked)])
     assert rows == [
         row("azure_devops", "dev.azure.com", "", ["api"], "no_connection"),
-        row(None, HOSTNAME, "fabrikam", ["api"], "unknown_host"),
+        row(None, HOSTNAME, "fabrikam", ["api"], "unknown_host", ["fabrikam/api"]),
     ]
 
 
@@ -228,7 +232,7 @@ def test_github_off_has_no_row():
 def test_setup_repo_reads_the_repository(pack_repo_python: Path):
     run_git(pack_repo_python, "remote", "add", "origin", f"https://{HOSTNAME}/fabrikam/api.git")
     path = pack_repo_python / ".agentflow" / "config.yaml"
-    unknown = UnknownHost(HOSTNAME, "fabrikam", None, True)
+    unknown = UnknownHost(HOSTNAME, "fabrikam", None, True, "fabrikam/api")
 
     found = integrations_run.setup_repo("api", pack_repo_python, load_config(path))
     assert found == SetupRepo("api", None, unknown, False, None, "dev.azure.com", "")
@@ -236,3 +240,86 @@ def test_setup_repo_reads_the_repository(pack_repo_python: Path):
     configure(pack_repo_python, forge={"host": "github"})
     found = integrations_run.setup_repo("api", pack_repo_python, load_config(path))
     assert found == SetupRepo("api", None, unknown, True, None, "dev.azure.com", "")
+
+
+def gitlab_repo_row(name: str, url: str, hosts: frozenset[str] = frozenset()) -> SetupRepo:
+    parked = Parked("gitlab", PARKED_LINE["gitlab"])
+    return SetupRepo(name, forge.Remote.parse(url, gitlab_hosts=hosts), unknown_host(url, gitlab_hosts=hosts), False, parked)
+
+
+def test_setup_rows_name_the_gitlab_projects():
+    rows = setup_rows([gitlab_repo_row("web", "https://gitlab.com/fabrikam/Team/web.git"),
+                       gitlab_repo_row("api", "git@gitlab.com:fabrikam/Team/api")])
+    assert rows[0]["organization"] == "fabrikam/Team"
+    assert rows[0]["projects"] == ["fabrikam/Team/api", "fabrikam/Team/web"]
+
+
+def test_projects_do_not_repeat_ignoring_case():
+    rows = setup_rows([gitlab_repo_row("one", "https://gitlab.com/Fabrikam/api"),
+                       gitlab_repo_row("two", "https://gitlab.com/fabrikam/API")])
+    assert rows == [row("gitlab", "gitlab.com", "Fabrikam", ["one", "two"], "off", ["Fabrikam/api"])]
+
+
+@pytest.mark.parametrize(("hostname", "kind"), [(HOSTNAME, None), ("gitlab.contoso.com", "gitlab_enterprise")])
+def test_an_unknown_host_row_has_projects(hostname, kind):
+    rows = setup_rows([repo_row("api", f"https://{hostname}/Fabrikam/Team/api.git")])
+    assert rows == [row(kind, hostname, "Fabrikam/Team", ["api"], "unknown_host", ["Fabrikam/Team/api"])]
+
+
+@pytest.mark.parametrize("url", [
+    "https://gitlab.com/fabrikam/api.atom",
+    f"https://{HOSTNAME}/fabrikam/api.atom",
+])
+def test_a_project_the_path_rule_refuses_is_left_out(url):
+    repo = gitlab_repo_row("api", url) if "gitlab.com" in url else repo_row("api", url)
+    rows = setup_rows([repo])
+    assert [(found["repos"], found["projects"]) for found in rows] == [(["api"], [])]
+
+
+def test_the_other_hosts_have_no_projects_field():
+    enterprise = frozenset({HOSTNAME})
+    rows = setup_rows([
+        repo_row("ghe", f"https://{HOSTNAME}/o/ghe", Parked("github_enterprise", PARKED_LINE["github_enterprise"]),
+                 enterprise=enterprise),
+        repo_row("boards", "https://dev.azure.com/contoso/Fabrikam/_git/r",
+                 Parked("azure_devops", PARKED_LINE["azure_devops"])),
+        repo_row("guessed", "https://github.contoso.com/o/guessed"),
+    ])
+    assert [found["kind"] for found in rows] == ["github_enterprise", "azure_devops", "github_enterprise"]
+    assert not any("projects" in found for found in rows)
+
+
+def gitlab_connections(*paths: str):
+    return parse_connections("gitlab", [{"path": path, "token": "keychain"} for path in paths])[0]
+
+
+def test_gitlab_served_takes_the_longest_path():
+    repos = [gitlab_repo_row("app", "https://gitlab.com/Fabrikam/app"),
+             gitlab_repo_row("api", "https://gitlab.com/fabrikam/Team/api"),
+             gitlab_repo_row("x", "https://gitlab.com/fabrikam-labs/x")]
+    conns = gitlab_connections("fabrikam", "fabrikam/team", "nobody")
+    assert host_setup.gitlab_served(repos, conns) == {0: ["app"], 1: ["api"]}
+
+
+def test_gitlab_served_ignores_other_hosts_and_repositories_with_no_origin():
+    enterprise = frozenset({HOSTNAME})
+    repos = [repo_row("ghe", f"https://{HOSTNAME}/fabrikam/ghe", enterprise=enterprise),
+             repo_row("github", "https://github.com/fabrikam/github"),
+             SetupRepo("bare", None, None, False, None),
+             gitlab_repo_row("lab", f"https://{HOSTNAME}/fabrikam/lab", enterprise),
+             gitlab_repo_row("com", "https://gitlab.com/fabrikam/com")]
+    conns = parse_connections("gitlab_enterprise",
+                              [{"hostname": HOSTNAME, "path": "fabrikam", "token": "keychain"}])[0]
+    assert host_setup.gitlab_served(repos, conns) == {0: ["lab"]}
+
+
+@pytest.mark.parametrize(("host", "gitlab", "enterprise", "default"), [
+    ("gitlab", False, True, True),
+    ("auto", False, False, False),
+])
+def test_pinned_elsewhere_takes_the_kind(pack_repo_python: Path, host, gitlab, enterprise, default):
+    configure(pack_repo_python, forge={"host": host})
+    cfg = load_config(pack_repo_python / ".agentflow" / "config.yaml")
+    assert integrations_view.pinned_elsewhere(cfg, "gitlab") is gitlab
+    assert integrations_view.pinned_elsewhere(cfg, "gitlab_enterprise") is enterprise
+    assert integrations_view.pinned_elsewhere(cfg) is default

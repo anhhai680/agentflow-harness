@@ -188,7 +188,7 @@ In `test_doctor_gitlab.py:275`, call `valid_row` instead of `_valid_row`.
 - Consumes: `integrations_gitlab.match_path(conns, hostname, project)`, `integrations_gitlab.parse_connections(kind, raw)`.
 - Produces: `UnknownHost(..., project: str = "")`; `gitlab_served(repos: Iterable[SetupRepo], conns: Sequence[GitLabConnection]) -> dict[int, list[str]]`; `setup_rows` with P5's `projects`; `pinned_elsewhere(cfg: Config, kind: str = integrations.GHE) -> bool`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_setup_rows_name_the_gitlab_projects():
@@ -210,10 +210,10 @@ def test_pinned_elsewhere_takes_the_kind():
 
 Update the `UnknownHost` equality cases (`test_host_setup.py:56`) and the expected rows of a GitLab or unknown kind; the `row()` helper of `test_dashboard_setup.py` gets an optional `projects`.
 
-- [ ] **Step 2: Run tests** on the two files. Expected: FAIL.
-- [ ] **Step 3: Implement.** The full path is `owner/repo` as `origin` spells it. A row's grouping key doesn't change; `projects` is collected as `repos` is. `gitlab_served` leaves out a connection that serves none. Correct the docstrings of `setup_rows` and `pinned_elsewhere`.
-- [ ] **Step 4: Run tests** on the two files and `agentflow/tests/test_host_connect.py`. Expected: PASS.
-- [ ] **Step 5: Portability gate and ruff, then hand over.** Message: `Name the GitLab projects of a repository that needs a connection`
+- [x] **Step 2: Run tests** on the two files. Expected: FAIL.
+- [x] **Step 3: Implement.** The full path is `owner/repo` as `origin` spells it. A row's grouping key doesn't change; `projects` is collected as `repos` is. `gitlab_served` leaves out a connection that serves none. Correct the docstrings of `setup_rows` and `pinned_elsewhere`.
+- [x] **Step 4: Run tests** on the two files and `agentflow/tests/test_host_connect.py`. Expected: PASS.
+- [x] **Step 5: Portability gate and ruff, then hand over.** Message: `Name the GitLab projects of a repository that needs a connection`
 
 ---
 
