@@ -172,6 +172,29 @@ def test_env_for_appends_after_existing_git_config(kind, origin, monkeypatch):
     assert "GIT_CONFIG_KEY_0" not in env
 
 
+def test_gitlab_header_is_scoped_to_the_host():
+    assert git_auth.gitlab_header("gitlab.contoso.com", GL_SENTINEL) == {
+        "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_VALUE_0": f"Authorization: Basic {GL_B64}",
+        "GIT_CONFIG_KEY_0": "http.https://gitlab.contoso.com/.extraheader"}
+
+
+def test_gitlab_header_is_the_one_env_for_gives(origin, monkeypatch):
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "2")
+    monkeypatch.setenv("AGENTFLOW_TESTING", "1")
+    monkeypatch.setenv("AGENTFLOW_GITLAB_GIT_BASE", SEAM_URL)
+    write_gitlab_user("gitlab_enterprise")
+    origin(ORIGINS["gitlab_enterprise"])
+    assert git_auth.gitlab_header("gitlab.contoso.com", GL_SENTINEL) == git_auth.env_for(REPO)
+
+
+def test_env_for_with_a_bad_git_config_count_reads_no_token(origin, reads, monkeypatch):
+    write_gitlab_user()
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "x")
+    with pytest.raises(GitError):
+        git_auth.env_for(REPO)
+    assert reads == []
+
+
 @pytest.mark.parametrize("kind", KINDS)
 def test_env_for_token_failure_is_loud(kind, origin, monkeypatch):
     write_gitlab_user(kind)

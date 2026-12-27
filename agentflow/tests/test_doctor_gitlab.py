@@ -12,6 +12,7 @@ import sys
 import types
 from datetime import date
 from pathlib import Path
+from urllib.parse import parse_qs
 
 import pytest
 import test_git_auth_gitlab
@@ -31,7 +32,7 @@ from agentflow import (
 )
 from agentflow.config import Config, load_config
 from agentflow.doctor import Check, render, run_bounded, run_checks
-from agentflow.git_auth import GITLAB_REJECTED_LINE
+from agentflow.git_auth import GIT_CONFIG_COUNT_LINE, GITLAB_REJECTED_LINE
 from agentflow.integrations import (
     NO_GITLAB_CONNECTION_LINE,
     PARKED_LINE,
@@ -272,7 +273,7 @@ def test_a_scope_error_proves_the_token(tmp_cfg, repo, fake, monkeypatch):
     fake.reply("GET", SELF, 403, {"error": "insufficient_scope"})
     assert valid_row(tmp_cfg, repo, monkeypatch).status == "ok"
     conn = integrations_run.gitlab_connection_for(repo, load(tmp_cfg))
-    _, reply, kind = doctor_gitlab._valid_row(conn, gitlab_auth.token(conn))
+    _, reply, kind = doctor_gitlab.valid_row(conn, gitlab_auth.token(conn))
     assert (reply, kind) == (None, "scope")
 
 
@@ -772,3 +773,149 @@ def test_merge_settings_errors_only_warn(code, kind, tmp_cfg, repo, fake):
     row = merge_row(tmp_cfg, repo, fake, {}, code=code)
     assert (row.status, row.detail) == ("warn", gitlab_http.MESSAGES[kind])
     assert row.fix
+
+
+# ---------------------------------------------------------------- the rows of a connection that is not saved yet
+
+APP = "/api/v4/projects/fabrikam%2Fapp"
+GROUP = "/api/v4/projects/fabrikam"
+GROUP_PROJECTS = "/api/v4/groups/fabrikam/projects"
+TOKEN = "GL-SENTINEL-TOKEN-4b1e"
+
+
+def path_row(path: str) -> Check:
+    return doctor_gitlab.path_row(connection("env:GL_PAT"), TOKEN, path, DESCRIPTION)
+
+
+def test_path_row_reads_the_project(fake):
+    fake.reply("GET", APP, 200, access(30))
+    row = path_row("fabrikam/app")
+    assert (row.name, row.status) == ("gitlab project", "ok")
+    assert row.detail.startswith("fabrikam/app: ")
+    assert [r["path"] for r in fake.requests] == [APP]
+
+
+def test_path_row_keeps_the_verdict_on_the_project(fake):
+    fake.reply("GET", APP, 200, access(20))
+    fake.reply("GET", f"{APP}/members/all/7", 200, {"access_level": 20})
+    row = path_row("fabrikam/app")
+    assert (row.status, row.detail) == ("fail", "fabrikam/app: the role is lower than Developer")
+    assert GROUP_PROJECTS not in [r["path"] for r in fake.requests]
+
+
+def test_path_row_falls_back_to_the_groups_projects(fake):
+    fake.reply("GET", GROUP, 404, {})
+    fake.reply("GET", GROUP_PROJECTS, 200, [{"id": 1}])
+    row = path_row("fabrikam")
+    assert (row.name, row.status) == ("gitlab project", "ok")
+    assert row.detail.startswith("fabrikam: ")
+    assert [r["path"] for r in fake.requests] == [GROUP, GROUP_PROJECTS]
+    assert parse_qs(fake.requests[-1]["query"]) == {"include_subgroups": ["true"], "min_access_level": ["30"]}
+
+
+def test_path_row_with_an_empty_group_fails(fake):
+    fake.reply("GET", GROUP, 404, {})
+    fake.reply("GET", GROUP_PROJECTS, 200, [])
+    row = path_row("fabrikam")
+    assert (row.name, row.status) == ("gitlab project", "fail")
+    assert row.fix == "give the address of a project under `fabrikam`"
+
+
+def test_path_row_with_a_group_that_is_not_visible_fails(fake):
+    fake.reply("GET", GROUP, 404, {})
+    fake.reply("GET", GROUP_PROJECTS, 404, {})
+    row = path_row("fabrikam")
+    assert (row.status, row.fix) == ("fail", "give the address of a project under `fabrikam`")
+    assert [r["path"] for r in fake.requests] == [GROUP, GROUP_PROJECTS]
+
+
+@pytest.mark.parametrize("body", [{}, None, "x"])
+def test_path_row_with_a_group_reply_that_is_no_list_fails(body, fake):
+    fake.reply("GET", GROUP, 404, {})
+    fake.reply("GET", GROUP_PROJECTS, 200, b"null" if body is None else body)
+    row = path_row("fabrikam")
+    assert (row.status, row.detail) == ("fail", "fabrikam: " + gitlab_http.MESSAGES["refused"])
+
+
+@pytest.mark.parametrize("code, status, kind", [(401, "fail", "auth"), (503, "warn", "server")])
+def test_path_row_gives_any_other_error_as_the_project_row_does(code, status, kind, fake):
+    fake.reply("GET", APP, code, {})
+    row = path_row("fabrikam/app")
+    assert (row.name, row.status, row.detail) == ("gitlab project", status, "fabrikam/app: " + gitlab_http.MESSAGES[kind])
+    assert [r["path"] for r in fake.requests] == [APP]
+
+
+def test_path_row_gives_an_error_of_the_group_the_same_way(fake):
+    fake.reply("GET", GROUP, 404, {})
+    fake.reply("GET", GROUP_PROJECTS, 503, {})
+    row = path_row("fabrikam")
+    assert (row.status, row.detail) == ("warn", "fabrikam: " + gitlab_http.MESSAGES["server"])
+
+
+def test_path_row_quotes_a_nested_path_whole(fake):
+    fake.reply("GET", "/api/v4/groups/fabrikam%2Fteam%2Fapp/projects", 200, [{"id": 1}])
+    assert path_row("fabrikam/team/app").status == "ok"
+    assert [r["path"] for r in fake.requests] == [
+        "/api/v4/projects/fabrikam%2Fteam%2Fapp", "/api/v4/groups/fabrikam%2Fteam%2Fapp/projects"]
+
+
+@pytest.mark.parametrize("kind", gitlab_http.KINDS)
+def test_error_kind_reads_the_fixed_text_back(kind):
+    text = gitlab_http.MESSAGES[kind]
+    assert doctor_gitlab.error_kind(Check("gitlab project", "warn", text)) == kind
+    assert doctor_gitlab.error_kind(Check("gitlab project", "fail", "fabrikam/app: " + text)) == kind
+
+
+def test_error_kind_reads_a_throttled_wait():
+    detail = "fabrikam/app: " + gitlab_http.GitLabError("throttled", 429, 7).message
+    assert doctor_gitlab.error_kind(Check("gitlab project", "warn", detail)) == "throttled"
+
+
+@pytest.mark.parametrize("detail", [
+    "the role is lower than Developer", "fabrikam/app: the role is lower than Developer", "",
+])
+def test_error_kind_of_any_other_row_is_none(detail):
+    assert doctor_gitlab.error_kind(Check("gitlab project", "fail", detail)) is None
+
+
+def test_connect_git_row_uses_the_pasted_token(served, git_call):
+    user_config_file().unlink()
+    row = doctor_gitlab.connect_git_row(served.work, connection("file"), GL_SENTINEL)
+    assert row == Check(ROW, "ok", "git reads origin")  # the remote refuses a call without the header
+    assert git_call.argvs[-1][-3:] == ["ls-remote", "origin", "HEAD"]
+    assert not user_config_file().exists()
+
+
+def test_connect_git_row_fails_on_a_rejected_token(served):
+    user_config_file().unlink()
+    row = doctor_gitlab.connect_git_row(served.work, connection("file"), "wrongtoken0123")
+    assert (row.name, row.status, row.fix) == (ROW, "fail", FIX)
+    assert row.detail.startswith("git could not read origin: ")
+    assert "wrongtoken0123" not in repr(row)
+
+
+def test_connect_git_row_sends_no_header_for_the_credential_manager(repo, git_call, monkeypatch):
+    monkeypatch.delenv("GIT_CONFIG_COUNT", raising=False)
+    row = doctor_gitlab.connect_git_row(repo, connection(git_auth="credential_manager"), GL_SENTINEL)
+    assert row == Check(ROW, "ok", "git reads origin")
+    assert not [name for name in git_call.envs[-1] if name.startswith("GIT_CONFIG_")]
+
+
+def test_connect_git_row_shows_no_token(repo, git_call):
+    git_call.result = (128, f"fatal: {GL_SENTINEL} refused")
+    row = doctor_gitlab.connect_git_row(repo, connection(), GL_SENTINEL)
+    assert (row.status, row.detail) == ("fail", "git could not read origin: fatal: [redacted] refused")
+    assert GL_SENTINEL not in repr(row)
+
+
+def test_connect_git_row_never_prompts(repo, git_call, monkeypatch):
+    monkeypatch.setenv("GIT_TERMINAL_PROMPT", "1")
+    doctor_gitlab.connect_git_row(repo, connection(), GL_SENTINEL)
+    assert git_call.envs[-1]["GIT_TERMINAL_PROMPT"] == "0"
+
+
+def test_connect_git_row_with_a_bad_git_config_count_runs_no_git(repo, git_call, monkeypatch):
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "x")
+    row = doctor_gitlab.connect_git_row(repo, connection(), GL_SENTINEL)
+    assert (row.name, row.status, row.detail, row.fix) == (ROW, "fail", GIT_CONFIG_COUNT_LINE, FIX)
+    assert git_call.argvs == []

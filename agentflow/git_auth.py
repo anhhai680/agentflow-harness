@@ -239,6 +239,14 @@ def _gitlab_seam_scope() -> str | None:
     return _seam("AGENTFLOW_GITLAB_GIT_BASE")
 
 
+def gitlab_header(hostname: str, token: str) -> dict[str, str]:
+    """The variables that give one `git` subprocess `token` for the GitLab host `hostname`, after the runner's own
+    `GIT_CONFIG_*` entries. It reads no user file. Raises `GitError` for a `GIT_CONFIG_COUNT` git itself would
+    refuse."""
+    index = _next_index()
+    return _header_env(token, index, _gitlab_seam_scope() or f"https://{hostname}/", _GITLAB_USER)
+
+
 def _gitlab_env(url: str, switches: integrations.Switches) -> dict[str, str]:
     """The GitLab branch: a connection that serves `url`, its `git_auth` being `token`, the runner's
     `GIT_CONFIG_COUNT`, then the token."""
@@ -248,14 +256,14 @@ def _gitlab_env(url: str, switches: integrations.Switches) -> dict[str, str]:
         raise _git_error(str(exc)) from exc
     if conn is None or conn.git_auth != "token":
         return {}
-    index = _next_index()
+    _next_index()  # a `GIT_CONFIG_COUNT` git would refuse stops here, before any token is read
     from agentflow import gitlab_auth  # here: with GitLab off, nothing of it loads and no token is read
 
     try:
         token = gitlab_auth.token(conn)
     except gitlab_auth.GitLabAuthError as exc:
         raise _git_error(f"{exc} {exc.fix}") from exc
-    return _header_env(token, index, _gitlab_seam_scope() or f"https://{conn.hostname}/", _GITLAB_USER)
+    return gitlab_header(conn.hostname, token)
 
 
 def gitlab_source(repo: Path) -> str | None:

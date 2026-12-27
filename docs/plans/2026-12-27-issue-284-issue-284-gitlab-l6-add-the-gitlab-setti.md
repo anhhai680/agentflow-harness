@@ -134,7 +134,7 @@ def test_no_keychain_tool(...):                      # keychain_tool() is None: 
   - `doctor_gitlab.connect_git_row(repo: Path, conn, token) -> Check`
   - `doctor_gitlab.error_kind(row: Check) -> str | None`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 def test_gitlab_header_is_scoped_to_the_host():
@@ -167,11 +167,11 @@ def test_connect_git_row_never_prompts(git_call):    # GIT_TERMINAL_PROMPT is "0
 
 In `test_doctor_gitlab.py:275`, call `valid_row` instead of `_valid_row`.
 
-- [ ] **Step 2: Run tests** on the two files. Expected: FAIL on the missing names.
-- [ ] **Step 3: Split `gitlab_header` out of `_gitlab_env`.** `_gitlab_env` still asks `_next_index()` before it reads the token.
-- [ ] **Step 4: Rename the four private row functions** and their callers; their rows don't change. Add `path_row`, `connect_git_row` and `error_kind`. `path_row` takes `path` as the project to ask for first, then as the group (§2, "With no local repository"); an error other than `not_found` is the row `project_row` gives for it. `error_kind` looks for a `MESSAGES` text at the start of `detail` or right after the first `": "`; `throttled` may have a wait after it.
-- [ ] **Step 5: Run tests** on the two files. Expected: PASS, with no other expected row changed.
-- [ ] **Step 6: Portability gate and ruff, then hand over.** Message: `Let the GitLab doctor rows check an unsaved connection`
+- [x] **Step 2: Run tests** on the two files. Expected: FAIL on the missing names.
+- [x] **Step 3: Split `gitlab_header` out of `_gitlab_env`.** `_gitlab_env` still asks `_next_index()` before it reads the token.
+- [x] **Step 4: Rename the four private row functions** and their callers; their rows don't change. Add `path_row`, `connect_git_row` and `error_kind`. `path_row` takes `path` as the project to ask for first, then as the group (§2, "With no local repository"); an error other than `not_found` is the row `project_row` gives for it. `error_kind` looks for a `MESSAGES` text at the start of `detail` or right after the first `": "`; `throttled` may have a wait after it.
+- [x] **Step 5: Run tests** on the two files. Expected: PASS, with no other expected row changed.
+- [x] **Step 6: Portability gate and ruff, then hand over.** Message: `Let the GitLab doctor rows check an unsaved connection`
 
 ---
 

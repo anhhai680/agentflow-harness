@@ -2,12 +2,15 @@
 the runner would give it, can read `origin`; then `gitlab merge settings` (issue-282, C7), only when `ci.auto_merge`
 lists a lane: whether the project's settings fit `ci.merge_method`; and last `gitlab ci config` (issue-281, C11):
 whether a change to the project's CI file is one `verify.ci_paths` sees. `doctor.run_checks` imports this module only
-for a repository whose pair needs a GitLab switch."""
+for a repository whose pair needs a GitLab switch.
+
+The public row functions and `connect_git_row` also check a connection that is not saved yet (issue-284)."""
 
 from __future__ import annotations
 
 import os
 import re
+from dataclasses import replace
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -96,7 +99,7 @@ def _problem_row(name: str, error: GitLabError, conn: GitLabConnection, warn: fr
     return Check(name, "warn" if error.kind in warn else "fail", error.message, _error_fix(error.kind, conn))
 
 
-def _valid_row(conn: GitLabConnection, token: str) -> tuple[Check, dict | None, str | None]:
+def valid_row(conn: GitLabConnection, token: str) -> tuple[Check, dict | None, str | None]:
     """The `gitlab token valid` row, the token's description and the error's kind, so later rows ask nothing twice."""
     from agentflow import gitlab_http
 
@@ -125,7 +128,7 @@ def _valid_row(conn: GitLabConnection, token: str) -> tuple[Check, dict | None, 
     return Check(name, "warn", detail, f"replace the token of {conn.hostname}/{conn.path} before it expires"), reply, None
 
 
-def _scopes_row(conn: GitLabConnection, description: dict | None, kind: str | None) -> Check:
+def scopes_row(conn: GitLabConnection, description: dict | None, kind: str | None) -> Check:
     name = "gitlab scopes"
     fix = f"give the token of {conn.hostname}/{conn.path} the `api` scope"
     if kind == "scope":
@@ -152,7 +155,7 @@ def _disabled(project: dict, feature: str) -> bool:
     return project.get(f"{feature}_enabled") is False
 
 
-def _project_row(conn: GitLabConnection, token: str, path: str, description: dict | None) -> Check:
+def project_row(conn: GitLabConnection, token: str, path: str, description: dict | None) -> Check:
     """Is the project visible, are merge requests and issues enabled, and is the role high enough, in that order."""
     from agentflow import gitlab_http
 
@@ -189,7 +192,7 @@ def _project_row(conn: GitLabConnection, token: str, path: str, description: dic
     return ok if level >= DEVELOPER else low
 
 
-def _version_row(conn: GitLabConnection, token: str) -> Check:
+def version_row(conn: GitLabConnection, token: str) -> Check:
     from agentflow import gitlab_http
 
     name = "gitlab version"
@@ -204,6 +207,44 @@ def _version_row(conn: GitLabConnection, token: str) -> Check:
     if (int(found.group(1)), int(found.group(2))) < OLDEST_VERSION:
         return Check(name, "warn", f"{version} is older than {_OLDEST}", f"upgrade GitLab to {_OLDEST} or newer")
     return Check(name, "ok", version)
+
+
+def path_row(conn: GitLabConnection, token: str, path: str, description: dict | None) -> Check:
+    """`gitlab project` with no local repository: `path` is asked for as a project, and if there is none as a group
+    that holds a project where the token is at least Developer. The detail starts with `path`."""
+    row = project_row(conn, token, path, description)
+    if error_kind(row) == "not_found":
+        row = _group_row(conn, token, path)
+    return replace(row, detail=f"{path}: {row.detail}")
+
+
+def _group_row(conn: GitLabConnection, token: str, path: str) -> Check:
+    """Has the group `path`, or a subgroup of it, a project where the token is at least Developer? One is enough."""
+    from agentflow import gitlab_http
+
+    name = "gitlab project"
+    none = Check(name, "fail", "no project here where the token is at least Developer",
+                 f"give the address of a project under `{path}`")
+    query = {"include_subgroups": "true", "min_access_level": str(DEVELOPER)}
+    try:
+        found = gitlab_http.get(conn, token, ["groups", path, "projects"], query=query)
+        if not isinstance(found, list):
+            raise gitlab_http.GitLabError("refused")
+    except gitlab_http.GitLabError as exc:
+        if exc.kind == "not_found":
+            return none
+        return _problem_row(name, exc, conn, frozenset({"throttled", "server"}))
+    return Check(name, "ok", "a project here gives the token the Developer role or higher") if found else none
+
+
+def error_kind(row: Check) -> str | None:
+    """The `gitlab_http.KINDS` member whose fixed text `row.detail` holds, at its start or after a project's path was
+    put in front; None for any other row."""
+    from agentflow import gitlab_http
+
+    after = row.detail.partition(": ")[2]
+    return next((kind for kind, text in gitlab_http.MESSAGES.items()
+                 if row.detail.startswith(text) or after.startswith(text)), None)
 
 
 def _project_path(repo: Path) -> str:
@@ -221,30 +262,59 @@ def _git_source(repo: Path) -> str:
     return "credential manager" if source == "credential_manager" else source
 
 
+def _git_fix(conn: GitLabConnection) -> str:
+    return GITLAB_GIT_FIX.format(kind=conn.kind, index=conn.index, hostname=conn.hostname)
+
+
+def _ls_remote(repo: Path, env: dict[str, str]) -> tuple[int | None, str]:
+    """`git ls-remote origin HEAD` for `repo` with `env`, bounded; the output has the token `env` carries removed."""
+    code, output = run_bounded(["git", *git_network.network_args(repo, env), "ls-remote", "origin", "HEAD"], repo, env)
+    return code, git_auth.redact(output, env)
+
+
+def _git_failed(conn: GitLabConnection, code: int | None, redacted: str, line: str | None = None) -> Check:
+    """The failed `gitlab git auth` row of git's redacted output: `line`, else its last line, and the fix, with the
+    certificate's part when the output names one."""
+    fix = _git_fix(conn)
+    if "certificate" in redacted.lower() or "sec_e_" in redacted.lower():
+        fix += GIT_CA_FIX_WINDOWS if token_store.platform_name() == "win32" else GIT_CA_FIX
+    detail = line or f"git could not read origin: {_last_line(redacted) or f'exit {code}'}"
+    return Check("gitlab git auth", "fail", detail, fix)
+
+
+def connect_git_row(repo: Path, conn: GitLabConnection, token: str) -> Check:
+    """`gitlab git auth` for a connection that is not saved yet: as `gitlab_git_row`, with `token` as the header when
+    the connection's `git_auth` is `token` and no header otherwise. It reads no user file."""
+    name = "gitlab git auth"
+    try:
+        header = git_auth.gitlab_header(conn.hostname, token) if conn.git_auth == "token" else {}
+    except gitops.GitError as exc:
+        return Check(name, "fail", str(exc), _git_fix(conn))
+    code, redacted = _ls_remote(repo, {**os.environ, "GIT_TERMINAL_PROMPT": "0", **header})
+    if code == 0:
+        return Check(name, "ok", "git reads origin")
+    return _git_failed(conn, code, redacted)
+
+
 def gitlab_git_row(repo: Path, conn: GitLabConnection) -> Check:
     """`gitlab git auth`: `git ls-remote origin HEAD` with prompts off, given the header the runner would give it
     (`gitops._origin_env`). It only reads, and the output is redacted before any of it is shown."""
     from agentflow import gitlab_auth
 
     name = "gitlab git auth"
-    fix = GITLAB_GIT_FIX.format(kind=conn.kind, index=conn.index, hostname=conn.hostname)
     try:
         env = gitops._origin_env(repo, {**os.environ, "GIT_TERMINAL_PROMPT": "0"})
     except gitops.GitError as exc:
         cause = exc.__cause__
         if isinstance(cause, gitlab_auth.GitLabAuthError):
             return Check(name, "fail", str(cause), cause.fix)
-        return Check(name, "fail", str(exc), fix)
-    code, output = run_bounded(["git", *git_network.network_args(repo, env), "ls-remote", "origin", "HEAD"], repo, env)
+        return Check(name, "fail", str(exc), _git_fix(conn))
+    code, redacted = _ls_remote(repo, env)
     if code == 0:
         return Check(name, "ok", f"git reads origin ({_git_source(repo)})")
-    redacted = git_auth.redact(output, env)
-    if "certificate" in redacted.lower() or "sec_e_" in redacted.lower():
-        fix += GIT_CA_FIX_WINDOWS if token_store.platform_name() == "win32" else GIT_CA_FIX
     explained = git_auth.explain(redacted, env)
-    if explained != redacted:  # a refused token: the line in front says it all
-        return Check(name, "fail", explained.splitlines()[0], fix)
-    return Check(name, "fail", f"git could not read origin: {_last_line(redacted) or f'exit {code}'}", fix)
+    # a refused token: the line in front says it all
+    return _git_failed(conn, code, redacted, explained.splitlines()[0] if explained != redacted else None)
 
 
 def gitlab_merge_row(cfg: Config, conn: GitLabConnection, token: str, project: str) -> Check:
@@ -327,13 +397,13 @@ def gitlab_checks(cfg: Config, repo: Path, on: integrations.Switches) -> list[Ch
     except gitlab_auth.GitLabAuthError as exc:
         return [*rows, Check("gitlab token", "fail", str(exc), exc.fix)]
     rows.append(Check("gitlab token", "ok", gitlab_auth.source_label(conn.token)))
-    row, description, kind = _valid_row(conn, token)
+    row, description, kind = valid_row(conn, token)
     rows.append(row)
     if row.status == "fail":
         return rows
     project = _project_path(repo)
-    rows += [_scopes_row(conn, description, kind), _project_row(conn, token, project, description),
-             _version_row(conn, token), gitlab_git_row(repo, conn)]
+    rows += [scopes_row(conn, description, kind), project_row(conn, token, project, description),
+             version_row(conn, token), gitlab_git_row(repo, conn)]
     if cfg.ci.get("auto_merge"):
         rows.append(gitlab_merge_row(cfg, conn, token, project))
     return [*rows, gitlab_ci_row(cfg, conn, token, project)]
