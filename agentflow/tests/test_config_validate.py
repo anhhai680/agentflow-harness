@@ -21,7 +21,8 @@ from agentflow.config_validate_steps import _StepChecks
 ROOT = Path(__file__).resolve().parents[2]
 FILES = sorted((ROOT / "agentflow").glob("config_validate*.py"))
 
-METHODS = {  # _Validator's 95 methods at 7f5171a2, in config.py order, plus `power` (keep awake on battery)
+METHODS = {  # _Validator's 95 methods at 7f5171a2, in config.py order, plus the checks added since
+    "gate_needs", "lockfiles_set",  # issue #306: `gates.<name>.needs` and `gate_sets.lockfiles`
     "__init__", "add", "error", "condition", "conditions", "skill", "prompt", "steps", "unique_ids", "_walk",
     "templates", "brief_overrides", "prompt_drift", "brief", "step", "repeat", "branch", "gates", "small_plan", "batch",
     "project", "agent_rules", "paths", "work_source", "specs_source", "backlog_source", "_backlog_path",
@@ -76,7 +77,7 @@ def test_mixin_methods_are_unique_and_validator_defines_three():
 
 
 def test_no_method_was_dropped():
-    assert len(METHODS) == 96
+    assert len(METHODS) == 98
     union = _methods(_Validator) | _methods(_StepChecks) | _methods(_LaneChecks) | _methods(_HostChecks)
     assert union == METHODS
 
