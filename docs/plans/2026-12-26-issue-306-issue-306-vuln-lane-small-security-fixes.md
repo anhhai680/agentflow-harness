@@ -517,7 +517,7 @@ def test_a_ci_fix_adds_what_the_step_changed():
 - Consumes: `gate_select.LOCKFILES`, `gate_select.matching`, `pin_lane.comparison_sha`, `run_gates_reusing`.
 - Produces, in `step_gates_lane.py`: `run_lockfiles(cfg: Config, run: Run, worktree: Path, key: str) -> list[GateResult]`. It returns `[]` outside the vuln lane, with no set, and when no member's `inputs` match a file changed since the merge base. It records its results.
 
-- [ ] **Step 1: Write the failing tests**, on a lockfile gate that is a small Python script comparing `package.json` with `package-lock.json`:
+- [x] **Step 1: Write the failing tests**, on a lockfile gate that is a small Python script comparing `package.json` with `package-lock.json`:
   - `test_only_a_changed_lockfile_runs_its_gate`: two members, one folder changed: one `gate_result`.
   - `test_a_failure_after_patch_goes_to_the_fix_loop`: the fix session gets the gate's output, and the second try passes.
   - `test_a_failure_at_advisory_green_stops_for_a_person`: a stop for a person, as for a refused pin at this step.
@@ -527,10 +527,10 @@ def test_a_ci_fix_adds_what_the_step_changed():
   - `test_it_runs_with_the_pin_check_off`: `vuln.transitive_pin: "off"`.
   - `test_unreadable_changes_are_a_failure`: `changed_paths` raises: one failing result named `lockfiles`, never `[]`.
   - `test_no_obligation_is_added`: a pack without the set finishes as today.
-- [ ] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_vuln_lockfiles.py --import-mode=prepend -q`. Expected: FAIL, no `run_lockfiles`.
-- [ ] **Step 3: Implement.** Changed files are `guards.changed_paths(worktree, comparison_sha(run), snapshot(worktree))`. Call it right after the pin check at each of its moments: `_check_cleared` returns its failures together with the pin's, `_run_cleared_step` stops, and `conformance.audit` and `probe_before_push` share one helper that raises `gate_failed` in both `policy.enforce` modes. Every member runs through the normal gate environment, which holds no host token.
-- [ ] **Step 4: Run them again with** `agentflow/tests/test_vuln_lane.py agentflow/tests/test_vuln_pin_lane.py agentflow/tests/test_vuln_workspace_pins.py agentflow/tests/test_vuln_major.py`. Expected: PASS.
-- [ ] **Step 5: The gate step.**
+- [x] **Step 2: Run them.** `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_vuln_lockfiles.py --import-mode=prepend -q`. Expected: FAIL, no `run_lockfiles`.
+- [x] **Step 3: Implement.** Changed files are `guards.changed_paths(worktree, comparison_sha(run), snapshot(worktree))`. Call it right after the pin check at each of its moments: `_check_cleared` returns its failures together with the pin's, `_run_cleared_step` stops, and `conformance.audit` and `probe_before_push` share one helper that raises `gate_failed` in both `policy.enforce` modes. Every member runs through the normal gate environment, which holds no host token.
+- [x] **Step 4: Run them again with** `agentflow/tests/test_vuln_lane.py agentflow/tests/test_vuln_pin_lane.py agentflow/tests/test_vuln_workspace_pins.py agentflow/tests/test_vuln_major.py`. Expected: PASS.
+- [x] **Step 5: The gate step.**
 
 ---
 

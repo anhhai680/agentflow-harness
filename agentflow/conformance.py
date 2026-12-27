@@ -603,6 +603,8 @@ def audit(cfg: Config, run: Run, worktree: Path, ctx: Ctx, key: str, *, executor
             if not pin_lane.recheck(cfg, run, worktree, key):
                 return False
             findings = check()
+        if not _installs_frozen(cfg, run, worktree, key):
+            return False
     missing =[f.id for f in findings if f.status == "missing"]
     enforce = "report" if cfg.policy.enforce == "report" else "block"  # an unknown mode fails closed
     run.emit("conformance_checked", key=key, tree=tree, enforce=enforce, passed=not missing,
@@ -677,20 +679,35 @@ def _reprobe(cfg: Config, run: Run, worktree: Path, key: str) -> bool:
     return True
 
 
+def _installs_frozen(cfg: Config, run: Run, worktree: Path, key: str) -> bool:
+    """The vuln run's frozen installs on the tree `key` would push (`step_gates_lane.run_lockfiles`): True when none
+    failed, else a `gate_failed` stop on `key`, in either `policy.enforce` mode."""
+    from agentflow.step_gates_lane import run_lockfiles
+
+    failed = [r for r in run_lockfiles(cfg, run, worktree, key) if not (r.passed or r.skipped)]
+    if not failed:
+        return True
+    raise_hitl(cfg, run, "gate_failed", key,
+               f"The frozen install failed on the tree {key} would push: {', '.join(r.name for r in failed)}.",
+               extra=failure_report(failed))
+    return False
+
+
 def probe_before_push(cfg: Config, run: Run, worktree: Path, key: str) -> bool:
     """In a vuln run, the probe on the commit a push after `finish` sends: a CI fix round's (`ci_lane`), or the merge
     `confirm_mergeable` makes when GitHub calls the pull request conflicting. No audit runs after `finish`, so without
     this a fix that pins the package back, or a merge that takes the target's vulnerable lockfile, would be pushed
     under a body that says "cleared". The tree must hold nothing uncommitted (`clean_tree`), so the probe scans exactly
     the commit pushed; then `_reprobe` runs it, guard-checked, with the same stops as the audit's re-probe, on `key`,
-    and the transitive pin is checked again (`pin_lane.recheck`), which stops as the audit's does.
+    and the transitive pin is checked again (`pin_lane.recheck`), then the frozen installs (`_installs_frozen`), each
+    stopping as the audit's does.
     True, with nothing run, for a run of any other lane."""
     if run.state.get("pipeline") != "vuln":
         return True
     from agentflow import pin_lane
 
     return (clean_tree(cfg, run, worktree, key) and _reprobe(cfg, run, worktree, key)
-            and pin_lane.recheck(cfg, run, worktree, key))
+            and pin_lane.recheck(cfg, run, worktree, key) and _installs_frozen(cfg, run, worktree, key))
 
 
 def missing_steps(steps: dict, event: dict | None) -> tuple[list[str], list[str]]:

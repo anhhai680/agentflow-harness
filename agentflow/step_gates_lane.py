@@ -1,7 +1,8 @@
 """A step's gates while it runs, mixed into `lanes.Executor`.
 
 `StepGates` runs a step's gates and doc checks at the tier the step gets, starts a fix attempt with the failed tests,
-and waits for the other gates when one timed out. The tier rules come from `gate_tier.py`.
+and waits for the other gates when one timed out. The tier rules come from `gate_tier.py`. `run_lockfiles` runs the
+vuln lane's frozen installs.
 """
 
 from __future__ import annotations
@@ -10,10 +11,11 @@ import subprocess
 import time
 from typing import TYPE_CHECKING
 
-from agentflow import gate_registry, gate_report, gate_tier, verification
+from agentflow import gate_registry, gate_report, gate_tier, pin_lane, verification
 from agentflow.config import gate_timeout_s
 from agentflow.flow_control import halted
-from agentflow.gates import gates_ok, record_results, run_doc_checks, run_gates_reusing
+from agentflow.gate_select import LOCKFILES, matching
+from agentflow.gates import GateResult, gates_ok, record_results, run_doc_checks, run_gates_reusing
 from agentflow.gates import resolve as resolve_gates
 from agentflow.gitops import GitError, changed_since
 from agentflow.guards import HARDENED, changed_paths, snapshot
@@ -23,7 +25,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from agentflow.config import Config, Step
-    from agentflow.gates import GateResult
     from agentflow.state import Run
     from agentflow.step_state import StepRun
 
@@ -33,6 +34,28 @@ TIMEOUT_POLL_S = 10.0  # how often a timed-out gate looks again for the other ga
 def _seconds(seconds: float) -> str:
     """A gate's timeout for a stop summary: `1.2 s`, or minutes from a minute on (`30 min`)."""
     return f"{seconds / 60:g} min" if seconds >= 60 else f"{seconds:g} s"
+
+
+def run_lockfiles(cfg: Config, run: Run, worktree: Path, key: str) -> list[GateResult]:
+    """In a vuln run, run (or reuse) the frozen installs of `gate_sets.lockfiles` whose `inputs` match a file changed
+    since the merge base (`pin_lane.comparison_sha`), and record them on `key`; [] for any other run, with no such set
+    or with no member to run. Changes that cannot be read are one failing result named `lockfiles`, never []."""
+    if run.state.get("pipeline") != "vuln" or LOCKFILES not in cfg.gate_sets:
+        return []
+    tree = ""
+    try:
+        tree = snapshot(worktree)
+        changed = changed_paths(worktree, pin_lane.comparison_sha(run), tree)
+    except (GitError, subprocess.CalledProcessError, OSError, UnicodeError) as exc:
+        results = [GateResult(LOCKFILES, False, False, "the files changed since the merge base cannot be read", None,
+                              str(exc))]
+    else:
+        names = [g.name for g in resolve_gates(cfg, LOCKFILES) if matching(g, changed)]
+        if not names:
+            return []
+        results = run_gates_reusing(cfg, run, key, names, worktree, run.gate_log_dir(key), tree)
+    record_results(run, key, results, tree, with_tail=True)
+    return results
 
 
 class StepGates:
