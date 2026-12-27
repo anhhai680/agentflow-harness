@@ -153,7 +153,7 @@ The Azure DevOps adapter:
 - **After the save.** Log `ado_token_replaced` for a stored token, else `ado_connection_tested` with `ok: true`, each with the scopes that passed for every project. When the entry moved to another place or to `az_cli`, `ado_auth.forget` the earlier one with the new list as `remaining`; a failure is ignored.
 - **Ready.** Each repository `connection_for` gives one of the targets and `parked` doesn't hold back, sorted.
 
-- [ ] **Step 1: Write the failing tests** in `test_connect_azure.py`, with a temporary user file:
+- [x] **Step 1: Write the failing tests** in `test_connect_azure.py`, with a temporary user file:
   - `test_a_fresh_file_reaches_a_usable_repository_by_token` and `…_by_azure_cli`: exact file text (`git_auth: pat`), the token file at mode `0600` or none at all, and `doctor._ado_checks` afterwards has no `fail`.
   - `test_several_organizations_connect_at_once`, for `token`, `env` and `az_cli`: one entry each, and for `token` one stored token each.
   - `test_a_token_that_covers_one_of_two_saves_neither`: both are checked, the refused one carries `drop_organization`, and the same request without it connects the other.
@@ -167,11 +167,11 @@ The Azure DevOps adapter:
   - `test_other_connections_and_comments_are_kept`; `test_env_stores_nothing`; `test_bad_requests`, one case per rule.
   - `test_azure_modules_load_only_on_an_azure_request`, by `sys.modules` in a child process, as `test_switches.py` does.
   - `test_the_token_is_nowhere`: a sentinel PAT and a sentinel Entra token, for every outcome above, in no reply, log line, `caplog` text, argv or user file.
-- [ ] **Step 2: Run them.** Expected: FAIL, 400 for the kind.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Add Decisions 1 to 6 to the spec:** §2 (the organizations row), §3, §5, "Contracts" (`project`, `hostname`, the action `drop_organization`) and "Decisions".
-- [ ] **Step 5: Run** `PYTEST` on the new file, `test_host_connect.py`, `test_connect_azure_checks.py`, `test_ado_auth.py`, `test_switches.py` and `test_host_seams.py`, then the gate and ruff. Expected: PASS.
-- [ ] **Step 6: Commit** "Connect Azure DevOps through the check-then-save step".
+- [x] **Step 2: Run them.** Expected: FAIL, 400 for the kind.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Add Decisions 1 to 6 to the spec:** §2 (the organizations row), §3, §5, "Contracts" (`project`, `hostname`, the action `drop_organization`) and "Decisions".
+- [x] **Step 5: Run** `PYTEST` on the new file, `test_host_connect.py`, `test_connect_azure_checks.py`, `test_ado_auth.py`, `test_switches.py` and `test_host_seams.py`, then the gate and ruff. Expected: PASS.
+- [x] **Step 6: Commit** "Connect Azure DevOps through the check-then-save step".
 
 ### Task 3: What the page is told
 
