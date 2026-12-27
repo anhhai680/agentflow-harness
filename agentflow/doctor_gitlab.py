@@ -30,7 +30,7 @@ from agentflow.ci_evidence import ci_paths_changed, effective_ci_paths
 from agentflow.claims import one_line
 from agentflow.config import Config
 from agentflow.doctor import Check, _last_line, run_bounded
-from agentflow.doctor_integrations import gitlab_fix
+from agentflow.doctor_integrations import SETTINGS_FIX
 
 if TYPE_CHECKING:
     from agentflow.gitlab_http import GitLabError
@@ -381,14 +381,14 @@ def gitlab_checks(cfg: Config, repo: Path, on: integrations.Switches) -> list[Ch
     host = cfg.hosts.forge  # a GitLab forge goes only with its own tracker, so it names the pair's switch
     if not getattr(on, host):
         line = integrations.PARKED_LINE[host]
-        return [Check(name, "fail", line, gitlab_fix(host, line))]
+        return [Check(name, "fail", line, SETTINGS_FIX)]
     try:
         conn = integrations_run.gitlab_connection_for(repo, cfg)
     except layers.LayerError as exc:
         return [Check(name, "fail", f"could not read the user file: {exc}", "repair the user file")]
     if conn is None:
         line = integrations.NO_GITLAB_CONNECTION_LINE[host]
-        return [Check(name, "fail", line, gitlab_fix(host, line))]
+        return [Check(name, "fail", line, SETTINGS_FIX)]
     rows = [Check(name, "ok", f"{conn.hostname}/{conn.path} ({host}.connections[{conn.index}])")]
     from agentflow import gitlab_auth
 

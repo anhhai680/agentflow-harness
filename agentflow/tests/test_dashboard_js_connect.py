@@ -182,17 +182,19 @@ def test_a_board_refresh_keeps_the_banner_link():
     got = js(PAGE, BOX + """showParkedNote(args.a); const link = box.c[box.c.length - 1];
       showParkedNote(args.a); const same = box.c[box.c.length - 1] === link;
       ui.repo = 'r2'; showParkedNote(args.a); const moved = box.c[box.c.length - 1].p.href;
-      showParkedNote(args.b); const gitlab = [box.textContent, box.c.filter((k) => k.tag === 'a').length];
-      [drawn, same, moved, gitlab]""", {"a": LINK_LINE, "b": integrations.PARKED_LINE["gitlab"]})
-    assert got == [1, True, "#/repo/r2/settings/you/integrations", [integrations.PARKED_LINE["gitlab"], 0]]
+      showParkedNote(args.b); const plain = [box.textContent, box.c.filter((k) => k.tag === 'a').length];
+      [drawn, same, moved, plain]""", {"a": LINK_LINE, "b": "a line with no settings page"})
+    assert got == [1, True, "#/repo/r2/settings/you/integrations", ["a line with no settings page", 0]]
 
 
-def test_a_gitlab_banner_has_no_link():
+def test_a_gitlab_banner_links_to_integrations():
     lines = [integrations.PARKED_LINE[k] for k in ("gitlab", "gitlab_enterprise")]
     lines += list(integrations.NO_GITLAB_CONNECTION_LINE.values())
     for line in lines:
         banner = js(PAGE, "parkedNote(args)", line)
-        assert banner["p"]["text"] == line and anchors(banner) == [], line
+        assert banner["p"]["text"] == line, line
+        assert [(a["href"], a["text"]) for a in anchors(banner)] == [
+            ("#/settings/you/integrations", "Open Integrations")], line
 
 
 PICK = """var picked = []; pickFromList = (id) => picked.push(id);
@@ -209,4 +211,4 @@ def test_the_picker_badge_does_not_pick_the_repository():
     view = {"repos": [{"id": "a", "name": "a", "state": "live", "parked": LINK_LINE}]}
     assert js(PAGE, PICK, view) == ["#/settings/you/integrations", [], 1, "needs GitHub Enterprise (off)"]
     gitlab = {"repos": [{"id": "a", "name": "a", "state": "live", "parked": integrations.PARKED_LINE["gitlab"]}]}
-    assert js(PAGE, PICK, gitlab) == ["", ["a"], 0, "parked"]
+    assert js(PAGE, PICK, gitlab) == ["#/settings/you/integrations", [], 1, "parked"]

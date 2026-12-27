@@ -228,7 +228,7 @@ Update the `UnknownHost` equality cases (`test_host_setup.py:56`) and the expect
 **Interfaces:**
 - Produces: `integrations.PARKED_LINE` and `integrations.NO_GITLAB_CONNECTION_LINE` with P8's texts. `doctor_integrations.gitlab_fix` no longer exists.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 ```python
 @pytest.mark.parametrize("kind, name", [("gitlab", "GitLab"), ("gitlab_enterprise", "GitLab Enterprise")])
@@ -242,10 +242,10 @@ In the doctor tests, the failing `integrations` and `gitlab connection` rows now
 
 The page links any line that names Your settings → Integrations, so two page tests change here too: `test_a_gitlab_banner_has_no_link` now expects the "Open Integrations" link, and in `test_the_picker_badge_does_not_pick_the_repository` a click on the GitLab badge (still "parked") opens Integrations. Task 11 gives both their final words.
 
-- [ ] **Step 2: Run tests** on the eight files. Expected: FAIL on the old texts.
-- [ ] **Step 3: Implement**: change the four texts, delete `gitlab_fix`, use `SETTINGS_FIX` in its three places. Search the tests for literal copies of the old texts (`in your user config`, `under gitlab`) and correct only those that quote these lines.
-- [ ] **Step 4: Run tests** on the eight files and `agentflow/tests/test_host_setup.py`. Expected: PASS.
-- [ ] **Step 5: Portability gate and ruff, then hand over.** Message: `Point the GitLab lines at Your settings`
+- [x] **Step 2: Run tests** on the eight files. Expected: FAIL on the old texts.
+- [x] **Step 3: Implement**: change the four texts, delete `gitlab_fix`, use `SETTINGS_FIX` in its three places. Search the tests for literal copies of the old texts (`in your user config`, `under gitlab`) and correct only those that quote these lines.
+- [x] **Step 4: Run tests** on the eight files and `agentflow/tests/test_host_setup.py`. Expected: PASS.
+- [x] **Step 5: Portability gate and ruff, then hand over.** Message: `Point the GitLab lines at Your settings`
 
 ---
 

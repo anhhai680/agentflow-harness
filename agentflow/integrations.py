@@ -104,9 +104,8 @@ PARKED_LINE: dict[str, str] = {
     "github": "This repository uses GitHub (off). Turn it on in Your settings → Integrations.",
     "azure_devops": "This repository uses Azure DevOps (off). Turn it on in Your settings → Integrations.",
     "github_enterprise": "This repository uses GitHub Enterprise (off). Turn it on in Your settings → Integrations.",
-    "gitlab": "This repository uses GitLab (off). Set gitlab.enabled: true in your user config.",
-    "gitlab_enterprise": ("This repository uses GitLab Enterprise (off). Set gitlab_enterprise.enabled: true in your "
-                          "user config."),
+    "gitlab": "This repository uses GitLab (off). Turn it on in Your settings → Integrations.",
+    "gitlab_enterprise": "This repository uses GitLab Enterprise (off). Turn it on in Your settings → Integrations.",
 }
 NO_CONNECTION_LINE = (
     "Azure DevOps is on, but no connection matches this repository. Add one in Your settings → Integrations."
@@ -116,10 +115,9 @@ NO_GHE_CONNECTION_LINE = (
     "Add one in Your settings → Integrations."
 )
 NO_GITLAB_CONNECTION_LINE: dict[str, str] = {
-    "gitlab": ("GitLab is on, but no connection matches this repository. Add one under gitlab.connections in your "
-               "user config."),
-    "gitlab_enterprise": ("GitLab Enterprise is on, but no connection matches this repository. Add one under "
-                          "gitlab_enterprise.connections in your user config."),
+    "gitlab": "GitLab is on, but no connection matches this repository. Add one in Your settings → Integrations.",
+    "gitlab_enterprise": ("GitLab Enterprise is on, but no connection matches this repository. "
+                          "Add one in Your settings → Integrations."),
 }
 BOTH_OFF = "At least one integration must stay on."
 AZURE_VULN_LANE = "the vuln lane needs GitHub (Dependabot and its advisories); remove vuln from lanes on Azure Repos."

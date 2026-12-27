@@ -32,6 +32,7 @@ from agentflow import (
 )
 from agentflow.config import Config, load_config
 from agentflow.doctor import Check, render, run_bounded, run_checks
+from agentflow.doctor_integrations import SETTINGS_FIX
 from agentflow.git_auth import GIT_CONFIG_COUNT_LINE, GITLAB_REJECTED_LINE
 from agentflow.integrations import (
     NO_GITLAB_CONNECTION_LINE,
@@ -141,9 +142,9 @@ def test_switched_off(host, tmp_cfg, repo):
     gitlab_user(host, enabled=False)
     integrations_row, rows = rows_of(tmp_cfg, repo)
     assert [(c.name, c.status, c.detail) for c in rows] == [("gitlab connection", "fail", PARKED_LINE[host])]
-    assert rows[0].fix == f"set {host}.enabled: true in your user config"
+    assert rows[0].fix == SETTINGS_FIX
     assert (integrations_row.status, integrations_row.detail) == ("fail", PARKED_LINE[host])
-    assert integrations_row.fix == f"set {host}.enabled: true in your user config"
+    assert integrations_row.fix == SETTINGS_FIX
 
 
 @pytest.mark.parametrize("host", KINDS)
@@ -154,8 +155,7 @@ def test_no_connection(host, tmp_cfg, repo):
     line = NO_GITLAB_CONNECTION_LINE[host]
     assert [(c.name, c.status, c.detail) for c in rows] == [("gitlab connection", "fail", line)]
     assert (integrations_row.status, integrations_row.detail) == ("fail", line)
-    fix = f"add a connection for this repository under {host}.connections in your user config"
-    assert (integrations_row.fix, rows[0].fix) == (fix, fix)
+    assert (integrations_row.fix, rows[0].fix) == (SETTINGS_FIX, SETTINGS_FIX)
 
 
 @pytest.mark.parametrize("host", KINDS)
