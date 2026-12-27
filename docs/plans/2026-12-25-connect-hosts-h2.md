@@ -34,7 +34,7 @@ Task 2 adds 1 to 4 to the spec.
 2. **An earlier token is put back, not deleted.** When a save fails after a token replaced an older one, removing "the token just stored" would break a working connection. So Connect first reads what the chosen place holds, keeps it in memory, and restores it.
 3. **A passing check is logged before the save** as `ghe_connection_tested`, `ok: true`. The user file's rule for turning the switch on already accepts that line, so the save can be previewed before any token is stored, and `config_edit`'s rule doesn't change.
 4. **Each connection in `GET /api/user-config` gains `repos`,** the names it serves. The connection lines in §5 need it.
-5. **The checked repository** of an organization is an HTTPS one, preferring one whose base commit has workflows, because only that one shows that `workflow` is missing. With only SSH origins, or no repository, the git row says it wasn't tried and doesn't fail.
+5. **The checked repositories** of an organization: the scope check takes any of its listed repositories, HTTPS or SSH, and the git check an HTTPS one. Both prefer one whose base commit has workflows, because only that one shows that `workflow` is missing. With only SSH origins, or no repository, the git row says it wasn't tried and doesn't fail.
 6. **Text for the form lives beside the rules** (`ghe_checks.py`), so `doctor`'s own rows keep their wording.
 
 ## Review Focus
@@ -94,16 +94,16 @@ def connect_git_row(repo: Path, conn: GheConnection, token: str) -> Check: ...
 | `ghe scopes` | Add what is missing on the token page, then press Connect again. Your token is still in the field. | `open_token_page` |
 | `ghe git auth` | The host accepted the token but git did not. Check that the token may read this repository, or let your git credential manager sign in, under Advanced. | – |
 
-- [ ] **Step 1: Write the failing tests** in `test_connect_checks.py`:
+- [x] **Step 1: Write the failing tests** in `test_connect_checks.py`:
   - `test_each_failure_has_its_fix`: the table above, row by row, exact text and action.
   - `test_a_fine_grained_token_is_probed_on_an_unsaved_host` (Review Focus 1): an empty user file; the fake `gh` log holds the three `repos/fabrikam/api…` calls, and a failing one gives a `fail` row.
   - `test_git_row_sends_the_pasted_token_with_no_user_file` and `test_git_row_with_the_credential_manager_sends_no_header`, with the local git server of `test_doctor_ghe_git.py`.
   - `test_a_refused_git_row_is_redacted`: neither the token nor its base64 is in the `Check`.
   - `test_the_header_goes_to_the_host_only`: the one key is `http.https://github.contoso.com/.extraheader`.
-- [ ] **Step 2: Run them.** `PYTEST agentflow/tests/test_connect_checks.py`. Expected: FAIL, `connect_fix` is missing.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** `PYTEST` on the new file, `test_doctor_ghe.py`, `test_doctor_ghe_git.py`, `test_git_auth_ghe.py` and `test_host_seams.py`, then the gate and ruff. Expected: PASS, with no existing assertion changed.
-- [ ] **Step 5: Commit** "Let the GitHub Enterprise checks run before a connection is saved".
+- [x] **Step 2: Run them.** `PYTEST agentflow/tests/test_connect_checks.py`. Expected: FAIL, `connect_fix` is missing.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** `PYTEST` on the new file, `test_doctor_ghe.py`, `test_doctor_ghe_git.py`, `test_git_auth_ghe.py` and `test_host_seams.py`, then the gate and ruff. Expected: PASS, with no existing assertion changed.
+- [x] **Step 5: Commit** "Let the GitHub Enterprise checks run before a connection is saved".
 
 ### Task 2: Check, store, save, undo
 
@@ -127,14 +127,14 @@ def connect(raw: bytes, preview: Send, save: Send, repos: Repos) -> tuple[int, d
 
 1. Read the user file's connections. An unreadable file is 400 with `USER_FILE_UNREADABLE`.
 2. For `env`, read the variable with `ghe_auth.token`. A refusal is a failed `ghe token` check with its own fix.
-3. Checks: `ghe_valid_row` once; if it fails, stop there. Then `ghe_version_row` once, and for each organization `ghe_org_row`, `ghe_scope_rows` with the checked repository (Decision 5), and `connect_git_row`. All organizations are checked, so one answer names every problem. Any `fail` gives `200 {"ok": false, "checks": […]}`; a `warn` doesn't. `organization` is `""` for host rows.
+3. Checks: `ghe_valid_row` once; if it fails, stop there. Then `ghe_version_row` once, and for each organization `ghe_org_row`, `ghe_scope_rows` with the scope repository and `connect_git_row` with the git one (Decision 5). All organizations are checked, so one answer names every problem. Any `fail` gives `200 {"ok": false, "checks": […]}`; a `warn` doesn't. `organization` is `""` for host rows.
 4. Under one module lock from here on: log `ghe_connection_tested` for each organization (Decision 3), then `preview` the changes. The changes are the whole `github_enterprise.connections` list, with a matching entry updated in place and others appended, untouched entries kept as written, `git_auth` left out when it is the default and wasn't there; and `github_enterprise.enabled: true`. Any other status than 200 is returned as is; `issues` with an error is 400 with the first message.
 5. For `token`: read the token each target holds now (`missing`, `empty` and `malformed` count as none), then `store` each. A refusal undoes the ones already stored and answers `ok: false` with a `ghe token store` check: `no_tool` and `tool_failed` for a keychain carry the action `use_file`.
 6. `save`. Any status but 200 undoes every store and returns that answer. An undo that fails adds to `error`: "the new token for {hostname}/{organization} could not be removed: {fix}".
 7. Log `ghe_token_replaced` for each stored token. When an updated entry named another place, `forget` the old one; a failure there is ignored, because the connection works.
 8. `200 {"ok": true, "connected": ["host/org"], "ready": [names], "diff": the preview's}`. `ready` is every repository whose `origin` is on a connected pair and whose merged `forge.host` is `auto` or `github_enterprise`, sorted.
 
-- [ ] **Step 1: Write the failing tests** in `test_host_connect.py`, with the `ghe_gh` fixture's fake `gh`, a temporary user file and recording `preview` and `save`:
+- [x] **Step 1: Write the failing tests** in `test_host_connect.py`, with the `ghe_gh` fixture's fake `gh`, a temporary user file and recording `preview` and `save`:
   - `test_a_fresh_file_reaches_a_usable_repository`: one token, two organizations; exact file text, both token files at mode `0600`, `ready` sorted, and `integrations_run.parked` is `None` for the repository.
   - `test_each_failing_check_saves_nothing`, for each fake `gh` failure and a refused git: the file is byte-identical, no token file or keychain call exists, `save` never ran.
   - `test_every_organization_is_checked_before_answering`; `test_a_refused_token_stops_after_one_call`.
@@ -144,11 +144,11 @@ def connect(raw: bytes, preview: Send, save: Send, repos: Repos) -> tuple[int, d
   - `test_env_stores_nothing`; `test_bad_requests`, one case per rule above, none reaching `gh`.
   - `test_ssh_and_missing_repositories_do_not_fail`; `test_a_repository_with_workflows_is_preferred`; `test_a_pinned_repository_is_not_ready`.
   - `test_the_token_is_nowhere`: a sentinel token, for every outcome above, in no reply, log line, `caplog` text, `gh` argv or user file.
-- [ ] **Step 2: Run them.** Expected: FAIL, no module `host_connect`.
-- [ ] **Step 3: Implement.** Raise and return outside `except` blocks that could chain a token, as `token_store` does.
-- [ ] **Step 4: Add Decisions 1 to 4 to the spec:** §3, §5, "Contracts" and "Security" (reading the earlier token is part of the same exception to "off reads nothing").
-- [ ] **Step 5: Run** `PYTEST` on the new file, `test_ghe_auth.py`, `test_ghe_status.py` and `test_host_seams.py`, then ruff. The gate's "every module is reached" check passes only after Task 3, so run it there. Expected: PASS.
-- [ ] **Step 6: Commit** "Add the check-then-save step that connects a host".
+- [x] **Step 2: Run them.** Expected: FAIL, no module `host_connect`.
+- [x] **Step 3: Implement.** Raise and return outside `except` blocks that could chain a token, as `token_store` does.
+- [x] **Step 4: Add Decisions 1 to 4 to the spec:** §3, §5, "Contracts" and "Security" (reading the earlier token is part of the same exception to "off reads nothing").
+- [x] **Step 5: Run** `PYTEST` on the new file, `test_ghe_auth.py`, `test_ghe_status.py` and `test_host_seams.py`, then ruff. The gate's "every module is reached" check passes only after Task 3, so run it there. Expected: PASS.
+- [x] **Step 6: Commit** "Add the check-then-save step that connects a host".
 
 ### Task 3: The route
 
@@ -159,11 +159,11 @@ def connect(raw: bytes, preview: Send, save: Send, repos: Repos) -> tuple[int, d
 - `DashboardServer`'s handler reads at most `integrations_view.BODY_MAX` bytes and calls `host_connect.connect` with `_user_save_answer` on the preview and the save path, and the name, folder and config of each live context.
 - To make room, the key tables and dispatch of `_ghe_post` move to `integrations_view.ghe_post(route: str, raw: bytes, enabled: bool, save: Send) -> tuple[int, dict]`. Check `wc -l agentflow/dashboard.py`: 1,887 or fewer.
 
-- [ ] **Step 1: Write the failing tests** in `test_dashboard_connect.py`: `test_connect_turns_the_host_on` (the next `GET` has the switch on, the connection with its `repos`, and no `setup` row for it), `test_it_needs_the_page_token_and_same_site`, `test_get_is_refused`, `test_a_body_over_the_limit_is_400`, `test_a_stale_hash_is_409`, `test_unconfigured_hosts_cost_no_request` (two `GET`s: no `gh api` call, no keychain call), `test_the_token_is_not_in_the_reply_or_the_server_log`.
-- [ ] **Step 2: Run them.** Expected: FAIL with 404.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** `PYTEST` on the new file, `test_host_connect.py`, `test_dashboard_ghe.py`, `test_dashboard_setup.py`, `test_ghe_status.py`, `test_host_setup.py` and `test_dashboard.py -k "user_config or integrations"`, then the gate and ruff. Expected: PASS.
-- [ ] **Step 5: Commit** "Serve the one-step host connection".
+- [x] **Step 1: Write the failing tests** in `test_dashboard_connect.py`: `test_connect_turns_the_host_on` (the next `GET` has the switch on, the connection with its `repos`, and no `setup` row for it), `test_it_needs_the_page_token_and_same_site`, `test_get_is_refused`, `test_a_body_over_the_limit_is_400`, `test_a_stale_hash_is_409`, `test_unconfigured_hosts_cost_no_request` (two `GET`s: no `gh api` call, no keychain call), `test_the_token_is_not_in_the_reply_or_the_server_log`.
+- [x] **Step 2: Run them.** Expected: FAIL with 404.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** `PYTEST` on the new file, `test_host_connect.py`, `test_dashboard_ghe.py`, `test_dashboard_setup.py`, `test_ghe_status.py`, `test_host_setup.py` and `test_dashboard.py -k "user_config or integrations"`, then the gate and ruff. Expected: PASS.
+- [x] **Step 5: Commit** "Serve the one-step host connection".
 
 ### Task 4: The form
 
@@ -184,11 +184,11 @@ What it does, copying the prototype's layout and words:
 - Closing, `hashchange` and `pagehide` empty the field at once. Nothing goes to `localStorage`, `sessionStorage`, the address or `userSettings`.
 - H1's "Set up" becomes **Connect** for GitHub Enterprise rows and rows with no known kind. The Board's banner link and the picker's "needs …" text call `connectRepo` for a GitHub Enterprise repository.
 
-- [ ] **Step 1: Write the failing tests** in `test_dashboard_js_connect_form.py`, with the `js` helper from `conftest`: `test_addresses` (each form, a password dropped, junk is `null`), `test_the_token_page_needs_a_plain_name`, `test_the_button_names_the_host_it_sends_to`, `test_an_unknown_host_waits_for_a_kind`, `test_a_failed_check_keeps_the_token`, `test_success_empties_the_field`, `test_closing_while_it_runs` (Review Focus 4), `test_unsaved_edits_survive` (Review Focus 5), `test_a_stale_file_is_read_again`, `test_each_action_button`, `test_no_keychain_means_the_file`, `test_two_presses_send_one_request`, `test_every_reply_value_is_text`, `test_the_badge_and_banner_open_the_form`.
-- [ ] **Step 2: Run them.** Expected: FAIL.
-- [ ] **Step 3: Implement.** Links open with `rel="noopener noreferrer"`.
-- [ ] **Step 4: Run** `PYTEST` on the new file, `test_dashboard_js_connect.py`, `test_dashboard_js_ghe.py` and `test_dashboard.py -k "script or page"`, then the gate and ruff. Expected: PASS.
-- [ ] **Step 5: Commit** "Add the form that connects GitHub Enterprise".
+- [x] **Step 1: Write the failing tests** in `test_dashboard_js_connect_form.py`, with the `js` helper from `conftest`: `test_addresses` (each form, a password dropped, junk is `null`), `test_the_token_page_needs_a_plain_name`, `test_the_button_names_the_host_it_sends_to`, `test_an_unknown_host_waits_for_a_kind`, `test_a_failed_check_keeps_the_token`, `test_success_empties_the_field`, `test_closing_while_it_runs` (Review Focus 4), `test_unsaved_edits_survive` (Review Focus 5), `test_a_stale_file_is_read_again`, `test_each_action_button`, `test_no_keychain_means_the_file`, `test_two_presses_send_one_request`, `test_every_reply_value_is_text`, `test_the_badge_and_banner_open_the_form`.
+- [x] **Step 2: Run them.** Expected: FAIL.
+- [x] **Step 3: Implement.** Links open with `rel="noopener noreferrer"`.
+- [x] **Step 4: Run** `PYTEST` on the new file, `test_dashboard_js_connect.py`, `test_dashboard_js_ghe.py` and `test_dashboard.py -k "script or page"`, then the gate and ruff. Expected: PASS.
+- [x] **Step 5: Commit** "Add the form that connects GitHub Enterprise".
 
 ### Task 5: The saved connections
 
@@ -201,21 +201,21 @@ What it does, copying the prototype's layout and words:
 - The switch stays. `_GHE_ON_REFUSAL` becomes "Connect a host first: press Connect in Your settings → Integrations".
 - `gheSaveSplit`, `gheReapply`, `gheSwitched`, `gheRequest`'s token action, `heldGhe` and `openGheForm` go. The Azure panel doesn't change.
 
-- [ ] **Step 1: Write the failing tests** in `test_dashboard_js_ghe.py`, replacing those of the old panel: `test_lines_while_on_and_off`, `test_check_again_sends_no_token`, `test_replace_opens_the_form_for_that_connection`, `test_env_has_no_replace`, `test_remove_asks_first_and_posts_the_hash` (kept), `test_a_broken_entry_is_shown`, `test_turning_it_off_is_one_save`.
-- [ ] **Step 2: Run them.** Expected: FAIL.
-- [ ] **Step 3: Implement,** then search the repository for each removed name and for `ghe_settings.js`: no use is left outside `docs/plans/` and the changelog.
-- [ ] **Step 4: Run** `PYTEST` on `test_dashboard_js_ghe.py`, `test_dashboard_js_keychain.py`, `test_dashboard_js_connect.py`, `test_dashboard_js_connect_form.py`, `test_dashboard_js.py -k "settings or integrations"`, `test_config_edit.py -k ghe`, `test_ghe_docs.py` and `test_packaging.py`, then the gate and ruff. Expected: PASS.
-- [ ] **Step 5: Look at it in a browser** with a temporary user file and throwaway repositories on invented hosts, the fake `gh` first on `PATH`: light, dark, 600 px, keyboard only. Compare it with the prototype. Use none of the user's own files, and stop only that dashboard.
-- [ ] **Step 6: Commit** "Show each GitHub Enterprise connection on one line".
+- [x] **Step 1: Write the failing tests** in `test_dashboard_js_ghe.py`, replacing those of the old panel: `test_lines_while_on_and_off`, `test_check_again_sends_no_token`, `test_replace_opens_the_form_for_that_connection`, `test_env_has_no_replace`, `test_remove_asks_first_and_posts_the_hash` (kept), `test_a_broken_entry_is_shown`, `test_turning_it_off_is_one_save`.
+- [x] **Step 2: Run them.** Expected: FAIL.
+- [x] **Step 3: Implement,** then search the repository for each removed name and for `ghe_settings.js`: no use is left outside `docs/plans/` and the changelog.
+- [x] **Step 4: Run** `PYTEST` on `test_dashboard_js_ghe.py`, `test_dashboard_js_keychain.py`, `test_dashboard_js_connect.py`, `test_dashboard_js_connect_form.py`, `test_dashboard_js.py -k "settings or integrations"`, `test_config_edit.py -k ghe`, `test_ghe_docs.py` and `test_packaging.py`, then the gate and ruff. Expected: PASS.
+- [x] **Step 5: Look at it in a browser** with a temporary user file and throwaway repositories on invented hosts, the fake `gh` first on `PATH`: light, dark, 600 px, keyboard only. Compare it with the prototype. Use none of the user's own files, and stop only that dashboard.
+- [x] **Step 6: Commit** "Show each GitHub Enterprise connection on one line".
 
 ### Task 6: Docs, review, a real host and the version
 
 **Files:** Modify `docs/agentflow-playbook.md` (§12, §20), `docs/feature-map.md` (`github-enterprise`), `docs/specs/agentflow-github-enterprise-proposal.md` (§6, D7, D16: point to this spec), `ARCHITECTURES.md` (§5), `CLAUDE.md` if a seam sentence changed, `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py`.
 
-- [ ] **Step 1: Write the docs.** §20 starts with the form; setup by hand stays for machines with no browser.
-- [ ] **Step 2: Review the branch** with the `security-auditor` agent. Ask about: where the token can travel, a hostile `origin` or repository config during the git check, undo after each possible failure, and two Connects at once. Fix each finding with a failing test first.
-- [ ] **Step 3: Ask the developer to try a real Enterprise Server** and record the result in the PR: the token page link with its preselected scopes, a classic and a fine-grained token, a wrong token, and `doctor` afterwards. Until someone has, the PR says it is untested. If the link doesn't preselect scopes, drop its query and list them.
-- [ ] **Step 4: Check the spec's success criteria** 1 to 5 for GitHub Enterprise, one by one.
-- [ ] **Step 5: Bump the version** to the next number not on `main`, with its changelog entry.
-- [ ] **Step 6: Run** `PYTEST` on `test_packaging.py`, `test_feature_map.py`, `test_ghe_docs.py`, `test_dev_guards.py` and every new file, then the gate, ruff and `bin/agentflow validate` (`0 warnings`).
-- [ ] **Step 7: Commit** "Document connecting GitHub Enterprise in one step". Open the PR only when asked.
+- [x] **Step 1: Write the docs.** §20 starts with the form; setup by hand stays for machines with no browser.
+- [x] **Step 2: Review the branch** with the `security-auditor` agent. Ask about: where the token can travel, a hostile `origin` or repository config during the git check, undo after each possible failure, and two Connects at once. Fix each finding with a failing test first.
+- [x] **Step 3: Ask the developer to try a real Enterprise Server** and record the result in the PR: the token page link with its preselected scopes, a classic and a fine-grained token, a wrong token, and `doctor` afterwards. Until someone has, the PR says it is untested. If the link doesn't preselect scopes, drop its query and list them.
+- [x] **Step 4: Check the spec's success criteria** 1 to 5 for GitHub Enterprise, one by one.
+- [x] **Step 5: Bump the version** to the next number not on `main`, with its changelog entry.
+- [x] **Step 6: Run** `PYTEST` on `test_packaging.py`, `test_feature_map.py`, `test_ghe_docs.py`, `test_dev_guards.py` and every new file, then the gate, ruff and `bin/agentflow validate` (`0 warnings`).
+- [x] **Step 7: Commit** "Document connecting GitHub Enterprise in one step". Open the PR only when asked.

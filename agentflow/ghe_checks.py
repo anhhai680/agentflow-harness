@@ -13,6 +13,32 @@ SERVER_FLOOR = (3, 14)  # the oldest GitHub Enterprise Server release that is su
 WORKFLOWS_DIR = ".github/workflows/"
 _VERSION = re.compile(r"\d+\.\d+(\.\d+)?")
 _SCOPES_HEADER = "x-oauth-scopes"
+TLS_DETAIL = "the host's TLS certificate is not trusted"
+AUTH_DETAIL = "the host refused the token (expired, revoked or made for another host)"
+_TOKEN_PAGE = "open_token_page"
+_NO_PROGRAM = ("no such file", "cannot find the file")  # how the system says that `gh` is not installed
+
+
+def connect_fix(name: str, detail: str, hostname: str, organization: str) -> tuple[str, str | None]:
+    """`(fix, action)` for a failed `ghe` row as the Connect form words it (the doctor's own fix speaks of a saved
+    connection): `name` and `detail` are the row's, `action` is what the form's button does, or None."""
+    if name == "ghe token valid":
+        if detail == AUTH_DETAIL:
+            return f"Make a new token on {hostname} and paste it here.", _TOKEN_PAGE
+        if detail == TLS_DETAIL:
+            return ("Ask IT for the company's CA certificate and add it to the system trust store. agentflow never "
+                    "skips this check."), None
+        if any(text in detail.lower() for text in _NO_PROGRAM):
+            return "Install the GitHub CLI (gh), then press Connect again.", None
+        return "Check the name, your VPN and your proxy, then press Connect again.", None
+    return {
+        "ghe organization": (f"Check that the token's owner belongs to {organization}. If your company uses single "
+                             "sign-on, authorize the token for it on the token page.", _TOKEN_PAGE),
+        "ghe scopes": ("Add what is missing on the token page, then press Connect again. Your token is still in the "
+                       "field.", _TOKEN_PAGE),
+        "ghe git auth": ("The host accepted the token but git did not. Check that the token may read this repository, "
+                         "or let your git credential manager sign in, under Advanced.", None),
+    }[name]
 
 
 def oauth_scopes(head: str) -> list[str] | None:

@@ -202,6 +202,18 @@ dialog .row { display: flex; gap: 8px; }
 dialog .row > * { flex: 1; }
 .opts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .dlg-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+#connect { width: min(620px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto; overflow-wrap: anywhere; }
+#connect h4 { margin: 14px 0 6px; font-size: 13px; }
+#connect .help { font-size: 12px; color: var(--muted); margin: 4px 0; }
+#connect .read select { width: auto; }
+#connect input[type=text], #connect input[type=password] { width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin-top: 4px; }
+#connect .checks { margin: 6px 0; }
+#connect details { margin: 10px 0; }
+#connect details label { display: block; margin: 8px 0; font-weight: 400; }
+#connect .conchecks { list-style: none; margin: 12px 0 6px; padding: 0; }
+#connect .conchecks li { margin: 4px 0; }
+.ghe-lines .conn-row + .conn-row { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
+.ghe-lines .conn-rows + * { margin-top: 10px; }
 #toast { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 6px 12px; border-radius: 6px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 4; }
 #toast.show { opacity: .95; }
 .attach { display: flex; gap: 6px; align-items: center; }
@@ -763,6 +775,7 @@ marker path { fill: var(--muted); }
     <button type="button" id="folder-add" class="primary">Add</button>
   </div>
 </dialog>
+<dialog id="connect" aria-labelledby="connect-title"><h3 id="connect-title"></h3><div id="connect-body"></div></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 {{SCRIPTS}}
 </body>

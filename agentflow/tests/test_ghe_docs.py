@@ -52,7 +52,7 @@ def test_ghe_chapter_quotes_the_engine_lines():
         integrations.PARKED_LINE["github_enterprise"],
         integrations.NO_GHE_CONNECTION_LINE,
         integrations.BOTH_OFF,
-        "Add a connection and pass Test connection first",
+        "Connect a host first: press Connect in Your settings → Integrations",
         "Turn GitHub Enterprise off first, or add another connection.",
     ):
         assert line in chapter, line
@@ -124,7 +124,7 @@ def test_feature_map_has_the_github_enterprise_entry():
         "git_auth.py",
         "doctor_ghe.py",
         "ghe_status.py",
-        "dashboard_ui/ghe_settings.js",
+        "dashboard_ui/connect.js",
     ):
         assert f"(../agentflow/{link})" in entry, link
         assert (REPO / "agentflow" / link).is_file(), link
@@ -142,7 +142,7 @@ def test_architecture_names_every_ghe_module():
         "doctor_ghe.py",
         "config_validate_ghe.py",
         "ghe_status.py",
-        "ghe_settings.js",
+        "connect.js",
         "forge_for_enterprise",
         "`github_enterprise.enabled`",
         "/api/user-config/ghe/",

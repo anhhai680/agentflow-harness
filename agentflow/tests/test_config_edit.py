@@ -2644,7 +2644,7 @@ def test_ghe_connections_save_accepts_a_complete_entry():
 
 _GHE_ON = ["github_enterprise", "enabled"]
 _GHE_CONNS = ["github_enterprise", "connections"]
-_GHE_REFUSAL = "Add a connection and pass Test connection first"
+_GHE_REFUSAL = "Connect a host first: press Connect in Your settings → Integrations"
 
 
 def _ghe_log(event: str, org: str = "acme", host: str = "ghe.acme.example", **fields) -> None:

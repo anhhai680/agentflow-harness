@@ -19,10 +19,9 @@ class _GheChecks:
             if origin is not None and (origin == "project" or origin.startswith("starter")):
                 self.error(f"github_enterprise.{key}", IN_PACK)
         self.ghe_pair()
-        try:
-            raw = layers.load_user_settings().github_enterprise.get("connections")
-        except layers.LayerError:  # reported by the config load and by `integrations`
-            return
+        # from the loaded config, not the file on disk: the Settings page validates a candidate user file this way
+        block = self.cfg.merged.get("github_enterprise")
+        raw = block.get("connections") if isinstance(block, dict) else None
         conns, errors = integrations.parse_ghe_connections([] if raw is None else raw)
         for path, message in errors:
             self.error(path, message)

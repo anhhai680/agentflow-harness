@@ -12,6 +12,19 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 ### Removed
 
 - The "Footer mismatches" section of the PR body and the check of each agent's `Next:` line behind it, which reported correct routes as wrong (#301). Runs no longer write `skill_footer` or `footer_mismatch` events; old run logs still load.
+### Added
+
+- Connect GitHub Enterprise with one form and one button (Your settings → Integrations → **Connect**): paste a repository address and a token. The token, organization, scopes and git sign-in are checked first, and nothing is saved when a check fails; otherwise the token is stored, the connection added and GitHub Enterprise turned on. Not yet tried against a real GitHub Enterprise Server.
+
+### Changed
+
+- Each saved GitHub Enterprise connection is one line with Check again, Replace token and Remove, in place of the panel with fields per connection. It shows with the switch off too.
+- For a parked GitHub Enterprise repository, the Board's link and the picker's "needs …" text open the Connect form.
+## [3.119] - 2026-12-26
+
+### Fixed
+
+- A repository whose Claude Code hooks are Python scripts that import a helper no longer blocks every retro with "the retro session changed files: .claude/hooks/__pycache__/". The runner sets `PYTHONDONTWRITEBYTECODE=1` for the retro, `ask` and sizing sessions, which stop on any new file, ignored ones too.
 
 ## [3.117] - 2026-12-26
 

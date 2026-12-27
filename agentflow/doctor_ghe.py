@@ -9,7 +9,7 @@ import os
 from dataclasses import replace
 from pathlib import Path
 
-from agentflow import doctor, forge, ghe_auth, git_auth, git_network, gitops, integrations_run
+from agentflow import doctor, forge, ghe_auth, ghe_checks, git_auth, git_network, gitops, integrations_run
 from agentflow.config import Config
 from agentflow.doctor import Check, _last_line, run_bounded
 from agentflow.integrations import GheConnection
@@ -28,6 +28,31 @@ def _source(repo: Path) -> str:
     return f"token from {source}"
 
 
+def _ls_remote(repo: Path, env: dict[str, str]) -> tuple[int | None, str]:
+    """`git ls-remote origin HEAD` for `repo` with `env`, bounded; the output has the token `env` carries removed."""
+    code, output = run_bounded(["git", *git_network.network_args(repo, env), "ls-remote", "origin", "HEAD"], repo, env)
+    return code, git_auth.redact(output, env)
+
+
+def _unreadable(detail: str) -> str:
+    return f"git could not read origin: {detail}"
+
+
+def connect_git_row(repo: Path, conn: GheConnection, token: str) -> Check:
+    """`ghe git auth` for a connection that is not saved yet: as `ghe_git_row`, with `token` as the header when the
+    connection's `git_auth` is `token` and no header otherwise. It reads no user file."""
+    name = "ghe git auth"
+    fix, _ = ghe_checks.connect_fix(name, "", conn.hostname, conn.organization)
+    try:
+        header = git_auth.ghe_header(conn.hostname, token) if conn.git_auth == "token" else {}
+    except gitops.GitError as exc:
+        return Check(name, "fail", str(exc), fix)
+    code, output = _ls_remote(repo, {**os.environ, "GIT_TERMINAL_PROMPT": "0", **header})
+    if code == 0:
+        return Check(name, "ok", "git reads origin")
+    return Check(name, "fail", _unreadable(_last_line(output) or f"exit {code}"), fix)
+
+
 def ghe_git_row(repo: Path, conn: GheConnection) -> Check:
     """`ghe git auth`: `git ls-remote origin HEAD` with prompts off, given the header the runner would give it
     (`gitops._origin_env`). The output is redacted before any of it is shown."""
@@ -39,16 +64,15 @@ def ghe_git_row(repo: Path, conn: GheConnection) -> Check:
         if isinstance(cause, ghe_auth.GhEnterpriseAuthError):
             return Check(name, "fail", str(cause), cause.fix)
         return Check(name, "fail", str(exc), GHE_GIT_FIX.format(index=conn.index))
-    code, output = run_bounded(["git", *git_network.network_args(repo, env), "ls-remote", "origin", "HEAD"], repo, env)
+    code, redacted = _ls_remote(repo, env)
     if code == 0:
         return Check(name, "ok", f"git reads origin ({_source(repo)})")
-    redacted = git_auth.redact(output, env)
     explained = git_auth.explain(redacted, env)
     if explained != redacted:
         detail = explained.splitlines()[0]
     else:
         detail = _last_line(redacted) or f"exit {code}"
-    return Check(name, "fail", f"git could not read origin: {detail}", GHE_GIT_FIX.format(index=conn.index))
+    return Check(name, "fail", _unreadable(detail), GHE_GIT_FIX.format(index=conn.index))
 
 
 def ghe_vuln_rows(cfg: Config, repo: Path, conn: GheConnection, token: str) -> list[Check]:

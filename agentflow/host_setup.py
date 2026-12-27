@@ -145,6 +145,15 @@ def _unknown_entry(repo: SetupRepo) -> tuple[str | None, str, str, str] | None:
     return found.kind, hostname, organization, "unknown_host"
 
 
+def served(repos: Iterable[SetupRepo], hostname: str, organization: str) -> list[str]:
+    """The sorted names of the repositories the GitHub Enterprise connection of `hostname` and `organization` serves:
+    those whose `origin` is on that pair, compared without case."""
+    pair = (hostname.casefold(), organization.casefold())
+    return sorted({repo.name for repo in repos
+                   if repo.remote is not None and repo.remote.host == forge.GITHUB_ENTERPRISE
+                   and (repo.remote.hostname.casefold(), repo.remote.owner.casefold()) == pair})
+
+
 def setup_rows(repos: Iterable[SetupRepo]) -> list[dict]:
     """One `{"kind", "hostname", "organization", "repos", "state"}` per kind, hostname, organization (compared without
     case) and state, in first-seen order. `state` is `off`, `no_connection` or `unknown_host`."""
