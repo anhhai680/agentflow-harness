@@ -14,7 +14,7 @@ import yaml
 from conftest import user_config_file
 from test_integrations_run import configure
 
-from agentflow import doctor_gitlab, gitlab_auth, integrations_gitlab, integrations_view, repo_context, token_store
+from agentflow import doctor_gitlab, gitlab_auth, integrations_gitlab, integrations_view, repo_context, token_store, views
 from agentflow.doctor import Check
 from agentflow.tests import fake_gitlab
 from agentflow.tests.fake_gitlab import FakeGitLab
@@ -85,6 +85,15 @@ def test_a_user_file_that_cannot_be_read_gives_empty_lists(add_repo, serve):
     user_config_file().write_text("gitlab: [unclosed\n", encoding="utf-8")
     found = integrations_of(dash)
     assert found["gitlab"] == OFF and found["gitlab_enterprise"] == OFF
+
+
+def test_a_merge_request_url_is_a_link_only_on_its_own_host(add_repo):
+    write_user(github={"enabled": False}, gitlab={"enabled": True, "connections": [TEAM]})
+    ctx = add_repo("api", API_URL)
+    url = "https://gitlab.com/fabrikam/team/api/-/merge_requests/7"
+    assert views._pr_link({"pr_url": url}, ctx.repo, ctx.cfg) == url
+    other = url.replace("gitlab.com", "gitlab.example.org")
+    assert views._pr_link({"pr_url": other}, ctx.repo, ctx.cfg) is None
 
 
 STATUS = """

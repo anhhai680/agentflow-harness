@@ -490,6 +490,7 @@ def test_the_badge_and_banner_open_the_form():
 
 def test_the_badge_opens_the_form_only_for_a_host_it_connects():
     lines = [integrations.NO_GHE_CONNECTION_LINE, integrations.PARKED_LINE["azure_devops"],
-             integrations.NO_CONNECTION_LINE, integrations.PARKED_LINE["github"]]
+             integrations.NO_CONNECTION_LINE, integrations.PARKED_LINE["gitlab"],
+             integrations.NO_GITLAB_CONNECTION_LINE["gitlab_enterprise"], integrations.PARKED_LINE["github"]]
     got = run("return args.lines.map((l) => walkAll(parkedNote(l)).find((n) => n.tag === 'a').p.text);", lines=lines)
-    assert got == ["Connect", "Connect", "Connect", "Open Integrations"]
+    assert got == ["Connect"] * 5 + ["Open Integrations"]

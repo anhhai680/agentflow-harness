@@ -764,12 +764,12 @@ def _ids(nodes) -> list:
 
 
 def test_the_new_task_form_in_a_backlog_pack_adds_to_the_file_and_hides_stop_and_after():
-    parts = js(["board.js"], FAKE_EL + "taskFormParts(args, 'feature', {})", NEW_DATA)
+    parts = js(["repos.js", "board.js"], FAKE_EL + "taskFormParts(args, 'feature', {})", NEW_DATA)
     ids = _ids(parts)
     assert ids == ["nt-issue", "nt-module", "nt-resp", "nt-deps"]
     # other kinds of work and other packs keep today's form
     assert "nt-stop" in _ids(js(["board.js"], FAKE_EL + "taskFormParts(args, 'bug', {})", NEW_DATA))
-    other = js(["board.js"], FAKE_EL + "taskFormParts(args, 'feature', {})", {**NEW_DATA, "work_source_kind": "specs"})
+    other = js(["repos.js", "board.js"], FAKE_EL + "taskFormParts(args, 'feature', {})", {**NEW_DATA, "work_source_kind": "specs"})
     assert "nt-stop" in _ids(other)
     body = js(["board.js"], "newModuleBody(args, '" + SHA + "')",
               {"module": " crm ", "responsibility": "Does the  CRM\n  thing", "deps": ["a"], "issue": "12"})
@@ -3951,17 +3951,6 @@ def test_the_backlog_start_is_disabled_with_the_parked_line_as_its_title():
     banner = js(["board.js"], FAKE_EL + "parkedNote(args)", line)
     assert banner["p"]["class"] == "muted parked-note" and banner["p"]["text"] == line
     assert js(["board.js"], FAKE_EL + "parkedNote(args)", None) is None
-
-
-def test_pr_link_text_when_github_off():
-    files = [VIEWS_STUB, DOM_STUB, "repos.js", "run.js"]
-    url = "https://github.com/acme/app/pull/7"
-    on = js(files, FAKE_EL + "runPrNode(args)", url)
-    assert on["tag"] == "a" and on["p"]["href"] == url and on["p"]["text"] == "PR ↗"
-    off = js(files, FAKE_EL + "setHostSwitches({integrations: {github: false, azure_devops: true}}); runPrNode(args)", url)
-    assert off["tag"] == "span" and off["p"]["text"] == "PR " + url and "href" not in off["p"]
-    assert js(files, FAKE_EL + "setHostSwitches({integrations: {github: false}}); setHostSwitches({}); runPrNode(args).tag", url) == "span"  # no answer: unchanged
-    assert js(files, FAKE_EL + "setHostSwitches({integrations: {github: false}}); setHostSwitches({integrations: {github: true}}); runPrNode(args).tag", url) == "a"
 
 
 def test_board_pr_node_survives_run_js_loaded_after_it():

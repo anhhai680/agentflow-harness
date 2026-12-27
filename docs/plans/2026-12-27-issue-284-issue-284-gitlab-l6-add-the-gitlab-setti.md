@@ -630,7 +630,7 @@ def test_a_hostile_path_is_text(): ...      # path "<img src=x>" comes out as a 
 - Consumes: Task 4's lines; `/api/info`'s five switches (Task 5); `ui.hosts.forge`; `pr_link` and `pr_url` of a run.
 - Produces: in `repos.js`, `prWords(forge) -> {short, long}`: `{short: "MR", long: "merge request"}` for both GitLab kinds, `{short: "PR", long: "pull request"}` for every other value and for none. `runPrNode(link, url)`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 @pytest.mark.parametrize("line, badge", [
@@ -651,10 +651,10 @@ def test_the_files_key_stays(): ...     # `GROUP_ORDER` and the reply keep the k
 
 In `test_dashboard_gitlab.py`: a run whose stored URL is `https://gitlab.com/fabrikam/team/api/-/merge_requests/7` has that `pr_link` with GitHub off; the same URL on another host gives `pr_link` null. `test_pr_link_text_when_github_off` becomes the new rule. The two GitLab cases Task 4 changed in `test_dashboard_js_connect.py` now expect the **Connect** link and the new badge text.
 
-- [ ] **Step 2: Run tests** on `test_dashboard_js_connect_gitlab.py`, `test_dashboard_js_connect.py`, `test_dashboard_js_connect_form.py` and `test_dashboard_gitlab.py`, then `agentflow/tests/test_dashboard_js.py -k "pr_link or parked or done or files"`. Expected: FAIL.
-- [ ] **Step 3: Implement** by §6. `hostSwitches` gains both GitLab switches, and `connectsByForm` both kinds. `run.js` calls `runPrNode` when there is a `pr_link` or a `pr_url`, and looks at no switch. `board.js` (899 lines) may not cross 1,000.
-- [ ] **Step 4: Run tests** as in Step 2. Expected: PASS.
-- [ ] **Step 5: Portability gate and ruff, then hand over.** Message: `Say merge request on GitLab repositories`
+- [x] **Step 2: Run tests** on `test_dashboard_js_connect_gitlab.py`, `test_dashboard_js_connect.py`, `test_dashboard_js_connect_form.py` and `test_dashboard_gitlab.py`, then `agentflow/tests/test_dashboard_js.py -k "pr_link or parked or done or files"`. Expected: FAIL.
+- [x] **Step 3: Implement** by §6. `hostSwitches` gains both GitLab switches, and `connectsByForm` both kinds. `run.js` calls `runPrNode` when there is a `pr_link` or a `pr_url`, and looks at no switch. `board.js` (899 lines) may not cross 1,000.
+- [x] **Step 4: Run tests** as in Step 2. Expected: PASS.
+- [x] **Step 5: Portability gate and ruff, then hand over.** Message: `Say merge request on GitLab repositories`
 
 ---
 

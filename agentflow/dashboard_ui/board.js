@@ -39,8 +39,9 @@ const continueCard = (card) => act(card.run_id, "resume");
 
 function markDone(card) {
   const skips = card.ready.skips;
-  const warning = skips.length ? "\n\nThese phases will not run: " + skips.join(", ") + ". The PR says so." : "";
-  if (confirm("Mark " + card.module + " done and open a draft PR?" + warning)) act(card.run_id, "done");
+  const draft = draftWord();
+  const warning = skips.length ? "\n\nThese phases will not run: " + skips.join(", ") + ". The " + draft + " says so." : "";
+  if (confirm("Mark " + card.module + " done and open a draft " + draft + "?" + warning)) act(card.run_id, "done");
 }
 
 function canDrop(name) {
@@ -99,7 +100,7 @@ function movesNode(card) {
 }
 
 function prNode(card) {
-  const link = el("a", { href: card.pr_link, target: "_blank", rel: "noopener noreferrer", text: "PR ↗",
+  const link = el("a", { href: card.pr_link, target: "_blank", rel: "noopener noreferrer", text: pageWords().short + " ↗",
     onclick: (ev) => ev.stopPropagation() });
   link.addEventListener("keydown", (ev) => ev.stopPropagation());
   return el("div", {}, link);
@@ -300,7 +301,7 @@ function parkedLine() {
 }
 
 // The banner above the columns: the server's fixed line, as text, and a link to Integrations when the line names it. For a
-// GitHub Enterprise or Azure DevOps repository the link opens the form that connects it.
+// GitHub Enterprise, Azure DevOps or GitLab repository the link opens the form that connects it.
 function parkedNote(line) {
   if (typeof line !== "string" || !line) return null;
   const href = typeof integrationsHref === "function" ? integrationsHref(line) : null;  // a node test loads this file alone
@@ -596,7 +597,11 @@ function taskFormParts(data, name, inputs) {
     inputs[id] = input;
     return [el("label", { for: id, text: label }), input];
   };
-  if (wanted.includes("issue") && wanted.includes("new_module")) parts.push(el("div", { class: "sub", text: "Fill in the issue number, a new module, or both: an issue marks it on GitHub and links the pull request." }));
+  if (wanted.includes("issue") && wanted.includes("new_module")) {
+    const words = pageWords();
+    const host = words.short === "MR" ? "GitLab" : "GitHub";
+    parts.push(el("div", { class: "sub", text: "Fill in the issue number, a new module, or both: an issue marks it on " + host + " and links the " + words.long + "." }));
+  }
   if (wanted.includes("issue")) parts.push(...text("nt-issue", "Issue number", false, 12));
   if (wanted.includes("task")) parts.push(...text("nt-task", "Task (paste a log here if it helps)", true, 16000));
   if (wanted.includes("topic")) parts.push(...text("nt-topic", "Topic", false, 400));

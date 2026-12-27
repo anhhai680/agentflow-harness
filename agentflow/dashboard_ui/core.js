@@ -218,7 +218,7 @@ const runPath = (id) => "/api/runs/" + encodeURIComponent(id);
 function actionToast(action, result) {
   if (action === "answer" && result.complete === false) return "Recorded; still waiting on " + result.pending.join(", ");
   if (action === "approve" && !result.resumed) return "Approved: the card is ready";
-  if (action === "done" && result.resumed) return "Marked done: the draft PR opens in the background";
+  if (action === "done" && result.resumed) return "Marked done: the draft " + draftWord() + " opens in the background";
   return action + " recorded" + (result.resumed ? "; the run resumes in the background" : "");
 }
 

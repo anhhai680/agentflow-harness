@@ -1,9 +1,13 @@
 """What only GitLab has in the Connect form (issue-284, section 1), run through node against the real page scripts."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from conftest import NODE, js, js_async
 from test_dashboard_js_connect_form import PAGE, PRELUDE
+
+from agentflow import integrations
 
 pytestmark = pytest.mark.skipif(NODE is None, reason="node is not installed")
 
@@ -534,3 +538,116 @@ def test_a_hostile_path_is_text(kind):
                     state=state, field=field_, host=HOSTS[kind], path=path)
         shown, clean = got
         assert clean and [t for t in shown if t.startswith(f"{HOSTS[kind]} / {path}")]
+
+
+# ---- badges, merge request links and words (section 6)
+
+FIXTURES = Path(__file__).parent / "fixtures" / "js"
+VIEWS_STUB, DOM_STUB = str(FIXTURES / "_views_stub.js"), str(FIXTURES / "_dom_stub.js")
+PAGE_STUB = str(FIXTURES / "_page_stub.js")
+FAKE_EL = ("el = (tag, p, ...c) => ({tag, p: p || {}, c: c.flat().filter((x) => x), addEventListener() {}});"
+           "globalThis.Node = Object;\n")
+TEXTS = "const texts = (n) => (typeof n === 'string' ? [n] : [n.p.text, ...n.c.flatMap(texts)].filter(Boolean));\n"
+
+
+@pytest.mark.parametrize("line, badge", [
+    (integrations.PARKED_LINE["gitlab"], "needs GitLab (off)"),
+    (integrations.PARKED_LINE["gitlab_enterprise"], "needs GitLab Enterprise (off)"),
+    (integrations.NO_GITLAB_CONNECTION_LINE["gitlab"], "needs a GitLab connection"),
+    (integrations.NO_GITLAB_CONNECTION_LINE["gitlab_enterprise"], "needs a GitLab Enterprise connection"),
+])
+def test_a_parked_gitlab_repository_says_what_it_needs_and_opens_the_form(line, badge):
+    assert js(["repos.js"], "parkedBadge(args)", line) == badge
+    got = run("""var got = []; connectRepo = (name) => got.push(name); ui.repo = 'a'; ui.repos = {repos: [{id: 'a', name: 'a', state: 'live'}]};
+      const link = walkAll(parkedNote(args.line)).find((n) => n.tag === 'a'); link.on.click({preventDefault() {}});
+      picker.active = null; closePicker = () => {}; pickFromList = () => got.push('picked');
+      const item = repoOptionNode(chipModel({repos: [{id: 'b', name: 'b', state: 'live', parked: args.line}]}, null)[0]);
+      const note = item.c.find((n) => n.p.class === 'repo-note'); note.p.onclick({stopPropagation() {}});
+      return [link.p.text, note.p.text, got];""", line=line)
+    assert got == ["Connect", badge, ["a", "b"]]
+
+
+def test_the_info_switches_include_gitlab():
+    got = js(["repos.js"], "setHostSwitches({integrations: args}); hostSwitches",
+             {"gitlab": False, "gitlab_enterprise": False})
+    assert (got["gitlab"], got["gitlab_enterprise"]) == (False, False)
+
+
+def test_the_run_link_follows_pr_link_only():
+    files = [VIEWS_STUB, DOM_STUB, "repos.js", "run.js"]
+    url = "https://github.com/acme/app/pull/7"
+    off = "setHostSwitches({integrations: {github: false}}); "
+    for forge, text in (("gitlab", "MR ↗"), ("azure_repos", "PR ↗")):
+        link = js(files, FAKE_EL + off + "var ui = {hosts: {forge: args.forge}}; runPrNode(args.url, args.url)",
+                  {"forge": forge, "url": url})
+        assert link["tag"] == "a" and link["p"] == {"href": url, "target": "_blank", "rel": "noopener noreferrer", "text": text}
+    for before in ("", off):
+        text = js(files, FAKE_EL + before + "var ui = {hosts: {forge: 'gitlab'}}; runPrNode(null, args)", url)
+        assert text["tag"] == "span" and text["p"] == {"text": "MR " + url}
+
+
+def test_the_run_header_shows_a_url_without_a_link_as_text():
+    url = "https://host.example/pr/7"
+
+    def header(link, stored):
+        return js([VIEWS_STUB, DOM_STUB, "repos.js", "run.js"], FAKE_EL + """
+          var ui = {hosts: {forge: 'gitlab'}}; var money = () => '', limits = () => '', workLabel = (x) => x;
+          var STATUS_CLASS = {};
+          runHeadNodes({label: 'L', lane: 'bug', status: 'done', metrics: null, facts: args})[1].c""",
+                  {"pr_link": link, "pr_url": stored})
+
+    assert header(None, url) == [" · ", {"tag": "span", "p": {"text": "MR " + url}, "c": []}]  # no href
+    assert header(None, None) == []
+
+
+def words_of_each_place(forge):
+    """What each place of section 6's table says for `forge`; None is a page that knows no host."""
+    hosts = None if forge is None else {"forge": forge, "tracker": forge}
+    url = "https://host.example/pr/7"
+    board = js([VIEWS_STUB, DOM_STUB, "repos.js", "board.js", "run.js"], FAKE_EL + TEXTS + """
+      var ui = {hosts: args.hosts, board: null}, said = []; var confirm = (t) => { said.push(t); return false; };
+      var act = () => {}; var dialog = (title, body) => said.push(texts(body[0]).join(''));
+      var money = () => ''; var limits = () => ''; var dur = () => ''; var workLabel = (x) => x; var STATUS_CLASS = {};
+      markDone({module: 'crm', ready: {skips: ['review']}});
+      ACTION_BUTTONS.done.run({run_id: 'r', label: 'crm'});
+      const head = runHeadNodes({label: 'L', lane: 'bug', status: 'done', metrics: null,
+                                 facts: {pr_link: args.url, pr_url: args.url}});
+      const form = taskFormParts({new_task: {feature: ['issue', 'new_module']}, lane_phases: {feature: []},
+                                  modules: [], work_source_kind: 'specs'}, 'feature', {});
+      [texts(prNode({pr_link: args.url}))[0], said[0], said[1], texts(head[1]).pop(), texts(form[0])[0]]""",
+               {"hosts": hosts, "url": url})
+    toast = js([PAGE_STUB, "core.js", "repos.js"], "ui.hosts = args; actionToast('done', {resumed: true})", hosts)
+    drawer = js_async(["repos.js", "drawer.js"], FAKE_EL + """
+      var ui = {peek: 'r', hosts: args}; var $ = () => ({}); var rows = null;
+      var runPath = (id) => id, workLabel = (x) => x, money = () => '', limits = () => '', decisionData = () => ({actions: []});
+      var DECISION_ACTIONS = [], entryKey = null, entryNode = null, entry = (key, data) => ({key, data});
+      var patchChildren = (parent, items) => { rows = items.find((i) => i.key === 'facts').data; };
+      var api = async () => ({status: 'done', actions: [], facts: {pr_url: 'u'}});
+      (async () => { await loadPeek('r'); return rows.find((r) => r[1] === 'u')[0]; })();""", hosts)
+    heading = js(["repos.js", "files.js"], FAKE_EL + TEXTS + """
+      var ui = {hosts: args}; var routeHash = () => '';
+      texts(listNode({runId: 'r', name: null, groups: groupFiles([{group: 'pull request', name: 'p', size: 1}])}))[0]""",
+                 hosts)
+    return [*board, toast, drawer, heading]
+
+
+@pytest.mark.parametrize("forge", ["gitlab", "gitlab_enterprise", "github", None])
+def test_the_words_of_each_place(forge):
+    short, long, host = ("MR", "merge request", "GitLab") if str(forge).startswith("gitlab") else (
+        "PR", "pull request", "GitHub")
+    draft = "PR" if short == "PR" else long
+    assert words_of_each_place(forge) == [
+        f"{short} ↗",
+        f"Mark crm done and open a draft {draft}?\n\nThese phases will not run: review. The {draft} says so.",
+        f"Mark crm done and open a draft {draft}?",
+        f"{short} ↗",
+        f"Fill in the issue number, a new module, or both: an issue marks it on {host} and links the {long}.",
+        f"Marked done: the draft {draft} opens in the background",
+        long,
+        long,
+    ]
+
+
+def test_the_files_key_stays():
+    got = js(["files.js"], "[GROUP_ORDER, groupFiles([{group: 'pull request', name: 'p'}])[0].group]", None)
+    assert "pull request" in got[0] and got[1] == "pull request"

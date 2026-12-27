@@ -186,10 +186,10 @@ def test_a_gitlab_banner_links_to_integrations():
     lines = [integrations.PARKED_LINE[k] for k in ("gitlab", "gitlab_enterprise")]
     lines += list(integrations.NO_GITLAB_CONNECTION_LINE.values())
     for line in lines:
-        banner = js(PAGE, "parkedNote(args)", line)
+        banner = js(PAGE, "var connectRepo = () => {}; parkedNote(args)", line)  # PAGE loads no connect_form.js
         assert banner["p"]["text"] == line, line
         assert [(a["href"], a["text"]) for a in anchors(banner)] == [
-            ("#/settings/you/integrations", "Open Integrations")], line
+            ("#/settings/you/integrations", "Connect")], line
 
 
 PICK = """var picked = []; pickFromList = (id) => picked.push(id);
@@ -206,7 +206,7 @@ def test_the_picker_badge_does_not_pick_the_repository():
     view = {"repos": [{"id": "a", "name": "a", "state": "live", "parked": LINK_LINE}]}
     assert js(PAGE, PICK, view) == ["#/settings/you/integrations", [], 1, "needs GitHub Enterprise (off)"]
     gitlab = {"repos": [{"id": "a", "name": "a", "state": "live", "parked": integrations.PARKED_LINE["gitlab"]}]}
-    assert js(PAGE, PICK, gitlab) == ["#/settings/you/integrations", [], 1, "parked"]
+    assert js(PAGE, PICK, gitlab) == ["#/settings/you/integrations", [], 1, "needs GitLab (off)"]
 
 
 def test_a_connections_field_draws_the_lines_of_its_own_host():
