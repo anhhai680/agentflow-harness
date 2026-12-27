@@ -103,6 +103,12 @@ A developer at a company on Azure DevOps (for example `https://dev.azure.com/con
 GitHub and Azure DevOps are two **integrations**, and each one has its own on/off switch. A developer may run with
 GitHub only, Azure DevOps only, or both at once.
 
+**Amended by [agentflow-connect-hosts.md](agentflow-connect-hosts.md) (H3).** Connecting now turns the switch on:
+pressing **Connect** reads the token or asks `az`, and contacts Azure DevOps, while the switch is still off, and saves
+only when every check passes. Saved connections are listed while Azure DevOps is off, and **Remove** works (it deletes
+a stored token nothing else reads). The Connect form replaces the panel's Test connection and Save token. Everything
+else "off" guarantees (D24) stands.
+
 #### The switches (D22)
 
 Two keys in the **user file**, both in `USER_KEYS`:
@@ -789,7 +795,7 @@ responses in an open-source project's test fixtures.
 | D21 | Hand-written `backlog.yml` items with no work item keep git claims (branches on Azure Repos, D13); A0 check 2 applies only to them. |
 | D22 | One switch per host in the user file: `github.enabled` (default `true`) and `azure_devops.enabled` (default `false`), shown as two toggles in Your settings → Integrations. Either or both may be on. |
 | D23 | At least one switch must be on; both off is a `validate` error and an unsavable dashboard change. |
-| D24 | A host that is off is absent: its modules are never imported, no call or `git` traffic reaches it, no token for it is read, its UI and routes are hidden, and its pack keys are not validated. A repository that needs an off host is parked with one fix line, never half-used. |
+| D24 | A host that is off is absent: its modules are never imported, no call or `git` traffic reaches it, no token for it is read, its UI and routes are hidden, and its pack keys are not validated. A repository that needs an off host is parked with one fix line, never half-used. (Amended for connecting and for saved connections by [agentflow-connect-hosts.md](agentflow-connect-hosts.md); see section 0.) |
 | D25 | Turning a host on takes effect at the next command or dashboard refresh; Azure's first switch-on opens the connection form. |
 | D26 | Turning a host off holds its active runs as `host_disabled` (no slot, auto-resume) and queues owed writes (claim release, tag/label removal, final progress comment) as `host_write_pending`; nothing is deleted. |
 | D27 | No finer switches (Repos vs Boards, PRs vs Issues): the pack's `forge.host` / `tracker.kind` already choose the part of a host a repository uses. |

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from agentflow import ghe_auth, integrations
+from agentflow import ghe_auth, host_setup, integrations
 from agentflow.events import parse_iso
 
 _REPLACED, _REMOVED = "ghe_token_replaced", "ghe_token_removed"
@@ -58,13 +58,16 @@ def _connection_status(conn: integrations.GheConnection, lines: Sequence[dict]) 
             "scopes": _scopes(checked.get("scopes")) if checked is not None else None}
 
 
-def status(enabled: bool, connections: object, log_lines: Sequence[dict]) -> dict:
+def status(enabled: bool, connections: object, log_lines: Sequence[dict],
+           repos: Sequence[host_setup.SetupRepo] = ()) -> dict:
     """The `github_enterprise` object of `GET /api/user-config`. Only a valid connection is listed, under its position
-    in the user file's list; with the switch off there are none."""
+    in the user file's list; with the switch off there are none. `repos` holds, for each, the names of the repositories
+    of `repos` it serves."""
     found: list[dict] = []
     if enabled:
         valid, _ = integrations.parse_ghe_connections(connections)
-        found = [_connection_status(conn, log_lines) for conn in valid]
+        found = [{**_connection_status(conn, log_lines),
+                  "repos": host_setup.served(repos, conn.hostname, conn.organization)} for conn in valid]
     return {"enabled": enabled, "connections": found}
 
 

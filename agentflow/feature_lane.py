@@ -1889,7 +1889,7 @@ def _issue_line_for(run: Run, params: dict, cfg: Config | None) -> str | None:
 
 def render_pr_body(run: Run, plan: str | None = None, *, early: bool = False, cfg: Config | None = None) -> str:
     """The draft pull request's body: plan link, spend vs budget, gate summary, the verification story, the conformance audit, skipped steps and reasons,
-    effort changes with reasons, footer mismatches, refine rounds, then the attribution line. `early`: the body of a
+    effort changes with reasons, refine rounds, then the attribution line. `early`: the body of a
     draft opened before `finish` (`ci.early_pr_after`), whose first line says review is still running. It writes no
     file and no event but one: for a run with pinned links, a Cross-repository impact section that cannot be built is
     left out and recorded as a `graph_stale` (once per reason); `write_pr_body` records `impact_listed`."""
@@ -1905,8 +1905,6 @@ def render_pr_body(run: Run, plan: str | None = None, *, early: bool = False, cf
         spend_line = f"Spend: ${spend:.2f}" + (f" of ${float(budget):.2f} budget" if budget else " (no budget set)")
     efforts = [f"- `{c.get('key')}`: {c.get('from')} → {c.get('to')} ({c.get('reason') or 'no reason given'})"
                for c in state.get("effort_changes", [])]
-    footers = [f"- after `{m.get('phase')}`: the skill footer named `{m.get('got')}`, the route went to "
-               f"`{m.get('expected')}`" for m in state.get("footer_mismatches", [])]
     events = run.events.read()
     found, story = verification.read_story(run, set(cfg.gates) if cfg is not None else None)
     proofs = [e for e in events if e.get("type") == "verify_proof"]
@@ -1932,7 +1930,6 @@ def render_pr_body(run: Run, plan: str | None = None, *, early: bool = False, cf
         (_IMPACT_HELD[run.id] if run.id in _IMPACT_HELD else _impact_section(run))[0],
         _section("Skipped steps", _skipped_lines(state)),
         _section("Effort changes", efforts),
-        _section("Footer mismatches", footers),
         _section("Refine rounds", refines),
         _section("Decisions the runner took", _runner_decisions(events)),
         _section("Precedents applied", _precedent_lines(events)) if _precedent_lines(events) else None,

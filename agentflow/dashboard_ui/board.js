@@ -299,12 +299,20 @@ function parkedLine() {
   return board && typeof board.parked === "string" && board.parked ? board.parked : null;
 }
 
-// The banner above the columns: the server's fixed line, as text, and a link to Integrations when the line names it.
+// The banner above the columns: the server's fixed line, as text, and a link to Integrations when the line names it. For a
+// GitHub Enterprise or Azure DevOps repository the link opens the form that connects it.
 function parkedNote(line) {
   if (typeof line !== "string" || !line) return null;
   const href = typeof integrationsHref === "function" ? integrationsHref(line) : null;  // a node test loads this file alone
+  let link = null;
+  if (href && connectsByForm(line)) {
+    link = el("a", { href: href, text: "Connect", onclick: (ev) => {
+      ev.preventDefault();
+      connectRepo(repoName(ui.repo === null && ui.repos ? ui.repos.repos[0].id : ui.repo));
+    } });
+  } else if (href) link = el("a", { href: href, text: "Open Integrations" });
   return el("div", { id: "parked-note", class: "muted parked-note", role: "status", text: line, "data-href": href },
-    href ? [" ", el("a", { href: href, text: "Open Integrations" })] : []);
+    link ? [" ", link] : []);
 }
 
 // The banner is redrawn only when its line or its address changed: a board refresh must not take the focus off the link.

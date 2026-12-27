@@ -54,7 +54,7 @@ def test_user_config_and_info_carry_github_enterprise(dash, keychain_marker):
     shown = payload(dash.get("/api/user-config")[2])["integrations"]["github_enterprise"]
     assert shown == {"enabled": True, "connections": [{
         "index": 0, "hostname": "ghe.example.com", "organization": "acme", "token": "keychain", "git_auth": "token",
-        "stored": False, "checked_at": None, "scopes": None}]}
+        "stored": False, "checked_at": None, "scopes": None, "repos": []}]}
     assert payload(dash.get("/api/info")[2])["integrations"]["github_enterprise"] is True
     assert not keychain_marker.exists()  # the status reads the log, never a keychain
 
@@ -134,7 +134,7 @@ def test_ghe_routes_answer_with_ghe_off(dash, ghe_gh):
         assert dash.get(route)[0] == 404
     status, body = ghe_post(dash, TEST, {**PAIR, "pat": SENTINEL})  # no user file at all: GHE is off
     assert (status, body["ok"]) == (200, True)
-    for route in ("test", "token", "remove"):  # the Azure routes are still 404 with Azure off
+    for route in ("test", "token"):  # the Azure routes that check a token are still 404 with Azure off
         assert dash.post(f"/api/user-config/azure/{route}", {"url": "https://dev.azure.com/contoso"})[0] == 404
 
 

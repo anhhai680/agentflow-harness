@@ -55,6 +55,10 @@ function parkedBadge(line) {
   return "parked";
 }
 
+// The GitHub Enterprise or Azure DevOps repository a parked line is about is connected with the form (connect_form.js).
+const connectsByForm = (line) => typeof connectRepo === "function" && typeof line === "string"
+  && ["GitHub Enterprise", "Azure DevOps"].some((host) => line.includes(host + " (off)") || line.startsWith(host + " is on"));
+
 // Where a parked line that names Your settings → Integrations is fixed: that page, with no search or filter carried
 // over. null for any other line, and in a node test that loads no Settings page.
 function integrationsHref(line) {
@@ -274,12 +278,14 @@ function repoOptionNode(row) {
   row.waiting > 0 ? el("span", { class: "repo-badge", text: String(row.waiting) }) : null);
 }
 
-// The picker's "needs …" text. When the line names Integrations, a click on it opens that page and does not pick the
-// repository. It is a mouse shortcut: the keyboard's link is in the Board's banner.
+// The picker's "needs …" text. When the line names Integrations, a click on it opens that page (for GitHub Enterprise,
+// the form that connects the repository) and does not pick the repository. It is a mouse shortcut: the keyboard's link is
+// in the Board's banner.
 function parkedTextNode(row) {
   const href = integrationsHref(row.parked_line);
+  const open = () => { if (connectsByForm(row.parked_line)) connectRepo(row.name); else location.hash = href; };
   return el("span", { class: "repo-note", text: row.parked, "data-link": href ? "integrations" : null,
-    onclick: href ? (ev) => { ev.stopPropagation(); closePicker(true); location.hash = href; } : null });
+    onclick: href ? (ev) => { ev.stopPropagation(); closePicker(true); open(); } : null });
 }
 
 // The list as the filter shows it, with the active row kept in view and named to assistive technology.

@@ -614,8 +614,8 @@ wrong type or a body past 4 KiB is 400 with a fixed text that echoes no value):
 | `POST /api/user-config/azure/remove` | `{"base_sha256": str, "url": str, "confirm": true}` | 200 `{"ok": true, "sha256": str, "restart": [...], "rescanned": bool, "token_forgotten": bool}` (the save's answer plus `token_forgotten`); 400 without `"confirm": true` or for a URL no connection has; 409 when the user file changed; when the save succeeds and `forget` raises, 200 with `"token_forgotten": false` and `"error"` holding the fix |
 
 - `ConnectionStatus` is `{"index": int, "url": str, "token": str, "git_auth": str, "stored": bool, "checked_at": str
-  | null, "scopes": [str] | null}`: `url`, `token` and `git_auth` are the user file's own values (the user's own data,
-  served only on this token-guarded user route); `stored`, `checked_at` and `scopes` come from the newest
+  | null, "scopes": [str] | null, "probed": [str] | null}`: `url`, `token` and `git_auth` are the user file's own values (the user's own data,
+  served only on this token-guarded user route); `stored`, `checked_at`, `scopes` and `probed` come from the newest
   `integrations.log` line for that organization, never from a keychain or file read.
 - `CheckRow` is doctor's `Check` as `{"name": str, "status": "ok" | "warn" | "fail", "detail": str, "fix": str}`, with
   section 9's `ado token valid` and `ado scopes` names; no row holds a token, a header or a reply body.
@@ -623,8 +623,9 @@ wrong type or a body past 4 KiB is 400 with a fixed text that echoes no value):
   joined to a path or sent anywhere but `ado_http`'s fixed origin.
 - `<user state root>/integrations.log` is JSON lines, appended through `safeio.open_append`, one line per event, each
   with `event`, `org` (lower-cased) and `at` (ISO UTC): `ado_token_replaced` adds `scopes` (the scope names that
-  passed); `ado_connection_tested` (a test of the stored token only, never of a pasted one) adds `ok` and `scopes`;
-  `ado_token_removed` adds nothing. A line that does not parse is skipped. Nothing else writes it.
+  passed, `null` when none was probed); `ado_connection_tested` (a test of the stored token only, never of a pasted
+  one) adds `ok` and `scopes`. A Connect adds `probed` to either (the scope names tried; a line without it tried all
+  three). `ado_token_removed` adds nothing. A line that does not parse is skipped. Nothing else writes it.
 
 **C8. Messages:** `integrations.PARKED_LINE`, `NO_CONNECTION_LINE`, `NOT_YET_FORGE`, `NOT_YET_ISSUE`, `BOTH_OFF`,
 `NOT_YET_FINDINGS` and `NOTE_NO_CARDS` are the only texts for these cases, used by `validate`, `doctor`, `run`,

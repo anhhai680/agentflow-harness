@@ -17,9 +17,9 @@ Developers report that setup is hard. The causes below come from reading the cod
 | # | What happens today | Where |
 |---|---|---|
 | 1 | **Nothing says that setup is missing.** A repository on an Enterprise host that no connection names is read as github.com: `doctor` prints `ok integrations forge github, tracker github`. | `Remote.parse` knows only configured hosts |
-| 2 | **Two "Review and save" rounds around a token.** GitHub Enterprise saves the connection, then needs Save token, then a second save for the switch. Azure needs the switch saved before its form appears. | `gheSaveSplit`, `recordsInput` |
+| 2 | **Two "Review and save" rounds around a token.** GitHub Enterprise saves the connection, then needs Save token, then a second save for the switch. Azure needs the switch saved before its form appears. | the GitHub Enterprise panel, `recordsInput` |
 | 3 | **Test connection throws the token away.** The field is cleared after every request, and a passing test stores nothing, so the developer pastes it again for Save token. | `gheRequest`, `azureRequest` |
-| 4 | **The form asks for what agentflow can read.** Hostname, organization and URL are typed by hand, though `origin` holds them. | `gheRecordsInput` |
+| 4 | **The form asks for what agentflow can read.** Hostname, organization and URL are typed by hand, though `origin` holds them. | the GitHub Enterprise panel |
 | 5 | **It asks for choices most people can't judge:** `keychain`, `file` or `env:NAME`, and `token`, `pat` or `credential_manager`. | both panels |
 | 6 | **It doesn't say how to make the token.** The scopes and the page to create it are only in the playbook. | playbook §19, §20 |
 | 7 | **A passing test isn't enough to run.** It doesn't try git, and an Azure connection for a whole organization skips the scope checks. The push fails later. | `_ghe_rows`, `_rows` |
@@ -40,7 +40,7 @@ Developers report that setup is hard. The causes below come from reading the cod
 | Part | Behaviour |
 |---|---|
 | **Repository URL** | Filled in from the list. Otherwise, paste any clone URL or browser URL, HTTPS or SSH. The form shows what it read: host, organization and which integration it is. |
-| **Organizations** | The other organizations on that host found in the workspace, as checkboxes. One token connects each one ticked. |
+| **Organizations** | The other organizations on that host found in the workspace, as checkboxes. One token connects each one ticked, and only when it works on each: agentflow checks every ticked one, and if one refuses the token nothing is saved, and the form names it and offers to leave it out, to connect it with its own token. With a token or a variable the others start unticked; with Azure CLI sign-in, ticked. |
 | **Sign-in** | A token field, with a link to the host's own token page and the exact scopes to choose. For Azure DevOps, **Azure CLI sign-in** is an equal first choice: no token to create or renew. |
 | **Advanced** (closed) | Where the token is kept, and how git signs in. |
 
@@ -48,17 +48,22 @@ Defaults, so that Advanced can stay closed:
 
 - **Token storage:** the keychain where this machine has a working one, else the owner-only file. The form says which it will use.
 - **Git sign-in:** the same token. For Azure DevOps this changes the default for connections made here, from `credential_manager` to `pat`. Existing connections and the config default don't change.
-- **Azure DevOps scope:** the whole organization, not one project.
+- **Azure DevOps scope:** the whole organization, not one project. A project is named only where an organization-wide connection can't serve: a GitHub repository with an Azure Boards tracker is matched by its project alone, and replacing the token of a connection that names a project names it too.
+- **Azure DevOps host:** the one in `origin`, `dev.azure.com` or `<organization>.visualstudio.com`, because git sends its token header only to the connection's own host. An organization already connected under its other host is refused with the fix, before any request.
+
+The others start unticked with a token because most new Azure DevOps tokens cover one organization: Microsoft blocked new tokens for all organizations in March 2026, and existing ones stop working on January 27, 2027 ([announcement](https://devblogs.microsoft.com/devops/retirement-of-global-personal-access-tokens-in-azure-devops)).
 
 ### 3. One button
 
 **Connect to `<host>`** checks, then saves. The name of the host the token goes to is on the button.
 
-1. Check the token, the organization, the scopes and, for one listed repository per organization, `git ls-remote` with the chosen sign-in. These are `doctor`'s own checks. SSH origins skip the git check.
-2. If any check fails, save nothing. If all pass, store the token, then add the connections and turn the switch on in one write of the user file.
+1. Check the token, the organization, the scopes and, for one listed repository per organization, `git ls-remote` with the chosen sign-in. These are `doctor`'s own checks. With the token for git, the repository tried is one whose `origin` is on the connection's own host, because the token is sent nowhere else. SSH origins skip the git check.
+2. If any check fails, save nothing. If all pass, record that they passed, store the token, then add the connections and turn the switch on in one write of the user file. The record is a `ghe_connection_tested` line with `ok: true`, the line that the rule for turning the switch on already accepts, so the change is previewed before any token is stored.
 3. Say what was connected and which repositories are ready. The file's diff is one click away.
 
-If the file can't be written, the token just stored is removed again. A file that changed on disk is refused and re-read, as today.
+For Azure DevOps, any check that isn't `ok` stops Connect, a warning too: `doctor` warns when the host can't be reached or a repository isn't visible, and saving then would keep a token nobody tested. One stored token serves every connection of an organization in the same place (`ado-<org>.token`, or the keychain entry), so replacing it changes all of them, and their repositories are checked with the new token too. Its record is written after the save, because turning its switch on asks for no earlier line.
+
+If the file can't be written, the token just stored is removed again. Where it replaced an earlier token, the earlier one is put back instead, so a working connection stays working: Connect reads what the chosen place holds before it stores, and keeps it in memory only. A file that changed on disk is refused and re-read, as today.
 
 After a failure the token **stays in the field**, so the developer fixes the permission and presses Connect again. It is cleared on success, on close and when the page is left.
 
@@ -78,7 +83,7 @@ After a failure the token **stays in the field**, so the developer fixes the per
 
 ### 5. After it is connected
 
-Each connection is one line: host, organization, the repositories it serves, and when it was last checked. Its actions are **Check again**, **Replace token** (same form, same rules) and **Remove**. The switch stays, so turning a host off keeps its connections and tokens.
+Each connection is one line: host, organization, the repositories it serves, and when it was last checked. Its actions are **Check again**, **Replace token** (same form, same rules, through the same `connect` route) and **Remove**. The switch stays, so turning a host off keeps its connections and tokens. Saved connections stay listed, and **Remove** works, while GitHub Enterprise or Azure DevOps is off; **Check again** needs the switch on.
 
 `env:NAME` stays possible under Advanced: the form then takes a variable name and reads the variable during the check.
 
@@ -93,8 +98,10 @@ Made exact by the API review of 2026-12-26. C1 and C2 ship in H1. C3 and C4 ship
 
 SetupRow = {"kind": "github_enterprise" | "azure_devops" | "gitlab" | "gitlab_enterprise" | null,
             "hostname": str, "organization": str, "repos": [str],
-            "state": "off" | "no_connection" | "unknown_host"}
+            "state": "off" | "no_connection" | "unknown_host", "project"?: str}
 ```
+
+H3 adds `project`, for a repository that only a connection naming its project can serve.
 
 | `state` | Means | `kind` |
 |---|---|---|
@@ -104,7 +111,7 @@ SetupRow = {"kind": "github_enterprise" | "azure_devops" | "gitlab" | "gitlab_en
 
 - **One row** per `kind`, `hostname`, `organization` (compared without case, shown as first seen) and `state`, in the order the repositories were first seen. There is no paging: a repository gives at most two rows, one for its unknown `origin` and one for the host it is parked on.
 - **`repos`** holds the names of `GET /api/user-config`'s own `repos` rows, sorted, and is never empty.
-- **`hostname`** is lower-cased. It is `gitlab.com` for `gitlab` and, until H3, `dev.azure.com` for every `azure_devops` row. **`organization`** is the owner, the Azure DevOps organization, or the GitLab group path (`a/b`). Either is `""` when `origin` doesn't give it, as for a GitHub repository with an Azure Boards tracker, whose GitHub owner is never sent as the organization.
+- **`hostname`** is lower-cased. It is `gitlab.com` for `gitlab`. An `azure_devops` row carries the host of `origin` from H3 on (until then it is always `dev.azure.com`). **`organization`** is the owner, the Azure DevOps organization, or the GitLab group path (`a/b`). Either is `""` when `origin` doesn't give it, as for a GitHub repository with an Azure Boards tracker, whose GitHub owner is never sent as the organization.
 - **Only checked names leave the server.** `hostname` and `organization` come from `Remote`, and each must pass the rule of its kind's connection parser (either parser's for a `null` kind). A parked repository's name that doesn't pass is sent as `""`. The raw `origin`, which can hold a password, is never sent, logged or printed.
 - **Not listed:** GitHub switched off, because it needs no connection; an `origin` no connection could serve (C2, `connectable`); a repository whose config didn't load or whose folder can't be read, which hides no other. A parked repository with no `origin` is still listed, with `""` for the names it lacks.
 - Every request reads the switches and connections again, so a new connection clears its row without a restart. `origin` is read once per process. The list makes no request to a host, reads no token and adds no `gh` call.
@@ -151,14 +158,14 @@ def live_status(on: Switches, repos: Iterable[tuple[str, Path, Config | None]]) 
 
 ```
 request  {"base_sha256": str, "kind": str, "hostname": str, "organizations": [str], "sign_in": "token" | "az_cli" | "env",
-          "token"?: str, "env_name"?: str, "store"?: "keychain" | "file", "git_auth"?: str}
+          "token"?: str, "env_name"?: str, "store"?: "keychain" | "file", "git_auth"?: str, "project"?: str}
 
 200 {"ok": true,  "connected": [str], "ready": [str], "diff": str}
 200 {"ok": false, "checks": [CheckRow]}                                nothing was saved
 400 | 409 | 411 | 415 {"error": str}                                   nothing was saved
 
 CheckRow = {"organization": str, "name": str, "status": "ok" | "warn" | "fail", "detail": str, "fix": str,
-            "action"?: "open_token_page" | "use_az_cli" | "use_file"}
+            "action"?: "open_token_page" | "use_az_cli" | "use_file" | "drop_organization"}
 ```
 
 **Request.** It is read by `parse_body`: at most `BODY_MAX` bytes, exact types, no unknown key. The page token and same-site check are those of the other `POST` routes, and a failed one is a 403 with no body. The route answers whether the kind's switch is on or off.
@@ -167,6 +174,8 @@ CheckRow = {"organization": str, "name": str, "status": "ok" | "warn" | "fail", 
 |---|---|
 | `kind` | H2 takes `github_enterprise` only, and H3 adds `azure_devops`. A kind this version can't connect is a 400. |
 | `organizations` | 1 to 8, with no repeat ignoring case |
+| `hostname` | for Azure DevOps, `dev.azure.com` or `<organization>.visualstudio.com`; the second takes one organization |
+| `project` | Azure DevOps only, with one organization; the connection then names that project |
 | `sign_in` | `token` needs `token` and may have `store`. `env` needs `env_name` (the name, without `env:`). `az_cli` is for Azure DevOps only and takes none of the three. Any other mix is a 400. |
 | `store` | default: `keychain` where this machine has one, else `file` |
 | `git_auth` | the values of that kind's connections. Default `token` for GitHub Enterprise, `pat` for Azure DevOps. |
@@ -174,10 +183,12 @@ CheckRow = {"organization": str, "name": str, "status": "ok" | "warn" | "fail", 
 
 **Answers.**
 
-- `ok: true`: `connected` holds `hostname/organization`, lower-cased, in the request's order. `ready` holds the sorted names of the repositories the new connections serve. `diff` is the user file's, `""` when only the stored token changed.
+- `ok: true`: `connected` holds `hostname/organization`, lower-cased, in the request's order. `ready` holds the sorted names of the repositories the new connections serve, without an HTTPS one on the organization's other host when the token is what git would use. `diff` is the user file's, `""` when only the stored token changed.
 - `ok: false`: at least one row is `fail` (for Azure DevOps, a `warn` stops it too, because doctor warns when it couldn't reach the host). `checks` holds every check that ran, in order, so one answer names every problem. `organization` is `""` for a row about the host itself, and `action` is left out when there is no button. A refused keychain is such a row too, with `use_file`.
 - 400: a malformed body, a refused value, a user file that can't be read, or a change that doesn't validate. 409: the user file changed on disk. A malformed body gets a fixed text that repeats no request value. If the stored token could not be removed again after a failed save, `error` says so and names the connection.
 - No answer holds the token, whatever happens.
+
+**Order.** Every check runs first. Then, one request at a time: each organization's passing check is logged (`ghe_connection_tested`, `ok: true`), the change is previewed, the token is stored and the user file is saved. For Azure DevOps the log line follows the save instead: `ado_token_replaced` for a stored token, else `ado_connection_tested` with `ok: true`. An Azure DevOps line's `scopes` is what passed, or `null` when no scope was probed, and its `probed` names those tried (a line without it means all three); the connection's line calls only a probed scope missing. A save that isn't a 200 takes every stored token back: an earlier token is put back, and only a place that held none is emptied. An earlier token that can't be read stops the connect as a refused store does, because it could not be put back.
 
 **Sending it twice.** `base_sha256` is the guard, and there is no idempotency key. A repeat after a save that changed the file is a 409. A repeat that would only store the same token again stores it again. An organization that is already connected is updated in place, never added a second time.
 
@@ -192,7 +203,7 @@ CheckRow = {"organization": str, "name": str, "status": "ok" | "warn" | "fail", 
 Plan and review with `security-and-hardening` and the `security-auditor` agent.
 
 - **A token goes only to the host on the button.** The list comes from `origin`, which a cloned repository controls, so nothing is sent until the developer presses it. An unrecognised host also needs its kind chosen.
-- **No request reaches a host before Connect is pressed.** Listing reads git config only. Pressing it is the act of turning the host on, so it may read the Azure CLI sign-in or a named variable while the switch is still off. This is the one exception to "off reads nothing" (D16, D24), as `env:NAME` already is.
+- **No request reaches a host before Connect is pressed.** Listing reads git config only. Pressing it is the act of turning the host on, so it may read the Azure CLI sign-in or a named variable while the switch is still off. This is the one exception to "off reads nothing" (D16, D24), as `env:NAME` already is. Reading the token that the chosen place already holds, to put it back if the save fails, is part of the same exception. That token is kept in memory only and appears nowhere else.
 - The token is never stored before it passes, and never appears in a reply, log, event, diff or the user file. The page holds it in the field only, not in browser storage.
 - Every field is allow-listed by the parsers that read the user file today. At most 8 organizations per request.
 - Each organization keeps its own connection and stored token, so a token still never serves an owner nobody chose (D4).
@@ -217,7 +228,7 @@ No config key is added, renamed or removed. `github_enterprise.enabled`, `github
 | `agentflow/host_setup.py` (new) | which hosts need connecting. Pure. |
 | `agentflow/host_connect.py` (new) | check, store, save, undo; one adapter per host |
 | `agentflow/dashboard_ui/connect.js` (new) | the list, the form and the connection lines |
-| `user_settings.js`, `ghe_settings.js` | their panels give way to `connect.js` |
+| `user_settings.js`, the GitHub Enterprise panel | their panels give way to `connect.js` |
 | `agentflow/dashboard.py` | two route lines; it may not grow, so code moves out |
 | `agentflow/doctor.py`, `integrations_view.py`, `repos.js` | the warning, `setup`, linked badges |
 | playbook §12, §19, §20, `docs/feature-map.md`, `CHANGELOG.md` | the new flow; hand setup stays documented for machines with no browser |
@@ -255,6 +266,15 @@ Confirmed with the approval of this spec (2026-12-25):
 2. **The token stays in the field after a failed check.** Today it is cleared after every request.
 3. **New Azure DevOps connections use the token for git too,** instead of the git credential manager.
 4. **GitLab (#284) is built on this form,** not as a third copy of the current panel.
+
+Added by the H3 plan (2026-12-25). They add to the text above and reverse none of it:
+
+5. **One token may connect several organizations, when it works on each of them.** agentflow doesn't guess what a token covers: it checks every ticked organization with it (§2).
+6. **The request gains an optional `project`,** and so does each `setup` row (C1, C3).
+7. **`hostname` is the one in `origin`,** `dev.azure.com` or `<organization>.visualstudio.com` (§2).
+8. **Any Azure DevOps check that isn't `ok` stops Connect** (§3).
+9. **One stored token serves every connection of an organization** in the same place, so their repositories are checked with a new one too (§3).
+10. **Saved connections are listed, and Remove works, while Azure DevOps is off,** as for GitHub Enterprise. Check again needs the switch on (§5).
 
 ## Out of scope (deferred)
 

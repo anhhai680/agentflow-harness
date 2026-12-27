@@ -1,4 +1,4 @@
-"""The phase loop and phase approvals (Task 7): start, advance, handoff, footers, --from/--to, the CLI."""
+"""The phase loop and phase approvals (Task 7): start, advance, handoff, --from/--to, the CLI."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import pytest
 
 from agentflow.flow import main
 from agentflow.hitl import approve, reject
-from agentflow.pipeline import RunOptions, advance, footer_next, start
+from agentflow.pipeline import RunOptions, advance, start
 from agentflow.state import Run, runs_root
 
 DONE = {"status": "done", "summary": "did it"}
@@ -388,35 +388,29 @@ def test_from_to(pipe):
     assert run.state["options"]["to_phase"] == "verify"
 
 
-def test_footer_next():
-    assert footer_next("Plan written.\n\nNext: writing-plans — the spec is approved (lane: feature)") == "writing-plans"
-    assert footer_next("Next: `executing-plans` — small plan") == "executing-plans"
-    assert footer_next("Next: a — one\nmore\nNext: b — two") == "b"
-    assert footer_next("no footer here") is None
-    assert footer_next("") is None
+def test_an_old_log_with_the_footer_events_still_loads(run, repo):
+    old = [{"seq": 2, "ts": "t", "type": "skill_footer", "key": "plan/plan", "phase": "plan", "next": "grilling"},
+           {"seq": 3, "ts": "t", "type": "footer_mismatch", "phase": "plan", "expected": "build", "got": "grilling"}]
+    with run.events.path.open("a", encoding="utf-8") as out:
+        out.writelines(json.dumps(event) + "\n" for event in old)
+    (run.dir / "state.json").unlink()
+    loaded = Run.load(repo, run.id)
+    assert loaded.state["malformed_events"] == [] and loaded.state["last_seq"] == 3
+    assert "footer_mismatches" not in loaded.state
 
 
-def test_footer_mismatch_logged(pipe):
+def test_next_line_naming_another_skill_is_not_reported(pipe):
+    from agentflow.feature_lane import render_pr_body
+
     pipe.script({"plan/plan": [{"write": {PLAN_PATH: PLAN}, "result": DONE, "final_text": "Done.\n\nNext: grilling — x"}]})
     run = begin(pipe, from_phase="plan")
     assert go(pipe, run) == "awaiting_approval"
     approve(run, "plan", by="me")
     assert go(pipe, run) == "awaiting_approval"
-    (mismatch,) = pipe.events(run, "footer_mismatch")
-    assert mismatch["expected"] == "subagent-driven-development" and mismatch["got"] == "grilling"
-    assert mismatch["phase"] == "plan"
-    assert "build" in types(pipe, run, "phase_started")  # the config route wins
+    assert types(pipe, run, "phase_started") == ["plan", "build"]  # the configured route, whatever the line says
     assert run.state["waiting"]["key"] == "build_approved"
-
-
-def test_matching_footer_logs_nothing(pipe):
-    final = "Done.\n\nNext: subagent-driven-development — build it"
-    pipe.script({"plan/plan": [{"write": {PLAN_PATH: PLAN}, "result": DONE, "final_text": final}]})
-    run = begin(pipe, from_phase="plan")
-    go(pipe, run)
-    approve(run, "plan", by="me")
-    go(pipe, run)
-    assert pipe.events(run, "footer_mismatch") == []
+    assert "Footer mismatches" not in render_pr_body(run)
+    assert pipe.events(run, "skill_footer") == [] and pipe.events(run, "footer_mismatch") == []
 
 
 def test_last_phase_no_approval(pipe, git, monkeypatch):

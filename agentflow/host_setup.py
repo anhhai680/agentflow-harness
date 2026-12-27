@@ -35,6 +35,8 @@ class SetupRepo:
     unknown: UnknownHost | None
     forge_set: bool  # the merged config's forge.host is not "auto"
     parked: integrations.Parked | None
+    azure_hostname: str = ""  # the host of `origin` an Azure DevOps connection is on
+    boards_project: str | None = None  # the pack's Azure Boards project on another forge; None on Azure Repos
 
 
 def _accepts(kind: str, hostname: str, organization: str) -> bool:
@@ -145,17 +147,45 @@ def _unknown_entry(repo: SetupRepo) -> tuple[str | None, str, str, str] | None:
     return found.kind, hostname, organization, "unknown_host"
 
 
+def _azure_fields(repo: SetupRepo, hostname: str, organization: str) -> tuple[str, str | None]:
+    """The hostname and project of `repo`'s `azure_devops` row: the host of `origin` when it is the organization's own,
+    and the project as a connection would take it, "" for one the parser refuses."""
+    if organization and repo.azure_hostname == f"{organization}.visualstudio.com".lower():
+        hostname = repo.azure_hostname
+    project = repo.boards_project
+    if project:
+        url = f"https://dev.azure.com/name/{urllib.parse.quote(project, safe='', errors='replace')}"
+        if not (project.isprintable() and integrations.parse_connections([{"url": url}])[0]):
+            project = ""
+    return hostname, project
+
+
+def served(repos: Iterable[SetupRepo], hostname: str, organization: str) -> list[str]:
+    """The sorted names of the repositories the GitHub Enterprise connection of `hostname` and `organization` serves:
+    those whose `origin` is on that pair, compared without case."""
+    pair = (hostname.casefold(), organization.casefold())
+    return sorted({repo.name for repo in repos
+                   if repo.remote is not None and repo.remote.host == forge.GITHUB_ENTERPRISE
+                   and (repo.remote.hostname.casefold(), repo.remote.owner.casefold()) == pair})
+
+
 def setup_rows(repos: Iterable[SetupRepo]) -> list[dict]:
-    """One `{"kind", "hostname", "organization", "repos", "state"}` per kind, hostname, organization (compared without
-    case) and state, in first-seen order. `state` is `off`, `no_connection` or `unknown_host`."""
-    rows: dict[tuple[str | None, str, str, str], dict] = {}
+    """One `{"kind", "hostname", "organization", "project", "repos", "state"}` per kind, hostname, organization and
+    project (both compared without case) and state, in first-seen order. `state` is `off`, `no_connection` or
+    `unknown_host`. `project` is None when the whole organization is meant, a name for Azure Boards on another forge,
+    and "" when the pack names none."""
+    rows: dict[tuple[str | None, str, str, str | None, str], dict] = {}
     for repo in repos:
         for entry in (_parked_entry(repo), _unknown_entry(repo)):
             if entry is None:
                 continue
             kind, hostname, organization, state = entry
-            row = rows.setdefault((kind, hostname, organization.casefold(), state), {
-                "kind": kind, "hostname": hostname, "organization": organization, "repos": [], "state": state})
+            project = None
+            if kind == "azure_devops":
+                hostname, project = _azure_fields(repo, hostname, organization)
+            key = (kind, hostname, organization.casefold(), None if project is None else project.casefold(), state)
+            row = rows.setdefault(key, {"kind": kind, "hostname": hostname, "organization": organization,
+                                        "project": project, "repos": [], "state": state})
             row["repos"].append(repo.name)
     for row in rows.values():
         row["repos"].sort()

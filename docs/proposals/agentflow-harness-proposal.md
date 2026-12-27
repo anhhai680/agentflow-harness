@@ -545,7 +545,7 @@ All of it comes from `events.jsonl`, the existing single source of truth, throug
 
 **Compliance (lower is better; alert on trend):**
 - Guard trips per run: `forbidden_path`, `agent_commit`, `rejected_trailer`, `user_only_skill`
-- `permission_denied`, `progress_not_updated`, `footer_mismatch` per session
+- `permission_denied`, `progress_not_updated` per session
 - Route rejection rate, conductor fallback rate, re-plans per run
 
 **Efficiency (where the harness should win):**

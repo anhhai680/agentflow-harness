@@ -56,8 +56,8 @@ def mixed(tmp_path, monkeypatch, gh):
     real = doctor.run_bounded
 
     def serve(argv, cwd, env=None):
-        if argv[:2] == ["git", "ls-remote"]:
-            argv = [*argv[:2], str(bare), *argv[3:]]
+        if argv[-3:] == ["ls-remote", "origin", "HEAD"]:
+            argv = [*argv[:-2], str(bare), argv[-1]]
         return real(argv, cwd, env)
 
     monkeypatch.setattr(doctor, "run_bounded", serve)

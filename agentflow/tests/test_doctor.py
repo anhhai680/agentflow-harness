@@ -915,8 +915,8 @@ def ado(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     def serve(argv, cwd, env=None):
         seen.append((list(argv), env))
-        if argv[:2] == ["git", "ls-remote"]:
-            argv = [*argv[:2], fake.git_remote, *argv[3:]]
+        if argv[-3:] == ["ls-remote", "origin", "HEAD"]:  # to a local path, a transport the check itself refuses
+            argv, env = [*argv[:-2], fake.git_remote, argv[-1]], {**env, "GIT_ALLOW_PROTOCOL": "https:http:file"}
         return real(argv, cwd, env)
 
     monkeypatch.setattr(doctor, "run_bounded", serve)
@@ -1007,8 +1007,8 @@ def test_doctor_git_auth_pat_by_env_only(tmp_cfg, repo, ado):
     _azure_user("pat")
     rows = {c.name: c for c in _ado(_rows(tmp_cfg, repo))}
     assert rows["ado git auth"].status == "ok"
-    (argv, env), = [seen for seen in ado.ls_remote if seen[0][:2] == ["git", "ls-remote"]]
-    assert argv == ["git", "ls-remote", "origin", "HEAD"]
+    (argv, env), = [seen for seen in ado.ls_remote if "ls-remote" in seen[0]]
+    assert argv[-3:] == ["ls-remote", "origin", "HEAD"]
     assert not fake_ado.leaks(argv) and env is not None
     assert env["GIT_CONFIG_VALUE_0"].startswith("Authorization: Basic ") and env["GIT_TERMINAL_PROMPT"] == "0"
 
@@ -1016,7 +1016,7 @@ def test_doctor_git_auth_pat_by_env_only(tmp_cfg, repo, ado):
 def test_doctor_git_auth_with_the_credential_manager_sends_no_token(tmp_cfg, repo, ado):
     rows = {c.name: c for c in _ado(_rows(tmp_cfg, repo))}
     assert rows["ado git auth"].status == "ok"
-    (_, env), = [seen for seen in ado.ls_remote if seen[0][:2] == ["git", "ls-remote"]]
+    (_, env), = [seen for seen in ado.ls_remote if "ls-remote" in seen[0]]
     assert env["GIT_TERMINAL_PROMPT"] == "0" and "GIT_CONFIG_VALUE_0" not in env
 
 
@@ -1025,7 +1025,7 @@ def test_doctor_git_auth_failure_names_the_way_out(tmp_cfg, repo, ado, monkeypat
     _azure_user(auth)
     real = doctor.run_bounded
     monkeypatch.setattr(doctor, "run_bounded", lambda argv, cwd, env=None: (
-        (128, f"fatal: Authentication failed {fake_ado.SENTINEL}") if argv[:2] == ["git", "ls-remote"]
+        (128, f"fatal: Authentication failed {fake_ado.SENTINEL}") if "ls-remote" in argv
         else real(argv, cwd, env)))
     row = {c.name: c for c in _ado(_rows(tmp_cfg, repo))}["ado git auth"]
     assert row.status == "fail" and fix in row.fix and "Authentication failed" in row.detail

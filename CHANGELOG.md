@@ -26,6 +26,42 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 - The `ci` step can start a fix when a check has failed and its log can be read, while other checks still run.
 - `init` names every CI job that runs tests (up to 10) in the commented `verify.ci_checks` line, not just one.
 
+## [3.120] - 2026-12-27
+
+### Added
+
+- Connect Azure DevOps with one form and one button (Your settings → Integrations → **Connect**): paste a repository address, then use the Azure CLI sign-in or a personal access token, for one or several organizations. The token, scopes and git sign-in are checked first, and nothing is saved when a check fails; otherwise the connections are added and Azure DevOps turned on. Not yet tried against a real Azure DevOps organization.
+
+### Changed
+
+- Each saved Azure DevOps connection is one line with Check again, Replace token and Remove, in place of the panel with Test connection and Save token. It shows with Azure DevOps off too.
+- For a parked Azure DevOps repository, the Board's link and the picker's "needs …" text open the Connect form.
+- A connection made with the form lets the runner's git use the same sign-in (`git_auth: pat`) unless you choose your credential manager.
+
+### Fixed
+
+- The `ado git auth` check no longer runs the repository's credential helper or askpass program, and the repository's `.git/config` can no longer switch its certificate check off. It fails without running git when that config sets a proxy, a CA file or folder, or `http.curloptResolve`, and it gives the token only to an HTTP(S) `origin`.
+- An Azure DevOps connection's line no longer calls a scope missing, or says no scope passed, when Connect or **Check again** never probed it.
+
+## [3.118] - 2026-12-27
+
+### Removed
+
+- The "Footer mismatches" section of the PR body and the check of each agent's `Next:` line behind it, which reported correct routes as wrong (#301). Runs no longer write `skill_footer` or `footer_mismatch` events; old run logs still load.
+### Added
+
+- Connect GitHub Enterprise with one form and one button (Your settings → Integrations → **Connect**): paste a repository address and a token. The token, organization, scopes and git sign-in are checked first, and nothing is saved when a check fails; otherwise the token is stored, the connection added and GitHub Enterprise turned on. Not yet tried against a real GitHub Enterprise Server.
+
+### Changed
+
+- Each saved GitHub Enterprise connection is one line with Check again, Replace token and Remove, in place of the panel with fields per connection. It shows with the switch off too.
+- For a parked GitHub Enterprise repository, the Board's link and the picker's "needs …" text open the Connect form.
+## [3.119] - 2026-12-26
+
+### Fixed
+
+- A repository whose Claude Code hooks are Python scripts that import a helper no longer blocks every retro with "the retro session changed files: .claude/hooks/__pycache__/". The runner sets `PYTHONDONTWRITEBYTECODE=1` for the retro, `ask` and sizing sessions, which stop on any new file, ignored ones too.
+
 ## [3.117] - 2026-12-26
 
 ### Added

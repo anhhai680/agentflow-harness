@@ -13,8 +13,7 @@ steps hold nothing blocking, opening refine rounds on what they found, up to `au
 then going to a human after all. A `needs_approval: true` phase with a `reconciles` step (a doubt review of the
 spec or the plan) first opens reconcile rounds on its review's blocking findings, until `doubt.stop_reason` ends
 them: only the reconcile step and the review run again, and the approval page shows each finding's disposition. Stops inside a phase go to the resolver first (`autonomy.Resolver`). After `phase_approved`
-the runner writes `handoff.md`, checks the last skill footer against the next phase's first skill
-(`footer_mismatch`; the route never changes), ends the run if that phase was `--to`, and goes on.
+the runner writes `handoff.md`, ends the run if that phase was `--to`, and goes on.
 A rejected phase runs again as a refine round: every step of it again with the note, then it is settled
 again, whatever the steps did (a refine round never skips the phase).
 A human `pause` or `cancel` (`run_control`) is honoured before every step (`flow_control.halted`), so a
@@ -92,7 +91,7 @@ from agentflow.guards import snapshot
 from agentflow.hitl import clean_fact, notify_run, open_refine, parks_first, raise_hitl
 from agentflow.intake import gather, save
 from agentflow.issue_status import mark, release
-from agentflow.lanes import Executor, Outcome, footer_next
+from agentflow.lanes import Executor, Outcome
 from agentflow.state import MARKED_DONE_SKIP, TERMINAL, Run, engine_refusal, speculating
 
 TRIAGE_PAGE_LIMIT = 2_000_000  # bytes of `triage.md` the approval page carries: 100 targets, so no skip is cut off
@@ -100,8 +99,7 @@ DEFAULT_SHOW = ["handoff", "diff", "step_results", "skipped_steps", "gates", "re
 DONE_STEPS = ("done", "unchanged")
 
 __all__ = [
-    "RunLocked", "RunOptions", "advance", "dry_run", "footer_next", "needs_approval", "start",
-    "write_handoff",
+    "RunLocked", "RunOptions", "advance", "dry_run", "needs_approval", "start", "write_handoff",
 ]
 
 
@@ -894,15 +892,10 @@ class _Loop:
         return False, None
 
     def hand_off(self, names: list[str], index: int, executor: Executor) -> None:
-        """After `phase_approved`: write the handoff and compare the skill footer with the route; last, when
-        `ci.early_pr_after` names this phase, open the draft pull request (`open_early_pr`, which never stops)."""
+        """After `phase_approved`: write the handoff; last, when `ci.early_pr_after` names this phase, open the draft
+        pull request (`open_early_pr`, which never stops)."""
         name = names[index]
         path = write_handoff(self.cfg, self.run, name)
-        footers = [e for e in self.run.events.read() if e["type"] == "skill_footer" and e.get("phase") == name]
-        got = footers[-1]["next"] if footers else None
-        expected = _next_skill(self.cfg, names, index, executor.ctx)
-        if got and expected and got.lstrip("/") != expected.lstrip("/"):
-            self.run.emit("footer_mismatch", phase=name, expected=expected, got=got)
         self.run.emit("handoff_written", phase=name, path=str(path))
         if early_pr_phase(self.cfg) == name:
             executor.open_early_pr(name)
@@ -923,32 +916,6 @@ def refining(state: dict, phase: str) -> bool:
     run's status, which a queued wait promoted after the rejection can overwrite."""
     refine = state.get("refine") or {}
     return refine.get("phase") == phase or (state["phases"].get(phase) or {}).get("status") == "refining"
-
-
-def _first_skill(cfg: Config, phase: Phase, steps: list[Step], ctx: Ctx) -> str | None:
-    for step in for_lane(steps, ctx.values["lane"]):
-        if step.reconciles:  # it runs only in a reconcile round, never as a phase's first step
-            continue
-        when = evaluate(cfg, step.when, ctx).value if step.when is not None else True
-        unless = evaluate(cfg, step.unless, ctx).value if step.unless is not None else False
-        if when is False or unless is True:
-            continue
-        if step.skill:
-            return step.skill
-        found = _first_skill(cfg, phase, step.steps, ctx)
-        if found:
-            return found
-    return None
-
-
-def _next_skill(cfg: Config, names: list[str], index: int, ctx: Ctx) -> str | None:
-    """The skill of the first step that would run in the next phase that is not skipped."""
-    for name in names[index + 1 :]:
-        phase = cfg.phases[name]
-        if phase.skip_if is not None and evaluate(cfg, phase.skip_if, ctx).value is True:
-            continue
-        return _first_skill(cfg, phase, phase.steps, ctx)
-    return None
 
 
 # --------------------------------------------------------------------------- handoff and approval text

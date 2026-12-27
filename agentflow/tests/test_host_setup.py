@@ -29,7 +29,7 @@ def repo_row(name: str, url: str, parked: Parked | None = None, forge_set: bool 
 
 
 def row(kind: str | None, hostname: str, organization: str, repos: list[str], state: str) -> dict:
-    return {"kind": kind, "hostname": hostname, "organization": organization, "repos": repos, "state": state}
+    return {"kind": kind, "hostname": hostname, "organization": organization, "project": None, "repos": repos, "state": state}
 
 
 @pytest.mark.parametrize("url", [
@@ -231,8 +231,8 @@ def test_setup_repo_reads_the_repository(pack_repo_python: Path):
     unknown = UnknownHost(HOSTNAME, "fabrikam", None, True)
 
     found = integrations_run.setup_repo("api", pack_repo_python, load_config(path))
-    assert found == SetupRepo("api", None, unknown, False, None)
+    assert found == SetupRepo("api", None, unknown, False, None, "dev.azure.com", "")
 
     configure(pack_repo_python, forge={"host": "github"})
     found = integrations_run.setup_repo("api", pack_repo_python, load_config(path))
-    assert found == SetupRepo("api", None, unknown, True, None)
+    assert found == SetupRepo("api", None, unknown, True, None, "dev.azure.com", "")

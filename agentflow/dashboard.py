@@ -98,10 +98,9 @@ Routes:
   or the stored token, `token` stores a pasted PAT only after the probes pass, and `remove` takes the connection out of
   the user file through the same save as above (409 on a stale hash, nothing forgotten) and then forgets its token.
   No answer or log line holds a token, its length or a prefix, and a request body is never logged.
-- `POST /api/user-config/ghe/test|token|remove` (GitHub Enterprise connections, github-enterprise-e4 C11;
-  `integrations_view`): the same shape with a `hostname` and `organization` for the connection, but they answer with the
-  switch on or off (it is read per request and passed on). `test` with the switch off needs a pasted token and reads no
-  stored source; `remove` with the switch on keeps the last connection (409).
+- `POST /api/user-config/ghe/test|token|remove` (github-enterprise-e4 C11; `integrations_view`): as Azure's, per
+  `hostname` and `organization`, switch on or off. `test` when off needs a pasted token; `remove` when on keeps the last.
+- `POST /api/user-config/connect` (`host_connect`): check with a pasted token; store it and save only if all pass.
 - `GET /api/repos`: every repository the server holds (`repo_context.repos_view`, from one snapshot: its id, name,
   state, counts and load error, `parked` (the line that says why a run cannot start, or null) and `hosts` (its forge
   and tracker, null unless live), the skipped settings entries, the default's id, and `preferred`: the id the user's
@@ -214,7 +213,7 @@ UI_DIR = Path(__file__).resolve().with_name("dashboard_ui")
 # in load order: core.js first (the token, `$`, `el`, `api`), main.js last (the boot)
 UI_SCRIPTS = ("core.js", "repos.js", "dialogs.js", "markdown.js", "board.js", "drawer.js", "run.js", "artifact.js", "plan.js", "files.js",
               "sessions.js", "inbox.js", "activity.js", "workflow.js", "agents.js", "tokens.js", "metrics.js", "lessons.js", "graph_map.js", "graph.js", "folder_picker.js", "settings.js",
-              "user_settings.js", "ghe_settings.js", "connect.js", "settings_rows.js", "settings_page.js", "main.js")
+              "user_settings.js", "connect_form.js", "connect.js", "settings_rows.js", "settings_page.js", "main.js")
 UI_ROUTE = re.compile(r"^/ui/([a-z_]+\.js)$")
 MAX_BODY = 64 * 1024
 DEFAULT_DONE_SHOWN = 10  # how many Done cards the Board draws before "Show all"
@@ -240,13 +239,13 @@ FILE_OPS = {"add": ("item",), "edit": ("id", "fields"), "move": ("id", "directio
 CONFIG_ROUTES = ("/api/config/preview", "/api/config/save")
 CONFIG_MAX_BODY = config_edit.MAX_TEXT + 64 * 1024  # the YAML tab sends the whole file
 USER_ROUTES = ("/api/user-config", "/api/user-config/preview", "/api/user-config/save",  # Your settings: no repository
-               "/api/user-config/default", "/api/user-config/folders",
+               "/api/user-config/default", "/api/user-config/folders", "/api/user-config/connect",
                "/api/user-config/azure/test", "/api/user-config/azure/token", "/api/user-config/azure/remove",
                "/api/user-config/ghe/test", "/api/user-config/ghe/token", "/api/user-config/ghe/remove")
 USER_FOLDERS = "/api/user-config/folders"  # GET only: the folder picker's listing of the home folder
 AZURE_ROUTES = ("/api/user-config/azure/test", "/api/user-config/azure/token",
                 "/api/user-config/azure/remove")  # POST only, and 404 with Azure DevOps off (the switch is read per request)
-GHE_ROUTES = USER_ROUTES[-3:]  # POST only, and they answer with GitHub Enterprise on or off (the switch is read per request)
+GHE_ROUTES = ("/api/user-config/connect", *USER_ROUTES[-3:])  # POST only, switch on or off (it is read per request)
 RESTART_KEYS = ("dashboard.port",)  # a user-file key the running server reads only at start-up
 # the user-file keys that change which repositories the workspace holds: a save of one rescans, or needs a restart
 WORKSPACE_LIST_KEYS = frozenset(f"workspace.{k}" for k in layers.WORKSPACE_SCAN)
@@ -1494,66 +1493,36 @@ class _Handler(BaseHTTPRequestHandler):
         self._user_save(path, base, changes)
 
     def _azure_post(self, path: str) -> None:
-        """One of the three Azure DevOps routes of Your settings. With Azure DevOps off (read now) it is 404 before the
-        body is read; the body is at most `integrations_view.BODY_MAX` bytes and is never logged or echoed. The pasted
-        PAT stays in `integrations_view`'s locals: the answer holds check rows only."""
-        if not live_switches().azure_devops:
+        """The three Azure DevOps routes of Your settings (`integrations_view.azure_post`). With Azure DevOps off (read
+        now) `test` and `token` are 404 before the body is read; `remove` still answers. The body is at most
+        `integrations_view.BODY_MAX` bytes and is never logged or echoed."""
+        route = path.rsplit("/", 1)[-1]
+        if route != "remove" and not live_switches().azure_devops:
             self.close_connection = True  # the body is left unread
             self._error(404, "not found")
             return
         raw = self._raw_body(integrations_view.BODY_MAX)
         if raw is None:
             return
-        route = path.rsplit("/", 1)[-1]
-        keys, required = {
-            "test": ({"url": str, "pat": str}, {"url"}),
-            "token": ({"url": str, "pat": str}, {"url", "pat"}),
-            "remove": ({"base_sha256": str, "url": str, "confirm": bool}, {"base_sha256", "url"}),
-        }[route]
-        try:
-            body = integrations_view.parse_body(raw, keys, required)
-        except integrations_view.BadRequest as exc:
-            self._error(400, str(exc))
-            return
-        if route == "test":
-            answer = integrations_view.azure_test(body)
-        elif route == "token":
-            answer = integrations_view.azure_token(
-                body, [(ctx.repo, ctx.cfg) for ctx in self.server.live_contexts(self._snap)])
-        else:
-            answer = integrations_view.azure_remove(
-                body, lambda base, changes: self._user_save_answer("/api/user-config/save", base, changes))
-        self._json(*answer)
+        self._json(*integrations_view.azure_post(
+            route, raw, lambda: [(ctx.repo, ctx.cfg) for ctx in self.server.live_contexts(self._snap)],
+            lambda base, changes: self._user_save_answer("/api/user-config/save", base, changes)))
 
     def _ghe_post(self, path: str) -> None:
-        """One of the three GitHub Enterprise routes of Your settings. It answers whatever the switch says (the page
-        tests a connection before turning the switch on); the switch is read now and passed as `enabled`. The body is
-        at most `integrations_view.BODY_MAX` bytes and is never logged or echoed: the pasted token stays in
-        `integrations_view`'s locals, and the answer holds check rows only."""
+        """`connect` (`host_connect`) and the three GitHub Enterprise routes (`integrations_view.ghe_post`), switch on
+        or off. The body is at most `integrations_view.BODY_MAX` bytes, is never logged, and no answer holds a token."""
         raw = self._raw_body(integrations_view.BODY_MAX)
         if raw is None:
             return
         route = path.rsplit("/", 1)[-1]
-        pair = {"hostname": str, "organization": str}
-        keys, required = {
-            "test": ({**pair, "pat": str}, {"hostname", "organization"}),
-            "token": ({**pair, "pat": str}, {"hostname", "organization", "pat"}),
-            "remove": ({"base_sha256": str, **pair, "confirm": bool}, {"base_sha256", "hostname", "organization"}),
-        }[route]
-        try:
-            body = integrations_view.parse_body(raw, keys, required)
-        except integrations_view.BadRequest as exc:
-            self._error(400, str(exc))
+        preview, save = [lambda base, changes, to=to: self._user_save_answer(to, base, changes) for to in USER_ROUTES[1:3]]
+        if route != "connect":
+            self._json(*integrations_view.ghe_post(route, raw, live_switches().github_enterprise, save))
             return
-        enabled = live_switches().github_enterprise
-        if route == "test":
-            answer = integrations_view.ghe_test(body, enabled)
-        elif route == "token":
-            answer = integrations_view.ghe_token(body)
-        else:
-            answer = integrations_view.ghe_remove(
-                body, lambda base, changes: self._user_save_answer("/api/user-config/save", base, changes), enabled)
-        self._json(*answer)
+        from agentflow import host_connect
+
+        repos = [(ctx.name, ctx.repo, ctx.cfg) for ctx in self.server.live_contexts(self._snap)]
+        self._json(*host_connect.connect(raw, preview, save, repos))
 
     def _raw_body(self, limit: int) -> bytes | None:
         """The request's body bytes (JSON, at most `limit`), or None after answering the error. A body past `limit` is

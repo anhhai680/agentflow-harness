@@ -176,8 +176,8 @@ cfg = load_config(cfg_path)
 out = {"validate": [[i.level, i.message] for i in validate(cfg, root) if i.level == "error"]}
 real = doctor.run_bounded
 def serve(argv, cwd, env=None):
-    if argv[:2] == ["git", "ls-remote"]:
-        argv = [*argv[:2], bare, *argv[3:]]
+    if argv[-3:] == ["ls-remote", "origin", "HEAD"]:
+        argv = [*argv[:-2], bare, argv[-1]]
     return real(argv, cwd, env)
 doctor.run_bounded = serve
 out["doctor"] = [[c.name, c.status, c.detail] for c in doctor.run_checks(cfg, root)]
