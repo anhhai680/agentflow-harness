@@ -25,6 +25,7 @@ from agentflow.integrations import Switches
 if TYPE_CHECKING:  # the actors are imported inside the functions that use them
     from agentflow.config import Config
     from agentflow.doctor import Check
+    from agentflow.host_setup import SetupRepo
 
 LOG_NAME = "integrations.log"
 LOG_READ_MAX = 1 << 20  # the last mebibyte of the log is read: the newest lines decide everything shown
@@ -87,13 +88,14 @@ def _status(index: int, url: str, conn: integrations.Connection, lines: Sequence
 
 
 def user_status(switches: Switches, connections: object, log_lines: Sequence[dict], gh: str | None,
-                ghe_connections: object = None, keychain: bool = True) -> dict:
+                ghe_connections: object = None, keychain: bool = True, repos: Sequence[SetupRepo] = ()) -> dict:
     """C7's `integrations` object. `connections` is the user file's `azure_devops.connections` as written (its `url`,
     `token` and `git_auth` are the user's own values, served only on the token-guarded user route); only a valid
     connection is listed, under its position in that list. `gh` is `doctor.gh_sign_in`'s answer, and the caller asks
     it only when GitHub is on: with GitHub off it is `None` whatever was passed. With Azure DevOps off there are no
     connections. `ghe_connections` is the user file's `github_enterprise.connections`, listed by `ghe_status.status`
-    in the same way. `keychain` is whether this machine's platform has one, so the page offers only sources that work."""
+    in the same way, each with the names of the `repos` it serves. `keychain` is whether this machine's platform has
+    one, so the page offers only sources that work."""
     found: list[dict] = []
     if switches.azure_devops:
         valid, _ = integrations.parse_connections(connections)
@@ -104,31 +106,38 @@ def user_status(switches: Switches, connections: object, log_lines: Sequence[dic
     # keyword arguments, not a "gh" key: test_host_seams allows no `gh` string constant outside the host modules
     return {"github": dict(enabled=switches.github, gh=gh if switches.github and gh in GH_STATES else None),
             "azure_devops": {"enabled": switches.azure_devops, "connections": found},
-            "github_enterprise": ghe_status.status(switches.github_enterprise, ghe_connections, log_lines),
+            "github_enterprise": ghe_status.status(switches.github_enterprise, ghe_connections, log_lines, repos),
             "keychain": keychain}
 
 
-def _setup(repos: Iterable[tuple[str, Path, Config | None]]) -> list[dict]:
-    """The rows of the repositories that need a connection (`host_setup.setup_rows`). A repository whose config did not
-    load or whose folder cannot be read is left out, and hides no other."""
-    from agentflow import host_setup, integrations_run
+def _setup_repos(repos: Iterable[tuple[str, Path, Config | None]]) -> list[tuple[SetupRepo, Config]]:
+    """What `host_setup` needs of each repository, with its config. A repository whose config did not load or whose
+    folder cannot be read is left out, and hides no other."""
+    from agentflow import integrations_run
 
     found = []
     for name, repo, cfg in repos:
         try:
             if cfg is not None and repo.is_dir():
-                found.append(integrations_run.setup_repo(name, repo, cfg))
+                found.append((integrations_run.setup_repo(name, repo, cfg), cfg))
         except Exception:  # a hostile pack or folder, or a user file that cannot be read (then every repository raises)
             continue
-    return host_setup.setup_rows(found)
+    return found
+
+
+def pinned_elsewhere(cfg: Config) -> bool:
+    """True when the merged `forge.host` names another host than GitHub Enterprise, so no connection of it serves the
+    repository, whatever its `origin`."""
+    block = cfg.merged.get("forge")
+    return isinstance(block, dict) and block.get("host", "auto") not in ("auto", integrations.GHE)
 
 
 def live_status(on: Switches, repos: Iterable[tuple[str, Path, Config | None]]) -> dict:
     """`GET /api/user-config`'s `integrations` object: `user_status` of the switches `on` and the connections now, the
     newest facts of `integrations.log` and, with GitHub on, one bounded `gh auth status` (nothing from `gh` with it
-    off), plus `setup`, the rows of `repos` (name, folder, config). With a user file that cannot be read there are no
-    connections and `setup` is empty."""
-    from agentflow import doctor, layers, token_store
+    off), plus `setup`, the rows of `repos` (name, folder, config), and the names each GitHub Enterprise connection
+    serves. With a user file that cannot be read there are no connections and `setup` is empty."""
+    from agentflow import doctor, host_setup, layers, token_store
 
     try:
         settings = layers.load_user_settings()
@@ -138,8 +147,10 @@ def live_status(on: Switches, repos: Iterable[tuple[str, Path, Config | None]]) 
         connections = ghe_connections = None
     gh = doctor.gh_sign_in(Path.home()) if on.github else None
     log = read_log() if on.azure_devops or on.github_enterprise else []
-    status = user_status(on, connections, log, gh, ghe_connections, token_store.keychain_tool() is not None)
-    return {**status, "setup": _setup(repos)}
+    found = _setup_repos(repos)
+    status = user_status(on, connections, log, gh, ghe_connections, token_store.keychain_tool() is not None,
+                         [setup for setup, cfg in found if not pinned_elsewhere(cfg)])
+    return {**status, "setup": host_setup.setup_rows(setup for setup, _ in found)}
 
 
 # --------------------------------------------------------------------------- part 2: the Azure routes (C7)
@@ -480,6 +491,26 @@ def ghe_token(body: dict) -> tuple[int, dict]:
         return 409, {"error": exc.fix}
     append_log("ghe_token_replaced", mine.organization, host=mine.hostname, scopes=_ghe_scopes_seen(rows))
     return 200, {"ok": True, "stored": True, "checks": _answered(rows)}
+
+
+def ghe_post(route: str, raw: bytes, enabled: bool, save: Callable[[str, list], tuple[int, dict]]) -> tuple[int, dict]:
+    """One of the `test`, `token` and `remove` routes of the GitHub Enterprise connections, by `route`: `raw` is read
+    by `parse_body` with that route's keys, then answered. `enabled` is the switch now, and `save` the user save."""
+    pair = {"hostname": str, "organization": str}
+    keys, required = {
+        "test": ({**pair, "pat": str}, {"hostname", "organization"}),
+        "token": ({**pair, "pat": str}, {"hostname", "organization", "pat"}),
+        "remove": ({"base_sha256": str, **pair, "confirm": bool}, {"base_sha256", "hostname", "organization"}),
+    }[route]
+    try:
+        body = parse_body(raw, keys, required)
+    except BadRequest as exc:
+        return 400, {"error": str(exc)}
+    if route == "test":
+        return ghe_test(body, enabled)
+    if route == "token":
+        return ghe_token(body)
+    return ghe_remove(body, save, enabled)
 
 
 def ghe_remove(body: dict, save: Callable[[str, list], tuple[int, dict]], enabled: bool) -> tuple[int, dict]:

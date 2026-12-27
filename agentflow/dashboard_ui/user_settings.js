@@ -10,11 +10,10 @@
 
 // `update` is set by settings_page.js (it redraws the counts, the nav and the footer); `failed` is the load's error text.
 // `openAzureForm`: the next drawing opens a blank connection row (Azure DevOps was just turned on); `azureShown`: the check
-// rows of the last Test or Save token of each connection URL, kept across the redraw that follows it. The GitHub
-// Enterprise panel (ghe_settings.js) keeps the same three: `openGheForm`, `gheShown` (by hostname/organization) and
-// `heldGhe`, the switch edit that a save sent apart from the connections and that comes back after it.
+// rows of the last Test or Save token of each connection URL, kept across the redraw that follows it. `gheShown`: the same
+// for the last check of each GitHub Enterprise connection (connect.js), by hostname/organization.
 const userSettings = { data: null, edits: new Map(), rows: new Map(), issues: new Map(), request: 0, update: () => {}, focusRoots: false, failed: null,
-  openAzureForm: false, azureShown: new Map(), openGheForm: false, gheShown: new Map(), heldGhe: null };
+  openAzureForm: false, azureShown: new Map(), gheShown: new Map() };
 
 // The page opens on Settings: `/api/repos` answered and lists no repository at all.
 const emptyStart = (view) => !!view && Array.isArray(view.repos) && view.repos.length === 0;
@@ -75,9 +74,7 @@ async function reviewUserSettings() {
   const d = userSettings.data;
   if (!d || !d.editable || !userSettings.edits.size) return;
   if (invalidEdits(d.sections, userSettings.edits).length) { toast("Fix the marked fields first"); return; }
-  const split = gheSaveSplit(userSettings.edits);  // turning GitHub Enterprise on with its connections: the connections go first
-  userSettings.heldGhe = split ? split.held : null;
-  const body = { base_sha256: d.sha256, changes: split ? split.changes : [...userSettings.edits.values()] };
+  const body = { base_sha256: d.sha256, changes: [...userSettings.edits.values()] };
   let result;
   try {
     result = await api("/api/user-config/preview", body, null);
@@ -108,11 +105,8 @@ async function reviewUserSettings() {
       toast("Save failed: " + err.message);
       return false;
     }
-    const held = userSettings.heldGhe;
-    userSettings.heldGhe = null;
-    toast(held ? GHE_HELD_NOTE : userSaveNote(saved));
+    toast(userSaveNote(saved));
     await afterUserSave();
-    if (held) gheReapply(held);  // the switch edit is back, to be saved once a token is stored
     return true;
   }, result.ok ? "Save" : "Close", true);
 }

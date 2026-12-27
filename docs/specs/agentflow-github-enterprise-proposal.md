@@ -250,6 +250,8 @@ subprocess only. `redact` and `explain` learn the GHE key, and a rejected token 
 
 ### 6. Settings and the dashboard
 
+**Changed by connect-hosts H2** (`agentflow-connect-hosts.md`): a connection is now added with one form and one button (`POST /api/user-config/connect`), and each saved one is a single line with Check again, Replace token and Remove. That spec replaces the connections list, its per-row fields and its Test connection button described below.
+
 - **User keys.** `github_enterprise.enabled` and `github_enterprise.connections` join `layers.USER_KEYS` and
   `config_edit.USER_FIELD_KEYS`. In a pack, `github_enterprise.connections` is a `validate` error (not a
   `personal_in_pack` warning), because it is a route to a token, as with issue-177 D7.
@@ -287,8 +289,8 @@ subprocess only. `redact` and `explain` learn the GHE key, and a rejected token 
   whether the switch is on or off (D16; with it off, Test connection takes only a pasted `pat`). Test
   connection runs server-side `gh api --hostname <h> /user` and `gh api --hostname <h> orgs/<org>` with the token
   env, and reads `X-OAuth-Scopes` for a classic token.
-- **Turning it on from the dashboard is all-or-nothing.** The section's Save with the switch on is refused ("Add a
-  connection and pass Test connection first") unless at least one connection is complete and its token has passed
+- **Turning it on from the dashboard is all-or-nothing.** The section's Save with the switch on is refused ("Connect
+  a host first: press Connect in Your settings → Integrations", as connect-hosts H2 words it) unless at least one connection is complete and its token has passed
   Test connection, or a stored token for it already passed. An `env:NAME` connection can log neither while the
   switch is off, so for it the save looks at the variable once, as part of the act of turning on (the one exception
   to D16's "no token source is read while off"): NAME must be set to a token-shaped value. Only that it is set and
@@ -554,8 +556,8 @@ def ghe_version_row(conn: GheConnection, token: str) -> Check | None: ...   # No
 #                            "stored": bool, "checked_at": str | None, "scopes": list[str] | None}
 #     connections is [] while GHE is off; only valid connections are listed (as the Azure list).
 #   GET /api/info  integrations gains "github_enterprise": bool.
-#   The user save with github_enterprise.enabled true is refused (400, "Add a connection and pass Test connection
-#   first") unless a valid connection's newest set line is ghe_token_replaced, or its newest test line is
+#   The user save with github_enterprise.enabled true is refused (400, "Connect a host first: press Connect in Your
+#   settings → Integrations") unless a valid connection's newest set line is ghe_token_replaced, or its newest test line is
 #   ghe_connection_tested with ok true, and no later ghe_token_removed.
 ```
 
@@ -615,8 +617,8 @@ The full suite runs in CI (the `test` check), not locally.
 | `agentflow/tests/` | `test_ghe_auth.py` (new) plus cases in the existing host, switch, config-edit and dashboard-JS tests; `tests/bin/gh` records `GH_HOST` and whether `GH_ENTERPRISE_TOKEN` is set (never its value) |
 | `docs/` | playbook §14 lines, a new playbook §20 "GitHub Enterprise", a `github-enterprise` feature-map entry, `CHANGELOG.md`, `ARCHITECTURES.md` §5 module map |
 
-No new module may go past 1,000 lines. `ghe_auth.py` should be about 300 lines, and the panel JS goes in a new
-`dashboard_ui/ghe_settings.js` if `user_settings.js` would pass the limit.
+No new module may go past 1,000 lines. `ghe_auth.py` should be about 300 lines, and the panel JS went in its
+own file, since replaced by `dashboard_ui/connect.js` (`agentflow-connect-hosts.md`).
 
 ## Code style
 
@@ -735,7 +737,7 @@ Each was put to the developer with a recommendation, and each recommendation was
 | D4 | `organization` restricts which repositories are served: another owner on the same host is parked, so a token is never used outside its owner. |
 | D5 | `gh` is the client for GHE, reached with a per-call environment; no new HTTP client. |
 | D6 | `git_auth: token` is the default: the runner's own git calls send the connection's token as a header scoped to `https://<hostname>/`. |
-| D7 | "Required" is enforced in `validate` (offline, shape only, never reads a token), in `doctor` and parking (the token itself), and in the dashboard's save (Test connection must pass). |
+| D7 | "Required" is enforced in `validate` (offline, shape only, never reads a token), in `doctor` and parking (the token itself), and in the dashboard's save (Test connection must pass). Connect-hosts H2 (`agentflow-connect-hosts.md`) adds the Connect route, which runs the checks before it saves. |
 | D8 | `GH_ENTERPRISE_TOKEN` and `GITHUB_ENTERPRISE_TOKEN` join `run_env.TOKEN_FLOOR` and are always dropped for agents and gates, even with GHE off. |
 | D9 | GHE.com (`*.ghe.com`) is in V1. The connection's token reaches `gh` as `GH_TOKEN` for a `*.ghe.com` host and as `GH_ENTERPRISE_TOKEN` for any other host, after all four `gh` token variables are removed from the call's env. |
 | D10 | `organization` may name a personal account: it means the owner in the repository's URL; doctor checks `orgs/<name>`, then `users/<name>`. |
@@ -744,7 +746,7 @@ Each was put to the developer with a recommendation, and each recommendation was
 | D13 | The last connection can't be removed while the switch is on: "Turn GitHub Enterprise off first, or add another connection." |
 | D14 | A `github_enterprise` tracker is accepted only with a `github_enterprise` forge, and a `github_enterprise` forge only with a `github_enterprise` or `azure_boards` tracker; any other pair naming it is a `validate` error. No `ghe_issues.*` key is added. |
 | D15 | Until E2 ships, `forge.for_repo` and `tracker.for_repo` take the `github_enterprise` branch in E1: off raises `HostOff`, on raises a `HostError` with `GHE_NOT_SHIPPED_LINE` before any import of `forge_github`; `run` and `queue` refuse such a pair with that line. E2 removes both refusals. |
-| D16 | `/api/user-config/ghe/*` answer whether the switch is on or off. With GHE off, Test connection accepts only a pasted `pat` and reads no stored token source. This extends Azure D24 for GHE only; the Azure decision is unchanged. |
+| D16 | `/api/user-config/ghe/*` answer whether the switch is on or off. With GHE off, Test connection accepts only a pasted `pat` and reads no stored token source. This extends Azure D24 for GHE only; the Azure decision is unchanged. Connect-hosts H2 (`agentflow-connect-hosts.md`, Security) adds one exception: pressing Connect may read a named variable, or the token the chosen place already holds, while the switch is off. |
 | D17 | In E1 the two GHE keys are in `USER_FIELD_KEYS` but hidden in the Settings catalog and not drawn; a page save with `github_enterprise.enabled` true is refused until E4 swaps in C11's condition; page-saved connections go through `parse_ghe_connections`; GHE counts for the all-off rule. Users enable GHE in E1 by editing the user file. |
 
 ## Open Questions

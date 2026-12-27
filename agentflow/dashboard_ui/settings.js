@@ -329,10 +329,7 @@ function fieldInput(field, id, scope, aria) {
     const select = el("select", { id: id, "aria-label": aria, disabled: ro },
       el("option", { value: "", text: hold || "not set" }), el("option", { value: "true", text: "on" }), el("option", { value: "false", text: "off" }));
     select.value = current === null || current === undefined ? "" : String(current);
-    select.addEventListener("change", () => {
-      edit(select.value === "" ? null : select.value === "true");
-      if (keyId(field.key) === GHE_ON_KEY) { gheSwitched(select.value === "true"); renderSettingsPage(); }  // the connections panel comes or goes
-    });
+    select.addEventListener("change", () => edit(select.value === "" ? null : select.value === "true"));
     return select;
   }
   if (kind === "bool") {
@@ -383,8 +380,8 @@ function fieldInput(field, id, scope, aria) {
   }
   if (kind === "map") return mapInput(field, id, scope);
   if (kind === "table") return tableInput(field, id, scope);
-  if (kind === "records") {  // the connections: user_settings.js (Azure DevOps), ghe_settings.js (GitHub Enterprise)
-    return keyId(field.key) === GHE_CONN_KEY ? gheRecordsInput(field, id, scope) : recordsInput(field, id, scope);
+  if (kind === "records") {  // the connections: user_settings.js (Azure DevOps), connect.js (GitHub Enterprise)
+    return keyId(field.key) === GHE_CONN_KEY ? gheLinesInput(field, id) : recordsInput(field, id, scope);
   }
   const input = el("input", { type: "text", id: id, "aria-label": aria, value: current === null || current === undefined ? "" : current,
     placeholder: hold, disabled: ro });

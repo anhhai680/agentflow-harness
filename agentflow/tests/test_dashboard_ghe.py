@@ -54,7 +54,7 @@ def test_user_config_and_info_carry_github_enterprise(dash, keychain_marker):
     shown = payload(dash.get("/api/user-config")[2])["integrations"]["github_enterprise"]
     assert shown == {"enabled": True, "connections": [{
         "index": 0, "hostname": "ghe.example.com", "organization": "acme", "token": "keychain", "git_auth": "token",
-        "stored": False, "checked_at": None, "scopes": None}]}
+        "stored": False, "checked_at": None, "scopes": None, "repos": []}]}
     assert payload(dash.get("/api/info")[2])["integrations"]["github_enterprise"] is True
     assert not keychain_marker.exists()  # the status reads the log, never a keychain
 

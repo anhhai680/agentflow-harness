@@ -1359,7 +1359,7 @@ _GHE_ENABLED_KEY = ("github_enterprise", "enabled")
 _SWITCH_KEYS = frozenset((host, "enabled") for host in integrations.HOSTS)
 # C11: the page turns GitHub Enterprise on only when a connection the candidate file lists has a token stored or a
 # passing test in the integrations log (the same rule that draws the switch).
-_GHE_ON_REFUSAL = "Add a connection and pass Test connection first"
+_GHE_ON_REFUSAL = "Connect a host first: press Connect in Your settings → Integrations"
 
 
 def _refuse_unless_ghe_may_turn_on(candidate: dict) -> None:

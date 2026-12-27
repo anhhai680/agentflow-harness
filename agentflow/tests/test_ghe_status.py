@@ -25,7 +25,8 @@ def test_status_lists_valid_connections_only():
     answer = ghe_status.status(True, [bad, CONN], [])
     assert answer["enabled"] is True
     assert answer["connections"] == [{"index": 1, "hostname": HOST, "organization": ORG, "token": "keychain",
-                                      "git_auth": "token", "stored": False, "checked_at": None, "scopes": None}]
+                                      "git_auth": "token", "stored": False, "checked_at": None, "scopes": None,
+                                      "repos": []}]
 
 
 def test_status_from_the_log():
