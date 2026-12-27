@@ -6,6 +6,7 @@
 // sign-in (a token, a variable name or, for Azure DevOps, the Azure CLI) and where the token is kept. The token is held by
 // its password field only: it goes into the one request
 // that checks and stores it, and the field is emptied when that succeeds, when the form closes and when the page is left.
+// What only GitLab has is in connect_gitlab.js; what the page reads again after a connect is in connect.js.
 // Nothing here writes browser storage, the address or `userSettings`. Every value a reply holds is set as text.
 // The pure helpers come first and touch no DOM.
 
@@ -113,41 +114,6 @@ function otherOrganizations(data, hostname, organization, kind) {
   return [...found.values()].map((e) => ({ organization: e.organization, count: e.repos.size }));
 }
 
-// ------------------------------------------------------------------ the page after a connect
-
-// The user file is read again with the unsaved edits kept, without the "changed on disk" message. Off the Settings page
-// only the data is read: drawing that page would rewrite the address.
-async function rereadUserSettings() {
-  const before = new Map(userSettings.edits);
-  if (ui.view === "settings") {
-    await loadUserSettings();
-    if (userSettings.failed) return;
-  } else {
-    try {
-      userSettings.data = await api("/api/user-config", undefined, null);
-    } catch (err) {
-      console.warn("agentflow: user config unavailable", err);
-      return;
-    }
-  }
-  userSettings.edits.clear();
-  for (const [id, edit] of keptEdits(before, userSettings.data)) userSettings.edits.set(id, edit);
-  if (ui.view === "settings") renderSettingsPage();
-}
-
-// After a connect: the page and the repositories are read again. An unsaved edit of what Connect wrote is dropped first,
-// because saving it would take the new connection out of the file.
-async function refreshAfterConnect(kind) {
-  for (const key of connectKeys(kind)) userSettings.edits.delete(key);
-  ui.workflow = null;
-  await rereadUserSettings();
-  await loadRepos();
-  if (ui.view === "settings") renderSettingsPage();
-  loadInfo();
-  boardRefresh();
-  if (ui.view === "settings" && !settings.edits.size && !settings.yamlDirty) showRepoSettings();
-}
-
 // ------------------------------------------------------------------ the dialog
 
 // `current` is the form on screen; `wired` says the two page listeners are in place.
@@ -196,6 +162,7 @@ function openConnect(start) {
   }
   leaveConnect();
   const replace = !!start && start.state === undefined;
+  if (replace && isGitlab(start.kind)) start = gitlabReplace(start);
   const azureStart = !!start && (start.kind === "azure_devops" || (replace && typeof start.url === "string"));
   const project = start && typeof start.project === "string" && start.project ? start.project : null;  // Azure DevOps only
   const keychain = !!integrationsOf(userSettings.data) && integrationsOf(userSettings.data).keychain === true;
@@ -214,11 +181,12 @@ function openConnect(start) {
   const out = el("div", { "aria-live": "polite" });
   const go = el("button", { type: "button", class: "primary", text: "Connect", onclick: () => submit() });
   let boxes = [];
+  const cover = gitlabPicker(() => { out.replaceChildren(); drawKind(); });  // GitLab only: the path the token covers
 
   state.wipe = () => { state.left = true; token.value = ""; };
 
   const azure = () => state.kind === "azure_devops";
-  const ready = () => !!state.info && (project ? azure() : azure() || state.kind === "github_enterprise");
+  const ready = () => !!state.info && (project ? azure() : azure() || state.kind === "github_enterprise" || isGitlab(state.kind));
   const signIn = () => (azure() && state.sign === "az_cli" ? "az_cli" : store.value === "env" ? "env" : "token");
   const press = () => {
     go.disabled = state.busy || !ready();
@@ -262,9 +230,8 @@ function openConnect(start) {
     drawGit();
     const cli = azure() && state.sign === "az_cli";
     for (const radio of radios) radio.input.checked = radio.value === state.sign;
-    scopes.replaceChildren(...(azure() ? [AZURE_NEEDS, AZURE_ONE_TOKEN] : [CONNECT_SCOPES]).map((t) => el("p", { class: "help", text: t })));
-    const link = tokenPageLink(state.info.hostname, state.info.organization);
-    pageLink.replaceChildren(...(link ? [link] : []));
+    scopes.replaceChildren(...(azure() ? [AZURE_NEEDS, AZURE_ONE_TOKEN] : [isGitlab(state.kind) ? GITLAB_SCOPES : CONNECT_SCOPES]).map((t) => el("p", { class: "help", text: t })));
+    pageLink.replaceChildren(...pageLinks());
     drawStore();
     storeRow.hidden = cli;
     sign.replaceChildren(heading, ...(azure() ? [choices] : []), cli ? cliNote : tokenParts, advanced);
@@ -278,22 +245,27 @@ function openConnect(start) {
     drawBoxes();
   }
 
-  // Why the button stays off for a host this form can't connect.
-  function otherHost() {
-    if (state.kind === "github") return [el("p", { class: "muted", text: "github.com needs no connection: it uses the GitHub CLI." })];
-    if (state.kind === "gitlab" || state.kind === "gitlab_enterprise") {
-      return [el("p", { class: "muted", text: setupHint({ kind: state.kind }) })];
-    }
-    return [];
+  // The links to the pages that make a token, GitLab's personal page first.
+  function pageLinks(organization) {
+    if (isGitlab(state.kind)) return gitlabLinks(state.info.hostname, state.info.organization, state.found);
+    const link = tokenPageLink(state.info.hostname, organization || state.info.organization);
+    return link ? [link] : [];
   }
+
+  // Why the button stays off for a host this form can't connect.
+  const otherHost = () => (state.kind === "github"
+    ? [el("p", { class: "muted", text: "github.com needs no connection: it uses the GitHub CLI." })] : []);
 
   // The other organizations one request can connect too. A token starts with none: most new Azure DevOps tokens cover one.
   function drawBoxes() {
     const info = state.info;
     boxes = [];
     if (ready() && !replace && !project && !info.hostname.endsWith(".visualstudio.com")) {
-      const ticked = !azure() || state.sign === "az_cli";
-      boxes = otherOrganizations(userSettings.data, info.hostname, info.organization, state.kind).map((other, i) => {
+      const gitlab = isGitlab(state.kind);  // a GitLab token mostly covers one group, so its boxes start unticked
+      const ticked = !gitlab && (!azure() || state.sign === "az_cli");
+      const others = gitlab ? gitlabOtherPaths(userSettings.data, state.kind, info.hostname, info.organization)
+        : otherOrganizations(userSettings.data, info.hostname, info.organization, state.kind);
+      boxes = others.map((other, i) => {
         const box = el("input", { type: "checkbox" });
         box.checked = ticked && i < CONNECT_MAX - 1;
         return { box: box, organization: other.organization,
@@ -303,7 +275,17 @@ function openConnect(start) {
     orgs.replaceChildren(...(ready() ? boxes.map((b) => b.label) : otherHost()));
   }
 
+  // GitLab reads the address, or the row that filled it, by its own rule: the chosen path is the organization.
+  function readPath() {
+    const gitlab = !replace && isGitlab(state.kind);
+    const row = !!start && url.value === connectAddress(start);
+    state.found = gitlab && state.read ? gitlabPaths(row ? start : url.value) : null;
+    cover.offer(state.found);
+    state.info = !gitlab ? state.read : state.found && { ...state.read, organization: cover.path() };
+  }
+
   function drawKind() {
+    readPath();
     drawSign();
     drawBoxes();
   }
@@ -329,7 +311,7 @@ function openConnect(start) {
       read.replaceChildren(url.value ? "That doesn't look like a repository URL." : "agentflow reads the host and organization from it.");
       return;
     }
-    const names = "host " + info.hostname + " · organization " + info.organization;
+    const names = "host " + info.hostname + (isGitlab(state.kind) ? "" : " · organization " + info.organization);
     if (known) {
       read.replaceChildren(el("span", { class: "st-ok", text: "✓ " }), (SETUP_LABELS[known] ? SETUP_LABELS[known] + " · " : "") + names);
       return;
@@ -340,14 +322,14 @@ function openConnect(start) {
   }
 
   function readAddress() {
-    state.info = replace ? { hostname: start.hostname, organization: start.organization } : readRepoUrl(url.value);
-    const info = state.info;
+    state.read = replace ? { hostname: start.hostname, organization: start.organization } : readRepoUrl(url.value);
+    const info = state.read;
     const builtIn = info && ["github", "gitlab", "azure_devops"].includes(info.kind) ? info.kind : null;
-    const known = !info ? null : replace ? (azureStart ? "azure_devops" : "github_enterprise")
+    const known = !info ? null : replace ? (azureStart ? "azure_devops" : isGitlab(start.kind) ? start.kind : "github_enterprise")
       : builtIn || knownKind(userSettings.data, info.hostname);
     state.kind = known || (info ? info.kind : null);
-    drawRead(info, known);
     drawKind();
+    drawRead(known ? state.info : info, known);  // a known kind that reads nothing in the address says so
   }
 
   function request() {
@@ -355,6 +337,7 @@ function openConnect(start) {
       organizations: [state.info.organization, ...boxes.filter((b) => b.box.checked).map((b) => b.organization)].slice(0, CONNECT_MAX),
       sign_in: signIn() };
     if (project) body.project = project;
+    if (state.found && state.found.project) body.check_project = state.found.project;
     if (body.sign_in === "env") body.env_name = String(envName.value || "").trim();
     else if (body.sign_in === "token") Object.assign(body, { token: String(token.value || "").trim(), store: store.value });
     body.git_auth = git.value;
@@ -363,7 +346,7 @@ function openConnect(start) {
 
   // The button of a failed check: it changes the form and leaves pressing Connect to the developer.
   function actionNode(action, organization) {
-    if (action === "open_token_page") return tokenPageLink(state.info.hostname, organization || state.info.organization);
+    if (action === "open_token_page") return pageLinks(organization)[0] || null;
     if (action === "use_file") {
       return el("button", { type: "button", text: "Keep the token in an owner-only file",
         onclick: () => { store.value = "file"; drawStore(); } });
@@ -391,13 +374,14 @@ function openConnect(start) {
       action ? el("div", { class: "opts" }, action) : null);
   }
 
+  const checkList = (checks) => (Array.isArray(checks) ? checks : []).filter((c) => c && typeof c === "object");
+
   // A token left in its place was saved, so then only the connection was not.
   const notSaved = (left) => el("p", { class: "muted", text: left ? "The connection was not saved." : "Nothing was saved." });
 
   // `error` beside the checks: a stored token that could not be taken back.
   function drawFailed(checks, error) {
-    const rows = (Array.isArray(checks) ? checks : []).filter((c) => c && typeof c === "object");
-    out.replaceChildren(el("ul", { class: "conchecks" }, rows.map(checkRow)),
+    out.replaceChildren(el("ul", { class: "conchecks" }, checkList(checks).map(checkRow)),
       ...(error ? [el("p", { class: "st-bad", text: String(error) })] : []), notSaved(Boolean(error)));
   }
 
@@ -414,10 +398,12 @@ function openConnect(start) {
     const list = (value) => (Array.isArray(value) ? value.map(String) : []);
     const made = list(answer.connected).map((name) => name.replace("/", " / "));
     const names = list(answer.ready);
+    const notes = checkList(answer.notes);  // the warnings of a GitLab connect
     const done = el("button", { type: "button", class: "primary", text: "Done", onclick: closeConnect });
     const parts = [
       el("p", { class: "st-ok", role: "status", text: "✓ Connected " + made.join(" and ") + "." }),
       names.length ? el("p", { text: "Ready to run: " + names.join(", ") + "." }) : null,
+      notes.length ? el("ul", { class: "conchecks" }, notes.map(checkRow)) : null,
       dropped ? el("p", { class: "muted", text: connectDropped(state.kind) }) : null,
       typeof answer.diff === "string" && answer.diff
         ? el("details", {}, el("summary", { text: "What changed in your user file" }), diffNode(answer.diff)) : null,
@@ -476,7 +462,7 @@ function openConnect(start) {
   $("connect-title").textContent = replace ? "Replace the token" : "Connect a host";
   const about = !project ? [] : [el("p", { text: "Azure Boards project " + project }),
     ...(replace ? [] : [el("p", { class: "help", text: AZURE_ADDRESS })])];
-  $("connect-body").replaceChildren(el("h4", { text: "Repository" }), ...about, url, read, orgs, sign, out,
+  $("connect-body").replaceChildren(el("h4", { text: "Repository" }), ...about, url, read, cover.node, orgs, sign, out,
     el("div", { class: "opts" }, go, el("button", { type: "button", text: "Cancel", onclick: closeConnect })));
   readAddress();
   dialogBox.showModal();

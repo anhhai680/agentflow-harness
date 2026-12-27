@@ -3903,7 +3903,7 @@ CONN_FIELD = {"key": ["azure_devops", "connections"], "label": "Azure DevOps con
 
 
 def test_labels_are_text():
-    for name in ("user_settings.js", "connect.js", "connect_form.js", "repos.js", "board.js", "run.js"):
+    for name in ("user_settings.js", "connect.js", "connect_form.js", "connect_gitlab.js", "repos.js", "board.js", "run.js"):
         text = (ENGINE / "dashboard_ui" / name).read_text()
         for banned in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function"):
             assert banned not in text, (name, banned)

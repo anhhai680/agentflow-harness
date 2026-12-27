@@ -530,7 +530,7 @@ In `test_host_connect.py`: `check_project` with `github_enterprise` or `azure_de
   - `gitlabOtherPaths(data, kind, hostname, path) -> [{organization, count}]`
   - `gitlabPicker(onchange) -> {node, offer(found), path()}`: the select "This token covers"
 
-- [ ] **Step 1: Write the failing tests** in `test_dashboard_js_connect_gitlab.py`, with the `PAGE`, `row`, `data` and `run` pattern of `test_dashboard_js_connect_form.py`
+- [x] **Step 1: Write the failing tests** in `test_dashboard_js_connect_gitlab.py`, with the `PAGE`, `row`, `data` and `run` pattern of `test_dashboard_js_connect_form.py`
 
 ```python
 @pytest.mark.parametrize("address, paths, chosen", [
@@ -574,11 +574,11 @@ def test_the_token_field_is_empty_after_success_and_after_closing(): ...
 
 Change the old cases that say GitLab can't be connected: the two setup rows now have a **Connect** button and no hint.
 
-- [ ] **Step 2: Run tests** on the six files, with `-k "connect or script or innerhtml or ui"` for `test_dashboard.py` and `test_dashboard_js.py`. Expected: FAIL.
-- [ ] **Step 3: Implement `connect_gitlab.js`** by §1. Only `gitlab.com` itself is the `gitlab` kind. The path is cut at `/-/`, a leading `groups/` before such a page is dropped, then a final `.git`. An address may be a subgroup, so its longest path has the "Only" label unless the address was a `groups/` page or has one name.
-- [ ] **Step 4: Call it from `connect_form.js`.** For a GitLab kind, `state.info.organization` is the picker's path, and the scopes line, links, boxes, request and replace start come from `connect_gitlab.js`. Replace reads the kind from `start.kind`. `use_file` and `open_token_page` work as they do now, the second with the personal page. `wc -l` of `connect_form.js` must be 500 or less.
-- [ ] **Step 5: Run tests** as in Step 2. Expected: PASS, also for the GitHub Enterprise and Azure DevOps cases.
-- [ ] **Step 6: Portability gate and ruff, then hand over.** Message: `Offer GitLab in the Connect form`
+- [x] **Step 2: Run tests** on the six files, with `-k "connect or script or innerhtml or ui"` for `test_dashboard.py` and `test_dashboard_js.py`. Expected: FAIL.
+- [x] **Step 3: Implement `connect_gitlab.js`** by §1. Only `gitlab.com` itself is the `gitlab` kind. The path is cut at `/-/`, a leading `groups/` before such a page is dropped, then a final `.git`. An address may be a subgroup, so its longest path has the "Only" label unless the address was a `groups/` page or has one name.
+- [x] **Step 4: Call it from `connect_form.js`.** For a GitLab kind, `state.info.organization` is the picker's path, and the scopes line, links, boxes, request and replace start come from `connect_gitlab.js`. Replace reads the kind from `start.kind`. `use_file` and `open_token_page` work as they do now, the second with the personal page. `wc -l` of `connect_form.js` must be 500 or less.
+- [x] **Step 5: Run tests** as in Step 2. Expected: PASS, also for the GitHub Enterprise and Azure DevOps cases.
+- [x] **Step 6: Portability gate and ruff, then hand over.** Message: `Offer GitLab in the Connect form`
 
 ---
 

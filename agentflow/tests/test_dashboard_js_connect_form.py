@@ -13,7 +13,7 @@ pytestmark = pytest.mark.skipif(NODE is None, reason="node is not installed")
 STUB = str(Path(__file__).parent / "fixtures" / "js" / "_settings_stub.js")
 VIEWS_STUB = str(Path(__file__).parent / "fixtures" / "js" / "_views_stub.js")
 PAGE = [VIEWS_STUB, STUB, "repos.js", "run.js", "folder_picker.js", "settings.js", "user_settings.js",
-        "connect_form.js", "connect.js", "settings_rows.js", "settings_page.js", "board.js"]
+        "connect_form.js", "connect_gitlab.js", "connect.js", "settings_rows.js", "settings_page.js", "board.js"]
 HOST, TOKEN = "github.contoso.com", "ghp_example"
 URL = f"https://{HOST}/fabrikam/api.git"
 
@@ -187,7 +187,7 @@ def test_an_unknown_host_waits_for_a_kind():
       type('Kind of host', 'github_enterprise');
       const ghe = [go().disabled, go().textContent, field('Token') !== undefined];
       type('Kind of host', 'gitlab_enterprise');
-      const gitlab = [go().disabled, said(), field('Token') !== undefined];
+      const gitlab = [go().disabled, field('This token covers').value, field('Token') !== undefined];
       await press();
       type('Repository URL', 'https://github.com/acme/app');
       const dotcom = [go().disabled, said()];
@@ -197,9 +197,7 @@ def test_an_unknown_host_waits_for_a_kind():
       return {unknown, ghe, gitlab, dotcom, azure, junk: [go().disabled, go().textContent, said()], sent: connects()};""")
     assert got["unknown"] == ["", True]
     assert got["ghe"] == [False, "Connect to git.northwind.example", True]
-    disabled, said, has_token = got["gitlab"]
-    assert disabled and not has_token
-    assert "GitLab: set gitlab_enterprise.enabled and gitlab_enterprise.connections in your user config" in said
+    assert got["gitlab"] == [False, "tools", True]
     assert got["dotcom"][0] and "github.com needs no connection: it uses the GitHub CLI." in got["dotcom"][1]
     assert got["azure"] == [False, []]  # the Azure CLI sign-in needs no token, so no token page either
     assert got["junk"][:2] == [True, "Connect"]
@@ -212,7 +210,7 @@ def test_a_guessed_name_preselects_the_kind():
       openConnect(null);
       return args.urls.map((u) => { type('Repository URL', u); return [field('Kind of host').value, go().disabled]; });""",
               data=data(), urls=["https://github.example.org/a/b", "https://gitlab.example.org/a/b"])
-    assert got == [["github_enterprise", False], ["gitlab_enterprise", True]]
+    assert got == [["github_enterprise", False], ["gitlab_enterprise", False]]
 
 
 def test_a_failed_check_keeps_the_token():
