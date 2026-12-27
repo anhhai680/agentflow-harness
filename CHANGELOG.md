@@ -7,6 +7,20 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.121] - 2026-12-27
+
+### Added
+
+- Connect GitLab, gitlab.com or self-managed, with the same form and button (Your settings → Integrations → **Connect**): one token for one or more group or project paths, checked before anything is saved, and each saved connection's line has Check again, Replace token and Remove. Not yet tried against a real GitLab account.
+
+### Changed
+
+- A parked GitLab repository's line points at Your settings → Integrations instead of a config key, and pages for a GitLab repository say "merge request" (or "MR").
+
+### Fixed
+
+- An Azure DevOps pull request is a link on a run's page while GitHub is off.
+
 ## [3.120] - 2026-12-27
 
 ### Added

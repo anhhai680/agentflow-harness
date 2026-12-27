@@ -98,10 +98,12 @@ Made exact by the API review of 2026-12-26. C1 and C2 ship in H1. C3 and C4 ship
 
 SetupRow = {"kind": "github_enterprise" | "azure_devops" | "gitlab" | "gitlab_enterprise" | null,
             "hostname": str, "organization": str, "repos": [str],
-            "state": "off" | "no_connection" | "unknown_host", "project"?: str}
+            "state": "off" | "no_connection" | "unknown_host", "project"?: str, "projects"?: [str]}
 ```
 
 H3 adds `project`, for a repository that only a connection naming its project can serve.
+
+issue-284 adds `projects` to a row whose `kind` is `gitlab`, `gitlab_enterprise` or `null`: the sorted full paths of its repositories as `origin` spells them, with no repeat ignoring case. Each passes the GitLab path rule or is left out, so the list can be `[]`. Rows of other kinds don't have the field.
 
 | `state` | Means | `kind` |
 |---|---|---|
@@ -158,9 +160,10 @@ def live_status(on: Switches, repos: Iterable[tuple[str, Path, Config | None]]) 
 
 ```
 request  {"base_sha256": str, "kind": str, "hostname": str, "organizations": [str], "sign_in": "token" | "az_cli" | "env",
-          "token"?: str, "env_name"?: str, "store"?: "keychain" | "file", "git_auth"?: str, "project"?: str}
+          "token"?: str, "env_name"?: str, "store"?: "keychain" | "file", "git_auth"?: str, "project"?: str,
+          "check_project"?: str}
 
-200 {"ok": true,  "connected": [str], "ready": [str], "diff": str}
+200 {"ok": true,  "connected": [str], "ready": [str], "diff": str, "notes"?: [CheckRow]}
 200 {"ok": false, "checks": [CheckRow]}                                nothing was saved
 400 | 409 | 411 | 415 {"error": str}                                   nothing was saved
 
@@ -180,6 +183,8 @@ CheckRow = {"organization": str, "name": str, "status": "ok" | "warn" | "fail", 
 | `store` | default: `keychain` where this machine has one, else `file` |
 | `git_auth` | the values of that kind's connections. Default `token` for GitHub Enterprise, `pat` for Azure DevOps. |
 | names and tokens | what that kind's connection parser and token rule accept, else a 400 |
+
+issue-284 adds the kinds `gitlab` and `gitlab_enterprise` (spec `agentflow-issue-284.md`, P1). For them `organizations` holds group or project paths, `hostname` is `gitlab.com` for `gitlab`, `sign_in` is `token` or `env`, `git_auth` defaults to `token`, `project` is refused, and the optional `check_project` (a project under one of the paths) is read by the access check only, never saved, and refused for the other two hosts. A warning doesn't stop their Connect: a successful answer lists the `warn` rows in `notes`, which is left out when there are none and is never sent for the other two hosts.
 
 **Answers.**
 

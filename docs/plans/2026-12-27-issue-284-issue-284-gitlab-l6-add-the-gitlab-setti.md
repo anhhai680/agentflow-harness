@@ -668,22 +668,22 @@ In `test_dashboard_gitlab.py`: a run whose stored URL is `https://gitlab.com/fab
 
 **Interfaces:** none; no code but the version.
 
-- [ ] **Step 1: Write the documents**
+- [x] **Step 1: Write the documents**
   - Playbook §12: the parked and unknown-host rows quote P8's lines and point at **Connect**. §14: "Storing a GitLab token by hand" becomes the way for a machine with no browser, and a connection written by hand needs one Connect, or `enabled: true` in the file, to be switched on.
   - Feature map, entry `gitlab` (its id stays): Files loses "Nothing is on the Settings page yet"; Dashboard names Your settings → Integrations → **Connect**, Check again, Replace token and Remove; Code gains `connect_gitlab.py`, `gitlab_view.py`, `gitlab_status.py` and `connect_gitlab.js`.
   - `ARCHITECTURES.md`: the three modules in the module map, with who may import them.
   - `CLAUDE.md`: `connect_gitlab.py` and `gitlab_view.py` join the modules that may import `gitlab_auth` or `gitlab_http`, exactly as `test_host_seams.py:361` lists them.
   - connect-hosts C1 gains `projects`; C3 gains `check_project`, `notes` and the two kinds.
   - `docs/large-files.md`: the new counts of `dashboard.py` and `config_edit.py` from `wc -l`.
-- [ ] **Step 2: Raise the version** in `pyproject.toml` and `agentflow/pack.py` to the next minor past the one on `main` (`3.120` at the base commit, so `3.121`). In `CHANGELOG.md`, rename `## [Unreleased]` to `## [3.121] - 2026-12-27` with a new empty `## [Unreleased]` above it. The entry has three lines: Added (Connect for GitLab, with Check again, Replace token and Remove), Changed (the parked lines, and "merge request" on GitLab repositories), Fixed (an Azure DevOps pull request is a link while GitHub is off).
-- [ ] **Step 3: Run tests** on `agentflow/tests/test_feature_map.py agentflow/tests/test_packaging.py`. Expected: PASS.
-- [ ] **Step 4: Run the slice's own tests once together**
+- [x] **Step 2: Raise the version** in `pyproject.toml` and `agentflow/pack.py` to the next minor past the one on `main` (`3.120` at the base commit, so `3.121`). In `CHANGELOG.md`, rename `## [Unreleased]` to `## [3.121] - 2026-12-27` with a new empty `## [Unreleased]` above it. The entry has three lines: Added (Connect for GitLab, with Check again, Replace token and Remove), Changed (the parked lines, and "merge request" on GitLab repositories), Fixed (an Azure DevOps pull request is a link while GitHub is off).
+- [x] **Step 3: Run tests** on `agentflow/tests/test_feature_map.py agentflow/tests/test_packaging.py`. Expected: PASS.
+- [x] **Step 4: Run the slice's own tests once together**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_connect_gitlab.py agentflow/tests/test_dashboard_gitlab.py agentflow/tests/test_gitlab_status.py agentflow/tests/test_dashboard_js_connect_gitlab.py agentflow/tests/test_gitlab_auth.py agentflow/tests/test_config_edit.py agentflow/tests/test_host_seams.py --import-mode=prepend -q`
 Expected: PASS.
 
-- [ ] **Step 5: Check what may not change.** `git diff --stat deacbb8329ad -- agentflow/tests/fixtures/explain agentflow/tests/fixtures/invariants .agentflow agentflow/views.py` prints nothing.
-- [ ] **Step 6: Portability gate, ruff and `bin/agentflow validate` (`0 warnings`), then hand over.** Message: `Document connecting GitLab from the dashboard`
+- [x] **Step 5: Check what may not change.** `git diff --stat deacbb8329ad -- agentflow/tests/fixtures/explain agentflow/tests/fixtures/invariants .agentflow agentflow/views.py` prints nothing.
+- [x] **Step 6: Portability gate, ruff and `bin/agentflow validate` (`0 warnings`), then hand over.** Message: `Document connecting GitLab from the dashboard`
 
 ---
 
