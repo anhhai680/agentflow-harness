@@ -6,6 +6,7 @@ from them: only the parser's events are walked, and only the text of the top-lev
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 
@@ -18,6 +19,8 @@ _MAX_TEXT_CHARS = 256  # of one key or value of `overrides`
 _MAX_QUOTE_CHARS = 64
 _VALUE_STYLES = (None, "'", '"')  # plain and quoted
 _NULLS = ("", "~", "null", "Null", "NULL")
+# PyYAML (YAML 1.1) ends a line at these and pnpm's parser may not, so the two could read different overrides
+_ODD_BREAKS = re.compile(r"[\x85\u2028\u2029]|\r(?!\n)")
 
 
 class WorkspaceFileError(ValueError):
@@ -39,7 +42,10 @@ def read_overrides(data: bytes) -> dict[str, str]:
     if len(data) > MAX_BYTES:
         raise WorkspaceFileError(f"is larger than {MAX_BYTES} bytes")
     try:
-        return _walk(yaml.parse(data.decode("utf-8-sig"), Loader=yaml.SafeLoader))
+        text = data.decode("utf-8-sig")
+        if _ODD_BREAKS.search(text):
+            raise WorkspaceFileError("holds a line break that YAML parsers read differently")
+        return _walk(yaml.parse(text, Loader=yaml.SafeLoader))
     except UnicodeDecodeError:
         raise WorkspaceFileError("is not UTF-8 text") from None
     except RecursionError:

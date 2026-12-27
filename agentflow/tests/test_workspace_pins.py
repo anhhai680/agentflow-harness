@@ -102,6 +102,18 @@ def test_refused(data):
     assert refused.value.__suppress_context__ or refused.value.__context__ is None  # no traceback quotes the file
 
 
+@pytest.mark.parametrize("text", [
+    pytest.param(f'# c{{B}}note: |\n  overrides:\n    lodash: "npm:{SECRET}@1.0.0"\n', id="hidden overrides"),
+    pytest.param(f"# c{{B}}overrides:{{B}}  a: 1.0.0{{B}}note: |\n"
+                 f'  overrides:\n    a: 1.0.0\n    lodash: "npm:{SECRET}@1.0.0"\n', id="a copy of the base's"),
+])
+@pytest.mark.parametrize("break_", ["\x85", "\u2028", "\u2029", "\r"], ids=["NEL", "LS", "PS", "lone CR"])
+def test_a_line_break_the_parsers_disagree_on_is_refused(text, break_):
+    with pytest.raises(WorkspaceFileError) as refused:
+        read_overrides(text.replace("{B}", break_).encode())
+    assert SECRET not in str(refused.value)
+
+
 def test_the_limits_are_inclusive():
     assert read_overrides(padded(MAX_BYTES)) == {"a": "1.0.0"}
     assert read_overrides(nested(20).encode()) == {}

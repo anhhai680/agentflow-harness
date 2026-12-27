@@ -204,7 +204,8 @@ def problems(overrides: Mapping[str, str], resolutions: Mapping[str, object]) ->
 ```
 
 - **Limits.** At most 1 MiB, UTF-8, one document. The head file is read through `safeio`, without following a symlink; the
-  base file as a git blob, and a symlink blob is refused.
+  base file as a git blob, and a symlink blob is refused. A file holding U+0085, U+2028, U+2029 or a carriage return with
+  no line feed after it is refused, because the parsers disagree on them.
 - **Before anything is built,** a pass over `yaml.safe_load`'s own parse events refuses aliases, anchors, merge keys,
   explicit tags, duplicate keys in any mapping, and nesting deeper than 20.
 - **Shape.** The document is a mapping (an empty file has no overrides). `overrides` is absent or a mapping from strings to
