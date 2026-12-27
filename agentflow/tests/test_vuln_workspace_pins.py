@@ -193,6 +193,25 @@ def test_a_pack_without_resolutions_needs_nothing(flow_repo, gh_alerts, odd):
     assert pin_lane.pr_lines(flow_repo.cfg, run, event["tree"]) == [DIRECT_PIN]
 
 
+@pytest.mark.parametrize("value", ["npm:evil@1.0.0", "^4.17.21", "4.17.20", "git+https://example.com/x.git"])
+@pytest.mark.parametrize("base", [None, {"semver": "6.3.1"}, {"lodash": "4.17.19", "semver": "6.3.1"}],
+                         ids=["no file", "added", "changed"])
+def test_with_no_resolutions_a_targets_new_override_needs_the_target_version(flow_repo, gh_alerts, base, value):
+    run = npm_run(flow_repo, gh_alerts, files={"package.json": DIRECT, **({WS: workspace(base)} if base else {})})
+    redirect = workspace({**(base or {}), "lodash": value})
+    event = check(flow_repo, run, {"package-lock.json": lock("4.17.21"), WS: redirect})
+    assert (event["ok"], row(event)["status"]) == (False, "refused")
+    assert "not the target" in row(event)["reason"]
+
+
+def test_with_no_resolutions_an_exact_or_unchanged_target_override_passes(flow_repo, gh_alerts):
+    run = npm_run(flow_repo, gh_alerts, files={"package.json": DIRECT, WS: workspace(BASE)})
+    raised = check(flow_repo, run, {"package-lock.json": lock("4.17.21"), WS: workspace(FIXED)})
+    assert (raised["ok"], row(raised)["status"]) == (True, "ok")
+    commented = check(flow_repo, run, {WS: "# a note\n" + workspace(BASE)})
+    assert (commented["ok"], row(commented)["status"]) == (True, "ok")
+
+
 def test_a_major_leaves_other_overrides_to_the_reviewer(flow_repo, gh_alerts):
     run = npm_run(flow_repo, gh_alerts, files={WS: workspace(BASE)}, facts=MAJOR_FACTS)
     moved = {"lodash": "5.0.0", "semver": "7.0.0"}

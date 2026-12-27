@@ -177,7 +177,8 @@ def _base(repo: Path, sha: str, path: str) -> _Side | None:
 
 def _workspace_failure(workspace: Workspace, resolutions: Mapping[str, object], targets: Targets) -> Verdict | None:
     """The workspace file's part of `judge`: unreadable, removed, another package's override changed (left to the
-    reviewer in a folder with a major target), then an incomplete `resolutions`."""
+    reviewer in a folder with a major target), then a target's override at another version, then an incomplete
+    `resolutions`."""
     path, head, base, changed = workspace
     path = path[:_MAX_PATH_CHARS]
     if base is None:
@@ -191,5 +192,5 @@ def _workspace_failure(workspace: Workspace, resolutions: Mapping[str, object], 
     if base.overrides and not head.overrides:
         return Verdict(REFUSED, f"{path}: its overrides were removed")
     reason = "" if targets.major else foreign_change(head.overrides, base.overrides, targets.versions)
-    reason = reason or workspace_problem(resolutions, head.overrides, targets.versions)
+    reason = reason or workspace_problem(resolutions, head.overrides, targets.versions, base.overrides)
     return Verdict(REFUSED, reason) if reason else None

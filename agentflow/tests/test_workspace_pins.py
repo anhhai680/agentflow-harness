@@ -181,6 +181,7 @@ def test_a_targets_override_has_the_target_version_in_both_files(resolutions, he
 
 def test_a_targets_override_is_refused_when_the_triage_names_no_version():
     assert "no exact target version" in workspace_problem({"semver": ""}, {"semver": ""}, {"semver": ""})
+    assert "no exact target version" in workspace_problem({}, {"semver": "6.3.1"}, {"semver": ""})
 
 
 def test_a_complete_resolutions_passes():
@@ -189,7 +190,8 @@ def test_a_complete_resolutions_passes():
 
 
 def test_an_empty_resolutions_needs_nothing():
-    assert workspace_problem({}, {"semver": "6.0.0"}, {"semver": "6.3.1"}) == ""
+    held = {"semver": "6.0.0"}
+    assert workspace_problem({}, held, {"semver": "6.3.1"}, held) == ""
 
 
 # --------------------------------------------------------------------------- the rules of package.json

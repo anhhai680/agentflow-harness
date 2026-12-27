@@ -373,12 +373,14 @@ def override_problem(head_text: str | None, base_text: str | None, targets: Mapp
     return ""
 
 
-def workspace_problem(resolutions: Mapping[str, object], head: Mapping[str, str], targets: Mapping[str, str]) -> str:
-    """Why `resolutions` does not stand in for the workspace file's overrides (`head`), or "". An empty `resolutions`
-    stands in for nothing: pnpm then reads the workspace file."""
-    if not resolutions:
-        return ""
+def workspace_problem(resolutions: Mapping[str, object], head: Mapping[str, str], targets: Mapping[str, str],
+                      base: Mapping[str, str] = MappingProxyType({})) -> str:
+    """Why an override of the workspace file (`head`; `base` at the merge base) may not stand, or "". A target's override
+    is its exact target version, and `resolutions` then stands in for every override. An empty one stands in for nothing,
+    as pnpm reads the workspace file, so only the overrides the branch added or changed are judged."""
     for key, value in head.items():
+        if not resolutions and base.get(key) == value:
+            continue
         for package in (name for name in _names(key) if name in targets):
             override = f"pnpm-workspace.yaml: the override {repr(key)[:_MAX_QUOTE_CHARS]}"
             if not targets[package]:
@@ -386,6 +388,8 @@ def workspace_problem(resolutions: Mapping[str, object], head: Mapping[str, str]
             if value != targets[package]:  # `resolutions` is held to the same value below
                 return (f"{override} is {repr(value)[:_MAX_QUOTE_CHARS]}, "
                         f"not the target {repr(targets[package])[:_MAX_QUOTE_CHARS]}")
+    if not resolutions:
+        return ""
     found = problems(head, resolutions)
     if not found:
         return ""

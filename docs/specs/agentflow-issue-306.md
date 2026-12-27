@@ -176,7 +176,8 @@ runner also checks each **folder** that holds an npm target (direct dependencies
 - **A partial copy on the base is refused too** (D4). The reason names each missing key (the first 10, then a count), so the
   fix session can add them.
 - **A pack without `resolutions` needs nothing**, unless the pin itself is required. Then the fix writes `resolutions`, so
-  it must also copy the workspace's overrides.
+  it must also copy the workspace's overrides. The one rule that still holds without it: an override of a target that the
+  branch adds or changes in the workspace file is the exact target version (row 2), because pnpm applies it.
 - With npm, `overrides` alone never replaces `resolutions` where the pin is required.
 - A `pnpm-workspace.yaml` in a folder **above** still stops the run and is never read (issue-266 D7).
 
