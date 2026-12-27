@@ -104,7 +104,7 @@ def checks(conn: Connection, token: str, repos: Sequence[tuple[str, Path, Config
 | `ado git auth`, `az_cli` | Azure DevOps accepted your sign-in but git did not. Check that your account can read this repository, or let your git credential manager sign in, under Advanced. | – |
 | Anything else that isn't `ok` | Check your network, VPN and proxy, then press Connect again. | – |
 
-- [ ] **Step 1: Write the failing tests** in `test_connect_azure_checks.py`, with `FakeAdo` and `fake_az`:
+- [x] **Step 1: Write the failing tests** in `test_connect_azure_checks.py`, with `FakeAdo` and `fake_az`:
   - `test_each_failure_has_its_fix`: the table, row by row, exact text and action.
   - `test_a_sign_in_page_reads_as_a_bad_token` (Review Focus 1): `connectionData` answers 302, and in a second case 203 with HTML.
   - `test_another_tenant_names_the_tenant` (Review Focus 2).
@@ -115,10 +115,10 @@ def checks(conn: Connection, token: str, repos: Sequence[tuple[str, Path, Config
   - `test_the_repository_credential_helper_never_runs`: a `credential.helper` in `.git/config` that writes a marker file; no marker.
   - `test_a_refused_git_row_is_redacted`: neither the token nor its base64 is in the `Check`.
   - `test_an_untrusted_certificate_has_its_own_message`: `kind` is still `network`.
-- [ ] **Step 2: Run them.** Expected: FAIL, no module `connect_azure`.
-- [ ] **Step 3: Implement.** `wc -l agentflow/doctor.py` is lower than before.
-- [ ] **Step 4: Run** `PYTEST` on the new file, `test_ado_http.py`, `test_ado_auth.py`, `test_host_seams.py`, `test_switches.py` and `test_doctor.py -k "ado or azure or az"`, then ruff. An existing assertion may change only where it pins the certificate message. The "every module is reached" part of the gate passes from Task 2 on. Expected: PASS.
-- [ ] **Step 5: Commit** "Let the Azure DevOps checks run before a connection is saved".
+- [x] **Step 2: Run them.** Expected: FAIL, no module `connect_azure`.
+- [x] **Step 3: Implement.** `wc -l agentflow/doctor.py` is lower than before.
+- [x] **Step 4: Run** `PYTEST` on the new file, `test_ado_http.py`, `test_ado_auth.py`, `test_host_seams.py`, `test_switches.py` and `test_doctor.py -k "ado or azure or az"`, then ruff. An existing assertion may change only where it pins the certificate message. The "every module is reached" part of the gate passes from Task 2 on. Expected: PASS.
+- [x] **Step 5: Commit** "Let the Azure DevOps checks run before a connection is saved".
 
 ### Task 2: The adapter
 

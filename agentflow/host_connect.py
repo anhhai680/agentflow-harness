@@ -11,6 +11,7 @@ import urllib.parse
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
+from types import ModuleType
 
 from agentflow import (doctor, doctor_ghe, forge, ghe_auth, ghe_checks, integrations, integrations_run,
                        integrations_view, layers, token_store)
@@ -110,6 +111,13 @@ def _request(raw: bytes) -> tuple[dict, list[GheConnection]]:
 
 
 # --------------------------------------------------------------------------- the checks
+
+
+def _azure() -> ModuleType:
+    """Azure DevOps's checks, imported only for its own request (D24). `connect` takes no such request yet."""
+    from agentflow import connect_azure
+
+    return connect_azure
 
 
 def _row(organization: str, check: Check, action: str | None = None) -> dict:

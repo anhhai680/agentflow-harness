@@ -355,13 +355,23 @@ def _azure_env(url: str, remote: forge.Remote) -> dict[str, str]:
         return {}
     if conn is None or conn.git_auth != "pat":
         return {}
-    index = _next_index()
-    from agentflow import ado_auth, ado_http  # here: with Azure off, nothing of Azure DevOps loads
+    _next_index()  # a `GIT_CONFIG_COUNT` git would refuse stops here, before any token is read
+    from agentflow import ado_auth  # here: with Azure off, nothing of Azure DevOps loads
 
     try:
         token = ado_auth.token(conn)
     except ado_auth.AdoAuthError as exc:
         raise _git_error(ado_auth.stop_text(exc)) from exc  # an Azure CLI error carries its fix: what the person does next
+    return azure_header(conn, token)
+
+
+def azure_header(conn: integrations.Connection, token: str) -> dict[str, str]:
+    """The variables that give one `git` subprocess `token` for `conn`'s organization, after the runner's own
+    `GIT_CONFIG_*` entries. It reads no user file, so a connection that is not saved yet has one. Raises `GitError` for
+    a `GIT_CONFIG_COUNT` git itself would refuse."""
+    index = _next_index()
+    from agentflow import ado_auth, ado_http  # here: with Azure off, nothing of Azure DevOps loads
+
     env = ado_auth.git_env(conn, token, index)
     if ado_http._seam_port() is not None:  # the test seam: the header's scope is the seam's URL, as ado_http's is
         env[f"GIT_CONFIG_KEY_{index}"] = f"http.{ado_http.base_url(conn)}.extraheader"

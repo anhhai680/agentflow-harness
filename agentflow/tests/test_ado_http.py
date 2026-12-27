@@ -119,7 +119,7 @@ def test_an_untrusted_certificate_is_still_network(monkeypatch, raised):
     monkeypatch.setattr(host_http, "_opener", lambda direct: types.SimpleNamespace(open=fails))
     with pytest.raises(AdoError) as caught:
         ado_http.request(conn(), TOKEN, "GET", ["x"])
-    assert (caught.value.kind, str(caught.value)) == ("network", ado_http.MESSAGES["network"])
+    assert (caught.value.kind, str(caught.value)) == ("network", ado_http.TLS_MESSAGE)
 
 
 def test_the_azure_kinds_have_no_tls():
