@@ -296,8 +296,6 @@ def test_step_lifecycle(run):
     run.emit("phase_skipped", phase="design", reason="no ui")
     assert run.state["phases"]["design"] == {"status": "skipped", "round": 0, "start_sha": None,
                                              "approval_sha": None, "skip_reason": "no ui"}
-    run.emit("footer_mismatch", expected="plan", got="design")
-    assert run.state["footer_mismatches"] == [{"phase": "spec", "expected": "plan", "got": "design"}]
     run.emit("review_result", key="build/task-1/review", verdict="approve", findings=[])
     assert run.state["reviews"]["build/task-1/review"]["verdict"] == "approve"
     run.emit("pr_opened", url="https://example.test/pr/1")

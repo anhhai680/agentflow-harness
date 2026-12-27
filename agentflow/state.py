@@ -92,7 +92,6 @@ def initial_state() -> dict:
         "reviews": {},
         "effort_changes": [],
         "route": None,  # the last `route_profile`: the run's route profile (`route.py` reads it)
-        "footer_mismatches": [],
         "failure": None,
         "options": {},
         "waiting_queue": [],
@@ -951,11 +950,6 @@ def _on_runner_error(state: dict, ev: dict) -> None:
         state["failure"] = f"{ev.get('exception') or 'Error'}: {ev['error']}"
 
 
-def _on_footer_mismatch(state: dict, ev: dict) -> None:
-    phase = ev.get("phase") or state["phase"]
-    state["footer_mismatches"].append({"phase": phase, "expected": ev.get("expected"), "got": ev.get("got")})
-
-
 def _on_pr_opened(state: dict, ev: dict) -> None:
     state["pr_url"] = ev.get("url") or state["pr_url"]
 
@@ -1127,7 +1121,6 @@ HANDLERS: dict[str, Callable[[dict, dict], None]] = {
     "checkpoint_cleared": _on_checkpoint_cleared,
     "hitl_approved": _on_hitl_approved,
     "handoff_written": _on_handoff_written,
-    "footer_mismatch": _on_footer_mismatch,
     "permission_denied": _on_permission_denied,
     "progress_not_updated": _on_progress_not_updated,
     "checkpoint_reused": _on_checkpoint_reused,

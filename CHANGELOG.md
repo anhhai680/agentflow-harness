@@ -9,6 +9,9 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [3.118] - 2026-12-27
 
+### Removed
+
+- The "Footer mismatches" section of the PR body and the check of each agent's `Next:` line behind it, which reported correct routes as wrong (#301). Runs no longer write `skill_footer` or `footer_mismatch` events; old run logs still load.
 ### Added
 
 - Connect GitHub Enterprise with one form and one button (Your settings → Integrations → **Connect**): paste a repository address and a token. The token, organization, scopes and git sign-in are checked first, and nothing is saved when a check fails; otherwise the token is stored, the connection added and GitHub Enterprise turned on. Not yet tried against a real GitHub Enterprise Server.
