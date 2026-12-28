@@ -730,8 +730,13 @@ def _pipeline_gates(name: str, text: str, notes: list[str], gates: _Gates) -> No
             notes.append(f"{name}/{job_id}: skipped, {skip}")
 
 
-def _ci_gates(src: _Source, notes: list[str], gates: _Gates) -> None:
-    files = [n for n in src.ls(WORKFLOWS) if n.endswith((".yml", ".yaml"))]
+def _ci_gates(src: _Source, notes: list[str], gates: _Gates, *, gitlab: bool = False) -> None:
+    if gitlab:
+        from agentflow import detect_gitlab  # here: it imports this module
+        detect_gitlab.job_gates(src, notes, gates)
+        if gates.items or gates.audit:
+            return
+    files =[n for n in src.ls(WORKFLOWS) if n.endswith((".yml", ".yaml"))]
     for name in files:
         text = src.read(f"{WORKFLOWS}/{name}")
         if text is not None:
@@ -743,12 +748,12 @@ def _ci_gates(src: _Source, notes: list[str], gates: _Gates) -> None:
             _pipeline_gates(path, text, notes, gates)
 
 
-def ci_steps(repo: Path) -> tuple[list[tuple[str, str, str]], _Source]:
+def ci_steps(repo: Path, *, gitlab: bool = False) -> tuple[list[tuple[str, str, str]], _Source]:
     """Every CI step read at the base branch as `(name, command, folder)` and that branch's reader. The name
     is "" for a step with none, the command is as written without its installs, and the folder "" is the root."""
     src = _Source(repo, _base_ref(repo, default_branch(repo)[0], []), [])
     found = _Gates(set())
-    _ci_gates(src, src.notes, found)
+    _ci_gates(src, src.notes, found, gitlab=gitlab)
     return found.steps, src
 
 
@@ -920,11 +925,11 @@ def _docs(src: _Source, notes: list[str]) -> dict[str, str]:
 
 # --- the entry point ------------------------------------------------------------------------------------------------
 
-def detect(repo: Path, starter: str | None = None) -> Detected:
+def detect(repo: Path, starter: str | None = None, *, gitlab: bool = False) -> Detected:
     """Read `repo`'s base branch and propose its starter, gates, docs and skills.
 
     `starter` (a name from `layers.starter_names()`, else `ValueError`) overrides the one picked from the manifests.
-    Nothing here raises for a malformed file: it becomes a note."""
+    `gitlab` reads `.gitlab-ci.yml` first and proposes no audit gate. A malformed file becomes a note, never an error."""
     repo = Path(repo)
     if starter is not None:
         layers.starter_file(starter)  # raises LayerError, a ValueError, for a name the engine doesn't ship
@@ -936,7 +941,7 @@ def detect(repo: Path, starter: str | None = None) -> Detected:
     found = _Gates(set(overrides) | _setup_names(picked))
     source = "starter"
     standing: list[str] = []
-    _ci_gates(src, notes, found)
+    _ci_gates(src, notes, found, gitlab=gitlab)
     if found.items:
         source = "ci"
     else:
@@ -957,7 +962,9 @@ def detect(repo: Path, starter: str | None = None) -> Detected:
         stand = [*standing] if found.items else list(_starter_gates(picked))
         _with_workers(gates, _starter_gates(picked), stand, notes)
     probe = None
-    if found.audit is not None:
+    if found.audit is not None and gitlab:
+        notes.append("CI runs an audit step, but the vuln lane isn't available on GitLab, so no audit gate is proposed")
+    elif found.audit is not None:
         gates[AUDIT], probe = found.audit, AUDIT
         notes.extend(_audit_notes(found))
     gate_sets = _gate_sets([*standing, *found.items], {**_starter_gates(picked), **gates}, notes) if found.items else {}

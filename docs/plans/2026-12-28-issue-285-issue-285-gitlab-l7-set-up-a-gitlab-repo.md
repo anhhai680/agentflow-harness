@@ -118,7 +118,7 @@ def test_a_step_outside_the_phases_is_still_checked(tmp_path):
   - `detect.detect(repo, starter=None, *, gitlab: bool = False) -> Detected`
   - `detect.ci_steps(repo, *, gitlab: bool = False)`, returning what it returns today
 
-- [ ] **Step 1: Write the failing tests.** Import `make`, `ci`, `gate_runs` and `notes_text` from `test_detect` (list the fixture in `__all__`, as `test_vuln_init.py` does). Helper:
+- [x] **Step 1: Write the failing tests.** Import `make`, `ci`, `gate_runs` and `notes_text` from `test_detect` (list the fixture in `__all__`, as `test_vuln_init.py` does). Helper:
 
 ```python
 def read(make, text: str, files: dict[str, str] | None = None) -> Detected:
@@ -191,17 +191,17 @@ def test_only_the_one_file_is_read(make, monkeypatch):
 
   The two "too many" cases start with a good job, so the test proves D28: no gate at all. Every case must finish in seconds. A job whose `script:` holds a `!reference`, a number or a map gives `.gitlab-ci.yml/<job>: skipped, `, and the other jobs still give gates. A job with no `script:` is skipped in the same way.
 
-- [ ] **Step 2: Run them.** Run tests: `agentflow/tests/test_detect_gitlab.py`. Expected: FAIL, `detect() got an unexpected keyword argument 'gitlab'`.
-- [ ] **Step 3: Implement `detect_gitlab.py`.** Private helpers are free; these points are not:
+- [x] **Step 2: Run them.** Run tests: `agentflow/tests/test_detect_gitlab.py`. Expected: FAIL, `detect() got an unexpected keyword argument 'gitlab'`.
+- [x] **Step 3: Implement `detect_gitlab.py`.** Private helpers are free; these points are not:
   - The loader is a subclass of `yaml.SafeLoader`. `!reference` constructs an inert marker object that is no str, list or dict. `construct_document` raises `yaml.constructor.ConstructorError` when `layers._merged_entries(node) > layers.MAX_EXPANDED_NODES`, before anything is built. Never register the constructor on `yaml.SafeLoader` itself. (Tried on PyYAML 6.0.3: every bomb above ends this way or in `RecursionError`, all in `UNPARSABLE`.)
   - Flatten each `script:` with an explicit stack and one node count for the whole file, so nesting can't recurse. Hidden jobs aren't walked. Count jobs and nodes over all jobs before the first `gates.add`.
   - Each command goes through `_step_gate(label, {"run": command}, env, "bash", None)`, with `env` empty until Task 3. A `_Skip` there becomes `.gitlab-ci.yml/<job>/<n>: skipped, <reason>` (n from 1), as for a workflow step.
   - Collect all of a job's results first, then name them (P1) and call `gates.add`. Audit scanners and commands that are no check don't count towards "several".
   - `str(key)` is the job's name.
-- [ ] **Step 4: Change `detect.py`** as P2 says: the lazy import and early return in `_ci_gates`, the flag through `ci_steps` and `detect`, and one constant note instead of `_audit_notes` when `gitlab` is set. Check `wc -l agentflow/detect.py` ≤ 1000; if it is more, move `_docs` and `_spec_file` to a new module in this task.
-- [ ] **Step 5: Run them again.** Run tests: `agentflow/tests/test_detect_gitlab.py agentflow/tests/test_detect.py`. Expected: PASS.
-- [ ] **Step 6: Security check** with the `security-and-hardening` skill: only `FILE` is read, nothing is run, every loop over file content has a limit, and no text from `include:` reaches a note.
-- [ ] **Step 7: Gate and lint.** Commit message: `Read gates from .gitlab-ci.yml when the repository is on GitLab`
+- [x] **Step 4: Change `detect.py`** as P2 says: the lazy import and early return in `_ci_gates`, the flag through `ci_steps` and `detect`, and one constant note instead of `_audit_notes` when `gitlab` is set. Check `wc -l agentflow/detect.py` ≤ 1000; if it is more, move `_docs` and `_spec_file` to a new module in this task.
+- [x] **Step 5: Run them again.** Run tests: `agentflow/tests/test_detect_gitlab.py agentflow/tests/test_detect.py`. Expected: PASS.
+- [x] **Step 6: Security check** with the `security-and-hardening` skill: only `FILE` is read, nothing is run, every loop over file content has a limit, and no text from `include:` reaches a note.
+- [x] **Step 7: Gate and lint.** Commit message: `Read gates from .gitlab-ci.yml when the repository is on GitLab`
 
 ---
 
