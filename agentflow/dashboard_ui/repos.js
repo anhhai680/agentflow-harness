@@ -35,7 +35,7 @@ function routeRepo(view, hashRepo, current, stored) {
 
 // The hosts the user file switches on, as `/api/info` last said (`integrations`). Until it answers both are on, so a page
 // that cannot read it hides nothing. A host that is off hides its parts: a GitHub link becomes text, and so on.
-const hostSwitches = { github: true, azure_devops: true, github_enterprise: true };
+const hostSwitches = { github: true, azure_devops: true, github_enterprise: true, gitlab: true, gitlab_enterprise: true };
 
 function setHostSwitches(info) {
   const on = info && info.integrations;
@@ -52,12 +52,17 @@ function parkedBadge(line) {
   if (line.startsWith("GitHub Enterprise is on")) return "needs a GitHub Enterprise connection";
   if (line.includes("GitHub (off)")) return "needs GitHub (off)";
   if (line.startsWith("Azure DevOps is on")) return "needs an Azure DevOps connection";
+  if (line.includes("GitLab (off)")) return "needs GitLab (off)";
+  if (line.includes("GitLab Enterprise (off)")) return "needs GitLab Enterprise (off)";
+  if (line.startsWith("GitLab is on")) return "needs a GitLab connection";
+  if (line.startsWith("GitLab Enterprise is on")) return "needs a GitLab Enterprise connection";
   return "parked";
 }
 
-// The GitHub Enterprise or Azure DevOps repository a parked line is about is connected with the form (connect_form.js).
+// The GitHub Enterprise, Azure DevOps or GitLab repository a parked line is about is connected with the form
+// (connect_form.js).
 const connectsByForm = (line) => typeof connectRepo === "function" && typeof line === "string"
-  && ["GitHub Enterprise", "Azure DevOps"].some((host) => line.includes(host + " (off)") || line.startsWith(host + " is on"));
+  && ["GitHub Enterprise", "Azure DevOps", "GitLab", "GitLab Enterprise"].some((host) => line.includes(host + " (off)") || line.startsWith(host + " is on"));
 
 // Where a parked line that names Your settings → Integrations is fixed: that page, with no search or filter carried
 // over. null for any other line, and in a node test that loads no Settings page.
@@ -82,6 +87,16 @@ function hostBadges(hosts) {
 }
 
 const hostBadgeNodes = (hosts) => hostBadges(hosts).map((text) => el("span", { class: "badge host", text }));
+
+// The words for a repository's forge: both GitLab kinds call a pull request a merge request.
+const prWords = (forge) => (forge === "gitlab" || forge === "gitlab_enterprise"
+  ? { short: "MR", long: "merge request" } : { short: "PR", long: "pull request" });
+
+// Those of the repository the page shows, from the hosts `/api/info` last gave (`ui.hosts`).
+const pageWords = () => prWords(typeof ui !== "undefined" && ui && ui.hosts ? ui.hosts.forge : null);
+
+// What Mark done calls the draft it opens: "PR", or "merge request" written out.
+const draftWord = () => { const words = pageWords(); return words.short === "MR" ? words.long : words.short; };
 
 // The dropdown's rows, as data: the live, broken and missing repositories in the server's order, then the ones not set
 // up. `preferred` marks the user's saved default; `parked` is the badge text of a repository that needs a host that is off;

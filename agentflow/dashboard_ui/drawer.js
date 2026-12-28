@@ -36,7 +36,7 @@ async function loadPeek(runId) {
   if (ui.peek !== runId) return;
   const facts = detail.facts;
   const rows = [["status", detail.status], ["work", workLabel(detail.lane)], ["phase", facts.phase], ["step", facts.step],
-    ["branch", facts.branch], ["pull request", facts.pr_url], ["spend", money(facts.spend_usd) + limits(facts.soft_budget_usd, facts.budget_usd)],
+    ["branch", facts.branch], [pageWords().long, facts.pr_url], ["spend", money(facts.spend_usd) + limits(facts.soft_budget_usd, facts.budget_usd)],
     ["refine", facts.refine ? "round " + facts.refine.round + ": " + facts.refine.note : ""], ["failure", facts.failure]]
     .filter(([, v]) => v).map(([k, v]) => [k, String(v)]);
   const asked = decisionData(detail);

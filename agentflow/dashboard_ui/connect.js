@@ -24,16 +24,9 @@ function isSetupRow(row) {
 // The rows the page can read; `[]` for a reply without a `setup` list.
 const setupRows = (data) => (setupOf(data) || []).filter(isSetupRow);
 
-// Whether the row has a Connect button (connect_form.js): GitHub Enterprise, Azure DevOps, and a host whose kind nothing
-// says for sure. An Azure Boards repository whose pack names no project (`""`) has none.
-const connectable = (row) => row.state === "unknown_host" || row.kind === "github_enterprise"
-  || (row.kind === "azure_devops" && row.project !== "");
-
-// What a row says where there is nothing to press.
-function setupHint(row) {
-  if (row.kind === "azure_devops") return SETUP_NO_PROJECT;
-  return "GitLab: set " + row.kind + ".enabled and " + row.kind + ".connections in your user config";
-}
+// Whether the row has a Connect button (connect_form.js). Every host can be connected: only an Azure Boards repository
+// whose pack names no project (`""`) has none, and says SETUP_NO_PROJECT instead.
+const connectable = (row) => row.state === "unknown_host" || row.kind !== "azure_devops" || row.project !== "";
 
 function setupState(row) {
   if (row.state === "off") return SETUP_LABELS[row.kind] + " is off";
@@ -51,7 +44,7 @@ function setupRowNode(row) {
     el("div", {}, el("div", { class: "lbl", text: name }), project ? el("div", { class: "help", text: project }) : null,
       el("div", { class: "help", text: n + (n === 1 ? " repository: " : " repositories: ") + row.repos.join(", ") })),
     el("div", { class: "ctl" }, el("div", { class: row.state === "unknown_host" ? "st-warn" : null, text: setupState(row) }),
-      action ? null : el("div", { class: "help", text: setupHint(row) })),
+      action ? null : el("div", { class: "help", text: SETUP_NO_PROJECT })),
     el("div", { class: "side" }, action));
 }
 
@@ -77,7 +70,9 @@ function setupNode(data) {
 const GHE_PATH = "/api/user-config/ghe/";
 const AZURE_PATH = "/api/user-config/azure/";
 const GHE_CONN_KEY = keyId(["github_enterprise", "connections"]);
-const GHE_LAST_TEXT = "Turn GitHub Enterprise off first, or add another connection.";  // the server's refusal of the last connection
+// The server's refusals of removing the last connection of a host that is on.
+const LAST_TEXTS = ["GitHub Enterprise", "GitLab", "GitLab Enterprise"]
+  .map((host) => "Turn " + host + " off first, or add another connection.");
 const CONN_BROKEN = "agentflow can't read this: edit your user file by hand.";
 const CONN_NO_KEYCHAIN = "agentflow has no keychain on this computer; press Replace token and keep it in a file.";
 const GHE_KEPT = { keychain: "in the keychain", file: "in an owner-only file" };
@@ -216,7 +211,7 @@ function confirmRemove(name, path, which, forget) {
     try {
       answer = await api(path, { base_sha256: userSettings.data.sha256, ...which, confirm: true }, null);
     } catch (err) {
-      if (err.status === 409 && err.message !== GHE_LAST_TEXT) { $("dlg").close(); conflictDialog("you", err.message); return false; }
+      if (err.status === 409 && !LAST_TEXTS.includes(err.message)) { $("dlg").close(); conflictDialog("you", err.message); return false; }
       toast("Not removed: " + err.message);
       return false;
     }
@@ -316,4 +311,19 @@ function azureLinesInput(field, id) {
   const rows = (Array.isArray(value) ? value : []).map((rec, index) =>
     azureRow(rec, index, rec ? azureStatusFor(userSettings.data, index, rec.url) : null, !!field.readonly));
   return connectionLines(field, id, value, rows);
+}
+
+// ------------------------------------------------------------------ the page after a connect
+
+// After a connect: the page and the repositories are read again. An unsaved edit of what Connect wrote is dropped first,
+// because saving it would take the new connection out of the file.
+async function refreshAfterConnect(kind) {
+  for (const key of connectKeys(kind)) userSettings.edits.delete(key);
+  ui.workflow = null;
+  await rereadUserSettings();
+  await loadRepos();
+  if (ui.view === "settings") renderSettingsPage();
+  loadInfo();
+  boardRefresh();
+  if (ui.view === "settings" && !settings.edits.size && !settings.yamlDirty) showRepoSettings();
 }

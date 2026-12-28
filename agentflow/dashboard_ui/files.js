@@ -123,7 +123,7 @@ const note = (key, text) => entry(key, text, (t) => el("p", { class: "muted art-
 
 function listNode(d) {
   return el("div", { class: "files-list" }, d.groups.map((g) => el("div", { class: "files-group" },
-    el("h3", { class: "files-group-name", text: g.group }),
+    el("h3", { class: "files-group-name", text: g.group === "pull request" ? pageWords().long : g.group }),
     el("ul", { class: "files-names" }, g.files.map((f) => el("li", {},
       el("a", { href: routeHash({ view: "run", run: d.runId, tab: FILES_TAB, sub: f.name }), text: f.name, "aria-current": f.name === d.name ? "page" : null }),
       el("span", { class: "muted", text: " " + fileSize(f.size) })))))));

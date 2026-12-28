@@ -447,7 +447,7 @@ def test_every_reply_value_is_text():
               data=data(row(), row("", mark)), answers=[failed(reply)])
     said, ok = got
     assert ok and f"Leave out {mark}" in said
-    for name in ("connect.js", "connect_form.js"):
+    for name in ("connect.js", "connect_form.js", "connect_gitlab.js"):
         text = (ENGINE / "dashboard_ui" / name).read_text()
         for banned in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function"):
             assert banned not in text, (name, banned)

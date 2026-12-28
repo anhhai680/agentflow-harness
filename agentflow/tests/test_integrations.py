@@ -118,15 +118,16 @@ def test_gitlab_verdict(kind):
     assert hub_on(pair, Switches(True, True, True, True, True)) is False
 
 
-def test_the_gitlab_pair_and_connection_texts_are_the_spec_texts():
+def test_the_gitlab_pair_text_is_the_spec_text():
     assert PAIR_GITLAB == ("a GitLab forge and tracker go only with each other; for a repository on GitLab, leave "
                            "forge.host and tracker.kind at auto or set both to the same GitLab host")
-    assert NO_GITLAB_CONNECTION_LINE == {
-        "gitlab": ("GitLab is on, but no connection matches this repository. Add one under gitlab.connections in your "
-                   "user config."),
-        "gitlab_enterprise": ("GitLab Enterprise is on, but no connection matches this repository. Add one under "
-                              "gitlab_enterprise.connections in your user config."),
-    }
+
+
+@pytest.mark.parametrize("kind, name", [("gitlab", "GitLab"), ("gitlab_enterprise", "GitLab Enterprise")])
+def test_the_gitlab_lines_point_at_the_settings(kind, name):
+    assert PARKED_LINE[kind] == f"This repository uses {name} (off). Turn it on in Your settings → Integrations."
+    assert NO_GITLAB_CONNECTION_LINE[kind] == (
+        f"{name} is on, but no connection matches this repository. Add one in Your settings → Integrations.")
 
 
 @pytest.mark.parametrize(
@@ -165,9 +166,8 @@ def test_lines_are_the_spec_texts():
         "github": "This repository uses GitHub (off). Turn it on in Your settings → Integrations.",
         "azure_devops": "This repository uses Azure DevOps (off). Turn it on in Your settings → Integrations.",
         "github_enterprise": "This repository uses GitHub Enterprise (off). Turn it on in Your settings → Integrations.",
-        "gitlab": "This repository uses GitLab (off). Set gitlab.enabled: true in your user config.",
-        "gitlab_enterprise": ("This repository uses GitLab Enterprise (off). Set gitlab_enterprise.enabled: true in "
-                              "your user config."),
+        "gitlab": "This repository uses GitLab (off). Turn it on in Your settings → Integrations.",
+        "gitlab_enterprise": "This repository uses GitLab Enterprise (off). Turn it on in Your settings → Integrations.",
     }
     assert NO_CONNECTION_LINE == (
         "Azure DevOps is on, but no connection matches this repository. Add one in Your settings → Integrations."

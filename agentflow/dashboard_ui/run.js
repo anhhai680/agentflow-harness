@@ -171,8 +171,9 @@ const ACTION_BUTTONS = {
   done: { label: "Mark done", run: (detail) => {
     const card = ((ui.board && ui.board.cards) || []).find((c) => c.run_id === detail.run_id);
     const skips = card && card.ready ? card.ready.skips : [];
-    const warning = skips.length ? " These phases will not run: " + skips.join(", ") + ". The PR says so." : "";
-    dialog("Mark done", [el("p", { text: "Mark " + detail.label + " done and open a draft PR?" + warning })], () => act(detail.run_id, "done"), "Mark done");
+    const draft = draftWord();
+    const warning = skips.length ? " These phases will not run: " + skips.join(", ") + ". The " + draft + " says so." : "";
+    dialog("Mark done", [el("p", { text: "Mark " + detail.label + " done and open a draft " + draft + "?" + warning })], () => act(detail.run_id, "done"), "Mark done");
   } },
   pause: { label: "Pause", run: (detail) => act(detail.run_id, "pause") },
   retry: { label: "Retry failed step", run: (detail) => act(detail.run_id, "retry") },
@@ -243,11 +244,12 @@ function worktreeNote(removed, kept) {
   return kept ? "worktree kept: " + kept.reason : "";
 }
 
-// A run's pull request: a link, or with GitHub off (`hostSwitches`, from `/api/info`) only its URL as text, so nothing on
-// the page sends you to a host this machine does not use.
-function runPrNode(url) {
-  if (hostSwitches.github) return el("a", { href: url, target: "_blank", rel: "noopener noreferrer", text: "PR ↗" });
-  return el("span", { text: "PR " + url });
+// A run's pull request: a link to `pr_link`, which the server sends only for a URL on the repository's own host while
+// that host is on; otherwise the stored URL as text.
+function runPrNode(link, url) {
+  const short = pageWords().short;
+  if (link) return el("a", { href: link, target: "_blank", rel: "noopener noreferrer", text: short + " ↗" });
+  return el("span", { text: short + " " + url });
 }
 
 function runHeadNodes(detail) {
@@ -263,7 +265,7 @@ function runHeadNodes(detail) {
       el("span", { class: "badge " + (STATUS_CLASS[detail.status] || "muted"), text: String(detail.status).replace("_", " ") }),
       hostBadgeNodes(ui.hosts)),
     el("div", { class: "muted run-facts" }, facts,
-      f.pr_link ? [" · ", runPrNode(f.pr_link)] : null),
+      f.pr_link || f.pr_url ? [" · ", runPrNode(f.pr_link, f.pr_url)] : null),
   ];
 }
 

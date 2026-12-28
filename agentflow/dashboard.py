@@ -98,8 +98,8 @@ Routes:
   or the stored token, `token` stores a pasted PAT only after the probes pass, and `remove` takes the connection out of
   the user file through the same save as above (409 on a stale hash, nothing forgotten) and then forgets its token.
   No answer or log line holds a token, its length or a prefix, and a request body is never logged.
-- `POST /api/user-config/ghe/test|token|remove` (github-enterprise-e4 C11; `integrations_view`): as Azure's, per
-  `hostname` and `organization`, switch on or off. `test` when off needs a pasted token; `remove` when on keeps the last.
+- `POST /api/user-config/ghe/test|token|remove` (C11) and `gitlab/test|remove` (issue-284; `gitlab_view`): as Azure's,
+  per connection. `ghe/test` when off needs a pasted token, `gitlab/test` is then 409; `remove` when on keeps the last.
 - `POST /api/user-config/connect` (`host_connect`): check with a pasted token; store it and save only if all pass.
 - `GET /api/repos`: every repository the server holds (`repo_context.repos_view`, from one snapshot: its id, name,
   state, counts and load error, `parked` (the line that says why a run cannot start, or null) and `hosts` (its forge
@@ -213,7 +213,7 @@ UI_DIR = Path(__file__).resolve().with_name("dashboard_ui")
 # in load order: core.js first (the token, `$`, `el`, `api`), main.js last (the boot)
 UI_SCRIPTS = ("core.js", "repos.js", "dialogs.js", "markdown.js", "board.js", "drawer.js", "run.js", "artifact.js", "plan.js", "files.js",
               "sessions.js", "inbox.js", "activity.js", "workflow.js", "agents.js", "tokens.js", "metrics.js", "lessons.js", "graph_map.js", "graph.js", "folder_picker.js", "settings.js",
-              "user_settings.js", "connect_form.js", "connect.js", "settings_rows.js", "settings_page.js", "main.js")
+              "user_settings.js", "connect_form.js", "connect_gitlab.js", "connect.js", "settings_rows.js", "settings_page.js", "main.js")
 UI_ROUTE = re.compile(r"^/ui/([a-z_]+\.js)$")
 MAX_BODY = 64 * 1024
 DEFAULT_DONE_SHOWN = 10  # how many Done cards the Board draws before "Show all"
@@ -238,14 +238,14 @@ BACKLOG_ROUTES = ("/api/backlog","/api/backlog/start", "/api/backlog/remove", "/
 FILE_OPS = {"add": ("item",), "edit": ("id", "fields"), "move": ("id", "direction"), "add_issue": ("number",)}  # each op's keys, with sha256
 CONFIG_ROUTES = ("/api/config/preview", "/api/config/save")
 CONFIG_MAX_BODY = config_edit.MAX_TEXT + 64 * 1024  # the YAML tab sends the whole file
+GHE_ROUTES = ("/api/user-config/connect", "/api/user-config/ghe/test", "/api/user-config/ghe/token",  # POST only, and
+              "/api/user-config/ghe/remove", "/api/user-config/gitlab/test", "/api/user-config/gitlab/remove")  # on or off
 USER_ROUTES = ("/api/user-config", "/api/user-config/preview", "/api/user-config/save",  # Your settings: no repository
-               "/api/user-config/default", "/api/user-config/folders", "/api/user-config/connect",
-               "/api/user-config/azure/test", "/api/user-config/azure/token", "/api/user-config/azure/remove",
-               "/api/user-config/ghe/test", "/api/user-config/ghe/token", "/api/user-config/ghe/remove")
+               "/api/user-config/default", "/api/user-config/folders", *GHE_ROUTES,
+               "/api/user-config/azure/test", "/api/user-config/azure/token", "/api/user-config/azure/remove")
 USER_FOLDERS = "/api/user-config/folders"  # GET only: the folder picker's listing of the home folder
 AZURE_ROUTES = ("/api/user-config/azure/test", "/api/user-config/azure/token",
                 "/api/user-config/azure/remove")  # POST only, and 404 with Azure DevOps off (the switch is read per request)
-GHE_ROUTES = ("/api/user-config/connect", *USER_ROUTES[-3:])  # POST only, switch on or off (it is read per request)
 RESTART_KEYS = ("dashboard.port",)  # a user-file key the running server reads only at start-up
 # the user-file keys that change which repositories the workspace holds: a save of one rescans, or needs a restart
 WORKSPACE_LIST_KEYS = frozenset(f"workspace.{k}" for k in layers.WORKSPACE_SCAN)
@@ -1158,15 +1158,13 @@ class _Handler(BaseHTTPRequestHandler):
             refresh, shown = info_numbers(settings)
             graph = (graph_view.info(ctx.repo, ctx.cfg) if ctx is not None and ctx.cfg is not None
                      else {"enabled": False, "repos": False})
-            on = live_switches()
             self._json(200, {"name": "agentflow-harness", "version": pack.ENGINE_VERSION,
                              "board_refresh_s": self.server.battery.scaled(refresh), "done_shown": shown,
                              "inbox_legacy": isinstance(settings, dict) and settings.get("inbox_legacy") is True,
                              "graph": graph,
                              "hosts": ({"forge": ctx.cfg.hosts.forge, "tracker": ctx.cfg.hosts.tracker}
                                        if ctx is not None and ctx.cfg is not None else None),
-                             "integrations": {"github": on.github, "azure_devops": on.azure_devops,
-                                              "github_enterprise": on.github_enterprise}})
+                             "integrations": integrations_view.info(live_switches())})
         elif path == "/api/graph":  # a blank value counts, so the shared parse is not used
             status, body = graph_view.diagram(self._ctx.repo, self._ctx.cfg,
                                               parse_qs(urlsplit(self.path).query, keep_blank_values=True))
@@ -1509,20 +1507,14 @@ class _Handler(BaseHTTPRequestHandler):
             lambda base, changes: self._user_save_answer("/api/user-config/save", base, changes)))
 
     def _ghe_post(self, path: str) -> None:
-        """`connect` (`host_connect`) and the three GitHub Enterprise routes (`integrations_view.ghe_post`), switch on
-        or off. The body is at most `integrations_view.BODY_MAX` bytes, is never logged, and no answer holds a token."""
+        """`connect` and the GitHub Enterprise and GitLab routes (`integrations_view.host_post`), switch on or off. The
+        body is at most `integrations_view.BODY_MAX` bytes, is never logged, and no answer holds a token."""
         raw = self._raw_body(integrations_view.BODY_MAX)
         if raw is None:
             return
-        route = path.rsplit("/", 1)[-1]
         preview, save = [lambda base, changes, to=to: self._user_save_answer(to, base, changes) for to in USER_ROUTES[1:3]]
-        if route != "connect":
-            self._json(*integrations_view.ghe_post(route, raw, live_switches().github_enterprise, save))
-            return
-        from agentflow import host_connect
-
         repos = [(ctx.name, ctx.repo, ctx.cfg) for ctx in self.server.live_contexts(self._snap)]
-        self._json(*host_connect.connect(raw, preview, save, repos))
+        self._json(*integrations_view.host_post(path, raw, live_switches(), repos, preview, save))
 
     def _raw_body(self, limit: int) -> bytes | None:
         """The request's body bytes (JSON, at most `limit`), or None after answering the error. A body past `limit` is

@@ -71,16 +71,11 @@ def buttons(node) -> list[dict]:
     return [n["p"] for n in elements(node) if n["tag"] == "button"]
 
 
-def test_a_gitlab_row_says_what_to_set():
-    for kind in ("gitlab", "gitlab_enterprise"):
-        node = draw(reply(row(kind, "off")))
-        assert f"GitLab: set {kind}.enabled and {kind}.connections in your user config" in texts(node)
-        assert anchors(node) == [] and buttons(node) == [], kind
-
-
-def test_connect_is_offered_for_github_enterprise_azure_devops_and_an_unknown_kind():
+def test_connect_is_offered_for_every_host():
     for entry in (row(), row(state="no_connection"), row(state="unknown_host"),
                   row("azure_devops", "off"), row("azure_devops", "no_connection"),
+                  row("gitlab", "off"), row("gitlab", "no_connection"),
+                  row("gitlab_enterprise", "off"), row("gitlab_enterprise", "no_connection"),
                   row("gitlab_enterprise", "unknown_host"), row(None, "unknown_host")):
         node = draw(reply(entry))
         assert [(b["text"], b["aria-label"], b["class"]) for b in buttons(node)] == \
@@ -182,17 +177,19 @@ def test_a_board_refresh_keeps_the_banner_link():
     got = js(PAGE, BOX + """showParkedNote(args.a); const link = box.c[box.c.length - 1];
       showParkedNote(args.a); const same = box.c[box.c.length - 1] === link;
       ui.repo = 'r2'; showParkedNote(args.a); const moved = box.c[box.c.length - 1].p.href;
-      showParkedNote(args.b); const gitlab = [box.textContent, box.c.filter((k) => k.tag === 'a').length];
-      [drawn, same, moved, gitlab]""", {"a": LINK_LINE, "b": integrations.PARKED_LINE["gitlab"]})
-    assert got == [1, True, "#/repo/r2/settings/you/integrations", [integrations.PARKED_LINE["gitlab"], 0]]
+      showParkedNote(args.b); const plain = [box.textContent, box.c.filter((k) => k.tag === 'a').length];
+      [drawn, same, moved, plain]""", {"a": LINK_LINE, "b": "a line with no settings page"})
+    assert got == [1, True, "#/repo/r2/settings/you/integrations", ["a line with no settings page", 0]]
 
 
-def test_a_gitlab_banner_has_no_link():
+def test_a_gitlab_banner_links_to_integrations():
     lines = [integrations.PARKED_LINE[k] for k in ("gitlab", "gitlab_enterprise")]
     lines += list(integrations.NO_GITLAB_CONNECTION_LINE.values())
     for line in lines:
-        banner = js(PAGE, "parkedNote(args)", line)
-        assert banner["p"]["text"] == line and anchors(banner) == [], line
+        banner = js(PAGE, "var connectRepo = () => {}; parkedNote(args)", line)  # PAGE loads no connect_form.js
+        assert banner["p"]["text"] == line, line
+        assert [(a["href"], a["text"]) for a in anchors(banner)] == [
+            ("#/settings/you/integrations", "Connect")], line
 
 
 PICK = """var picked = []; pickFromList = (id) => picked.push(id);
@@ -209,4 +206,17 @@ def test_the_picker_badge_does_not_pick_the_repository():
     view = {"repos": [{"id": "a", "name": "a", "state": "live", "parked": LINK_LINE}]}
     assert js(PAGE, PICK, view) == ["#/settings/you/integrations", [], 1, "needs GitHub Enterprise (off)"]
     gitlab = {"repos": [{"id": "a", "name": "a", "state": "live", "parked": integrations.PARKED_LINE["gitlab"]}]}
-    assert js(PAGE, PICK, gitlab) == ["", ["a"], 0, "parked"]
+    assert js(PAGE, PICK, gitlab) == ["#/settings/you/integrations", [], 1, "needs GitLab (off)"]
+
+
+def test_a_connections_field_draws_the_lines_of_its_own_host():
+    entries = {"github_enterprise": {"hostname": "ghe.contoso.com", "organization": "fabrikam", "token": "file"},
+               "azure_devops": {"url": "written-by-hand", "token": "file"},
+               "gitlab": {"path": "fabrikam/team", "token": "file"},
+               "gitlab_enterprise": {"hostname": "git.contoso.com", "path": "tools", "token": "file"}}
+    fields = [{"key": [kind, "connections"], "kind": "records", "target": "user", "value": [entry], "present": True}
+              for kind, entry in entries.items()]
+    got = js(PAGE[:-4] + ["connect_gitlab.js", "connect.js"],
+             "args.map((f) => texts(fieldInput(f, 'f', userSettings, 'a'))[0])", fields)
+    assert got == ["ghe.contoso.com / fabrikam", "written-by-hand", "gitlab.com / fabrikam/team",
+                   "git.contoso.com / tools"]

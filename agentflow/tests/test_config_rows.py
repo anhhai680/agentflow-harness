@@ -113,20 +113,24 @@ def test_no_personal_value_or_comment_is_sent(tmp_cfg):
     repo = config_edit.form_fields(tmp_cfg(lambda d: d.get("hitl", {}).pop("notify", None)))
     mine = config_edit.user_form_fields()
     assert repo["load_error"] is None and mine["error"] is None
-    for data in (repo, mine):
-        assert "SENTINEL" not in json.dumps(data)
+    assert "SENTINEL" not in json.dumps(repo)
+    # Your settings draws your own connection lists, as for the other hosts; no comment or hidden value goes with them
+    listed = _fields(mine)[("gitlab", "connections")]["value"]
+    assert listed == [{"hostname": "SENTINEL-gitlab.example", "token": "env:SENTINEL_GL"}]
+    for hidden in ("SENTINEL_C", "SENTINEL_NOTIFY", "SENTINEL_GH"):
+        assert hidden not in json.dumps(mine)
     assert _fields(repo)[("hitl", "remind_after_h")]["value"] == 7  # the user file was read
     on_repo, on_mine = _rows(repo), _rows(mine)
+    assert ("gitlab", "connections") not in on_repo
     for key, rows, present in [(("hitl", "notify"), on_repo, False),  # this pack does not state it
-                               (("hitl", "notify"), on_mine, True), (("github", "token"), on_mine, True),
-                               (("gitlab", "connections"), on_mine, True)]:
+                               (("hitl", "notify"), on_mine, True), (("github", "token"), on_mine, True)]:
         row = rows[key][1]
         assert (row["state"], row["source"], row["change"]) == ("hidden", "user", "user")
         assert row["present"] is present
         assert row["value"] is None and row["block"] is None and row["entries"] is None
     assert on_repo[("hitl", "notify")][0] == "Human in the loop"
     assert on_mine[("hitl", "notify")][0] == "Reminders"
-    assert on_mine[("gitlab", "enabled")][1]["state"] == "unset"
+    assert _fields(mine)[("gitlab", "enabled")]["present"] is False
 
 
 def test_a_hidden_row_is_present_when_the_pack_also_states_it(tmp_cfg):

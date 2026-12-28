@@ -11,6 +11,15 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ### Added
 
+- Connect GitLab, gitlab.com or self-managed, with the same form and button (Your settings → Integrations → **Connect**): one token for one or more group or project paths, checked before anything is saved, and each saved connection's line has Check again, Replace token and Remove. Not yet tried against a real GitLab account.
+
+### Changed
+
+- A parked GitLab repository's line points at Your settings → Integrations instead of a config key, and pages for a GitLab repository say "merge request" (or "MR").
+
+### Fixed
+
+- An Azure DevOps pull request is a link on a run's page while GitHub is off.
 - `vuln.major_path` (`by_risk`, the default, or `full`): which major bumps of the vuln lane take the plan, the plan approval and the branch review. `triage.md` and the approval page name the path and why.
 - `gates.<name>.needs`: a gate that runs also runs the gates it needs, and theirs, before it. A needed gate whose last run is a reusable pass is not run again.
 - `gate_sets.lockfiles`: frozen installs that the vuln lane runs when a file matching a member's `inputs` changed, so a manifest and a lockfile that disagree are found before CI.

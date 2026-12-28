@@ -148,33 +148,45 @@ def _azure_served(repos: Iterable[tuple[str, Path, Config | None]]) -> dict[int,
     return {index: sorted(names) for index, names in served.items()}
 
 
-def pinned_elsewhere(cfg: Config) -> bool:
-    """True when the merged `forge.host` names another host than GitHub Enterprise, so no connection of it serves the
+def pinned_elsewhere(cfg: Config, kind: str = integrations.GHE) -> bool:
+    """True when the merged `forge.host` names another host than `kind`, so no connection of that kind serves the
     repository, whatever its `origin`."""
     block = cfg.merged.get("forge")
-    return isinstance(block, dict) and block.get("host", "auto") not in ("auto", integrations.GHE)
+    return isinstance(block, dict) and block.get("host", "auto") not in ("auto", kind)
 
 
 def live_status(on: Switches, repos: Iterable[tuple[str, Path, Config | None]]) -> dict:
     """`GET /api/user-config`'s `integrations` object: `user_status` of the switches `on` and the connections now, the
     newest facts of `integrations.log` and, with GitHub on, one bounded `gh auth status` (nothing from `gh` with it
-    off), plus `setup`, the rows of `repos` (name, folder, config), and the names each connection serves. With a user
-    file that cannot be read there are no connections and `setup` is empty."""
-    from agentflow import doctor, host_setup, layers, token_store
+    off), plus `setup`, the rows of `repos` (name, folder, config), and the names each connection serves, and the two
+    GitLab objects (`gitlab_status.status`). With a user file that cannot be read there are no connections and `setup`
+    is empty."""
+    from agentflow import doctor, gitlab_status, host_setup, layers, token_store
 
+    gitlab: dict[str, object] = {}
     try:
         settings = layers.load_user_settings()
         connections = settings.azure_devops.get("connections")
         ghe_connections = settings.github_enterprise.get("connections")
+        gitlab = {kind: getattr(settings, kind).get("connections") for kind in integrations.GITLAB_KINDS}
     except layers.LayerError:
         connections = ghe_connections = None
     gh = doctor.gh_sign_in(Path.home()) if on.github else None
-    log = read_log() if connections or on.azure_devops or on.github_enterprise else []
+    listed = connections or any(gitlab.values())
+    log = read_log() if listed or on.azure_devops or on.github_enterprise else []
     repos = list(repos)
     found = _setup_repos(repos)
     status = user_status(on, connections, log, gh, ghe_connections, token_store.keychain_tool() is not None,
                          [setup for setup, cfg in found if not pinned_elsewhere(cfg)], _azure_served(repos))
+    for kind in integrations.GITLAB_KINDS:
+        status[kind] = gitlab_status.status(kind, getattr(on, kind), gitlab.get(kind), log,
+                                            [setup for setup, cfg in found if not pinned_elsewhere(cfg, kind)])
     return {**status, "setup": host_setup.setup_rows(setup for setup, _ in found)}
+
+
+def info(on: Switches) -> dict[str, bool]:
+    """The `integrations` object of `GET /api/info`: every host's switch."""
+    return asdict(on)
 
 
 # --------------------------------------------------------------------------- part 2: the Azure routes (C7)
@@ -595,3 +607,24 @@ def ghe_remove(body: dict, save: Callable[[str, list], tuple[int, dict]], enable
     elif forgotten:
         append_log("ghe_token_removed", mine.organization, host=mine.hostname)
     return 200, answer
+
+
+# --------------------------------------------------------------------------- part 4: the routes by host
+
+
+def host_post(path: str, raw: bytes, on: Switches, repos: Sequence[tuple[str, Path, Config]],
+              preview: Callable[[str, list], tuple[int, dict]],
+              save: Callable[[str, list], tuple[int, dict]]) -> tuple[int, dict]:
+    """Answers `connect` (`host_connect`), the three `ghe/*` routes and the two `gitlab/*` routes (`gitlab_view`), by
+    the request's `path`, switch on or off. Each host's module is imported for its own route only. `repos` holds the
+    name, folder and config of each repository, and `preview` and `save` are the dashboard's user save."""
+    area, route = path.split("/")[-2:]
+    if route == "connect":
+        from agentflow import host_connect
+
+        return host_connect.connect(raw, preview, save, repos)
+    if area == "ghe":
+        return ghe_post(route, raw, on.github_enterprise, save)
+    from agentflow import gitlab_view
+
+    return gitlab_view.gitlab_post(route, raw, on, repos, save)

@@ -17,13 +17,6 @@ ADDRESS_FIX = ("agentflow reads https:// addresses with no port, and ssh address
                "to one of them")
 
 
-def gitlab_fix(host: str, line: str) -> str:
-    """The fix for a parked GitLab `host`: Your settings has no GitLab toggle, so it names the user config key."""
-    if line == integrations.PARKED_LINE[host]:
-        return f"set {host}.enabled: true in your user config"
-    return f"add a connection for this repository under {host}.connections in your user config"
-
-
 def integrations_check(cfg: Config, repo: Path) -> Check:
     """The first row."""
     name = "integrations"
@@ -33,8 +26,7 @@ def integrations_check(cfg: Config, repo: Path) -> Check:
         return Check(name, "fail", f"could not read the user file: {exc}", "repair the user file")
     parked, unknown = found.parked, found.unknown
     if parked is not None:
-        fix = gitlab_fix(parked.host, parked.line) if parked.host in integrations.GITLAB_KINDS else SETTINGS_FIX
-        return Check(name, "fail", parked.line, fix)
+        return Check(name, "fail", parked.line, SETTINGS_FIX)
     if unknown is not None and not found.forge_set:  # a warning only: the host can be an SSH alias for github.com
         detail = f"origin is on {unknown.hostname}, which agentflow doesn't know, so it is treated as github.com"
         return Check(name, "warn", detail, UNKNOWN_FIX if unknown.connectable else ADDRESS_FIX)

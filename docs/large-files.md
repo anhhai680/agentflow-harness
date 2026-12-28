@@ -12,7 +12,7 @@ Tracked engine files under `agentflow/` (excluding `agentflow/tests/`) with more
 | 6 | `gitops.py` | 1801 | `agentflow/gitops.py` |
 | 7 | `graph_store.py` | 1626 | `agentflow/graph_store.py` |
 | 8 | `state.py` | 1567 | `agentflow/state.py` |
-| 9 | `config_edit.py` | 1554 | `agentflow/config_edit.py` |
+| 9 | `config_edit.py` | 1540 | `agentflow/config_edit.py` |
 | 10 | `retro.py` | 1423 | `agentflow/retro.py` |
 | 11 | `hitl.py` | 1363 | `agentflow/hitl.py` |
 | 12 | `views.py` | 1361 | `agentflow/views.py` |

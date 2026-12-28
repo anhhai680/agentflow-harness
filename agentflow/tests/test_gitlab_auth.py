@@ -6,6 +6,7 @@ The keychain cases patch `token_store.platform_name` and the tool, so they run f
 from __future__ import annotations
 
 import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -14,7 +15,7 @@ import pytest
 import yaml
 from conftest import user_config_file
 
-from agentflow import forge, gitlab_auth, pack, token_store
+from agentflow import forge, gitlab_auth, pack, platform_compat, token_store
 from agentflow.gitlab_auth import GitLabAuthError
 from agentflow.integrations_gitlab import GitLabConnection
 
@@ -281,5 +282,145 @@ def test_no_error_holds_or_chains_a_token(tmp_path, monkeypatch):
         assert err.__cause__ is None and err.__context__ is None
 
 
-def test_l1_stores_nothing():
-    assert not hasattr(gitlab_auth, "store") and not hasattr(gitlab_auth, "forget")
+NESTED_CONN = GitLabConnection(5, "gitlab", "gitlab.com", "fabrikam/web", "keychain", "token")
+
+
+def fake_keychain(monkeypatch, tmp_path: Path, platform: str, code: int = 0) -> list:
+    """A `security` or `secret-tool` that holds one item and records each call as (arguments, stdin). A `code` other
+    than 0 is how it answers every call instead."""
+    calls: list = []
+    held: list[bytes] = []
+    absent = 44 if platform == "darwin" else 1
+
+    def run(argv, **kwargs):
+        args, stdin = argv[1:], kwargs.get("input")
+        calls.append((args, stdin))
+        out, answer = b"", code
+        if not code:
+            if args[0] == "-i":
+                held[:] = [stdin.split()[-1]]
+            elif args[0] == "store":
+                held[:] = [stdin]
+            elif not held:
+                answer = absent
+            elif args[0] in ("find-generic-password", "lookup"):
+                out = held[0]
+            else:
+                held.clear()
+        return subprocess.CompletedProcess(argv, answer, out, b"")
+
+    monkeypatch.setattr(token_store, "platform_name", lambda: platform)
+    monkeypatch.setattr(token_store.shutil, "which", lambda name: str(tmp_path / name))
+    monkeypatch.setattr(token_store.subprocess, "run", run)
+    return calls
+
+
+def test_store_and_forget_in_the_file():
+    gitlab_auth.store(CONN, SENTINEL)
+    assert gitlab_auth.token_file(CONN).exists() and gitlab_auth.token(CONN) == SENTINEL
+    assert gitlab_auth.forget(CONN) is True
+    assert not gitlab_auth.token_file(CONN).exists()
+    assert gitlab_auth.forget(CONN) is False
+
+
+def test_the_token_file_is_owner_only():
+    gitlab_auth.store(CONN, SENTINEL)
+    path = gitlab_auth.token_file(CONN)
+    assert platform_compat.owner_only(os.lstat(path), path)
+    if os.name == "posix":
+        assert stat.S_IMODE(os.lstat(path).st_mode) == 0o600
+
+
+_ITEM = ["service", "agentflow-gitlab", "host", "gitlab.com", "path", "fabrikam/web"]
+
+
+@pytest.mark.parametrize("platform, stored, stdin, forgotten", [
+    ("darwin", ["-i"],
+     f"add-generic-password -U -s agentflow-gitlab -a gitlab.com/fabrikam/web -w {SENTINEL}\n",
+     [["delete-generic-password", "-s", "agentflow-gitlab", "-a", "gitlab.com/fabrikam/web"]]),
+    ("linux", ["store", "--label", "agentflow GitLab gitlab.com/fabrikam/web", *_ITEM], SENTINEL,
+     [["lookup", *_ITEM], ["clear", *_ITEM]]),
+])
+def test_store_and_forget_in_the_keychain(platform, stored, stdin, forgotten, tmp_path, monkeypatch):
+    calls = fake_keychain(monkeypatch, tmp_path, platform)
+    gitlab_auth.store(NESTED_CONN, SENTINEL)
+    assert calls == [(stored, stdin.encode())]
+    assert gitlab_auth.token(NESTED_CONN) == SENTINEL
+
+    del calls[:]
+    assert gitlab_auth.forget(NESTED_CONN) is True
+    assert [args for args, _ in calls] == forgotten
+    assert gitlab_auth.forget(NESTED_CONN) is False
+    assert all(SENTINEL not in arg for args, _ in calls for arg in args)
+
+
+def test_store_replaces_a_token_put_there_by_hand():
+    path = write_token_file(b"by-hand\n")
+    gitlab_auth.store(CONN, SENTINEL)
+    assert gitlab_auth.token(CONN) == SENTINEL
+    assert path.read_bytes() == SENTINEL.encode() + b"\n"
+
+
+def test_store_and_forget_empty_the_cache():
+    write_token_file(b"first\n")
+    assert gitlab_auth.token(CONN) == "first"
+    gitlab_auth.store(CONN, "second")
+    assert gitlab_auth.token(CONN) == "second"
+    assert gitlab_auth.forget(CONN) is True
+    assert refused(CONN).kind == "missing"
+
+
+@pytest.mark.parametrize("conn", [CONN, KEYCHAIN_CONN, ENV_CONN], ids=["file", "keychain", "env"])
+@pytest.mark.parametrize("bad", ["", "has space", "-leading", "x" * 513, "line\nbreak"])
+def test_a_malformed_token_is_refused_before_any_tool(bad, conn, tmp_path, monkeypatch):
+    calls = fake_keychain(monkeypatch, tmp_path, "darwin")
+    with pytest.raises(GitLabAuthError) as caught:
+        gitlab_auth.store(conn, bad)
+    assert caught.value.kind == "malformed" and calls == []
+    assert not gitlab_auth.token_file(conn).exists()
+    assert not bad or bad not in str(caught.value) + caught.value.fix
+
+
+def test_an_env_connection_stores_and_forgets_nothing(tmp_path, monkeypatch):
+    calls = fake_keychain(monkeypatch, tmp_path, "darwin")
+    conn = GitLabConnection(6, "gitlab", "gitlab.com", "fabrikam", "env:MY_GL", "token")
+    with pytest.raises(GitLabAuthError) as caught:
+        gitlab_auth.store(conn, SENTINEL)
+    assert caught.value.kind == "env_source" and "MY_GL" in caught.value.fix
+    assert SENTINEL not in str(caught.value) + caught.value.fix
+    assert gitlab_auth.forget(conn) is False
+    assert calls == [] and not gitlab_auth.token_file(conn).exists()
+
+
+def test_an_unknown_source_stores_and_forgets_nothing(tmp_path, monkeypatch):
+    calls = fake_keychain(monkeypatch, tmp_path, "darwin")
+    conn = GitLabConnection(7, "gitlab", "gitlab.com", "fabrikam", "env:secret value", "token")
+    with pytest.raises(GitLabAuthError) as caught:
+        gitlab_auth.store(conn, SENTINEL)
+    assert caught.value.kind == "malformed" and "secret value" not in str(caught.value) + caught.value.fix
+    assert gitlab_auth.forget(conn) is False
+    assert calls == [] and not gitlab_auth.token_file(conn).exists()
+
+
+def test_no_keychain_tool(monkeypatch):
+    monkeypatch.setattr(token_store, "platform_name", lambda: "win32")
+    with pytest.raises(GitLabAuthError) as caught:
+        gitlab_auth.store(KEYCHAIN_CONN, SENTINEL)
+    assert caught.value.kind == "no_tool"
+
+
+def test_a_failing_keychain_tool_raises_its_own_error(tmp_path, monkeypatch):
+    fake_keychain(monkeypatch, tmp_path, "darwin", code=1)
+    for call in (lambda: gitlab_auth.store(KEYCHAIN_CONN, SENTINEL), lambda: gitlab_auth.forget(KEYCHAIN_CONN)):
+        with pytest.raises(GitLabAuthError) as caught:
+            call()
+        assert caught.value.kind == "tool_failed"
+        assert SENTINEL not in str(caught.value) + caught.value.fix
+
+
+def test_without_a_home_directory_store_and_forget_raise_their_own_error(monkeypatch):
+    no_home(monkeypatch)
+    for call in (lambda: gitlab_auth.store(CONN, SENTINEL), lambda: gitlab_auth.forget(CONN)):
+        with pytest.raises(GitLabAuthError) as caught:
+            call()
+        assert caught.value.fix and caught.value.__context__ is None

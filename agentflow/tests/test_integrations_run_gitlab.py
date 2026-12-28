@@ -431,18 +431,17 @@ def test_start_on_the_page_is_a_409_with_the_line(host, name, idash, monkeypatch
     assert idash.fake.calls == []  # no agent call, no run
 
 
-def test_the_page_shows_the_pair_and_no_new_switch(dash, monkeypatch):
+def test_the_page_shows_the_pair_and_the_switches(dash, monkeypatch):
     def shown(path: str) -> dict:
         return test_dashboard.payload(dash.get(path)[2])
 
-    before = set(shown("/api/user-config")["integrations"])
     line = case("gitlab", "off")
     gitlab_page(dash, monkeypatch, "gitlab")
     info = shown("/api/info")
     assert info["hosts"] == {"forge": "gitlab", "tracker": "gitlab"}
-    assert set(info["integrations"]) == {"github", "azure_devops", "github_enterprise"}
-    assert set(shown("/api/user-config")["integrations"]) == before
-    assert not {"gitlab", "gitlab_enterprise"} & before
+    switches = {"github", "azure_devops", "github_enterprise", "gitlab", "gitlab_enterprise"}
+    assert set(info["integrations"]) == switches
+    assert switches <= set(shown("/api/user-config")["integrations"])
     assert [repo["parked"] for repo in shown("/api/repos")["repos"]] == [line]
 
 
@@ -571,7 +570,7 @@ flow.main(["validate"])
 rows = doctor.run_checks(load_config(repo / ".agentflow" / "config.yaml"), repo)
 assert rows[0].name == "integrations"
 names = ("gitlab_auth", "gitlab_http", "gitlab_text", "gitlab_checks", "gitlab_pipelines", "gitlab_repo",
-         "gitlab_issues", "forge_gitlab", "tracker_gitlab")
+         "gitlab_issues", "forge_gitlab", "tracker_gitlab", "connect_gitlab", "gitlab_view")
 loaded = [name for name in names if "agentflow." + name in sys.modules]
 print("RESULT", code, loaded)
 """

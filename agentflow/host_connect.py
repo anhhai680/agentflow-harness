@@ -1,6 +1,6 @@
 """Connect a host in one step (connect-hosts H2 and H3, C3): check with the pasted token, store it, then write the user
 file, taking back what was stored when the file is not written. What differs per host is its `Adapter`: GitHub
-Enterprise's is here, Azure DevOps's in `connect_azure`.
+Enterprise's is here, Azure DevOps's in `connect_azure`, both GitLab kinds' in `connect_gitlab`.
 
 `connect` takes the request's bytes and the dashboard's own preview and save of the user file. The token lives in the
 call's variables only: it is in no reply, log line or change, and no error here is raised from one that could hold it."""
@@ -27,7 +27,8 @@ MAX_ORGANIZATIONS = 8
 Send = Callable[[str, list], tuple[int, dict]]  # (base_sha256, changes) -> (status, body)
 Repos = Sequence[tuple[str, Path, Config]]  # (name, checkout, merged config) of each repository of the workspace
 
-KIND_REFUSED = "this version connects GitHub Enterprise and Azure DevOps only"
+KIND_REFUSED = "this version can't connect that kind of host"
+CHECK_PROJECT_KIND_REFUSED = "check_project is for GitLab only"
 ORGANIZATIONS_REFUSED = f"organizations must be 1 to {MAX_ORGANIZATIONS} different names"
 SIGN_IN_REFUSED = "sign_in must be token or env"
 AZ_CLI_REFUSED = "az_cli takes no token, env_name or store"
@@ -39,7 +40,7 @@ STORE_REFUSED = "store must be keychain or file"
 GIT_AUTH_REFUSED = "git_auth must be token or credential_manager"
 NOT_REMOVED = "the new token for {account} could not be removed: {fix}"
 _KEYS = {"base_sha256": str, "kind": str, "hostname": str, "organizations": list, "sign_in": str, "token": str,
-         "env_name": str, "store": str, "git_auth": str, "project": str}
+         "env_name": str, "store": str, "git_auth": str, "project": str, "check_project": str}
 _REQUIRED = {"base_sha256", "kind", "hostname", "sign_in", "organizations"}
 _GIT_AUTHS = ("token", "credential_manager")
 _NONE_HELD = ("missing", "empty", "malformed")  # a place in one of these states holds no token worth putting back
@@ -69,6 +70,7 @@ class Adapter(Protocol):
     """What `connect` asks of a host. One serves one request, so it may remember what an earlier step found."""
 
     passing: tuple[str, ...]  # the statuses a check may have for the connection to be saved
+    notes: bool  # whether a successful answer carries the `warn` rows
 
     def targets(self, body: dict) -> list[Any]: ...  # the connections as they would be saved; BadRequest
 
@@ -90,8 +92,12 @@ class Adapter(Protocol):
 
 
 def adapter(kind: str) -> Adapter | None:
-    """The adapter of `kind`, None for a kind this version can't connect. Azure DevOps's module is imported only for its
-    own request (D24)."""
+    """The adapter of `kind`, None for a kind this version can't connect. Azure DevOps's and GitLab's modules are
+    imported only for their own requests (D24)."""
+    if kind in integrations.GITLAB_KINDS:
+        from agentflow import connect_gitlab
+
+        return connect_gitlab.GitLabAdapter(kind)
     if kind == integrations.GHE:
         return _Ghe()
     if kind == "azure_devops":
@@ -136,6 +142,8 @@ def _request(raw: bytes) -> tuple[dict, Adapter, list]:
     if not (1 <= len(names) <= MAX_ORGANIZATIONS and all(isinstance(name, str) for name in names)
             and len({name.lower() for name in names}) == len(names)):
         raise BadRequest(ORGANIZATIONS_REFUSED)
+    if "check_project" in body and body["kind"] not in integrations.GITLAB_KINDS:
+        raise BadRequest(CHECK_PROJECT_KIND_REFUSED)
     return body, host, host.targets(body)
 
 
@@ -245,8 +253,11 @@ def _apply(body: dict, host: Adapter, targets: list, tokens: list[str], listed: 
     if status != 200:
         return status, _adding(answer, failed)
     host.after_save(listed, targets)
-    return 200, {"ok": True, "connected": [host.name(conn) for conn in targets],
-                 "ready": host.ready(targets, repos), "diff": proposal["diff"]}
+    answer = {"ok": True, "connected": [host.name(conn) for conn in targets],
+              "ready": host.ready(targets, repos), "diff": proposal["diff"]}
+    if host.notes and (notes := [row for row in rows if row["status"] == "warn"]):
+        answer["notes"] = notes
+    return 200, answer
 
 
 def _row(organization: str, check: Check, action: str | None = None) -> dict:
@@ -265,6 +276,7 @@ class _Ghe:
     """GitHub Enterprise: one token for every organization of one host. A warning does not stop Connect."""
 
     passing = ("ok", "warn")
+    notes = False
 
     def __init__(self) -> None:
         self._scopes: dict[str, list[str] | None] = {}  # what each organization passed

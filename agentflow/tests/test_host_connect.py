@@ -529,7 +529,9 @@ ENV = {"sign_in": "env", "env_name": "MY_GHE", "token": None, "store": None}
 
 
 @pytest.mark.parametrize("over, error", [
-    ({"kind": "gitlab"}, "this version connects GitHub Enterprise and Azure DevOps only"),
+    ({"kind": "bitbucket"}, "this version can't connect that kind of host"),
+    ({"check_project": "fabrikam/app"}, "check_project is for GitLab only"),
+    ({"kind": "azure_devops", "check_project": "fabrikam/app"}, "check_project is for GitLab only"),
     ({"organizations": []}, ORGANIZATIONS),
     ({"organizations": [f"org{n}" for n in range(9)]}, ORGANIZATIONS),
     ({"organizations": [7]}, ORGANIZATIONS),
@@ -586,6 +588,15 @@ def test_ssh_and_missing_repositories_do_not_fail(world, monkeypatch):
 
     assert (status, answer["ok"], answer["ready"]) == (200, True, ["app"]), answer
     assert world.git_calls == []
+
+
+def test_a_warning_row_adds_no_notes_for_this_host(world):
+    world.checkout("app", f"git@{HOST}:fabrikam/app.git")  # SSH only, so the git row is a warning
+
+    status, answer = world.connect()
+
+    assert (status, answer["ok"]) == (200, True), answer
+    assert set(answer) == {"ok", "connected", "ready", "diff"}
 
 
 def test_a_repository_with_workflows_is_preferred(world, monkeypatch):

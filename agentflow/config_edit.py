@@ -57,7 +57,7 @@ from agentflow.config import (
     CACHE_TTLS, CLAIM_REFS, CLAIM_STALE_H_MAX, KNOWN_EFFORT_LEVELS, PRICE_KEYS, QUESTION_KINDS, RESIDUAL_MODES, ROUTE_MODES, Config,
     ConfigError, Issue, load_config, _LITERAL_AT,
 )
-from agentflow.config_edit_user import _USER_SECTIONS, USER_FIELD_KEYS, connection_problem
+from agentflow.config_edit_user import _USER_SECTIONS, USER_FIELD_KEYS, connection_problem, turn_on_problem
 from agentflow.config_validate import validate
 from agentflow.layers import PHASE_FREE_KEYS
 from agentflow.vuln import SEVERITIES as VULN_SEVERITIES
@@ -77,8 +77,7 @@ _PROTECTED_KEYS = (  # top-level blocks and dotted keys: commands, fences, and p
     "route.lanes", "route.profiles", "autonomy.approvals", "autonomy.ramp_samples", "autonomy.precedent",
     "vuln.source", "vuln.probe", "vuln.forbid", "vuln.dependency_review", "vuln.transitive_pin", "vuln.major_path", "workspace", "graph.share",
     "ci.auto_merge", "ci.keep_mergeable", "ci.max_revert_rate", "ci.auto_merge_exclude", "verify", "forge.host", "tracker.kind", "azure_boards.project",
-    "azure_boards.in_progress_tag", "github.token", "lanes", "gitlab.enabled", "gitlab.connections",
-    "gitlab_enterprise.enabled", "gitlab_enterprise.connections",
+    "azure_boards.in_progress_tag", "github.token", "lanes",
 )
 _LOCK = threading.Lock()
 
@@ -1345,8 +1344,8 @@ def _propose_user(base_sha256: str, changes: list, packs: UserPacks, path: Path 
         raise Refused("the change would touch more of your user config than its personal settings; edit it by hand")
     candidate = _parse_user(new_text, path)
     _refuse_pat("", candidate)
-    if any(tuple(c["key"]) == _GHE_ENABLED_KEY and c["value"] is True for c in changes):
-        _refuse_unless_ghe_may_turn_on(candidate)
+    if not_ready := turn_on_problem(candidate, changes):
+        raise Refused(not_ready)
     if any(tuple(c["key"]) in _SWITCH_KEYS for c in changes) and _both_off(path, new_text, candidate):
         raise Refused(integrations.BOTH_OFF)
     issues = _check_user_text(path, new_text, packs)
@@ -1355,20 +1354,7 @@ def _propose_user(base_sha256: str, changes: list, packs: UserPacks, path: Path 
     return Proposal(digest, new_text, diff, issues, repos=_repo_changes(data, _parse_user(new_text, path), changes, issues))
 
 
-_GHE_ENABLED_KEY = ("github_enterprise", "enabled")
 _SWITCH_KEYS = frozenset((host, "enabled") for host in integrations.HOSTS)
-# C11: the page turns GitHub Enterprise on only when a connection the candidate file lists has a token stored or a
-# passing test in the integrations log (the same rule that draws the switch).
-_GHE_ON_REFUSAL = "Connect a host first: press Connect in Your settings → Integrations"
-
-
-def _refuse_unless_ghe_may_turn_on(candidate: dict) -> None:
-    from agentflow import ghe_status, integrations_view  # inside: config_edit's import graph gains nothing at load
-
-    block = candidate.get("github_enterprise")
-    connections = block.get("connections") if isinstance(block, dict) else None
-    if not ghe_status.turn_on_allowed(connections, integrations_view.read_log(), os.environ):
-        raise Refused(_GHE_ON_REFUSAL)
 
 
 def _refuse_pat(dotted: str, value: Any) -> None:

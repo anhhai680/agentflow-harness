@@ -145,7 +145,7 @@ def test_info_names_the_engine_version(dash):
                                "inbox_legacy": False, "done_shown": 10,
                                "graph": {"enabled": False, "repos": False, "freshness": None},
                                "hosts": {"forge": "github", "tracker": "github"},
-                               "integrations": {"github": True, "azure_devops": False, "github_enterprise": False}}
+                               "integrations": {"github": True, "azure_devops": False, "github_enterprise": False, "gitlab": False, "gitlab_enterprise": False}}
     assert dash.get("/api/info", token=None)[0] == 403
     page = page_source()
     assert 'id="version"' in page and "/api/info" in page
@@ -484,7 +484,7 @@ def test_the_page_shell_loads_user_settings_after_settings(dash):
     tags = re.findall(r'<script nonce="[^"]+" src="/ui/([a-z_]+\.js)"></script>', body)
     assert tags[tags.index("folder_picker.js") + 1] == "settings.js"  # fieldInput hands its path lists to it
     assert tags[tags.index("settings.js") + 1] == "user_settings.js"
-    assert tags[tags.index("user_settings.js") + 1:][:4] == ["connect_form.js", "connect.js", "settings_rows.js", "settings_page.js"]
+    assert tags[tags.index("user_settings.js") + 1:][:5] == ["connect_form.js", "connect_gitlab.js", "connect.js", "settings_rows.js", "settings_page.js"]
     for node in ('id="set-scope-you"', 'id="set-scope-repo"', 'id="set-repo-name"', 'id="set-count-you"', 'id="set-count-repo"',
                  'id="scope-you"', 'id="scope-repo"', 'id="user-path"', 'id="settings-path"', 'id="user-prompt"', 'id="set-nav"',
                  'id="set-body"', 'id="settings-text"', 'id="set-foot"', 'id="set-foot-status"', 'id="set-foot-other"',
@@ -2927,8 +2927,8 @@ def test_with_no_default_a_legacy_route_is_404_and_info_still_answers(empty_dash
                                                 "board_refresh_s": 2.0, "inbox_legacy": False, "done_shown": 10,
                                                 "graph": {"enabled": False, "repos": False},
                                                 "hosts": None,
-                                                "integrations": {"github": True, "azure_devops": False,
-                                                                 "github_enterprise": False}}
+                                                "integrations": {"github": True, "azure_devops": False, "github_enterprise": False,
+                                                                 "gitlab": False, "gitlab_enterprise": False}}
     assert empty_dash.get("/api/workflow")[0] == 404
     assert empty_dash.post("/api/backlog", {"lane": "feature"})[0] == 404
     assert empty_dash.get("/api/board", token=None)[0] == 403  # the token is still checked first
@@ -4846,13 +4846,13 @@ def test_info_carries_integrations(dash):
     def shown() -> dict:
         return payload(dash.get("/api/info")[2])["integrations"]
 
-    assert shown() == {"github": True, "azure_devops": False, "github_enterprise": False}
+    assert shown() == {"github": True, "azure_devops": False, "github_enterprise": False, "gitlab": False, "gitlab_enterprise": False}
     azure_user()
-    assert shown() == {"github": True, "azure_devops": True, "github_enterprise": False}  # no restart
+    assert shown() == {"github": True, "azure_devops": True, "github_enterprise": False, "gitlab": False, "gitlab_enterprise": False}  # no restart
     write_user("github:\n  enabled: false\nazure_devops:\n  enabled: true\n")
-    assert shown() == {"github": False, "azure_devops": True, "github_enterprise": False}
+    assert shown() == {"github": False, "azure_devops": True, "github_enterprise": False, "gitlab": False, "gitlab_enterprise": False}
     write_user("github: [unclosed")  # a user file that cannot be read: the engine defaults
-    assert shown() == {"github": True, "azure_devops": False, "github_enterprise": False}
+    assert shown() == {"github": True, "azure_devops": False, "github_enterprise": False, "gitlab": False, "gitlab_enterprise": False}
 
 
 def test_backlog_parked(dash, monkeypatch):

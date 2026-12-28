@@ -10,9 +10,10 @@
 
 // `update` is set by settings_page.js (it redraws the counts, the nav and the footer); `failed` is the load's error text.
 // `azureShown`: the rows of the last Check again of each Azure DevOps connection URL (connect.js), kept across the redraw
-// that follows it. `gheShown`: the same for each GitHub Enterprise connection, by hostname/organization.
+// that follows it. `gheShown`: the same for each GitHub Enterprise connection, by hostname/organization; `gitlabShown`:
+// for each GitLab one, by hostname/path.
 const userSettings = { data: null, edits: new Map(), rows: new Map(), issues: new Map(), request: 0, update: () => {}, focusRoots: false, failed: null,
-  azureShown: new Map(), gheShown: new Map() };
+  azureShown: new Map(), gheShown: new Map(), gitlabShown: new Map() };
 
 // The page opens on Settings: `/api/repos` answered and lists no repository at all.
 const emptyStart = (view) => !!view && Array.isArray(view.repos) && view.repos.length === 0;
@@ -51,6 +52,26 @@ async function loadUserSettings() {
     userSettings.failed = "Could not load your user config: " + err.message;
   }
   renderSettingsPage();
+}
+
+// After a connect or its 409 (connect_form.js): the user file is read again with the unsaved edits kept, without the
+// "changed on disk" message. Off the Settings page only the data is read: drawing that page would rewrite the address.
+async function rereadUserSettings() {
+  const before = new Map(userSettings.edits);
+  if (ui.view === "settings") {
+    await loadUserSettings();
+    if (userSettings.failed) return;
+  } else {
+    try {
+      userSettings.data = await api("/api/user-config", undefined, null);
+    } catch (err) {
+      console.warn("agentflow: user config unavailable", err);
+      return;
+    }
+  }
+  userSettings.edits.clear();
+  for (const [id, edit] of keptEdits(before, userSettings.data)) userSettings.edits.set(id, edit);
+  if (ui.view === "settings") renderSettingsPage();
 }
 
 // After a save: the form is read again, the Workflow tab rebuilt (models and budgets reach it), and the repositories
