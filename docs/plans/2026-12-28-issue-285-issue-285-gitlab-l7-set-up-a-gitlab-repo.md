@@ -407,7 +407,7 @@ def test_the_pack_has_the_two_gitlab_blocks(toy_repo, on_gitlab, kind):
 - Consumes: everything above; from `test_plug_and_play.py`: `toy`, `agentflow`, `verify_commands`, `add_bug_lane_rule`, `confirm_gates`, `git_status`, `INIT_WRITES`, `_shown`.
 - Produces: the toy repository `gitlab`.
 
-- [ ] **Step 1: Write the toy repository.** Copy the three Python files from `fixtures/repos/python`. The CI file leaves a trace for each thing that must not happen:
+- [x] **Step 1: Write the toy repository.** Copy the three Python files from `fixtures/repos/python`. The CI file leaves a trace for each thing that must not happen:
 
 ```yaml
 include:
@@ -425,7 +425,7 @@ unit:
 
   `ci/included.yml`: a job `included` with the script `touch ran-included` and `python3 -m unittest -q included`.
 
-- [ ] **Step 2: Write the tests.** `test_init_to_dry_run_on_gitlab` in `test_plug_and_play.py`, modelled on `test_init_azure_origin_proposes_claim_ref_branch`. It sets `GIT_ALLOW_PROTOCOL=file`, connects `gitlab` with `path: contoso` and an unset token variable, and points `origin` at `https://gitlab.com/contoso/web.git`. Then it asserts, in order:
+- [x] **Step 2: Write the tests.** `test_init_to_dry_run_on_gitlab` in `test_plug_and_play.py`, modelled on `test_init_azure_origin_proposes_claim_ref_branch`. It sets `GIT_ALLOW_PROTOCOL=file`, connects `gitlab` with `path: contoso` and an unset token variable, and points `origin` at `https://gitlab.com/contoso/web.git`. Then it asserts, in order:
   1. `init` exits 0 and `verify_commands(repo) == ["python3 -m unittest -q"]`; the pack text doesn't hold `included`.
   2. `doctor` prints a `gitlab token` row. Its exit code is 1, because the token isn't set, so don't assert 0. It prints no `ci checks` row.
   3. The sentinel: `list(repo.rglob("ran-*")) == []`.
@@ -450,8 +450,8 @@ def test_every_starter_validates_clean_on_gitlab(toy_repo, on_gitlab, kind, star
 
   And one more: a numbered job, `t: {parallel: 3, script: [pytest -q]}`, as the only job. The pack holds no `ci_checks`, and the output holds `t 1/3 to t 3/3`.
 
-- [ ] **Step 3: Run them.** Run tests: `agentflow/tests/test_plug_and_play.py agentflow/tests/test_init_gitlab.py`. Expected: PASS, since the code exists. A failure is a defect of Tasks 1 to 5: fix it there, with a unit test for it. To prove the sentinel can fail, run `touch ran-job` in the toy inside the test once, see the assertion fail, and undo that.
-- [ ] **Step 4: Gate and lint.** Commit message: `Test a GitLab repository from init to a dry run`
+- [x] **Step 3: Run them.** Run tests: `agentflow/tests/test_plug_and_play.py agentflow/tests/test_init_gitlab.py`. Expected: PASS, since the code exists. A failure is a defect of Tasks 1 to 5: fix it there, with a unit test for it. To prove the sentinel can fail, run `touch ran-job` in the toy inside the test once, see the assertion fail, and undo that.
+- [x] **Step 4: Gate and lint.** Commit message: `Test a GitLab repository from init to a dry run`
 
 ---
 

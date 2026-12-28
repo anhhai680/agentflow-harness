@@ -12,8 +12,9 @@ import yaml
 from conftest import run_git, user_config_file
 from test_detect_gitlab import BAD
 from test_init import fakebin, pack_file, run_init, set_ci, toy_repo, written
+from test_plug_and_play import add_bug_lane_rule, confirm_gates
 
-from agentflow import backlog_file, detect, init, integrations, integrations_run, layers, vuln_setup
+from agentflow import backlog_file, config_validate, detect, init, integrations, integrations_run, layers, vuln_setup
 from agentflow.config import load_config
 
 __all__ = ["fakebin", "toy_repo"]  # fixtures
@@ -172,6 +173,29 @@ def test_an_uncommitted_gitlab_file_changes_nothing(toy_repo, on_gitlab):
     assert code == 0, out
     assert written(toy_repo)["gates"]["unit"]["run"] == "pytest -q"
     assert "npm test" not in pack_text(toy_repo)
+
+
+@pytest.mark.parametrize("kind", integrations.GITLAB_KINDS)
+@pytest.mark.parametrize("starter", layers.starter_names())
+def test_every_starter_validates_clean_on_gitlab(toy_repo, on_gitlab, kind, starter):
+    on_gitlab(kind)
+    set_gitlab(toy_repo, "unit:\n  script: pytest -q\n")
+    code, out = run_init(toy_repo, starter=starter)
+    assert code == 0, out
+    add_bug_lane_rule(toy_repo, out)
+    confirm_gates(toy_repo)
+    issues = config_validate.validate(load_config(pack_file(toy_repo)), toy_repo)
+    assert [i for i in issues if i.level in ("error", "warning")] == []
+
+
+def test_a_numbered_job_alone_gives_no_ci_checks(toy_repo, on_gitlab):
+    on_gitlab("gitlab")
+    set_gitlab(toy_repo, "t:\n  parallel: 3\n  script: [pytest -q]\n")
+    code, out = run_init(toy_repo)
+    assert code == 0, out
+    assert written(toy_repo)["gates"]["t"]["run"] == "pytest -q"
+    assert "ci_checks" not in pack_text(toy_repo)
+    assert "t 1/3 to t 3/3" in out
 
 
 # --- untrusted text -------------------------------------------------------------------------------------------------

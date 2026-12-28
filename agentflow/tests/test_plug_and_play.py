@@ -463,3 +463,46 @@ def test_init_azure_origin_proposes_claim_ref_branch(tmp_path: Path, fakebin: Pa
     confirm_gates(repo)
     validate = agentflow(repo, "validate")
     assert "backlog.claim_ref" not in validate.stdout, _shown(validate)
+
+
+def test_init_to_dry_run_on_gitlab(tmp_path: Path, fakebin: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The toy's CI commands each leave a `ran-*` file, so a command that agentflow runs from the CI file shows."""
+    from agentflow import layers
+
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")  # `origin` is an https URL: no request leaves the machine
+    monkeypatch.delenv("MY_GL", raising=False)
+    user = layers.user_config_path()
+    user.parent.mkdir(parents=True, exist_ok=True)
+    user.write_text("gitlab:\n  enabled: true\n  connections:\n    - path: contoso\n      token: env:MY_GL\n",
+                    encoding="utf-8")
+    repo = toy("gitlab", tmp_path)
+    run_git(repo, "remote", "set-url", "origin", "https://gitlab.com/contoso/web.git")
+
+    init = agentflow(repo, "init")
+    assert init.returncode == 0, _shown(init)
+    commands = ["python3 -m unittest -q"]
+    assert verify_commands(repo) == commands, _shown(init)
+    assert "included" not in (repo / ".agentflow" / "config.yaml").read_text(encoding="utf-8")
+
+    doctor = agentflow(repo, "doctor")
+    assert doctor.returncode == 1, _shown(doctor)  # the connection's token isn't set
+    assert "gitlab token" in doctor.stdout, _shown(doctor)
+    assert "ci checks" not in doctor.stdout, _shown(doctor)
+
+    assert list(repo.rglob("ran-*")) == []
+
+    add_bug_lane_rule(repo, init.stdout)
+    confirm_gates(repo)
+    validate = agentflow(repo, "validate")
+    assert validate.returncode == 0 and "(0 warnings)" in validate.stdout, _shown(validate)
+
+    add = agentflow(repo, "backlog", "add", "greet", "--title", "Greet", "--status", "ready")
+    assert add.returncode == 0, _shown(add)
+    explain = agentflow(repo, "explain", "feature", "--module", "greet")
+    assert explain.returncode == 0, _shown(explain)
+    dry_run = agentflow(repo, "run", "feature", "--module", "greet", "--dry-run")
+    assert dry_run.returncode == 0, _shown(dry_run)
+    assert all(command in dry_run.stdout for command in commands), _shown(dry_run)
+
+    assert git_status(repo) == INIT_WRITES
+    assert list(repo.rglob("ran-*")) == []
