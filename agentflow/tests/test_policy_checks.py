@@ -30,6 +30,15 @@ def commit_all(root: Path, message: str) -> None:
     run_git(root, "commit", "-q", "-m", message)
 
 
+LOG = "# Changelog\n\n## [Unreleased]\n\n## [0.9] - 2026-01-01\n\n### Added\n- old\n"
+ENTRY = "### Added\n- new\n"
+
+
+def bump(root: Path, version: str) -> None:
+    write(root, "pyproject.toml", f'[project]\nversion = "{version}"\n')
+    write(root, "agentflow/pack.py", f'ENGINE_VERSION = "{version}"\n')
+
+
 @pytest.fixture
 def repo(tmp_path, monkeypatch):
     root = tmp_path / "repo"
@@ -38,6 +47,9 @@ def repo(tmp_path, monkeypatch):
     for key, value in (("user.name", "Test"), ("user.email", "test@example.com"), ("commit.gpgsign", "false")):
         run_git(root, "config", key, value)
     write(root, "pyproject.toml", '[project]\nversion = "1.0"\n')
+    write(root, "agentflow/pack.py", 'ENGINE_VERSION = "1.0"\n')
+    write(root, "CHANGELOG.md", LOG)
+    write(root, "changelog.d/README.md", "how\n")
     write(root, "small.py", "x = 1\n")
     commit_all(root, "initial")
     run_git(root, "checkout", "-q", "-b", "work")
@@ -51,11 +63,93 @@ def run_checks(capsys, *extra: str) -> tuple[int, str]:
     return code, capsys.readouterr().out
 
 
-def test_worktree_mode_leaves_out_the_version_check(repo, capsys):
-    write(repo, "small.py", "x = 2\n")
+def test_worktree_mode_leaves_out_the_presence_check(repo, capsys):
+    write(repo, "agentflow/new.py", "x = 2\n")
     assert run_checks(capsys, "--worktree")[0] == 0
+    code, out = run_checks(capsys, "--worktree", "--changelog")
+    assert code == 1 and "FAIL: changelog file present" in out
+    write(repo, "changelog.d/new.md", ENTRY)  # untracked counts
+    assert run_checks(capsys, "--worktree", "--changelog")[0] == 0
+    commit_all(repo, "add it")
+    assert run_checks(capsys)[0] == 0
+
+
+def test_engine_tests_and_other_files_need_no_changelog_file(repo, capsys):
+    write(repo, "agentflow/tests/test_x.py", "x = 2\n")
+    write(repo, "docs/a.md", "a\n")
+    assert run_checks(capsys, "--worktree", "--changelog")[0] == 0
+
+
+@pytest.mark.parametrize("path, text", [
+    ("CHANGELOG.md", LOG + "- more\n"),
+    ("pyproject.toml", '[project]\nversion = "1.1"\n'),
+    ("agentflow/pack.py", 'ENGINE_VERSION = "1.1"\n'),
+])
+def test_a_version_or_changelog_edit_is_refused(repo, capsys, path, text):
+    write(repo, path, text)
+    code, out = run_checks(capsys, "--worktree")
+    assert code == 1 and "FAIL: version and changelog untouched" in out
+
+
+def test_a_major_bump_may_set_the_version_but_not_the_changelog(repo, capsys):
+    bump(repo, "2.0")
+    write(repo, "changelog.d/breaking.md", ENTRY)
+    commit_all(repo, "break")
+    assert run_checks(capsys)[0] == 0
+    write(repo, "CHANGELOG.md", LOG + "- more\n")
+    assert run_checks(capsys, "--worktree")[0] == 1
+
+
+def test_a_release_passes(repo, capsys):
+    write(repo, "changelog.d/a.md", ENTRY)
+    commit_all(repo, "a change")
+    run_git(repo, "branch", "-f", "main", "work")
+    (repo / "changelog.d" / "a.md").unlink()
+    write(repo, "CHANGELOG.md", LOG.replace("## [0.9]", "## [1.0] - 2026-02-02\n\n### Added\n- new\n\n## [0.9]"))
+    commit_all(repo, "collect")
+    bump(repo, "1.1")
+    commit_all(repo, "next")
+    code, out = run_checks(capsys, "--versions")
+    assert code == 0, out
+    assert run_checks(capsys)[0] == 0
+
+
+def test_the_checks_wait_for_the_base_to_have_the_readme(repo, capsys):
+    run_git(repo, "checkout", "-q", "main")
+    (repo / "changelog.d" / "README.md").unlink()
+    commit_all(repo, "before the switch")
+    run_git(repo, "checkout", "-q", "-B", "work", "main")
+    bump(repo, "1.1")
+    write(repo, "changelog.d/README.md", "how\n")
+    commit_all(repo, "switch over")
     code, out = run_checks(capsys)
-    assert code == 1 and "FAIL: version bumped" in out
+    assert code == 0 and "skip: version and changelog untouched" in out
+
+
+def test_a_bad_changelog_file_and_a_deleted_readme_are_refused(repo, capsys):
+    write(repo, "changelog.d/Bad_Name.md", ENTRY)
+    write(repo, "changelog.d/empty.md", "")
+    write(repo, "changelog.d/sub/x.md", ENTRY)
+    write(repo, "changelog.d/big.md", "### Added\n- " + "x" * 70000)
+    (repo / "changelog.d" / "README.md").unlink()
+    code, out = run_checks(capsys, "--worktree")
+    assert code == 1
+    for part in ("Bad_Name.md", "empty.md", "sub/x.md", "over 64 KB", "README.md is deleted"):
+        assert part in out
+
+
+def test_a_symlinked_changelog_file_is_refused(repo, capsys):
+    try:
+        (repo / "changelog.d" / "link.md").symlink_to("README.md")
+    except OSError:
+        pytest.skip("symlinks are not available")
+    code, out = run_checks(capsys, "--worktree")
+    assert code == 1 and "not a symlink" in out
+
+
+def test_a_failing_git_call_is_not_read_as_no_change(repo):
+    with pytest.raises(policy.subprocess.CalledProcessError):
+        policy.main(["--base", "no-such-branch"])
 
 
 @pytest.mark.parametrize("staged", [False, True])

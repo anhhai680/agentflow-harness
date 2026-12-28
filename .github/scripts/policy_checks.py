@@ -4,9 +4,14 @@ request with its base branch, or cover edits that skip Claude Code's hooks (Bash
 
     python .github/scripts/policy_checks.py --base origin/main              # CI: the commits, every check
     python .github/scripts/policy_checks.py --base origin/main --worktree   # the pack's `policy` gate
+    python .github/scripts/policy_checks.py --base origin/main --worktree --changelog   # the pack's `changelog` gate
+    python .github/scripts/policy_checks.py --base origin/main --versions   # the Bash hook, before `gh pr create`
 
-`--worktree` also checks uncommitted and untracked files, compares with the merge target while a merge is in
-progress, and leaves out the version and changelog check, which only the branch's last commit can pass.
+`--worktree` also checks uncommitted and untracked files and compares with the merge target while a merge is in
+progress. `--changelog` runs one check, that a change to `agentflow/` has its `changelog.d/` file: only a branch's
+last commit must pass it, so CI and the `changelog` gate run it and the `policy` gate doesn't. `--versions` runs that
+one with the other two `changelog.d/` checks. CI runs everything. The version and presence checks apply once the base
+has `changelog.d/README.md`.
 
 Each check is a pure function over text; `main` does the git I/O. Stdlib only. Exit 1 on any failure.
 The private-names check reads its terms from the PRIVATE_NAMES environment variable (a repository
@@ -21,6 +26,9 @@ import sys
 import tempfile
 import tomllib
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import changelog_files
+
 MAX_LINES = 1000
 CODE_EXT = {".py", ".js", ".mjs", ".ts", ".tsx", ".html", ".css", ".sh"}  # as .claude/hooks/check-loc.py
 GOLDEN_DIR = "agentflow/tests/fixtures/explain/"
@@ -31,20 +39,53 @@ PLAN_RE = re.compile(r"^docs/plans/[^/]+\.md$")
 
 # ---- pure checks: each returns a list of failure lines ----
 
-def version(pyproject_text):
-    m = re.search(r'^version\s*=\s*"([0-9.]+)"', pyproject_text or "", re.M)
-    return tuple(int(p) for p in m.group(1).split(".")) if m else None
-
-
-def check_version_bumped(base_pyproject, head_pyproject, changed):
-    base, head = version(base_pyproject), version(head_pyproject)
+def check_version_untouched(changed, base, head, release, major):
+    """`base` and `head` map the two version files to their text."""
     fails = []
-    if base and head and head <= base:
-        fails.append(f"version {'.'.join(map(str, head))} is not above the base's {'.'.join(map(str, base))}: "
-                     "every PR bumps it (CLAUDE.md, Changelog and versions)")
-    if "CHANGELOG.md" not in changed:
-        fails.append("CHANGELOG.md is unchanged: the bump renames ## [Unreleased] to the new version")
+    if release:
+        return fails
+    if "CHANGELOG.md" in changed:
+        fails.append("CHANGELOG.md changed: add changelog.d/<name>.md instead, only a release edits it "
+                     "(changelog.d/README.md)")
+    for path, read in ((changelog_files.PYPROJECT, changelog_files.pyproject_version),
+                       (changelog_files.PACK, changelog_files.pack_version)):
+        before, after = read(base.get(path)), read(head.get(path))
+        if before != after and not major:
+            fails.append(f"{path}: the version changed from {before} to {after}: only a release or a major bump "
+                         "of both version files does that (changelog.d/README.md)")
     return fails
+
+
+def check_changelog_entries(entries, base_has_readme):
+    """`entries` maps each path under `changelog.d/` to (git mode, size, bytes or None when it wasn't read)."""
+    fails = []
+    if base_has_readme and changelog_files.README not in entries:
+        fails.append(f"{changelog_files.README} is deleted: the version and changelog checks depend on it")
+    for path, (mode, size, data) in sorted(entries.items()):
+        if path == changelog_files.README:
+            continue
+        if not changelog_files.entry_name_ok(path):
+            fails.append(f"{path}: a changelog file is changelog.d/<name>.md, with lowercase letters, digits and "
+                         "hyphens, at most 80 characters")
+        elif not mode.startswith("100"):
+            fails.append(f"{path}: must be a regular file, not a symlink or a submodule")
+        elif data is None:
+            fails.append(f"{path}: {size} bytes is over {changelog_files.MAX_BYTES // 1024} KB")
+        else:
+            try:
+                changelog_files.parse(data)
+            except ValueError as exc:
+                fails.append(f"{path}: {exc}")
+    return fails
+
+
+def check_changelog_present(status, release):
+    """`status` is (code, path) pairs of the diff."""
+    engine = [p for _, p in status if p.startswith("agentflow/") and not p.startswith("agentflow/tests/")]
+    if release or not engine or any(c[0] in "AM" and changelog_files.entry_name_ok(p) for c, p in status):
+        return []
+    return [f"{engine[0]} changed and no changelog file was added or edited: add changelog.d/<name>.md "
+            "(changelog.d/README.md)"]
 
 
 def pack_schema_version(config_text):
@@ -224,6 +265,45 @@ def tree_files(ref, folder):
     return names("ls-tree", "-r", "-z", "--name-only", ref, "--", folder)
 
 
+def tree_entries(ref, folder):
+    """{path: (mode, size, object id)} for the files `ref` holds under `folder`."""
+    found = {}
+    for row in names("ls-tree", "-r", "-l", "-z", ref, "--", folder):
+        meta, path = row.split("\t", 1)
+        mode, _, oid, size = meta.split()
+        found[path] = (mode, int(size) if size.isdigit() else 0, oid)
+    return found
+
+
+def changelog_checks(mb, head, status):
+    """The three `changelog.d/` checks, by name. Every file is read from a tree, and a git failure raises."""
+    base_tree, head_tree = tree_entries(mb, changelog_files.DIR), tree_entries(head, changelog_files.DIR)
+    entries = {}
+    for path, (mode, size, oid) in head_tree.items():
+        data = None
+        if mode.startswith("100") and size <= changelog_files.MAX_BYTES:
+            data = subprocess.run(["git", "cat-file", "blob", oid], capture_output=True, check=True).stdout
+        entries[path] = (mode, size, data)
+    enforced = changelog_files.README in base_tree
+    files = (changelog_files.CHANGELOG, changelog_files.PYPROJECT, changelog_files.PACK)
+
+    def texts(ref):
+        present = set(names("ls-tree", "-z", "--name-only", ref, "--", *files))
+        return {p: git("show", f"{ref}:{p}") for p in present}
+
+    base, new = texts(mb), texts(head)
+    changed = {p for _, p in status}
+    release = not changelog_files.release_problems(
+        changed, set(base_tree) - {changelog_files.README}, set(head_tree) - {changelog_files.README}, base, new)
+    checks = {
+        "version and changelog untouched": check_version_untouched(
+            changed, base, new, release, changelog_files.is_major_bump(base, new)) if enforced else None,
+        "changelog files": check_changelog_entries(entries, enforced),
+        "changelog file present": check_changelog_present(status, release) if enforced else None,
+    }
+    return checks
+
+
 def worktree_tree():
     """A tree of the work tree as it stands, untracked files included and ignored ones left out. It is built in a
     copy of the index, so the real one is untouched; `copy2` keeps the mtime git compares files against."""
@@ -249,13 +329,23 @@ def compare_from(base, worktree):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="CI policy checks for CLAUDE.md's hard rules")
     ap.add_argument("--base", required=True, help="the base branch ref, such as origin/main")
-    ap.add_argument("--worktree", action="store_true",
-                    help="include uncommitted files, and leave out the version and changelog check")
+    ap.add_argument("--worktree", action="store_true", help="include uncommitted files")
+    only = ap.add_mutually_exclusive_group()
+    only.add_argument("--changelog", action="store_true", help="only check that the changelog file is there")
+    only.add_argument("--versions", action="store_true", help="only the three changelog.d/ checks")
     args = ap.parse_args(argv)
     mb = compare_from(args.base, args.worktree)
     head = worktree_tree() if args.worktree else "HEAD"
     status = names("diff", "--name-status", "--no-renames", "-z", mb, head)
     status = list(zip(status[::2], status[1::2]))
+    mine = changelog_checks(mb, head, status)
+    present_check = "changelog file present"
+    if args.changelog:
+        return report({present_check: mine[present_check]})
+    if args.versions:
+        return report(mine)
+    if args.worktree:
+        del mine[present_check]  # every task before the last would fail it
     changed = {path for _, path in status}
     present = {path for code, path in status if not code.startswith("D")}
 
@@ -266,8 +356,7 @@ def main(argv=None):
             return f.read()
 
     checks = {
-        "version bumped": None if args.worktree else check_version_bumped(
-            show(mb, "pyproject.toml"), read("pyproject.toml"), changed),
+        **mine,
         "pack schema version": check_pack_schema_version(show(mb, ".agentflow/config.yaml"), read(".agentflow/config.yaml")),
         "ruff not loosened": check_ruff_not_loosened(show(mb, "pyproject.toml"), read("pyproject.toml")),
         "golden explain files": check_golden_unchanged(changed),
@@ -289,10 +378,15 @@ def main(argv=None):
     else:
         print("skip: private names (no PRIVATE_NAMES secret)")
 
+    return report(checks)
+
+
+def report(checks):
+    """Prints each check and returns the exit code. A check of `None` does not apply to this base."""
     failed = False
     for name, fails in checks.items():
         if fails is None:
-            print(f"skip: {name} (--worktree)")
+            print(f"skip: {name} (the base has no {changelog_files.README})")
             continue
         print(f"{'FAIL' if fails else 'ok'}: {name}")
         for f in fails:

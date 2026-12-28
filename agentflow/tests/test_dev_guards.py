@@ -215,12 +215,6 @@ def test_security_reminder_comes_once_per_session(tmp_path):
 
 # ---- policy_checks ----
 
-def test_version_must_rise_and_changelog_change():
-    base, head = 'version = "3.9"', 'version = "3.10"'
-    assert policy.check_version_bumped(base, head, {"CHANGELOG.md"}) == []
-    assert len(policy.check_version_bumped(base, base, set())) == 2
-
-
 def test_pack_schema_version_is_left_alone():
     assert policy.check_pack_schema_version("version: 2\n", "version: 2\n") == []
     assert policy.check_pack_schema_version("version: 2\n", "version: 3\n")
