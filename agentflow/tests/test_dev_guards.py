@@ -175,20 +175,31 @@ def test_private_term_blocks_a_pr_body_and_a_file_edit(tmp_path):
                     CLAUDE_PROJECT_DIR=str(repo)).returncode == 0
 
 
-def test_pr_create_needs_the_bump(tmp_path):
+def test_pr_create_needs_the_changelog_file(tmp_path):
     repo = _repo(tmp_path)
 
     def git(*args):
         subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
 
-    (repo / "pyproject.toml").write_text('[project]\nversion = "3.1"\n')
-    git("add", ".")
-    git("commit", "-qm", "base")
+    def write(path, text):
+        target = repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-qm", path)
+
+    write("pyproject.toml", '[project]\nversion = "3.1"\n')
     git("update-ref", "refs/remotes/origin/main", "HEAD")
-    assert "Bump the version" in bash_guard.check_pr_version([], str(repo))
-    (repo / "pyproject.toml").write_text('[project]\nversion = "3.2"\n')
-    git("commit", "-qam", "bump")
-    assert bash_guard.check_pr_version([], str(repo)) is None
+    write("agentflow/new.py", "x = 1\n")
+    assert bash_guard.check_pr_changelog([], str(repo)) is None  # the base has no changelog.d/README.md yet
+    write("changelog.d/README.md", "how\n")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    write("agentflow/new.py", "x = 2\n")
+    assert "add changelog.d/<name>.md" in bash_guard.check_pr_changelog([], str(repo))
+    write("changelog.d/new.md", "### Fixed\n- x\n")
+    assert bash_guard.check_pr_changelog(["--base", "main"], str(repo / "agentflow")) is None
+    write("pyproject.toml", '[project]\nversion = "3.2"\n')
+    assert "version changed from 3.1 to 3.2" in bash_guard.check_pr_changelog([], str(repo))
 
 
 # ---- after_edit ----

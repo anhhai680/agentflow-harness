@@ -3,7 +3,8 @@
 All notable changes to agentflow harness are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same number (`test_packaging` checks it).
+A release writes its section here from the files in `changelog.d/`, so a pull request never edits this file
+(`changelog.d/README.md`). The version is `pack.ENGINE_VERSION`, and `pyproject.toml` must carry the same number.
 
 ## [Unreleased]
 
