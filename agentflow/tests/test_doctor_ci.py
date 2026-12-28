@@ -44,10 +44,11 @@ def _repo(tmp_path: Path, files: dict[str, str]) -> Path:
     return repo
 
 
-def _cfg(gates: dict[str, Gate] | None = None, sets: dict[str, list[str]] | None = None, lanes: tuple[str, ...] = ()):
+def _cfg(gates: dict[str, Gate] | None = None, sets: dict[str, list[str]] | None = None, lanes: tuple[str, ...] = (),
+         forge: str = "github"):
     gates = gates or {}
     return SimpleNamespace(gates=gates, gate_sets=sets if sets is not None else {"verify": list(gates)},
-                           lanes=list(lanes), vuln=SimpleNamespace(probe=None))
+                           lanes=list(lanes), vuln=SimpleNamespace(probe=None), hosts=SimpleNamespace(forge=forge))
 
 
 def _gate(run: str, cwd: str | None = None, inputs: tuple[str, ...] = ()) -> Gate:
@@ -243,6 +244,22 @@ def test_ci_steps_names_every_step_and_its_folder(tmp_path):
     found, source = detect.ci_steps(_repo(tmp_path, {WF: _workflow(steps)}))
     assert found == [("build_it", "npm run build", "web"), ("test", "npm test", ""), ("", "npm run lint", "")]
     assert source.read(WF) is not None
+
+
+GL = {".gitlab-ci.yml": "web:\n  script: [npm run lint, npm test]\n"}
+
+
+@pytest.mark.parametrize("forge", ["gitlab", "gitlab_enterprise"])
+def test_a_gitlab_command_with_no_gate_warns(tmp_path, forge):
+    repo = _repo(tmp_path, GL)
+    assert [(r.status, r.detail) for r in _ci(_cfg(forge=forge), repo)] == [
+        ("warn", "CI runs these with no gate here: `npm run lint`, `npm test`")]
+    assert _ci(_cfg({"l": _gate("npm run lint"), "t": _gate("npm test")}, forge=forge), repo) == []
+
+
+@pytest.mark.parametrize("forge", ["github", "github_enterprise", "azure_repos"])
+def test_another_forge_does_not_read_the_gitlab_file(tmp_path, forge):
+    assert _ci(_cfg(forge=forge), _repo(tmp_path, GL)) == []
 
 
 def _locks(cfg, repo: Path) -> list:

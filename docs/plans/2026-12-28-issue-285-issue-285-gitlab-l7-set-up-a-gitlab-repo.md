@@ -317,7 +317,7 @@ def test_a_job_variable_replaces_the_files(make, top, own, kept):
 - Consumes: `detect.ci_steps(repo, *, gitlab=False)` (Task 2), `integrations.GITLAB_KINDS`, `cfg.hosts.forge`.
 - Produces: nothing new; `checks(cfg, repo)` keeps its signature.
 
-- [ ] **Step 1: Write the failing tests.** `_cfg` gains `forge: str = "github"` and sets `hosts=SimpleNamespace(forge=forge)`.
+- [x] **Step 1: Write the failing tests.** `_cfg` gains `forge: str = "github"` and sets `hosts=SimpleNamespace(forge=forge)`.
 
 ```python
 GL = {".gitlab-ci.yml": "web:\n  script: [npm run lint, npm test]\n"}
@@ -334,10 +334,10 @@ def test_another_forge_does_not_read_the_gitlab_file(tmp_path, forge):
     assert _ci(_cfg(forge=forge), _repo(tmp_path, GL)) == []
 ```
 
-- [ ] **Step 2: Run them.** Run tests: `agentflow/tests/test_doctor_ci.py`. Expected: the `gitlab` cases FAIL with an empty list.
-- [ ] **Step 3: Implement** the one argument in `checks`. The tool-version row keeps reading workflow files only.
-- [ ] **Step 4: Run them again**, with `agentflow/tests/test_doctor.py`. Expected: PASS. If a test there builds a config without `hosts`, give that config one; don't make the code tolerate it.
-- [ ] **Step 5: Gate and lint.** Commit message: `Compare the gates with the GitLab jobs in doctor`
+- [x] **Step 2: Run them.** Run tests: `agentflow/tests/test_doctor_ci.py`. Expected: the `gitlab` cases FAIL with an empty list.
+- [x] **Step 3: Implement** the one argument in `checks`. The tool-version row keeps reading workflow files only.
+- [x] **Step 4: Run them again**, with `agentflow/tests/test_doctor.py`. Expected: PASS. If a test there builds a config without `hosts`, give that config one; don't make the code tolerate it.
+- [x] **Step 5: Gate and lint.** Commit message: `Compare the gates with the GitLab jobs in doctor`
 
 ---
 
