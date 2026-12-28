@@ -6,7 +6,8 @@ Status: proposed
 
 Module `issue-285`, from GitHub issue #285. It is slice **L7**, the last one, of the approved
 [`agentflow-gitlab.md`](agentflow-gitlab.md) ("the GitLab spec": §9, §10, D8, D20, D21). Line numbers are from `744d57a0`.
-D1–D7 are the developer's answers to the seven idea questions. D8–D24 are derived from the issue, that spec and the code.
+D1–D7 are the developer's answers to the seven idea questions. D8–D24 are derived from the issue, that spec and the code,
+and D25–D28 come from the API review.
 
 In short:
 
@@ -16,8 +17,8 @@ In short:
 - `agentflow doctor` lists a GitLab job's command that no gate covers, as it does for workflow steps.
 - Playbook §21 takes a developer from no token to a passing `doctor`. The other docs that list the hosts name GitLab.
 - No config key is added, renamed or removed.
-- **One question is open (Q1):** a pack without the `vuln` lane doesn't pass `validate` today, and a GitLab pack may not have
-  that lane.
+- **Two questions are open.** Q1: a pack without the `vuln` lane doesn't pass `validate` today, and a GitLab pack may not have that
+  lane. Q2: which name `ci_checks` gets for a job with a numeric `parallel:`.
 
 ## Objective
 
@@ -41,7 +42,8 @@ switch on, today's `init` ignores `.gitlab-ci.yml` and writes a pack that `valid
    - `before_script` runs in the same shell as `script`, right before it; `after_script` runs in a new shell;
    - `extends` merges maps but not arrays, so a job's own `script` replaces the inherited one;
    - `!reference` may stand in `script`, `rules`, `services` and other keys;
-   - `parallel` is a number from 1 to 200 or a `matrix`; `allow_failure` is `true`, `false` or a map with `exit_codes`.
+   - `parallel` is a number from 1 to 200 or a `matrix`, and a numbered job runs as `<job> 1/N` to `<job> N/N`;
+   - `allow_failure` is `true`, `false` or a map with `exit_codes`.
 4. Not confirmed there, so assumed:
    - a job's `when:` is one of `on_success`, `always`, `manual`, `delayed`, `on_failure` and `never`;
    - a variable is a string, a number, or a map with a `value`;
@@ -63,6 +65,9 @@ switch on, today's `init` ignores `.gitlab-ci.yml` and writes a pack that `valid
 
 ## Contracts
 
+Made exact by the API review of 2026-12-28. The module has no route, message, event, stored model or config key. Its contracts are
+Python functions and the text `init` writes. Every change is additive: a new keyword is keyword-only and off by default.
+
 ### Contracts this module provides
 
 **P1. `detect_gitlab.py`** (new)
@@ -73,26 +78,83 @@ FILE = ".gitlab-ci.yml"
 def job_gates(src: detect._Source, notes: list[str], gates: detect._Gates) -> None
 ```
 
-It adds the gates, audit steps, `steps` and `jobs` of that one file to `gates`, and one line per thing it left out to `notes`. It
-never raises for anything the file holds. A missing file adds nothing, not even a note.
+- It reads `FILE` with `src.read` and nothing else. It calls `gates.add` for each command it takes and appends to `notes`. It
+  returns nothing and never raises for anything the file holds: a `detect._Skip` or one of `detect.UNPARSABLE` becomes a note.
+- A missing file adds nothing, not even a note. A file that is broken, has a value in the file's `variables:` that `_env_of`
+  refuses, or passes `MAX_JOBS` or `MAX_STEPS`, adds one note and no gate. Those limits are checked before the first `gates.add`.
+- `script:` is text or a list, nested or not, of texts. A job whose `script:` holds anything else is skipped with a note.
+- What it hands to `_Gates.add(name, run, cwd, step, job)`:
+
+| Argument | Value |
+|---|---|
+| `name` | `""` for a command that is no check, and `detect.AUDIT` for an audit scanner, both as `_step_gate` returns them; otherwise the name below |
+| `run`, `cwd` | as `_step_gate` returns them; `cwd` is always None |
+| `step` | `("", <the command without its installs>)`: a GitLab command has no name of its own (section 6) |
+| `job` | the job's key as text, untouched, for `Detected.ci_test_jobs`. For a job with a numeric `parallel:`, see Q2 |
+
+- The name is `_slug(job)` when one command of the job is a check, and `_slug(job) + "_" + word` when several are. `word` is the
+  first match of `detect._GATE_WORDS` in the command, in lower case. When `_slug(job)` is empty, the name `_step_gate` gave stands.
+- Notes start with `.gitlab-ci.yml: ` for the file and for a grouped note, and with `.gitlab-ci.yml/<job>: skipped, ` for one job, as
+  the workflow reader's do. Their wording is for people and no code may read it. `job_gates` doesn't cap them: `detect` does.
 
 **P2. `detect.py`** (additive)
 
 ```python
-def detect(repo, starter=None, *, gitlab: bool = False) -> Detected
-def ci_steps(repo, *, gitlab: bool = False) -> ...     # the result keeps its shape
+def detect(repo: Path, starter: str | None = None, *, gitlab: bool = False) -> Detected
+def ci_steps(repo: Path, *, gitlab: bool = False) -> tuple[list[tuple[str, str, str]], _Source]
+def _ci_gates(src: _Source, notes: list[str], gates: _Gates, *, gitlab: bool = False) -> None
 ```
 
-With `gitlab=False` both do exactly what they do today, and `detect_gitlab` isn't imported.
+- With `gitlab=False` all three do exactly what they do today, and `detect_gitlab` isn't imported. `_ci_gates` imports it inside the
+  function, because `detect_gitlab` imports `detect`.
+- With `gitlab=True`, `_ci_gates` returns after `job_gates` when `gates.items` or `gates.audit` is set. Otherwise it goes on with the
+  other CI files.
+- `Detected` gains no field. `gate_source` stays `"ci"` for a gate from a GitLab job, so the pack and the printed text say "read
+  from the CI workflows", as they do for an Azure pipeline.
+- `detect(gitlab=True)` never gives an audit gate: `gates` has no `AUDIT`, `probe` is None, and one note replaces today's audit
+  notes. This holds whichever file the scanner was found in. `lockfile_gates` is filled as today; P3 leaves it out of the pack.
+- `ci_steps` returns `(name, command, folder)` rows as today. For a GitLab command, `name` and `folder` are `""`.
 
-**P3. `init.pack_data` and `init.render_pack`** gain a keyword, `gitlab: bool = False`, beside `azure_repos`. With it off, the
-output is byte-identical to today's.
+**P3. `init.py`** (additive)
+
+```python
+def pack_data(d, *, base, red=frozenset(), azure_repos=False, gitlab=False, alert_sync=False) -> dict
+def render_pack(d, *, base, red=frozenset(), azure_repos=False, gitlab=False, alert_sync=False) -> str
+```
+
+- With `gitlab=True` the data gains `backlog: {claim_ref: branch}` and `lanes: [feature, bug]`, in that order and after `dashboard`.
+  It never has `vuln` or `gate_sets.lockfiles`, whatever `base` and `d` hold. `render_pack` writes the two comments of section 5.
+- `d` comes from `detect(gitlab=True)`. At most one of `azure_repos` and `gitlab` is true: both come from the one `hosts.forge`.
+- With `gitlab=False` the output is byte-identical to today's.
+- `init()` keeps its signature and exit codes. It passes one value, `hosts.forge in integrations.GITLAB_KINDS`, to `detect`,
+  `pack_data` and both `render_pack` calls (the provisional pack and the written one).
+
+**P4. `vuln_setup.init_note(forge, data, base, checks) -> str | None`** keeps its signature. It returns None for a forge in
+`GITLAB_KINDS`, as for `azure_repos`. `alert_sync` is already False there.
+
+**P5. `doctor_ci.checks(cfg, repo) -> list[Check]`** keeps its signature. The row stays `ci checks`, `warn`, with today's text and fix.
+
+**P6. `connect_gitlab._OLD_SERVER`**, a fix text that Connect's answer carries, ends in "(playbook §21)." instead of "(playbook §14).".
+
+**P7. `validate`'s step-lane check** (`config_validate_steps.py`, the error "lane '…' is not in `lanes`") is open: its contract is the
+answer to Q1.
+
+No other spec's "Contracts this module needs" names `issue-285` (checked 2026-12-28).
 
 ### Contracts this module needs
 
-- `integrations_run.resolve` and `integrations.GITLAB_KINDS`, to tell a GitLab `origin` (L0).
-- The `gitlab_later` and `gitlab_vuln` rules of `config_validate_gitlab.py` (L2). They don't change.
-- `detect._Source`, `_Gates`, `_env_of`, `_step_gate`, `_slug` and the limits. They don't change.
+None of these changes.
+
+- `integrations_run.resolve` through `init._origin_hosts(repo) -> Hosts`, which never raises, and `integrations.GITLAB_KINDS` (L0).
+- `gitlab_later` and `gitlab_vuln` of `config_validate_gitlab.py` (L2).
+- From `detect.py`:
+  - `_Source.read(path) -> str | None`, `_Skip`, `UNPARSABLE`, `AUDIT`, `_GATE_WORDS`, `MAX_JOBS`, `MAX_STEPS` and
+    `_slug(text) -> str` (at most 30 characters).
+  - `_step_gate(label, step, env, shell, working_dir)`, called with `step={"run": <command>}`, `shell="bash"` and
+    `working_dir=None`. It returns None for a command that only installs and raises `_Skip` for one it refuses.
+  - `_env_of(owner, what)` reads `owner["env"]`, not a key of the caller's choice. The reader turns each `variables:` map into plain
+    values first and calls it with `{"env": <values>}` and `"variables"`.
+- `evidence_rows` in `gitlab_checks.py` (L3): `verify.ci_checks` matches a job by the exact name GitLab reports.
 
 ## Design
 
@@ -167,10 +229,10 @@ Notes of one kind are one line that lists the jobs, at most 10 names and then "a
 - Gates run with the shell that workflow `bash` steps get (`-eo pipefail`, `CI=true`).
 
 **Names.** One gate from a job takes the job's name. Several take `<job>_<word>`, with today's gate words. A job name that gives no
-usable letters falls back to the command's first two words. Clashes get today's number suffix.
+usable letters falls back to the command's first two words. Clashes get today's number suffix. P1 has the exact rule.
 
 The commented `ci_checks` proposal at the end of the pack lists the job names as GitLab shows them, which is what
-`verify.ci_checks` matches on GitLab.
+`verify.ci_checks` matches on GitLab. A job with a numeric `parallel:` has no single name there (Q2).
 
 ### 5. What `init` writes for GitLab
 
@@ -430,6 +492,15 @@ changes `init.py` and `detect.py`, which are listed, so the overlay starts for i
 | D23 | `README.md` and `SETUP.md` gain GitLab and a pointer for the other hosts | they list `gh` as needed for everyone, which isn't true on GitLab |
 | D24 | `gitlab` is a new keyword beside `azure_repos` | callers and tests that pass `azure_repos` stay as they are |
 
+**From the API review** (2026-12-28; precision that follows from the decisions above and the code)
+
+| # | Decision | Why |
+|---|---|---|
+| D25 | `detect(gitlab=True)` drops the audit gate and its probe itself, and `pack_data(gitlab=True)` writes no `vuln` and no lockfile set whatever the starter holds | D19; three starters set `vuln.probe`, so leaving out the detected gate alone would still write the lockfile gates |
+| D26 | A GitLab command's step has an empty name, and its gate name is worked out apart from it | section 6 wants the command in `doctor`'s row, and section 4 wants the job in the gate's name |
+| D27 | `gate_source` stays `"ci"` with today's words | Azure pipelines already use them, and a new value would reach every reader of the field |
+| D28 | A file over a limit gives no gate at all | the workflow reader does the same, and half a file would look like a whole one |
+
 ## Open Questions
 
 - **Q1 — How does a GitLab pack without the `vuln` lane pass `validate`?** `validate` refuses `vuln` in `lanes` on GitLab
@@ -447,7 +518,20 @@ changes `init.py` and `detect.py`, which are listed, so the overlay starts for i
   - **C.** `init` writes the whole workflow into the pack without the vuln steps. `validate` doesn't change, but the pack grows by
     every phase, and later improvements to the engine's steps no longer reach it.
 
+  What the answer fixes in P7. With A, the check adds no error when `layers.origin_of(cfg.layer_origins, "phases.<phase>.steps")` is
+  `"engine"` and the engine layer's own `lanes` holds the lane. With B, the same and `cfg.hosts.forge` is in `GITLAB_KINDS`. With C, the
+  check stays, and P3's data also gains `phases`. The API review saw the same 16 errors again (2026-12-28).
+- **Q2 — Which name does the commented `ci_checks` line get for a job with a numeric `parallel:`?** Section 4 says the line lists the
+  names as GitLab shows them. For `test` with `parallel: 5` these are `test 1/5` to `test 5/5` (GitLab's `/ci/yaml/`, read
+  2026-12-28), and D17 reads the job as one, `test`. `verify.ci_checks` matches exact names (`gitlab_checks.py:278`), so `test` would
+  never report. A run would wait `ci.appear_min` minutes and then run the full suite locally.
+  - **A (recommended).** Such a job is left out of the line: `job_gates` passes `job=None` to `_Gates.add`. Its gates are still
+    proposed. The person adds the names by hand after seeing them on a merge request, which the line's comment already asks for.
+  - **B.** The line lists all N names. It is then right as written, but goes stale when N changes, and the ten names the line may hold
+    (`detect_folders.MAX_CI_JOBS`) are soon used up.
+  - **C.** The line lists `test`, with a note that the name must be corrected.
+
 ## Next step
 
-After Q1 is answered and a person has approved this spec: `api-and-interface-design` for the contracts, then `writing-plans` with
-`security-and-hardening` (lane: feature).
+The contracts were reviewed on 2026-12-28; P7 and one cell of P1 wait for Q1 and Q2. After both are answered and a person has
+approved this spec: `writing-plans` with `security-and-hardening` (lane: feature).
