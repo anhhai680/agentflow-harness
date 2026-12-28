@@ -354,7 +354,7 @@ def test_another_forge_does_not_read_the_gitlab_file(tmp_path, forge):
 - Consumes: `detect.detect(repo, starter, *, gitlab=False)` (Task 2), `_origin_hosts(repo) -> Hosts`, `integrations.GITLAB_KINDS`.
 - Produces: `pack_data(…, azure_repos=False, gitlab=False, alert_sync=False)` and `render_pack(…)` with the same keyword.
 
-- [ ] **Step 1: Write the failing tests.** Import `fakebin, pack_file, run_init, set_ci, toy_repo, written` from `test_init`. A fixture `on_gitlab(monkeypatch)` returns `use(kind)`. It writes the user file (that kind enabled, one connection with `path: contoso` and `token: env:MY_GL`, plus `hostname: gitlab.contoso.com` for `gitlab_enterprise`), leaves `MY_GL` unset and patches `integrations_run._origin_url` to `https://gitlab.com/contoso/web.git` or `https://gitlab.contoso.com/contoso/web.git`. `set_gitlab(repo, text)` commits `.gitlab-ci.yml` and pushes.
+- [x] **Step 1: Write the failing tests.** Import `fakebin, pack_file, run_init, set_ci, toy_repo, written` from `test_init`. A fixture `on_gitlab(monkeypatch)` returns `use(kind)`. It writes the user file (that kind enabled, one connection with `path: contoso` and `token: env:MY_GL`, plus `hostname: gitlab.contoso.com` for `gitlab_enterprise`), leaves `MY_GL` unset and patches `integrations_run._origin_url` to `https://gitlab.com/contoso/web.git` or `https://gitlab.contoso.com/contoso/web.git`. `set_gitlab(repo, text)` commits `.gitlab-ci.yml` and pushes.
 
 ```python
 BLOCKS = """# this engine keeps a GitLab claim on a branch, and `agentflow validate` asks for this line (playbook section 21)
@@ -384,14 +384,14 @@ def test_the_pack_has_the_two_gitlab_blocks(toy_repo, on_gitlab, kind):
   - **Other hosts are unchanged:** for GitHub, GitHub Enterprise and Azure Repos (connections and origins as in `test_vuln_init.py` and `test_plug_and_play.py`), run `init` once and remove what it wrote (this settles first-run messages). Run it again and keep the output and the pack. Remove them, commit a `.gitlab-ci.yml` and run it a third time. The second and third runs' output and pack are equal, byte for byte.
   - `pack_data(d, base=b)` has neither `lanes` nor `backlog`.
 
-- [ ] **Step 2: Run them.** Run tests: `agentflow/tests/test_init_gitlab.py`. Expected: FAIL; the first on the missing blocks. The "other hosts" tests pass already: they guard today's output.
-- [ ] **Step 3: Implement.**
+- [x] **Step 2: Run them.** Run tests: `agentflow/tests/test_init_gitlab.py`. Expected: FAIL; the first on the missing blocks. The "other hosts" tests pass already: they guard today's output.
+- [x] **Step 3: Implement.**
   - `hosts = _origin_hosts(repo)` moves above `detect.detect`. One local, `gitlab = hosts.forge in integrations.GITLAB_KINDS`, goes to `detect`, `pack_data` and both `render_pack` calls.
   - `render_pack` writes the `backlog` comment by host. `lanes` is dumped in flow style, as in `BLOCKS`. No text from the repository goes into either block.
   - `pack_data` leaves out `vuln` and the lockfile gates when `gitlab` is set, whatever `d` and `base` hold (D25).
-- [ ] **Step 4: Run them again.** Run tests: `agentflow/tests/test_init_gitlab.py agentflow/tests/test_init.py agentflow/tests/test_vuln_init.py`. Expected: PASS, with no change to the last two files.
-- [ ] **Step 5: Security check** with the `security-and-hardening` skill: job names and commands reach the pack only through `_checked`, `_dump` and `_ci_check_name`, and the terminal only through `_show`. `gates_confirmed: false` is still written.
-- [ ] **Step 6: Gate and lint.** Commit message: `Write the GitLab claim and lane settings in init`
+- [x] **Step 4: Run them again.** Run tests: `agentflow/tests/test_init_gitlab.py agentflow/tests/test_init.py agentflow/tests/test_vuln_init.py`. Expected: PASS, with no change to the last two files.
+- [x] **Step 5: Security check** with the `security-and-hardening` skill: job names and commands reach the pack only through `_checked`, `_dump` and `_ci_check_name`, and the terminal only through `_show`. `gates_confirmed: false` is still written.
+- [x] **Step 6: Gate and lint.** Commit message: `Write the GitLab claim and lane settings in init`
 
 ---
 
