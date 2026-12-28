@@ -1105,7 +1105,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self.server.fresh(held)  # a hand edit of the pack or the user file is used from this request on
             self._ctx = ctx
             route(path, parse_qs(parts.query))
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             self.close_connection = True
         except Exception:
             sys.stderr.write("dashboard: " + traceback.format_exc().replace(self.server.token, "<token>"))
