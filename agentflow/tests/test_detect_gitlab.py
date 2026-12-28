@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import shlex
 import sys
 import textwrap
 
 import pytest
+import yaml
 
 import agentflow
 from agentflow import detect
@@ -65,7 +67,7 @@ def test_an_item_of_several_lines_is_one_gate(make):
                                      "services", "cache", "before_script", "after_script", "types"])
 def test_a_global_keyword_is_no_job(make, keyword):
     found = read(make, f"{keyword}:\n  script: npm run lint\n{GOOD}")
-    assert gate_runs(found) == {"good": "npm test"}
+    assert list(found.gates) == ["good"]  # the gate's command differs under `variables:`, which it exports
     assert f".gitlab-ci.yml/{keyword}" not in notes_text(found)
 
 
@@ -210,3 +212,204 @@ def test_a_command_that_cannot_be_a_gate_is_a_note_with_its_number(make):
 def test_a_job_name_that_cannot_be_text_is_a_note_not_a_crash(make):
     found = read(make, f"? 0x{'f' * 5000}\n: {{script: npm test}}\n")
     assert len([n for n in found.notes if n.startswith(SKIPPED)]) == 1
+
+
+# --- which jobs count -----------------------------------------------------------------------------------------------
+
+def with_job(extra: str, top: str = "") -> str:
+    """A job `t` with `extra`'s lines (a later key replaces an earlier one), beside a job `ok` that always counts."""
+    return f"{top}t:\n  script: [npm test]\n{textwrap.indent(extra, '  ')}\nok:\n  script: [ruff check .]\n"
+
+
+def file_notes(found: Detected) -> list[str]:
+    return [n for n in found.notes if n.startswith(".gitlab-ci.yml")]
+
+
+@pytest.mark.parametrize("extra", [
+    "services: [postgres]",
+    "when: manual", "when: delayed", "when: on_failure", "when: never", "when: sometimes", "when: !reference [.r, when]",
+    "allow_failure: true", "allow_failure: {exit_codes: 3}", "allow_failure: !reference [.r, allow_failure]",
+    "environment: production",
+    "trigger: other/project",
+    "extends: .base\nscript: null",
+    "parallel: {matrix: [{A: [x]}]}", "parallel: true", "parallel: 0", "parallel: 201",
+    "parallel: !reference [.r, parallel]",
+    "variables: !reference [.r, variables]", "variables: {A: !reference [.r, a]}", "variables: [A]",
+    'variables: {"A B": x}',
+    f"variables: {{A: 0x{'f' * 5000}}}",
+], ids=lambda extra: extra[:50])
+def test_a_job_that_cannot_run_as_gates_is_skipped(make, extra):
+    found = read(make, with_job(extra))
+    assert gate_runs(found) == {"ok": "ruff check ."}
+    notes = file_notes(found)
+    assert len(notes) == 1 and notes[0].startswith(".gitlab-ci.yml/t: skipped, ")
+
+
+@pytest.mark.parametrize("extra", ["stage: test", "when: on_success", "when: always", "allow_failure: false"])
+def test_a_plain_job_is_read_without_a_note(make, extra):
+    found = read(make, with_job(extra))
+    assert gate_runs(found) == {"t": "npm test", "ok": "ruff check ."}
+    assert file_notes(found) == []
+
+
+IMAGE = ".gitlab-ci.yml: these jobs run in an `image:`, so its tools must be installed on this machine: "
+SERVICES = (".gitlab-ci.yml: the file starts `services:`, which a gate does not; check that these jobs work without "
+            "them: ")
+RULES = ".gitlab-ci.yml: these jobs have `rules:`, `only:` or `except:`; check them before `gates_confirmed: true`: "
+EXTENDS = ".gitlab-ci.yml: what these jobs inherit with `extends:` is not read: "
+BEFORE = ".gitlab-ci.yml: what `before_script:` does besides installing is not part of the gates: "
+PARALLEL = (".gitlab-ci.yml: GitLab reports each copy of a numbered `parallel:` job by its own name; add the names to "
+            "`verify.ci_checks` after you see them on a merge request: ")
+VARIABLES = ".gitlab-ci.yml: these variables hold a `$` and are left out of the gates: "
+
+
+@pytest.mark.parametrize("top, extra, note", [
+    ("", "image: node:22", IMAGE + "t"),
+    ("image: node:22\n", "", IMAGE + "t, ok"),
+    ("default: {image: node:22}\n", "", IMAGE + "t, ok"),
+    ("services: [postgres]\n", "", SERVICES + "t, ok"),
+    ("default: {services: [postgres]}\n", "", SERVICES + "t, ok"),
+    ("", "rules: [{when: manual}]", RULES + "t"),
+    ("", "only: [main]", RULES + "t"),
+    ("", "except: [tags]", RULES + "t"),
+    ("", "rules: !reference [.r, rules]", RULES + "t"),
+    ("", "extends: .base", EXTENDS + "t"),
+    ("", "parallel: 5", PARALLEL + "t 1/5 to t 5/5"),
+])
+def test_a_job_that_is_read_with_a_grouped_note(make, top, extra, note):
+    found = read(make, with_job(extra, top))
+    assert gate_runs(found) == {"t": "npm test", "ok": "ruff check ."}
+    assert file_notes(found) == [note]
+
+
+def test_a_default_that_is_no_map_counts_as_absent(make):
+    assert file_notes(read(make, with_job("", "default: [image, services]\n"))) == []
+
+
+def test_grouped_notes_name_only_jobs_that_are_read(make):
+    found = read(make, with_job("image: node:22\nrules: []\nwhen: manual"))
+    assert [n for n in file_notes(found) if "`image:`" in n or "`rules:`" in n] == []
+
+
+def test_twelve_jobs_with_rules_give_one_line(make):
+    found = read(make, "".join(f"j{n}:\n  rules: []\n  script: npm run lint{n}\n" for n in range(12)))
+    assert file_notes(found) == [RULES + "j0, j1, j2, j3, j4, j5, j6, j7, j8, j9 and 2 more"]
+
+
+def test_a_grouped_note_is_not_lost_behind_many_others(make):
+    fixes = "".join(f"    - ruff check d{n} --fix\n" for n in range(detect.MAX_NOTES + 5))
+    found = read(make, f"t:\n  rules: []\n  script:\n    - npm test\n{fixes}")
+    assert RULES + "t" in found.notes
+
+
+def test_a_numbered_parallel_job_is_left_out_of_ci_checks(make):
+    found = read(make, "t:\n  parallel: 5\n  script: npm test\n")
+    assert gate_runs(found) == {"t": "npm test"} and found.ci_test_jobs == ()
+
+
+# --- which commands count -------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("first", ["cd web", "pushd web", "popd", "export A=1", "source .env", ". .env", "unset A",
+                                   "alias t=x", "set -e", "eval x", "A=1", "true && cd web", "test -d web || cd web",
+                                   "if [ -d web ]; then cd web; fi", "echo hi\ncd web", "{ cd web; }", 'A="x y"',
+                                   "A=1 B+=2", "A=$(cat VERSION)", "A=$(basename $(pwd))", "A=`cat VERSION`",
+                                   "A=(x y)", "A=1  # why"])
+def test_a_job_that_changes_its_shell_is_skipped(make, first):
+    found = read(make, yaml.safe_dump({"t": {"script": [first, "npm test"]}, "ok": {"script": ["ruff check ."]}}))
+    assert gate_runs(found) == {"ok": "ruff check ."}
+    assert notes_text(found).count(".gitlab-ci.yml/t: skipped, ") == 1
+
+
+@pytest.mark.parametrize("script", [["npm ci", "cd web && npm test"], ["(cd web && npm test)", "echo done"],
+                                    ["A=1 npm test", "echo done"], ["A=$(cat x) npm test", "echo done"],
+                                    ["npm test", "export A=1"]])
+def test_a_job_that_keeps_its_shell_is_read(make, script):
+    assert "t" in read(make, yaml.safe_dump({"t": {"script": script}})).gates
+
+
+@pytest.mark.parametrize("used", ["$CI_COMMIT_SHA", "${CI_COMMIT_SHA}", "$GITLAB_USER_ID", "$[[ inputs.x ]]"])
+def test_a_command_with_a_ci_value_is_skipped_alone(make, used):
+    found = read(make, yaml.safe_dump({"t": {"script": [f"npm test {used}", "npm run lint"]}}))
+    assert gate_runs(found) == {"t": "npm run lint"} and ".gitlab-ci.yml/t/1: skipped, " in notes_text(found)
+
+
+def test_a_command_that_rewrites_files_is_skipped(make):
+    found = read(make, "t:\n  script: [eslint --fix, npm test]\n")
+    assert gate_runs(found) == {"t": "npm test"}
+    assert any(n.startswith(".gitlab-ci.yml/t/1: skipped, ") for n in found.notes)
+
+
+# --- variables ------------------------------------------------------------------------------------------------------
+
+def test_variables_become_the_gates_environment(make):
+    run = read(make, "variables: {A: 1, B: {value: two, description: d}}\nt:\n  variables: {A: x y}\n  "
+                     "script: npm test\n").gates["t"]["run"]
+    assert "export A='x y'" in shlex.split(run)[-1] and "export B=two" in shlex.split(run)[-1]
+
+
+@pytest.mark.parametrize("top, own, kept", [("$CI_HOST", "local", True), ("local", "$CI_HOST", False)])
+def test_a_job_variable_replaces_the_files(make, top, own, kept):
+    found = read(make, yaml.safe_dump({"variables": {"DB": top},
+                                       "t": {"variables": {"DB": own}, "script": ["npm test $DB"]}}))
+    assert ("t" in found.gates) is kept
+    if kept:
+        assert "export DB=local" in found.gates["t"]["run"]
+
+
+def test_only_a_command_that_uses_a_left_out_variable_is_skipped(make):
+    found = read(make, "variables: {DB: 'x-$HOST'}\nt:\n  script: ['npm test ${DB}', npm run lint $DBX]\n")
+    assert gate_runs(found) == {"t": "bash --noprofile --norc -eo pipefail -c 'export CI=true\nnpm run lint $DBX'"}
+    assert any(n.startswith(".gitlab-ci.yml/t/1: skipped, ") for n in found.notes)
+    assert VARIABLES + "DB" in found.notes
+
+
+@pytest.mark.parametrize("text", ["variables:\nt:\n  variables:\n  script: npm test\n",
+                                  "variables: {A: {description: d}}\nt:\n  script: npm test\n"])
+def test_empty_variables_and_values(make, text):
+    found = read(make, text)
+    assert "npm test" in found.gates["t"]["run"] and file_notes(found) == []
+
+
+@pytest.mark.parametrize("variables", ["[A]", "{A: [x]}", "{A: !reference [.r, a]}", '{"A B": x}',
+                                       "!reference [.r, variables]", f"{{A: 0x{'f' * 5000}}}"],
+                         ids=lambda v: v[:30])
+def test_refused_variables_of_the_file_give_one_note_and_no_gate(make, variables):
+    found = read(make, f"variables: {variables}\n{GOOD}")
+    assert found.gate_source != "ci"
+    assert len(file_notes(found)) == 1 and file_notes(found)[0].startswith(SKIPPED)
+
+
+# --- before_script and after_script ---------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("place", ["job", "top", "default"])
+@pytest.mark.parametrize("script, noted", [("[npm ci]", False), ("['npm ci\n\n      pip install x']", False),
+                                           ("[npm ci, ./prepare.sh]", True), ("[[npm ci], [./prepare.sh]]", True),
+                                           ("[!reference [.a, b]]", True)])
+def test_a_before_script_that_does_more_than_install_is_noted(make, place, script, noted):
+    line = f"before_script: {script}\n"
+    top = {"job": "", "top": line, "default": f"default:\n  {line}"}[place]
+    found = read(make, with_job(line if place == "job" else "", top))
+    assert gate_runs(found) == {"t": "npm test", "ok": "ruff check ."}
+    assert file_notes(found) == ([BEFORE + ("t" if place == "job" else "t, ok")] if noted else [])
+
+
+def test_a_jobs_empty_before_script_replaces_the_inherited_one(make):
+    assert file_notes(read(make, with_job("before_script: []", "before_script: [./prepare.sh]\n"))) == [BEFORE + "ok"]
+
+
+@pytest.mark.parametrize("script", [f"[{', '.join(['npm ci'] * (detect.MAX_STEPS + 1))}]", "&a [*a]"],
+                         ids=["long", "holds itself"])
+def test_a_long_before_script_counts_as_more_and_refuses_nothing(make, script):
+    found = read(make, with_job("", f"before_script: {script}\n"))
+    assert list(gate_runs(found)) == ["t", "ok"] and file_notes(found) == [BEFORE + "t, ok"]
+
+
+def test_after_script_gives_nothing(make):
+    found = read(make, with_job("after_script: [./cleanup.sh, npm run build]", "after_script: [tox]\n"))
+    assert gate_runs(found) == {"t": "npm test", "ok": "ruff check ."} and file_notes(found) == []
+
+
+def test_only_skipped_jobs_leave_the_workflow_and_keep_the_notes(make):
+    found = read(make, "t:\n  when: manual\n  script: npm test\n", ci("- run: pytest -q"))
+    assert list(gate_runs(found).values()) == ["pytest -q"]
+    assert any(n.startswith(".gitlab-ci.yml/t: skipped, ") for n in found.notes)

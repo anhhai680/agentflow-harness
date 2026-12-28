@@ -230,7 +230,7 @@ Grouped notes, one line each. They name only jobs that were read, at most 10, th
 | parallel | ``GitLab reports each copy of a numbered `parallel:` job by its own name; add the names to `verify.ci_checks` after you see them on a merge request: test 1/5 to test 5/5`` |
 | variables | ``these variables hold a `$` and are left out of the gates: <names>`` |
 
-- [ ] **Step 1: Write the failing tests.** One parametrized test per half of the §3 table. Each case adds its lines to `t: {script: [npm test]}`, beside a second job `ok: {script: [ruff check .]}` that must always stay a gate.
+- [x] **Step 1: Write the failing tests.** One parametrized test per half of the §3 table. Each case adds its lines to `t: {script: [npm test]}`, beside a second job `ok: {script: [ruff check .]}` that must always stay a gate.
 
   Skipped, with a note that starts `.gitlab-ci.yml/t: skipped, ` and no gate `t`:
   - `services: [postgres]`
@@ -291,16 +291,16 @@ def test_a_job_variable_replaces_the_files(make, top, own, kept):
 
   The rest: `before_script: [npm ci]` gives no note, `before_script: [npm ci, ./prepare.sh]` gives one, on the job, at the top level and under `default:`; a job's `before_script: []` removes the inherited one's note; `after_script:` gives nothing; `eslint --fix` is skipped; twelve jobs with `rules:` give one line that ends in `and 2 more`; a `.gitlab-ci.yml` with only skipped jobs beside a workflow gives the workflow's gates and keeps the skip notes.
 
-- [ ] **Step 2: Run them.** Run tests: `agentflow/tests/test_detect_gitlab.py`. Expected: the new cases FAIL, Task 2's pass.
-- [ ] **Step 3: Implement.** Points the tests don't fix:
+- [x] **Step 2: Run them.** Run tests: `agentflow/tests/test_detect_gitlab.py`. Expected: the new cases FAIL, Task 2's pass.
+- [x] **Step 3: Implement.** Points the tests don't fix:
   - Order for one job: the skip reasons of the §3 table, then `variables:`, then the shell-state rule, then the commands. A job gets one skip note.
   - "The file's" `image`, `services`, `before_script` means the top level or `default:`. A `default:` that is no map counts as absent.
   - A `variables:` entry that is a map counts as its `value`; a map with no `value` is empty. A value with `$` anywhere is left out, and the name is removed from what the job inherits. A command uses it when it holds `$NAME` or `${NAME`.
   - Shell state: for every script item but the last, split each line with `_segments` and at `||`, strip `_OPENERS`, and look at the first word. A segment made only of `NAME=value` words counts too.
   - `before_script:` never counts towards `MAX_STEPS`: a long one shared by an alias would refuse a good file. Its walk stops at the first item that does more than install, and at `MAX_STEPS` nodes, which also counts as "more".
-- [ ] **Step 4: Run them again.** Run tests: `agentflow/tests/test_detect_gitlab.py agentflow/tests/test_detect.py`. Expected: PASS.
-- [ ] **Step 5: Security check** with the `security-and-hardening` skill: a variable's value reaches the pack only through `_env_of` and `shlex.quote` (in `_command`); every pattern run on file text is linear.
-- [ ] **Step 6: Gate and lint.** Commit message: `Skip GitLab jobs and commands that can't run as a gate`
+- [x] **Step 4: Run them again.** Run tests: `agentflow/tests/test_detect_gitlab.py agentflow/tests/test_detect.py`. Expected: PASS.
+- [x] **Step 5: Security check** with the `security-and-hardening` skill: a variable's value reaches the pack only through `_env_of` and `shlex.quote` (in `_command`); every pattern run on file text is linear.
+- [x] **Step 6: Gate and lint.** Commit message: `Skip GitLab jobs and commands that can't run as a gate`
 
 ---
 
