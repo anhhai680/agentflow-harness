@@ -1,8 +1,11 @@
 """The seam rule (spec C6, issue 155): the engine talks to a code host only through `forge` and `tracker`.
 
 Outside `forge_github.py`, `tracker_github.py`, `vuln.py`, `doctor.py` and `github_auth.py`, no engine module may run `gh`, name its
-helpers, spell a `gh` command, or import a host module. The scan is an `ast` walk over `agentflow/*.py` (never the
-tests), so a string in a docstring or a comment cannot trip it, and a lookalike (`["issue", "task", "after"]`) does not.
+helpers, spell a `gh` command, or import a host module. The rules are in `host_seam_scan.py`, and they walk the `ast`,
+so a string in a docstring or a comment cannot trip them, and a lookalike (`["issue", "task", "after"]`) does not.
+
+This file holds the rules' controls. The scans of the real engine are in `test_invariants.py`, so that the `portability`
+gate runs them.
 """
 
 from __future__ import annotations
@@ -18,6 +21,24 @@ import urllib.request
 from pathlib import Path
 
 import pytest
+from host_seam_scan import (
+    ALLOWED,
+    AZURE_CLIENT,
+    AZURE_CLIENT_IMPORTERS,
+    AZURE_CLIENT_REQUIRED,
+    GITLAB_CLIENT_IMPORTERS,
+    GITLAB_REPO_IMPORTERS,
+    GITLAB_REPO_REQUIRED,
+    KEYCHAIN_MODULES,
+    azure_client_hits,
+    client_imports,
+    engine_imports,
+    gitlab_client_hits,
+    gitlab_repo_hits,
+    keychain_hits,
+    string_value,
+    violations,
+)
 
 from agentflow import forge
 from agentflow.tests.fake_ado import FakeAdo
@@ -25,86 +46,9 @@ from agentflow.tests.fake_ado import FakeAdo
 ENGINE = Path(__file__).resolve().parent.parent
 TESTS = ENGINE / "tests"
 
-ALLOWED = {"forge_github.py", "tracker_github.py", "vuln.py", "doctor.py", "github_auth.py"}
-HOST_MODULES = {"forge_github", "tracker_github"}
-GH_HELPERS = {"gh_json", "_gh", "_gh_out"}
-GH_NOUNS = {"pr", "issue", "run", "label"}
-GH_VERBS = {"create", "edit", "view", "list", "checks", "comment", "ready", "merge", "rerun"}
 
-
-def _subtree(node: ast.AST) -> set[int]:
-    return {id(n) for n in ast.walk(node)}
-
-
-def _text(node: ast.AST | None) -> str | None:
-    """The value of a string constant node, else None."""
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return node.value
-    return None
-
-
-def _imports_host(node: ast.AST) -> bool:
-    """An `import`/`from ... import` of `forge_github` or `tracker_github`, absolute or relative."""
-    if isinstance(node, ast.Import):
-        return any(a.name.split(".")[-1] in HOST_MODULES and a.name.startswith("agentflow.") for a in node.names)
-    if isinstance(node, ast.ImportFrom):
-        module = node.module or ""
-        if module.split(".")[-1] in HOST_MODULES:
-            return True
-        if module in ("agentflow", "") and (node.level > 0 or module == "agentflow"):
-            return any(a.name in HOST_MODULES for a in node.names)
-    return False
-
-
-def _exempt(path: Path, tree: ast.Module) -> set[int]:
-    """Node ids the rules skip: `for_repo`'s body in `forge.py`/`tracker.py`."""
-    skip: set[int] = set()
-    if path.name in ("forge.py", "tracker.py"):
-        for node in ast.walk(tree):
-            if isinstance(node, ast.FunctionDef) and node.name == "for_repo":
-                skip |= _subtree(node)
-    return skip
-
-
-def violations(path: Path, source: str) -> list[str]:
-    """The seam-rule breaks in one module's source, each as `name:line: what`."""
-    if path.name in ALLOWED:
-        return []
-    tree = ast.parse(source)
-    skip = _exempt(path, tree)
-    found: list[str] = []
-    for node in ast.walk(tree):
-        if id(node) in skip:
-            continue
-        where = f"{path.name}:{getattr(node, 'lineno', 0)}"
-        if _text(node) == "gh":
-            found.append(f'{where}: the constant "gh"')
-        if isinstance(node, ast.Name) and node.id in GH_HELPERS:
-            found.append(f"{where}: names {node.id}")
-        elif isinstance(node, ast.Attribute) and node.attr in GH_HELPERS:
-            found.append(f"{where}: names {node.attr}")
-        elif isinstance(node, ast.alias) and {node.name, node.asname} & GH_HELPERS:
-            found.append(f"{where}: imports {node.name}")
-        if isinstance(node, (ast.List, ast.Tuple)) and node.elts and (head := _text(node.elts[0])) is not None:
-            verb = _text(node.elts[1]) if len(node.elts) > 1 else None
-            if head == "api" or (head in GH_NOUNS and verb in GH_VERBS):
-                found.append(f"{where}: spells a gh command ({head!r}...)")
-        if _imports_host(node):
-            found.append(f"{where}: imports a host module")
-    return found
-
-
-def _engine_modules() -> list[Path]:
-    return sorted(p for p in ENGINE.glob("*.py") if p.name != "__init__.py")
-
-
-def test_no_engine_module_runs_gh_outside_the_host_modules():
-    found: list[str] = []
-    for path in _engine_modules():
-        if path.name in ALLOWED:
-            continue
-        found += violations(path, path.read_text(encoding="utf-8"))
-    assert found == []
+def _violations(name: str, source: str) -> list[str]:
+    return violations(name, ast.parse(source))
 
 
 def test_allowed_modules_are_exactly_these():
@@ -125,7 +69,7 @@ def test_allowed_modules_are_exactly_these():
     ],
 )
 def test_each_rule_fires(source):
-    assert len(violations(Path("views.py"), source)) == 1
+    assert len(_violations("views.py", source)) == 1
 
 
 @pytest.mark.parametrize(
@@ -140,23 +84,23 @@ def test_each_rule_fires(source):
     ],
 )
 def test_rules_do_not_fire_on_lookalikes(source):
-    assert violations(Path("views.py"), source) == []
+    assert _violations("views.py", source) == []
 
 
 def test_allowed_modules_are_skipped():
-    assert violations(Path("forge_github.py"), 'x = "gh"') == []
-    assert violations(Path("vuln.py"), 'argv = ["api", p]') == []
+    assert _violations("forge_github.py", 'x = "gh"') == []
+    assert _violations("vuln.py", 'argv = ["api", p]') == []
 
 
 def test_the_listed_exceptions_hold_only_where_listed():
     inside = "def for_repo(repo):\n    from agentflow import forge_github\n    return forge_github.FORGE"
-    assert violations(Path("forge.py"), inside) == []
-    assert violations(Path("tracker.py"), inside.replace("forge", "tracker")) == []
-    assert len(violations(Path("forge.py"), "from agentflow import forge_github")) == 1
-    assert len(violations(Path("views.py"), inside)) == 1
+    assert _violations("forge.py", inside) == []
+    assert _violations("tracker.py", inside.replace("forge", "tracker")) == []
+    assert len(_violations("forge.py", "from agentflow import forge_github")) == 1
+    assert len(_violations("views.py", inside)) == 1
     block = "from agentflow.forge_github import (\n    _gh as _gh,\n    gh_json as gh_json,\n)"
-    assert len(violations(Path("gitops.py"), block)) == 3  # no exception any more: the import, and both helper names
-    assert len(violations(Path("views.py"), block)) == 3
+    assert len(_violations("gitops.py", block)) == 3  # no exception any more: the import, and both helper names
+    assert len(_violations("views.py", block)) == 3
 
 
 # -- review focus 1: a patch must target the module that now holds the name -------------------------------------------
@@ -214,8 +158,8 @@ def _patches(tree: ast.Module) -> list[tuple[int, str, str]]:
             continue
         if not node.args:
             continue
-        dotted = _text(node.args[0])
-        second = _text(node.args[1]) if len(node.args) >= 2 else None
+        dotted = string_value(node.args[0])
+        second = string_value(node.args[1]) if len(node.args) >= 2 else None
         if dotted is not None and dotted.startswith("agentflow.") and dotted.count(".") >= 2:
             module, _, attr = dotted.rpartition(".")
             found.append((node.lineno, module, attr))
@@ -323,108 +267,78 @@ def test_for_repo_stays_pure(name):
     assert "agentflow.integrations" not in top
 
 
-# -- the Azure client is imported only where a host needs it (issue-157) -----------------------------------------------
+# -- the client, adapter and keychain lists (issue-157, issue-279, issue-280) ------------------------------------------
 
-AZURE_CLIENT = {"ado_http", "ado_auth"}
-AZURE_CLIENT_IMPORTERS = {
-    "doctor.py", "integrations_view.py", "forge_azure.py", "git_auth.py", "tracker_azure.py", "claims_boards.py",
-    "intake.py",  # reads a work item; imports the client inside `_work_item` only (issue-160, Task 5)
-    "connect_azure.py", "doctor_azure.py",  # Connect's checks and the git row (connect-hosts H3)
-}
-# git_auth.py arrives with the push slice; claims_boards.py imports the client inside its actors (issue-160, Task 7)
-AZURE_CLIENT_REQUIRED = {"doctor.py", "integrations_view.py", "forge_azure.py", "tracker_azure.py", "claims_boards.py"}
+LIST_RULES = [
+    (gitlab_client_hits, "from agentflow import gitlab_http", GITLAB_CLIENT_IMPORTERS, GITLAB_CLIENT_IMPORTERS),
+    (gitlab_repo_hits, "from agentflow.gitlab_repo import x", GITLAB_REPO_IMPORTERS, GITLAB_REPO_REQUIRED),
+    (azure_client_hits, "def f(): from agentflow import ado_http", AZURE_CLIENT_IMPORTERS, AZURE_CLIENT_REQUIRED),
+    (keychain_hits, 'TOOL = "secret-tool"', KEYCHAIN_MODULES, KEYCHAIN_MODULES),
+]
 
 
-def _imports_azure_client(tree: ast.Module, client: set[str] = AZURE_CLIENT) -> bool:
-    """Any `import`/`from ... import` of a `client` module (`ado_http` or `ado_auth` unless another set is given), at
-    the top level or inside a function."""
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import) and any(a.name.split(".")[-1] in client for a in node.names):
-            return True
-        if isinstance(node, ast.ImportFrom):
-            if (node.module or "").split(".")[-1] in client:
-                return True
-            if (node.module or "") in ("agentflow", "") and any(a.name in client for a in node.names):
-                return True
-    return False
+def _trees(source: str, names: set[str]) -> dict[str, ast.AST]:
+    return {name: ast.parse(source) for name in names}
 
 
-# -- the GitLab client is imported only where a host needs it (issue-279, issue-280) -----------------------------------
-
-GITLAB_CLIENT = {"gitlab_http", "gitlab_auth"}
-
-
-def test_only_these_modules_import_the_gitlab_client():
-    found = {
-        path.name
-        for path in _engine_modules()
-        if path.name not in {"gitlab_http.py", "gitlab_auth.py"}
-        and _imports_azure_client(ast.parse(path.read_text(encoding="utf-8")), GITLAB_CLIENT)
-    }
-    assert found == {"connect_gitlab.py", "doctor_gitlab.py", "forge_gitlab.py", "git_auth.py", "gitlab_repo.py",
-                     "gitlab_view.py", "tracker_gitlab.py"}
+@pytest.mark.parametrize("hits, source, allowed, required", LIST_RULES)
+def test_a_module_off_the_list_is_a_hit(hits, source, allowed, required):
+    assert hits(_trees(source, allowed)) == []
+    found = hits(_trees(source, allowed) | {"new_lane.py": ast.parse(f"{source}\n{source}")})
+    assert [h.split(": ")[0] for h in found] == ["agentflow/new_lane.py:1", "agentflow/new_lane.py:2"]
+    assert all("through forge.for_repo or tracker.for_repo" in h or "through token_store" in h for h in found)
 
 
-def test_only_the_two_adapters_import_gitlab_repo():
-    found = {path.name for path in _engine_modules() if "gitlab_repo" in _engine_imports(path)}
-    assert found <= {"forge_gitlab.py", "tracker_gitlab.py"}, found
-    assert "forge_gitlab.py" in found
+@pytest.mark.parametrize("hits, source, allowed, required", LIST_RULES)
+def test_a_required_module_that_no_longer_matches_is_a_hit(hits, source, allowed, required):
+    gone = sorted(required)[0]
+    for trees in (_trees(source, allowed - {gone}), _trees(source, allowed) | {gone: ast.parse("")}):
+        [hit] = hits(trees)
+        assert hit.startswith(f"agentflow/{gone}: ") and "Take it off" in hit
 
 
-def test_only_these_modules_import_the_azure_client():
-    found = {
-        path.name
-        for path in _engine_modules()
-        if path.name not in {"ado_http.py", "ado_auth.py"} and _imports_azure_client(ast.parse(path.read_text(encoding="utf-8")))
-    }
-    assert found <= AZURE_CLIENT_IMPORTERS, found - AZURE_CLIENT_IMPORTERS
-    assert AZURE_CLIENT_REQUIRED <= found, AZURE_CLIENT_REQUIRED - found
+@pytest.mark.parametrize("hits, source, allowed, required", LIST_RULES)
+def test_a_list_rule_ignores_lookalikes(hits, source, allowed, required):
+    lookalike = 'from agentflow import forge, gitlab_text\nx = "secret-tools"\ny = "gitlab_repo ado_http gitlab_http"'
+    assert hits(_trees(source, required) | {"new_lane.py": ast.parse(lookalike)}) == []
+
+
+def test_a_client_may_import_itself():
+    gitlab = _trees("from agentflow import gitlab_auth", GITLAB_CLIENT_IMPORTERS | {"gitlab_http.py"})
+    assert gitlab_client_hits(gitlab) == []
+    azure = _trees("from agentflow import ado_auth", AZURE_CLIENT_IMPORTERS | {"ado_http.py"})
+    assert azure_client_hits(azure) == []
+
+
+def test_a_gh_hit_names_the_file_the_rule_and_the_fix():
+    first, second = violations("new_lane.py", ast.parse('x = "gh"\ny = "gh"'))
+    assert first == ('agentflow/new_lane.py:1: the constant "gh". Only doctor.py, forge_github.py, github_auth.py, '
+                     'tracker_github.py and vuln.py may run `gh` (CLAUDE.md, "Seam rules"): call it through '
+                     "forge.for_repo or tracker.for_repo.")
+    assert second.startswith("agentflow/new_lane.py:2: ")
 
 
 def test_the_azure_import_scan_sees_a_function_level_import():
-    assert _imports_azure_client(ast.parse("def f():\n    from agentflow import ado_http"))
-    assert _imports_azure_client(ast.parse("import agentflow.ado_auth"))
-    assert not _imports_azure_client(ast.parse("from agentflow import forge"))
+    assert client_imports(ast.parse("def f():\n    from agentflow import ado_http"), AZURE_CLIENT)
+    assert client_imports(ast.parse("import agentflow.ado_auth"), AZURE_CLIENT)
+    assert not client_imports(ast.parse("from agentflow import forge"), AZURE_CLIENT)
+
+
+def _parse(name: str) -> ast.Module:
+    return ast.parse((ENGINE / name).read_text(encoding="utf-8"))
 
 
 def test_the_azure_forge_runs_no_gh():
     assert "forge_azure.py" not in ALLOWED
-    path = ENGINE / "forge_azure.py"
-    assert violations(path, path.read_text(encoding="utf-8")) == []
-
-
-def _engine_imports(path: Path) -> set[str]:
-    """The names of the engine modules `path` imports: absolute or relative, at the top level or inside a function."""
-    found: set[str] = set()
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                parts = alias.name.split(".")
-                if parts[0] == "agentflow":
-                    found.add(parts[1] if len(parts) > 1 else parts[0])
-        elif isinstance(node, ast.ImportFrom):
-            parts = (node.module or "").split(".") if node.module else []
-            if parts[:1] == ["agentflow"]:
-                parts = parts[1:]
-            elif node.level == 0:
-                continue
-            found.update(parts[:1] or [alias.name for alias in node.names])
-    return found
+    assert violations("forge_azure.py", _parse("forge_azure.py")) == []
 
 
 def test_the_shared_token_code_imports_no_host():
-    assert _engine_imports(ENGINE / "token_store.py") == {"platform_compat", "safeio"}
+    assert set(engine_imports(_parse("token_store.py"))) == {"platform_compat", "safeio"}
 
 
 def test_the_shared_http_code_imports_no_host():
-    assert _engine_imports(ENGINE / "host_http.py") == {"forge"}
-
-
-def test_only_the_token_modules_name_the_linux_keychain_tool():
-    found = {path.name for path in _engine_modules()
-             if any(isinstance(n, ast.Constant) and n.value == "secret-tool"
-                    for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))))}
-    assert found == {"token_store.py", "github_auth.py"}
+    assert set(engine_imports(_parse("host_http.py"))) == {"forge"}
 
 
 def _fail(kind: str) -> forge.HostError:
@@ -485,10 +399,9 @@ def test_exchange_names_an_untrusted_certificate(monkeypatch, raised, kind):
 
 
 def test_the_finding_lane_is_host_neutral():
-    path = ENGINE / "finding_issue_lane.py"
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    assert "finding_issue_lane.py" not in ALLOWED and violations(path, path.read_text(encoding="utf-8")) == []
-    assert not _imports_azure_client(tree)
+    tree = _parse("finding_issue_lane.py")
+    assert "finding_issue_lane.py" not in ALLOWED and violations("finding_issue_lane.py", tree) == []
+    assert not client_imports(tree, AZURE_CLIENT)
     imported = {a.name.split(".")[-1] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
