@@ -703,6 +703,7 @@ items:
     status: done
     issue: 283
   - id: check-l-0006
+    spec: docs/specs/agentflow-check-l-0006.md
     title: "Test for L-0006: Move the whole-engine source scans (no-merge words, GitLab sender set) into test_invariants.py so the portability gate runs them at build."
     lane: feature
     status: ready
