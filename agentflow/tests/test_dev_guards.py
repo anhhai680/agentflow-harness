@@ -256,8 +256,9 @@ def test_feature_ids_never_disappear():
 
 
 def test_ruff_pins_agree():
-    assert policy.check_ruff_pin("uvx ruff@0.17.4 check", "run: uvx ruff@0.17.4 check .") == []
-    assert policy.check_ruff_pin("uvx ruff@0.17.4 check", "run: uvx ruff@0.18.0 check .")
+    assert policy.check_ruff_pin("uvx ruff@0.17.4 check", "run: uvx ruff@0.17.4 check .", "uvx ruff@0.17.4") == []
+    assert policy.check_ruff_pin("uvx ruff@0.17.4 check", "run: uvx ruff@0.18.0 check .", "")
+    assert policy.check_ruff_pin("uvx ruff@0.17.4 check", "run: uvx ruff@0.17.4 check .", "run: uvx ruff@0.18.0")
 
 
 def test_file_size_limit():

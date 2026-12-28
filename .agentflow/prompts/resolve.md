@@ -14,6 +14,11 @@ Investigate before you change anything, in this work tree. The step's own sessio
 - If the step needs something only a human can give, stop as `blocked` and name it exactly. That is a good result: a human then reads your diagnosis.
 - Never weaken the repository's quality rules, edit the eval baseline, lower a threshold, skip a test or add a suppression.
 
+When the stop is a plan task that names a forbidden file:
+- The task has a line starting `**A human makes this edit:**` for it: stop as `blocked`, quote that line exactly, and do not remove or reword it in the plan.
+- It has no such line: correct the plan if the task does not need the edit. If the task does need it, stop as `blocked` and name the file and the edit.
+- When you resume after the human's approval: check that the edit is committed, take the file off the `Modify:` line, keep the marked line, and finish. If it is not committed, stop as `blocked` again.
+
 Say in your summary what the cause was and what you changed. Do not commit: the runner commits.
 
 ## The `systematic-debugging` skill

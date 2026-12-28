@@ -23,6 +23,10 @@ OLD_PREAMBLE = engine("_preamble.md").replace("## Rules for this step", BLOCK.ol
 OLD_RESULT = engine("_result.md").replace(STATUS.new, STATUS.old)
 OLD_PREAMBLE_C2 = (Path(__file__).parent / "fixtures" / "old_prompts" / "_preamble_c2.md").read_text(encoding="utf-8")
 OLD_RESULT_C2 = (Path(__file__).parent / "fixtures" / "old_prompts" / "_result_c2.md").read_text(encoding="utf-8")
+# Preamble lines added after C2 that retire nothing, so a fixed override of the old text doesn't gain them.
+ADDED_SINCE_C2 = ("- Change files with your file-editing tool", "- Run tests in the foreground")
+PREAMBLE_WITHOUT_ADDITIONS = "".join(line for line in engine("_preamble.md").splitlines(True)
+                                     if not line.startswith(ADDED_SINCE_C2))
 EDITED_RESULT = engine("_result.md") + "\n- also `effort_change` when unsure\n"
 
 
@@ -213,7 +217,7 @@ def test_preamble_and_result_c2_rewords_are_fixable(pack_repo_python):
     got = found(pack_repo_python)
     assert [(i.level, i.path, i.fixable) for i in got.issues] == [("warning", "prompts/_preamble.md", True)] * 3
     assert all("2.10" in i.message for i in got.issues)
-    assert [f.after for f in got.fixes] == [None]  # the fixed text is the engine's file: the override goes
+    assert [f.after for f in got.fixes] == [PREAMBLE_WITHOUT_ADDITIONS.encode("utf-8")]
     put(pack_repo_python, "_result.md", OLD_RESULT_C2)
     got = found(pack_repo_python)
     assert [i.path for i in got.issues].count("prompts/_result.md") == 1
@@ -221,7 +225,7 @@ def test_preamble_and_result_c2_rewords_are_fixable(pack_repo_python):
     put(pack_repo_python, "_preamble.md", OLD_PREAMBLE_C2 + "\nPack rule.\n")
     put(pack_repo_python, "_result.md", OLD_RESULT_C2 + "\nPack line.\n")
     got = {f.path.name: f.after.decode("utf-8") for f in found(pack_repo_python).fixes}
-    assert got == {"_preamble.md": engine("_preamble.md") + "\nPack rule.\n",
+    assert got == {"_preamble.md": PREAMBLE_WITHOUT_ADDITIONS + "\nPack rule.\n",
                    "_result.md": engine("_result.md") + "\nPack line.\n"}
 
 
