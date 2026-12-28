@@ -1265,14 +1265,14 @@ def test_starter_is_protected_on_the_page(sparse_repo):
         config_edit.propose(path, sha, text=text.replace("starter: go\n", ""), repo=sparse_repo)
 
 
-@pytest.mark.parametrize("change", ["gates_confirmed: false", "gates.unit.baseline: red", "gates.unit.cwd: x"])
+@pytest.mark.parametrize("change", ["gates_confirmed: false", "gates.unit.baseline: red", "gates.unit.cwd: x",
+                                    "gates.unit.needs: [lint]"])
 def test_gate_confirmation_and_gate_fields_are_protected(sparse_repo, change):
     path = _sparse(sparse_repo)
     assert "gates_confirmed" in config_edit._PROTECTED_KEYS and ("gates_confirmed",) in _rows(config_edit.form_fields(path))
     path.write_text(path.read_text(encoding="utf-8") + "gates_confirmed: true\n", encoding="utf-8")  # a human confirmed
     text, sha = config_edit.read(path)
-    raw = yaml.safe_load(text)
-    key, value = change.split(": ")
+    raw, (key, value) = yaml.safe_load(text), change.split(": ")
     if key == "gates_confirmed":
         raw[key] = False
     else:
@@ -1422,7 +1422,7 @@ def test_null_with_nothing_below_is_refused(shipped):
 
 
 @pytest.mark.parametrize("key", [["version"], ["gate_sets", "verify"], ["guardrails", "forbidden_paths"],
-                                 ["verify", "feature_map"]])
+                                 ["verify", "feature_map"], ["gate_sets", "lockfiles"]])
 def test_null_on_a_protected_key_is_refused_first(shipped, key):
     text = shipped.read_text(encoding="utf-8")
     with pytest.raises(Refused, match="is not a setting this page can change"):
@@ -1809,13 +1809,13 @@ def test_the_vuln_fields_refuse_bad_values(sparse_repo, key, value):
 
 
 def test_vuln_source_probe_and_forbid_are_protected(shipped):
-    for key in ("vuln.source", "vuln.probe", "vuln.forbid", "vuln.transitive_pin"):
+    for key in ("vuln.source", "vuln.probe", "vuln.forbid", "vuln.transitive_pin", "vuln.major_path"):
         assert key in config_edit._PROTECTED_KEYS and tuple(key.split(".")) in _rows(config_edit.form_fields(shipped))
     _, sha = config_edit.read(shipped)
-    for key, value in ((["vuln", "source"], ""), (["vuln", "probe"], "floor"), (["vuln", "forbid"], ["x"]), (["vuln", "transitive_pin"], "off")):
+    for key, value in ((["vuln", "source"], ""), (["vuln", "probe"], "floor"), (["vuln", "forbid"], ["x"]), (["vuln", "transitive_pin"], "off"), (["vuln", "major_path"], "full")):
         with pytest.raises(Refused):  # the form has no field for it
             form(shipped, (key, value))
-    for added in ("vuln: {source: ''}\n", "vuln: {probe: floor}\n", "vuln: {forbid: [x]}\n", "vuln: {transitive_pin: 'off'}\n"):
+    for added in ("vuln: {source: ''}\n", "vuln: {probe: floor}\n", "vuln: {forbid: [x]}\n", "vuln: {transitive_pin: 'off'}\n", "vuln: {major_path: full}\n"):
         with pytest.raises(Refused, match="protected"):
             config_edit.propose(shipped, sha, text=SHIPPED + added, repo=REPO)
 

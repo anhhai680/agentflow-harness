@@ -7,12 +7,16 @@ Nothing here returns a description, a summary or a reference.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from agentflow import vuln
 
 Key = tuple[str, str, str]  # (ecosystem, package, manifest)
+
+# The values GitHub documents for an alert's `dependency.scope` and `dependency.relationship`.
+SCOPES = ("development", "runtime")
+RELATIONSHIPS = ("direct", "transitive", "unknown", "inconclusive")
 
 NO_PATCH = "no patched version yet"
 UNREADABLE = "the alert could not be read"
@@ -33,6 +37,8 @@ class Target:
     alerts: tuple[int, ...]
     advisories: tuple[dict, ...]
     dependabot_prs: tuple[int, ...]
+    scope: str = ""  # one of SCOPES when every alert of the target gives it, else ""
+    relationship: str = ""  # the same, of RELATIONSHIPS
 
     @property
     def key(self) -> Key:
@@ -43,7 +49,7 @@ class Target:
         return {"ecosystem": self.ecosystem, "package": self.package, "manifest": self.manifest,
                 "severity": self.severity, "ids": list(self.ids), "alerts": list(self.alerts),
                 "advisories": [{**a, "ids": list(a["ids"])} for a in self.advisories],
-                "dependabot_prs": list(self.dependabot_prs)}
+                "dependabot_prs": list(self.dependabot_prs), "scope": self.scope, "relationship": self.relationship}
 
 
 @dataclass(frozen=True)
@@ -117,6 +123,17 @@ def _ids(value: object, what: str) -> tuple[str, ...]:
     return tuple(found)
 
 
+def listed(value: object, allowed: Sequence[str]) -> str:
+    """`value` when it is one of `allowed`, else ""."""
+    return value if isinstance(value, str) and value in allowed else ""
+
+
+def agreed(values: Iterable[str]) -> str:
+    """The value every one of `values` gives, else ""."""
+    found = set(values)
+    return found.pop() if len(found) == 1 else ""
+
+
 def _advisory_row(entry: object) -> dict:
     """One `advisories` entry, rebuilt from the keys intake writes: any other key is dropped."""
     if not isinstance(entry, dict):
@@ -147,7 +164,8 @@ def _target(row: object) -> Target:
         ecosystem, _str(row.get("package"), "a target's package"), _str(row.get("manifest"), "a target's manifest"),
         severity, ids, _numbers(row.get("alerts"), "a target's alerts"),
         tuple(_advisory_row(a) for a in _list(row.get("advisories"), "a target's advisories")),
-        _numbers(row.get("dependabot_prs"), "a target's Dependabot PRs"))
+        _numbers(row.get("dependabot_prs"), "a target's Dependabot PRs"),
+        listed(row.get("scope"), SCOPES), listed(row.get("relationship"), RELATIONSHIPS))
 
 
 def is_batch(facts: Mapping) -> bool:
@@ -205,7 +223,8 @@ def _from_alerts(key: Key, alerts: Sequence[vuln.Alert]) -> Target:
                  for a in alerts)
     return Target(*key, severity=max((a.severity for a in alerts), key=vuln.SEVERITIES.index),
                   ids=tuple(dict.fromkeys(i for a in alerts for i in a.ids)),
-                  alerts=tuple(a.number for a in alerts), advisories=rows, dependabot_prs=())
+                  alerts=tuple(a.number for a in alerts), advisories=rows, dependabot_prs=(),
+                  scope=agreed(a.scope for a in alerts), relationship=agreed(a.relationship for a in alerts))
 
 
 def select(listing: object, floor: str, is_file: Callable[[str], bool],

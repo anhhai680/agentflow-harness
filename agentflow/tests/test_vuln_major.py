@@ -4,6 +4,7 @@ end to end by the fake agent (a major bump takes the full workflow, a minor bump
 
 from __future__ import annotations
 
+import copy
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
@@ -11,8 +12,10 @@ from pathlib import Path
 import pytest
 import test_vuln_lane as vl
 import yaml
-from conftest import add_vuln_lane, deep_merge, run_git, vuln_steps
+from conftest import VULN_ALERT, add_vuln_lane, deep_merge, run_git, vuln_steps
 from test_auto_merge import _fail_conformance, skips
+from test_vuln_batch_triage import FLASK, OF_FLASK, OF_REQUESTS, REQUESTS, _blocks, _entry, _target, _text
+from test_vuln_batch_triage import _triaged as _batch_triaged
 from test_vuln_lane import AUDIT, FIXED, GHSA, TRIAGE_FACTS, _stop, _vuln_run
 
 from agentflow import conditions, hitl, pipeline
@@ -245,11 +248,12 @@ def _script(flow_repo, bump: str = "major", **extra) -> None:
         **extra})
 
 
-def _major_run(flow_repo, gh_alerts, bump: str = "major", **extra):
+def _major_run(flow_repo, gh_alerts, bump: str = "major", settings: dict | None = None, **extra):
     """A vuln run from alert 42 whose triage says `bump`, with `define` approved: the next `advance` plans (a major
     bump) or patches (any other)."""
-    run = _vuln_run(flow_repo, patch=MAJOR)
-    flow_repo.configure(patch=deep_merge(vl.VULN_PATCH, MAJOR), edit=_unbatched)
+    patch = deep_merge(MAJOR, settings or {})
+    run = _vuln_run(flow_repo, patch=patch)
+    flow_repo.configure(patch=deep_merge(vl.VULN_PATCH, patch), edit=_unbatched)
     _script(flow_repo, bump, **extra)
     assert pipeline.advance(run, flow_repo.cfg, RunOptions()) == "awaiting_approval"
     hitl.approve(run, "define", by="me")
@@ -355,3 +359,86 @@ def test_a_listed_vuln_lane_skips_the_merge_of_a_major_run(flow_repo, gh_alerts,
     [skip] = skips(flow_repo, run)
     assert skip["reason"] == "vuln_major_bump"
     assert not [c for c in vl._gh_calls(gh_alerts) if c[:2] == ["pr", "merge"]]
+
+
+# ----------------------------------------------------------------------------- the path follows the risk
+
+SHORT_LINE = "Path: short (major bump of a development, transitive package)"
+RUNTIME_LINE = "Path: full (major bump: scope 'runtime', relationship 'transitive')"
+PATCHED = {"write": {"requirements.txt": FIXED}, **vl._done("bumped requests")}
+
+
+def _alert_of(gh_alerts, scope: str) -> None:
+    """Alert 42 as GitHub gives it for a transitive dependency of `scope`."""
+    alert = copy.deepcopy(VULN_ALERT)
+    alert["dependency"].update(scope=scope, relationship="transitive")
+    gh_alerts.write([alert])
+
+
+def test_a_development_transitive_major_takes_the_short_path(flow_repo, gh_alerts):
+    _alert_of(gh_alerts, "development")
+    run = _major_run(flow_repo, gh_alerts, **{"build/patch": [PATCHED]})
+    assert _go(flow_repo, run) == "done"
+    assert _agent_steps(flow_repo) == [TRIAGE, "build/patch", VERIFY, VULN_REVIEW]
+    assert "plan" not in [e["phase"] for e in flow_repo.events(run, "phase_approval_raised")]
+    assert not [k for k in _finished(flow_repo, run) if k.startswith("plan/")]
+    assert not (Path(run.state["worktree"]) / _plan_path(flow_repo)).exists()
+    assert {PLAN, PLAN_REVIEW, "build/vuln_build", BRANCH_REVIEW} <= {
+        e["key"] for e in flow_repo.events(run, "step_skipped")}
+
+
+def test_major_path_full_keeps_todays_path(flow_repo, gh_alerts):
+    _alert_of(gh_alerts, "development")
+    run = _major_run(flow_repo, gh_alerts, settings={"vuln": {"major_path": "full"}})
+    assert _go(flow_repo, run) == "awaiting_approval"
+    assert [e["phase"] for e in flow_repo.events(run, "phase_approval_raised")][-1] == "plan"
+    assert _agent_steps(flow_repo) == [TRIAGE, PLAN, PLAN_REVIEW]
+
+
+def test_auto_merge_still_refuses_a_short_path_major(flow_repo, gh_alerts, monkeypatch, tmp_path):
+    vl._ci_checks(monkeypatch, tmp_path, vl.CI_PASS)
+    _fail_conformance(monkeypatch, passed=True)
+    patch = {**vl.CI_PATCH, "ci": {**vl.CI_PATCH["ci"], "auto_merge": ["vuln"]}}
+    run = vl._at_ship(flow_repo, patch=patch, autopilot=True)
+    target = {"ecosystem": "pip", "package": "requests", "manifest": "requirements.txt", "scope": "development",
+              "relationship": "transitive", "skip": "", "facts": {**TRIAGE_FACTS, "bump": "major"}}
+    run.emit("triage_rendered", key=TRIAGE, path="x", facts=target["facts"], targets=[target])
+    ctx = conditions.make_ctx(flow_repo.cfg, Path(run.state["worktree"]), "vuln", run.state["params"], run)
+    assert conditions.evaluate(flow_repo.cfg, "major_bump", ctx).value is False  # the short path
+    assert _go(flow_repo, run) == "done"
+    [skip] = skips(flow_repo, run)
+    assert skip["reason"] == "vuln_major_bump"
+    assert not [c for c in vl._gh_calls(gh_alerts) if c[:2] == ["pr", "merge"]]
+
+
+@pytest.mark.parametrize("scope, line", [("development", SHORT_LINE), ("runtime", RUNTIME_LINE)])
+def test_triage_md_names_the_path_and_its_reason(flow_repo, gh_alerts, scope, line):
+    _alert_of(gh_alerts, scope)
+    run = _major_run(flow_repo, gh_alerts)
+    for text in (_text(run), pipeline.approval_text(flow_repo.cfg, run, "define")):
+        assert [ln for ln in text.splitlines() if ln.startswith("Path:")] == [line]
+
+
+def _transitive(target, scope: str):
+    return replace(target, scope=scope, relationship="transitive")
+
+
+def test_a_batch_has_a_path_line_under_each_major_target_and_one_for_the_run(flow_repo):
+    django = _target("django", "requirements.txt", 60, GHSA)
+    targets = (_transitive(REQUESTS, "development"), _transitive(FLASK, "runtime"), django)
+    run = _batch_triaged(flow_repo, [{**OF_REQUESTS, "target_version": "3.0.0", "bump": "major"}, OF_FLASK,
+                                     _entry("django", "requirements.txt")], targets)
+    blocks = {name.split()[0]: [ln for ln in rows.splitlines() if ln.startswith("Path:")]
+              for name, rows in _blocks(run).items()}
+    assert blocks == {"requests": [SHORT_LINE], "flask": [RUNTIME_LINE], "django": []}
+    before = _text(run).split("\n### ")[0]
+    assert [ln for ln in before.splitlines() if ln.startswith("Path:")] == [RUNTIME_LINE]
+
+
+def test_the_run_line_is_the_path_after_the_approval(flow_repo):
+    targets = (_transitive(REQUESTS, "development"), _transitive(FLASK, "runtime"))
+    run = _batch_triaged(flow_repo, [{**OF_REQUESTS, "target_version": "3.0.0", "bump": "major"},
+                                     {**OF_FLASK, "skip": "no safe path"}], targets)
+    before = _text(run).split("\n### ")[0]
+    assert [ln for ln in before.splitlines() if ln.startswith("Path:")] == [SHORT_LINE]
+    assert RUNTIME_LINE in _blocks(run)["flask (pip) in web/requirements.txt"].splitlines()

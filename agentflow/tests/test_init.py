@@ -852,7 +852,7 @@ def _named_ci(job_name: str | None, run: str = "uv run pytest") -> dict[str, str
 
 
 def _found(job: str | None) -> detect.Detected:
-    return detect.Detected(base_branch="main", base_ref=None, starter="python-uv", ci_test_job=job)
+    return detect.Detected(base_branch="main", base_ref=None, starter="python-uv", ci_test_jobs=() if job is None else (job,))
 
 
 def test_init_writes_commented_verify_block(toy_repo):
@@ -974,14 +974,14 @@ AZURE_BLOCK = ("# Azure Repos is not known to keep refs/agentflow/claims over gi
 
 
 def test_render_pack_github_unchanged():
-    d = detect.Detected(base_branch="main", base_ref=None, starter="python-uv", ci_test_job=None)
+    d = detect.Detected(base_branch="main", base_ref=None, starter="python-uv")
     base = init.base_of("python-uv")
     assert init.render_pack(d, base=base) == GITHUB_PACK
     assert init.render_pack(d, base=base, azure_repos=False) == GITHUB_PACK
 
 
 def test_render_pack_azure_repos_claim_ref():
-    d = detect.Detected(base_branch="main", base_ref=None, starter="python-uv", ci_test_job=None)
+    d = detect.Detected(base_branch="main", base_ref=None, starter="python-uv")
     text = init.render_pack(d, base=init.base_of("python-uv"), azure_repos=True)
     assert text == GITHUB_PACK + "\n" + AZURE_BLOCK
     assert init.pack_data(d, base=init.base_of("python-uv"), azure_repos=True)["backlog"] == {"claim_ref": "branch"}

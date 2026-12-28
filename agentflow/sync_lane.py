@@ -368,7 +368,7 @@ class SyncLane:
             for name, files in on_merge.items():
                 gate = self.cfg.gates[name]
                 for res in run_gates(self.cfg, [name], path, logs, tier="affected", changed=files):
-                    if not (res.passed or res.skipped):
+                    if res.name == name and not (res.passed or res.skipped):  # not a gate it needs
                         on_target[name] = failed_paths(res.report, res.raw_tail, tracked,
                                                        gate.affected.paths if gate.affected else [])
         except (GitError, subprocess.CalledProcessError, OSError):

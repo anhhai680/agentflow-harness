@@ -780,25 +780,41 @@ class AzureForge:
     def failed_log(self, wt: Path, check: Check) -> str:
         """The tail of the logs of the failed tasks of the build `check` names, each under `## <task name>`. A log that
         cannot be read is one line, `(Azure DevOps could not give this log: <fixed text>)`; never raises."""
-        ident = self.job_of(check)
-        if ident is None:
-            return _log_unavailable(NO_BUILD)
         try:
-            conn = self._where()[1]
-            token = _token(conn)
-            timeline = ado_http.request(conn, token, "GET", ["build", "builds", ident, "timeline"])
+            return self._read_log(check, partial=True)
         except HostError as exc:
             return _log_unavailable(str(exc))
+
+    def early_log(self, wt: Path, check: Check) -> str | None:
+        """`failed_log`'s text, or None when any part of it cannot be read or is blank; never raises."""
+        try:
+            return self._read_log(check, partial=False)
+        except HostError:
+            return None
+
+    def _read_log(self, check: Check, *, partial: bool) -> str:
+        """The sections of `failed_log`; a `HostError` when there is none to give. With `partial`, a task's log that
+        cannot be read is one line in its section; without it, that and a blank log are a `HostError` too."""
+        ident = self.job_of(check)
+        if ident is None:
+            raise HostError(NO_BUILD)
+        conn = self._where()[1]
+        token = _token(conn)
+        timeline = ado_http.request(conn, token, "GET", ["build", "builds", ident, "timeline"])
         records = _failed_tasks(timeline)
         if not records:
-            return _log_unavailable(NO_FAILED_TASK)
+            raise HostError(NO_FAILED_TASK)
         sections = []
         for name, log_id, line_count in records:
             query = {"startLine": str(line_count - azure_checks.LOG_LINES_MAX + 1)} if _long(line_count) else None
             try:
                 reply = ado_http.request(conn, token, "GET", ["build", "builds", ident, "logs", str(log_id)], query=query)
                 body = _log_text(reply, token)
+                if not partial and not body.strip():
+                    raise HostError("a failed task's log is blank")
             except HostError as exc:
+                if not partial:
+                    raise
                 body = _log_unavailable(str(exc))
             sections.append(f"## {ado_http.redact(name, token)}\n{body}")
         return "\n".join(sections)

@@ -739,26 +739,26 @@ def test_a_backlog_file_on_the_base_branch_is_detected(make, tmp_path):
 
 def test_detect_records_ci_test_job_name(make):
     found = detect.detect(make(ci("- name: Tests\n  run: uv run pytest", job="    name: Unit tests\n")))
-    assert found.ci_test_job == "Unit tests"
+    assert found.ci_test_jobs == ("Unit tests",)
 
 
 def test_detect_ci_test_job_falls_back_to_id(make):
     found = detect.detect(make(ci("- name: Tests\n  run: uv run pytest")))
-    assert found.ci_test_job == "test"
+    assert found.ci_test_jobs == ("test",)
 
 
 def test_detect_matrix_job_gives_none(make):
     job = "    strategy:\n      matrix:\n        v: [1, 2]\n"
-    assert detect.detect(make(ci("- name: Tests\n  run: pytest", job=job))).ci_test_job is None
+    assert detect.detect(make(ci("- name: Tests\n  run: pytest", job=job))).ci_test_jobs == ()
 
 
 def test_detect_ci_test_job_skips_fast_gates_and_ignores_script_gates(make):
     only_lint = detect.detect(make(ci("- name: Style\n  run: flake8", job="    name: Lint job\n")))
-    assert only_lint.ci_test_job is None
+    assert only_lint.ci_test_jobs == ()
     mixed = detect.detect(make(ci("- name: Style\n  run: flake8\n- name: Tests\n  run: pytest", job="    name: Both\n")))
-    assert mixed.ci_test_job == "Both"
+    assert mixed.ci_test_jobs == ("Both",)
     scripts = detect.detect(make({"package.json": json.dumps({"scripts": {"test": "vitest"}})}))
-    assert scripts.gate_source == "scripts" and scripts.ci_test_job is None
+    assert scripts.gate_source == "scripts" and scripts.ci_test_jobs == ()
 
 
 # --- Azure Pipelines ----------------------------------------------------------------------------------------------------

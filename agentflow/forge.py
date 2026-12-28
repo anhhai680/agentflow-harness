@@ -236,6 +236,10 @@ class Forge(Protocol):
 
     def failed_log(self, wt: Path, check: Check) -> str: ...
 
+    def early_log(self, wt: Path, check: Check) -> str | None:
+        """The failed check's log while other checks still run, or None when it can't be read yet. Never raises."""
+        ...
+
     def rerun(self, wt: Path, checks: Sequence[Check], *, seen_manual: Sequence[ManualJob] = ()) -> None:
         """Run the given checks again, each distinct run once, in sorted order. `seen_manual` is the manual jobs seen so
         far: GitLab raises `ManualJobFailed` before retrying when one of them would run again; GitHub and Azure Repos

@@ -23,13 +23,15 @@ from typing import Any
 
 import yaml
 
-from agentflow import backlog_file, layers
+from agentflow import backlog_file, detect_folders, layers
 
 MAX_BYTES = 1024 * 1024  # a larger file is not read
 MAX_STEPS = 500  # a workflow file with more steps (across its jobs) is not read: YAML aliases can repeat a list cheaply
 MAX_JOBS = 200
 MAX_ENV = 200  # variables in one `env:` mapping
 MAX_NOTES = 200  # notes kept per run; the rest are counted in one last note
+UNPARSABLE = (yaml.YAMLError, RecursionError, ValueError, LookupError, TypeError, AttributeError, OverflowError)  # tags too
+_Found = tuple[str, str, str | None, tuple[str, str]]  # a CI step, as `_Gates.add` takes it
 GIT_TIMEOUT_S = 30
 WORKFLOWS = ".github/workflows"
 PIPELINES = ("azure-pipelines.yml", "azure-pipelines.yaml")
@@ -42,7 +44,6 @@ _INSTALL = re.compile(
 _PIPED_INTO_SHELL = re.compile(r"\|\s*(sudo\s+)?(ba)?sh\b")
 _GATE_WORDS = re.compile(r"\b(test|tests|pytest|unittest|jest|vitest|tox|lint|ruff|eslint|flake8|mypy|pyright|tsc"
                          r"|typecheck|check|vet|clippy)\b", re.IGNORECASE)
-_FAST_WORDS = re.compile(r"\b(lint|ruff|eslint|flake8|mypy|pyright|tsc|typecheck|vet|clippy)\b", re.IGNORECASE)
 _AUDIT_WORDS = re.compile(r"\b(pip-audit|npm\s+audit|pnpm\s+audit|yarn\s+audit|osv-scanner|govulncheck|cargo\s+audit"
                           r"|bundle(r)?[\s-]+audit|trivy\s+fs)\b", re.IGNORECASE)
 _AUDIT_REWRITES = re.compile(r"\b(audit|osv-scanner)\s+fix\b", re.IGNORECASE)  # `npm audit fix` edits the lockfile
@@ -81,8 +82,9 @@ class Detected:
     notes: list[str] = field(default_factory=list)
     probe: str | None = None  # `AUDIT` when a CI audit step was found: the pack then writes `vuln.probe`
     backlog_file: bool = False  # a regular `backlog.yml` is at the root of the base branch (read through git)
-    ci_test_job: str | None = None  # the CI job (its `name:`, else its id) of the first proposed verify gate that
-    # came from CI and is no fast check: workflow text, so untrusted, and only ever written inside a `#` comment
+    ci_test_jobs: tuple[str, ...] = ()  # the CI jobs (`name:`, else id) behind the verify gates that are no fast
+    # check: workflow text, so untrusted, and only ever written inside a `#` comment
+    lockfile_gates: dict[str, dict] = field(default_factory=dict)  # the frozen installs, for a pack with the vuln lane
 
 
 # --- reading the repository -----------------------------------------------------------------------------------------
@@ -303,13 +305,17 @@ class _Gates:
         self.audit: dict | None = None  # the first CI audit step; it is no gate of any set
         self.audit_more = 0  # audit steps after the first: not proposed
         self.jobs: dict[str, str | None] = {}  # a gate's name -> the CI job it came from (None: not from a CI job)
+        self.steps: list[tuple[str, str, str]] = []  # every CI step, also one that is no gate (its `add` has no name)
         self._seen: set[tuple[str, str | None]] = set()
         self._taken = {*reserved, AUDIT}
 
-    def add(self, name: str, run: str, cwd: str | None, job: str | None = None) -> None:
+    def add(self, name: str, run: str, cwd: str | None, step: tuple[str, str] | None = None, job: str | None = None) -> None:
         if (run, cwd) in self._seen:
             return
         self._seen.add((run, cwd))
+        self.steps += [(*step, cwd or "")] if step else []  # its own name and its command as written
+        if not name:
+            return
         if name == AUDIT and _AUDIT_WORDS.search(run):
             if self.audit is None:
                 self.audit = {"run": run, **({"cwd": cwd} if cwd else {})}
@@ -470,9 +476,8 @@ def _command(remaining: str, shell: str | None, env: dict[str, str]) -> str:
     return f"{prefix} -c {shlex.quote(script)}"
 
 
-def _step_gate(label: str, step: dict, env: dict[str, str], shell: str | None, working_dir: str | None,
-               ) -> tuple[str, str, str | None] | None:
-    """(name, command, cwd) when the step is a gate, None when it is no gate; `_Skip` when it can't run as one."""
+def _step_gate(label: str, step: dict, env: dict[str, str], shell: str | None, working_dir: str | None) -> _Found | None:
+    """The step (gate name "" when it is no gate), None when it only installs; `_Skip` when it can't run as a gate."""
     run = step["run"]
     if "\0" in run:
         raise _Skip("its `run` holds a NUL byte")
@@ -490,14 +495,15 @@ def _step_gate(label: str, step: dict, env: dict[str, str], shell: str | None, w
     remaining = _without_installs(run)
     if remaining is None:
         raise _Skip("mixes install and test commands: add it by hand")
+    own = _slug(str(step.get("name") or ""))
     if _AUDIT_WORDS.search(remaining):
         if _AUDIT_REWRITES.search(remaining):
             raise _Skip("its `run` rewrites files (an audit `fix`)")
-        return AUDIT, _command(remaining, shell, env), cwd
-    if not _GATE_WORDS.search(remaining):
+        return AUDIT, _command(remaining, shell, env), cwd, (own, remaining)
+    if not remaining:
         return None
-    name = _slug(str(step.get("name") or "")) or _slug(" ".join(remaining.split()[:2])) or "gate"
-    return name, _command(remaining, shell, env), cwd
+    name = (own or _slug(" ".join(remaining.split()[:2])) or "gate") if _GATE_WORDS.search(remaining) else ""
+    return name, _command(remaining, shell, env), cwd, (own, remaining)
 
 
 def _job_gates(wf_name: str, job_id: str, job: Any, wf_env: dict[str, str], wf_run: dict, notes: list[str],
@@ -528,7 +534,7 @@ def _job_gates(wf_name: str, job_id: str, job: Any, wf_env: dict[str, str], wf_r
             gates.add(*found, job=job_label)
 
 
-def _one_step(step: Any, wf_env: dict, job_env: dict, wf_run: dict, job_run: dict) -> tuple[str, str, str | None] | None:
+def _one_step(step: Any, wf_env: dict, job_env: dict, wf_run: dict, job_run: dict) -> _Found | None:
     if not isinstance(step, dict):
         raise _Skip("the step is not a mapping")
     if "uses" in step:
@@ -555,7 +561,7 @@ def _one_step(step: Any, wf_env: dict, job_env: dict, wf_run: dict, job_run: dic
 def _workflow_gates(name: str, text: str, notes: list[str], gates: _Gates) -> None:
     try:
         wf = yaml.safe_load(text)
-    except (yaml.YAMLError, RecursionError, ValueError) as exc:
+    except UNPARSABLE as exc:
         notes.append(f"{name}: skipped, not valid YAML ({str(exc).splitlines()[0] if str(exc) else 'unreadable'})")
         return
     try:
@@ -589,9 +595,8 @@ def _expression_key(mapping: Any) -> bool:
     return isinstance(mapping, dict) and any(isinstance(k, str) and _AZURE_REFERENCE.search(k) for k in mapping)
 
 
-def _pipeline_step(step: Any) -> tuple[str, str, str | None] | None:
-    """(name, command, cwd) when an Azure Pipelines step is a gate, None when it is no gate; `_Skip` otherwise. The
-    step becomes a GitHub-shaped one and goes through `_one_step`."""
+def _pipeline_step(step: Any) -> _Found | None:
+    """`_step_gate` for an Azure Pipelines step: it becomes a GitHub-shaped one and goes through `_one_step`."""
     if not isinstance(step, dict):
         raise _Skip("the step is not a mapping")
     if "template" in step:
@@ -699,7 +704,7 @@ def _job_entries(jobs: list) -> list[tuple[str, Any]]:
 def _pipeline_gates(name: str, text: str, notes: list[str], gates: _Gates) -> None:
     try:
         pipeline = yaml.safe_load(text)
-    except (yaml.YAMLError, RecursionError, ValueError) as exc:
+    except UNPARSABLE as exc:
         notes.append(f"{name}: skipped, not valid YAML ({str(exc).splitlines()[0] if str(exc) else 'unreadable'})")
         return
     try:
@@ -736,6 +741,15 @@ def _ci_gates(src: _Source, notes: list[str], gates: _Gates) -> None:
         text = src.read(path)
         if text is not None:
             _pipeline_gates(path, text, notes, gates)
+
+
+def ci_steps(repo: Path) -> tuple[list[tuple[str, str, str]], _Source]:
+    """Every CI step read at the base branch as `(name, command, folder)` and that branch's reader. The name
+    is "" for a step with none, the command is as written without its installs, and the folder "" is the root."""
+    src = _Source(repo, _base_ref(repo, default_branch(repo)[0], []), [])
+    found = _Gates(set())
+    _ci_gates(src, src.notes, found)
+    return found.steps, src
 
 
 def _script_gates(src: _Source, notes: list[str], propose) -> None:
@@ -870,7 +884,8 @@ def _with_workers(gates: dict[str, dict], starter_gates: dict[str, dict], stand:
 
 
 def _gate_sets(names: list[str], gates: dict[str, dict], notes: list[str]) -> dict[str, list[str]]:
-    build = [n for n in names if _FAST_WORDS.search(n) or _FAST_WORDS.search(gates.get(n, {}).get("run", ""))]
+    fast = detect_folders.FAST_WORDS
+    build = [n for n in names if fast.search(n) or fast.search(gates.get(n, {}).get("run", ""))]
     if not build:
         build = list(names)
         notes.append("no fast gate found: build runs the full verify set")
@@ -946,22 +961,14 @@ def detect(repo: Path, starter: str | None = None) -> Detected:
         gates[AUDIT], probe = found.audit, AUDIT
         notes.extend(_audit_notes(found))
     gate_sets = _gate_sets([*standing, *found.items], {**_starter_gates(picked), **gates}, notes) if found.items else {}
+    frozen = detect_folders.propose(src, found.items, gates, {*gates, *_starter_gates(picked)}, notes)
     return Detected(
         base_branch=branch, base_ref=ref, starter=picked, gates=gates, gate_sets=gate_sets, gate_source=source,
         docs=_docs(src, notes),
         skills=[n for n in src.ls(".claude/skills") if src.exists(f".claude/skills/{n}/SKILL.md")],
         agent_docs=[n for n in ("CLAUDE.md", "AGENTS.md") if src.exists(n)], notes=_capped(notes), probe=probe,
-        backlog_file=src.is_file(backlog_file.FILE),
-        ci_test_job=_ci_test_job(gate_sets.get("verify", []), gates, found.jobs))
-
-
-def _ci_test_job(verify: list[str], gates: dict[str, dict], jobs: dict[str, str | None]) -> str | None:
-    """The CI job of the first gate in the verify set that came from a CI job and is no fast check, else None."""
-    for name in verify:
-        job = jobs.get(name)
-        if job is not None and not _FAST_WORDS.search(name) and not _FAST_WORDS.search(gates.get(name, {}).get("run", "")):
-            return job
-    return None
+        backlog_file=src.is_file(backlog_file.FILE), lockfile_gates=frozen,
+        ci_test_jobs=detect_folders.ci_test_jobs(gate_sets.get("verify", []), gates, found.jobs))
 
 
 def _audit_notes(found: _Gates) -> list[str]:

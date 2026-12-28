@@ -9,7 +9,8 @@ Get a repository ready for agentflow, or find out what is missing before a run f
 - **Commands:** `agentflow init`, `agentflow doctor`
 - **Files:** `.agentflow/config.yaml`, `backlog.yml`, the user config (created once when there is none)
 - **See it work:** `bin/agentflow doctor` prints one `ok`, `warn` or `fail` row per check: the agent CLIs and their logins, `gh`, `origin`, the claims on `origin`, the state dir and each gate's programs; when there was no user config it creates one and shows a `user config` row first (`created ~/.config/agentflow/config.yaml (workspace.roots = ["~/code"])`), and never touches a file that is there. On native Windows it also prints a `platform` row (`Windows support: experimental`) and one row per platform guarantee, `full`, `degraded` or `unavailable`, and a missing Git for Windows `sh` makes `gate shell` fail. `agentflow init` itself writes a sparse `.agentflow/config.yaml` that names the starter and marks its gates unconfirmed, and the same user config with a `wrote <path>: workspace.roots is […]` line, so this line describes that result instead of running it.
-- **Code:** [init.py](../agentflow/init.py), [detect.py](../agentflow/detect.py), [doctor.py](../agentflow/doctor.py), [platform_report.py](../agentflow/platform_report.py), [user_seed.py](../agentflow/user_seed.py)
+- **Against CI:** `doctor` reads the workflows on the base branch and warns about a tool version that differs from the one CI states, about CI steps with no gate, and, in a pack with the vuln lane, about a lockfile with no frozen install. `init` gives a gate detected in a subfolder with its own lockfile (and no workspace above it) `inputs`, and with the vuln lane proposes frozen-install gates in `gate_sets.lockfiles`.
+- **Code:** [init.py](../agentflow/init.py), [detect.py](../agentflow/detect.py), [detect_folders.py](../agentflow/detect_folders.py), [doctor.py](../agentflow/doctor.py), [doctor_ci.py](../agentflow/doctor_ci.py), [ci_tools.py](../agentflow/ci_tools.py), [platform_report.py](../agentflow/platform_report.py), [user_seed.py](../agentflow/user_seed.py)
 
 ### `pack-check`: Check the pack
 Check a pack after every edit, and see which layer each setting comes from.
@@ -144,7 +145,8 @@ Before the verify step finishes, the runner checks its account against the gate 
 After the PR is open the `ci` step polls the PR's checks, gives failures to a fix session, syncs a PR GitHub calls conflicting, and marks the PR ready when the checks pass.
 - **GitHub:** the checks on the PR, a fix commit per CI round, a sync commit for a conflict, and the PR marked ready for review. In `finish`'s sync a conflict in a security-overlay path goes to the `sync` session and is recorded (`security_path_resolved_by_agent`, a line in the merge message), and a `human_paths` or forbidden-path conflict stays a human's, even when the phase resolves its own stops.
 - **See it work:** `bin/agentflow config show --effective ci` prints the polling, timeout and round limits the step uses, and the PR's CI section lists one `round N` line per fix round.
-- **Code:** [ci_lane.py](../agentflow/ci_lane.py), [ci_evidence.py](../agentflow/ci_evidence.py)
+- **Early fix:** a fix can start when one check has failed while others still run; one push counts as one round, with at most three fix sessions in a round.
+- **Code:** [ci_lane.py](../agentflow/ci_lane.py), [ci_early.py](../agentflow/ci_early.py), [ci_early_lane.py](../agentflow/ci_early_lane.py), [ci_evidence.py](../agentflow/ci_evidence.py)
 
 ### `auto-merge`: Merge a ready PR by itself
 For the lanes `ci.auto_merge` lists, the `ci` step merges the PR when every check passed and every obligation holds, pinned to the pushed commit; a refusal stops the run as `merge_failed`. A listed lane merges only after 20 settled merged PRs at a revert rate of at most `ci.max_revert_rate`, and never when the PR changes a CI path or a `ci.auto_merge_exclude` glob.
@@ -210,10 +212,10 @@ When a run stops for a person, the runner rings the terminal bell, shows a macOS
 ## Gates and machines
 
 ### `gates`: Run and read the gates
-A gate runs at the full, affected or skipped tier with a live log, a timeout and a JUnit report, and the failed tests it names run first in the next fix round.
+A gate runs at the full, affected or skipped tier with a live log, a timeout and a JUnit report, and the failed tests it names run first in the next fix round. At the affected tier a gate with `inputs` and no `affected` command is skipped when no changed file matches them (never a setup gate), and a gate that runs also runs the gates it `needs`.
 - **Files:** each gate's `<gate>.log`, filling as the command prints, and its result in the run's state
 - **See it work:** `bin/agentflow status` shows the gate a run is running now as its running-gate line, the dashboard's run page shows each gate's mark and log tail, and a second full-tier timeout stops the run as `gate_timeout` with no fix attempt spent.
-- **Code:** [gates.py](../agentflow/gates.py), [gate_report.py](../agentflow/gate_report.py), [gate_registry.py](../agentflow/gate_registry.py)
+- **Code:** [gates.py](../agentflow/gates.py), [gate_select.py](../agentflow/gate_select.py), [gate_config.py](../agentflow/gate_config.py), [gate_report.py](../agentflow/gate_report.py), [gate_registry.py](../agentflow/gate_registry.py)
 
 ### `machine-sharing`: Share one machine between runs
 A run waits for a free slot when `workspace.max_active_runs` runs are already live, takes its own `{slot}` number for ports and names, and is held when Claude's usage windows run low.
@@ -269,15 +271,16 @@ With GitLab switched on and a connection for the repository's host and group, a 
 ### `vuln-lane`: Fix a vulnerable dependency
 The `vuln` lane takes a Dependabot alert or an advisory, proves the dependency is affected with a probe, fixes it, and puts a Security advisory section in the PR.
 With `bin/agentflow run vuln --all-alerts` one run takes every open alert that has a patched version into one PR: the probe proves each package, the triage approval can skip one, and the PR lists every alert left open.
-A major-bump upgrade takes the plan, per-task build and branch review path and is never auto-merged (`vuln_bump.py`).
+A major bump is never auto-merged. With `vuln.major_path: full` it takes the plan, per-task build and branch review path; with the default, a major that the alert shows as low-risk takes the lane's short path (`vuln_bump.py`).
+Next to a `pnpm-workspace.yaml`, a non-empty `resolutions` must hold every override of that file with the same value, and a target's override is the exact target version (without `resolutions`, that holds for one the fix adds or changes); the fix may not add, remove or change another package's override (a folder with a major target leaves that to the reviewer), or remove the file or its overrides. The lane also runs the frozen installs (`gate_sets.lockfiles`) for the folders whose files changed.
 A patch bump of a transitive npm package must carry its exact version in the root `package.json` `resolutions`: the runner checks the pin (`vuln.transitive_pin`), and the PR's `Pin:` line shows the result.
-When several locked major lines of such a package are vulnerable, the run consolidates them on one version with one pin, on the major path, and the runner requires it.
+When several locked major lines of such a package are vulnerable, the run consolidates them on one version with one pin, and the runner requires it. A consolidation is a major bump, so it takes the full path or, when `vuln.major_path` lets it, the short one.
 - **GitHub:** the Dependabot alert or advisory the run started from, and the PR's Security advisory section
 - **Dashboard:** with `vuln.sync` on, the open alerts appear on the Backlog as one card whose Start runs `--all-alerts` (`vuln.batch`, on by default), or with `vuln.batch: false` as one card per package and manifest
 - **GitHub Enterprise:** the same lane, alert cards and dependency review, with every call made on the connection's host with its token; `bin/agentflow doctor` there prints the `dependabot alerts` and `dependency review` rows. Azure Repos has no vuln lane.
 - **Setup:** `bin/agentflow init` writes `vuln.probe` and `vuln.source: dependabot` when CI runs an audit scanner (and, on GitHub Enterprise with readable alerts, `vuln.sync: true`); without a scanner it prints the settings to add
 - **See it work:** `bin/agentflow config show --effective vuln` prints the lane's source, probe and review settings, and a finished run's PR shows the Security advisory section with the probe's verdict (`vuln_pr.py` writes it).
-- **Code:** [vuln.py](../agentflow/vuln.py), [vuln_setup.py](../agentflow/vuln_setup.py), [transitive_pin.py](../agentflow/transitive_pin.py), [pin_lane.py](../agentflow/pin_lane.py), [vuln_batch.py](../agentflow/vuln_batch.py), [vuln_start.py](../agentflow/vuln_start.py), [vuln_holds.py](../agentflow/vuln_holds.py), [vuln_pr.py](../agentflow/vuln_pr.py), [alert_cards.py](../agentflow/alert_cards.py)
+- **Code:** [vuln.py](../agentflow/vuln.py), [vuln_setup.py](../agentflow/vuln_setup.py), [transitive_pin.py](../agentflow/transitive_pin.py), [pin_lane.py](../agentflow/pin_lane.py), [pin_folders.py](../agentflow/pin_folders.py), [workspace_pins.py](../agentflow/workspace_pins.py), [vuln_bump.py](../agentflow/vuln_bump.py), [step_gates_lane.py](../agentflow/step_gates_lane.py), [vuln_batch.py](../agentflow/vuln_batch.py), [vuln_start.py](../agentflow/vuln_start.py), [vuln_holds.py](../agentflow/vuln_holds.py), [vuln_pr.py](../agentflow/vuln_pr.py), [alert_cards.py](../agentflow/alert_cards.py)
 
 ## Learning
 

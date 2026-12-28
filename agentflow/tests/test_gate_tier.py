@@ -29,6 +29,15 @@ def test_choose_fix_paths_win(ci_tier, step_tier):
     assert gate_tier.choose(["a.py"], ci_tier, step_tier, "abc") == {"tier": "affected", "changed": ["a.py"]}
 
 
+def test_a_ci_fix_adds_what_the_step_changed():
+    assert gate_tier.choose(["a"], None, "full", "abc", ["b", "a"]) == {"tier": "affected", "changed": ["a", "b"]}
+    assert gate_tier.choose(["a"], None, "full", "abc", None) == FULL
+
+
+def test_choose_an_affected_step_whose_changes_cannot_be_read_is_full():
+    assert gate_tier.choose([], None, "affected", "abc", None) == FULL
+
+
 @pytest.mark.parametrize("ci_tier", [CI, FULL, {}])
 @pytest.mark.parametrize("step_tier", ["affected", "full"])
 def test_choose_a_ci_tier_wins_over_the_steps_own(ci_tier, step_tier):

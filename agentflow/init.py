@@ -40,6 +40,7 @@ from agentflow import (
     user_seed, vuln_setup)
 from agentflow.config import Config, ConfigError, Gate
 from agentflow.detect import Detected
+from agentflow.gate_select import LOCKFILES
 from agentflow.gates import GateResult, resolve, run_gates
 
 _show = doctor.printable
@@ -155,7 +156,7 @@ def _checked(d: Detected) -> tuple[dict[str, dict], dict[str, list[str]], dict[s
             notes.append(f"`project.docs.{key}` dropped: it starts with `@`, which a pack reads as a reference")
         else:
             docs[key] = value
-    if d.ci_test_job is not None and _ci_check_name(d.ci_test_job) is None:
+    if any(_ci_check_name(job) is None for job in d.ci_test_jobs):
         notes.append(CI_NAME_NOTE)
     return gates, sets, docs, notes
 
@@ -218,6 +219,11 @@ def pack_data(d: Detected, *, base: dict, red: frozenset[str] = frozenset(), azu
     probe = d.probe if d.probe in gates else None  # the probe gate survived `_checked`
     if vuln := vuln_setup.vuln_block(probe, base, sync=alert_sync):
         data["vuln"] = vuln
+    below_vuln = base.get("vuln") if isinstance(base.get("vuln"), dict) else {}
+    # the frozen installs only run in the vuln lane, which needs a probe and is not offered on Azure Repos
+    if d.lockfile_gates and not azure_repos and "vuln" in (base.get("lanes") or []) and (probe or below_vuln.get("probe")):
+        data.setdefault("gates", {}).update(d.lockfile_gates)
+        data.setdefault("gate_sets", {})[LOCKFILES] = list(d.lockfile_gates)
     return data
 
 
@@ -243,6 +249,9 @@ def render_pack(d: Detected, *, base: dict, red: frozenset[str] = frozenset(), a
         if red:
             comment += ("# a gate marked `baseline: red` failed on the base branch when this pack was written: fix it "
                         "and remove `baseline`, or delete the gate\n")
+        if any("inputs" in gate for gate in data["gates"].values()):
+            comment += ("# check each `inputs` before `gates_confirmed: true`: a gate is skipped when no changed file "
+                        "matches, and `init` can't see the shared files it may also read\n")
         blocks.append(comment + _dump({"gates": data["gates"]}))
     if "gate_sets" in data:
         blocks.append("# which gates run when; a set not written here is the starter's\n"
@@ -250,11 +259,11 @@ def render_pack(d: Detected, *, base: dict, red: frozenset[str] = frozenset(), a
     if "vuln" in data:
         blocks.append("# the audit probe: the `vuln` lane runs this gate before and after a patch and needs the advisory "
                       "in its output first\n" + _dump({"vuln": data["vuln"]}))
-    quoted = _ci_check_name(d.ci_test_job) if d.ci_test_job is not None else None
-    if quoted is not None:
+    quoted = [name for job in d.ci_test_jobs if (name := _ci_check_name(job)) is not None]
+    if quoted:
         blocks.append("# CI evidence: take CI's full suite as the verify evidence instead of running it here.\n"
                       "# Confirm the check's name on a real PR before you turn it on.\n"
-                      "# verify:\n#   evidence: ci\n" f"#   ci_checks: [{quoted}]\n")
+                      "# verify:\n#   evidence: ci\n" f"#   ci_checks: [{', '.join(quoted)}]\n")
     return "\n".join(blocks)
 
 
@@ -481,7 +490,7 @@ def _run_all(cfg: Config, setup: list[Gate], checks: list[Gate], worktree: Path,
         if absent is not None:
             rows.append(BaselineRow(gate.name, gate.run, "not run", 0.0, f"`{absent}` is not on PATH"))
         else:
-            (result,) = run_gates(cfg, [gate.name], worktree, logs, env_base=env)
+            result = run_gates(cfg, [gate.name], worktree, logs, env_base=env)[-1]  # after what it needs
             if result.passed or result.skipped:
                 rows.append(_row(gate, result))
                 continue
@@ -492,7 +501,7 @@ def _run_all(cfg: Config, setup: list[Gate], checks: list[Gate], worktree: Path,
         if absent is not None:
             rows.append(BaselineRow(gate.name, gate.run, "not run", 0.0, f"`{absent}` is not on PATH"))
             continue
-        (result,) = run_gates(cfg, [gate.name], worktree, logs, env_base=env)
+        result = run_gates(cfg, [gate.name], worktree, logs, env_base=env)[-1]
         rows.append(_row(gate, result))
     return rows
 
