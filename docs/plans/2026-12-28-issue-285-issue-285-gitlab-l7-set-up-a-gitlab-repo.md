@@ -460,7 +460,7 @@ def test_every_starter_validates_clean_on_gitlab(toy_repo, on_gitlab, kind, star
 **Depends on:** Task 6
 
 **Files:**
-- Modify: `docs/agentflow-playbook.md`, `agentflow/connect_gitlab.py:36`, `agentflow/tests/test_connect_gitlab.py:518`, `agentflow/tests/test_ghe_docs.py`
+- Modify: `docs/agentflow-playbook.md`, `docs/feature-map.md:265`, `agentflow/connect_gitlab.py:36`, `agentflow/tests/test_connect_gitlab.py:518`, `agentflow/tests/test_ghe_docs.py`
 - Create: `agentflow/tests/test_gitlab_docs.py`
 
 **Interfaces:**
