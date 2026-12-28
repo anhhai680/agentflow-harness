@@ -7,6 +7,19 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.123] - 2026-12-28
+
+### Added
+- This repository's pack runs `policy` and `lint` gates in `build` and `verify`, and `portability` joins `verify`. `policy_checks.py` gained `--worktree`, which checks uncommitted files and refuses new files whose names start with `-`.
+
+### Changed
+- A passing preflight is reused only for the same starting tree, so a new commit on the base branch runs the `setup` gates again.
+- The engine's preamble tells agents to change files with the file-editing tool and to run tests in the foreground without pipes. The verify prompt tells them to finish edits before the commands they cite.
+- This repository's pack turns `preflight` on, sends `agentflow-respond` with task-review findings, and asks its plan and resolver steps to handle pack edits that only a human can make.
+
+### Fixed
+- A run no longer fails because the main checkout's pack is ahead of its branch: the pack test validates the branch's own pack.
+
 ## [3.122] - 2026-12-28
 
 ### Fixed

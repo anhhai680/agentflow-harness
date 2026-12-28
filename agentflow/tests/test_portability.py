@@ -66,7 +66,8 @@ def test_fixture_pack_state_lives_outside_the_repo(pack_repo):
 
 
 def test_this_repos_pack_validates_clean(repo_root):
-    assert validate(load_config(pack.pack_config(repo_root)), repo_root) == []
+    """The pack of the branch under test: `pack.pack_config` would read the main checkout's, which may be ahead."""
+    assert validate(load_config(repo_root / ".agentflow" / "config.yaml"), repo_root) == []
 
 
 def test_engine_names_no_pack_strings():
