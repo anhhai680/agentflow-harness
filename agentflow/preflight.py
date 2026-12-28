@@ -2,7 +2,7 @@
 
 `probe` looks at the programs of a list of gates (found on the gates' `PATH`, able to start `--version` in the
 gates' environment) and at Docker when one of them runs it. `run_preflight` adds the `setup` gate set and a cache
-for the day, and records one `preflight_checked` event. Nothing here is evidence for a run: no `gate_result` is
+for the day (per starting tree), and records one `preflight_checked` event. Nothing here is evidence for a run: no `gate_result` is
 written, so the run's gate counts stay what the run itself ran.
 
 `recheck_waiting` checks the machine again for each run that waits on an `environment` stop, and approves the stop as
@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 import time
 from collections.abc import Callable
@@ -24,7 +25,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
-from agentflow import doctor, gates as gates_mod, hitl, run_env, safeio
+from agentflow import doctor, gates as gates_mod, gitops, hitl, run_env, safeio
 from agentflow.config import Config, Step
 from agentflow.events import lock_state, parse_iso
 from agentflow.hitl import clean_fact
@@ -186,18 +187,29 @@ def _remember(path: Path, today: str, fingerprint: str) -> None:
         pass
 
 
+def _cache_key(fingerprint: str, worktree: Path) -> str:
+    """What a remembered pass stands for: the machine and the tree setup ran on. Empty when the tree can't be read,
+    and then nothing is reused or remembered."""
+    try:
+        tree = gitops.head_tree(worktree)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return _sha(f"{fingerprint}\n{tree}")
+
+
 def run_preflight(cfg: Config, run: Run, worktree: Path, key: str) -> Probe:
     """Check the machine for `run`'s lane and record one `preflight_checked`.
 
-    A pass that the day's cache already holds (by the programs' paths and versions) is the answer as it stands.
+    A pass that the day's cache already holds (by the programs' paths and versions, and the tree of the worktree's
+    `HEAD`) is the answer as it stands.
     Otherwise `gate_sets.setup` runs on the base tree, each gate that neither passed nor was skipped is a
     problem (`setup:<gate>: <reason>`), and the programs are probed again, since setup may install one. A pass
     is remembered only when the machine was already fine before setup ran."""
     started = time.monotonic()
     before = probe(cfg, route_gates(cfg, run.state["pipeline"]), worktree)
     cache, today = _cache_path(run), date.today().isoformat()
-    held = _read_cache(cache)
-    if before.ok and held["date"] == today and before.fingerprint in held["fingerprints"]:
+    held, passed = _read_cache(cache), _cache_key(before.fingerprint, worktree)
+    if before.ok and passed and held["date"] == today and passed in held["fingerprints"]:
         run.emit("preflight_checked", ok=True, lines=[], digest=before.digest, cached=True,
                  duration_s=round(time.monotonic() - started, 3))
         return before
@@ -209,8 +221,8 @@ def run_preflight(cfg: Config, run: Run, worktree: Path, key: str) -> Probe:
     after = probe(cfg, route_gates(cfg, run.state["pipeline"]), worktree)
     lines = _lines([*setup_problems, *after.lines])
     outcome = Probe(not lines, lines, _sha("\n".join(lines)), after.fingerprint)
-    if outcome.ok and before.ok:
-        _remember(cache, today, before.fingerprint)
+    if outcome.ok and before.ok and passed:
+        _remember(cache, today, passed)
     run.emit("preflight_checked", ok=outcome.ok, lines=outcome.lines, digest=outcome.digest, cached=False,
              duration_s=round(time.monotonic() - started, 3))
     return outcome

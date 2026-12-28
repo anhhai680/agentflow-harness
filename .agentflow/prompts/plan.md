@@ -14,4 +14,10 @@ On a security-sensitive path (authentication, authorisation, secrets, untrusted 
 If the package for module `{module}` (`{module_pkg}`) does not exist yet, this plan designs it, so also use the `codebase-design` skill. In the plan's File Structure section, give each file its responsibility, its interface and what imports it. If the spec already has a "Package seams" section, build on it.
 The spec's routes, models and public interfaces are approved. If the design needs one the spec does not have, or a change to one, do not add it to the plan: stop with `needs_human` and a `spec_gap` question.
 
+Each task lists the failure modes that apply to it, with a test for each:
+- in code that parses external data (YAML, HTML, dates, API responses, config values): malformed or oversized input, out-of-range values, unusual paths, and loops that may not end;
+- in code that runs a check or calls something that can fail: a failure that is ignored, or recorded as a pass.
+
+An agent in a run can't edit the pack (`.agentflow/`). When the change needs a pack edit, give it to the task that needs it: put the file on the task's `Modify:` line, and in the task's text a line that starts with `**A human makes this edit:**` and gives the exact edit. Never put a pack path on a `Modify:` line for any other reason.
+
 Do not write code in this step.

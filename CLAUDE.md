@@ -33,10 +33,11 @@ uv run --no-project --with pyyaml --with pytest pytest agentflow/tests --import-
 uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_pack.py --import-mode=prepend -q         # one file
 uv run --no-project --with pyyaml --with pytest pytest "agentflow/tests/test_pack.py::test_name" --import-mode=prepend -q
 
-# The pack's gates: `portability` gates build; `verify` runs the affected tests and takes CI's `test` job as the full suite (`verify.evidence: ci`)
+# The pack's gates: `portability`, `policy` and `lint` gate build and verify; `verify` also runs the affected tests and takes CI's `test` job as the full suite (`verify.evidence: ci`)
 uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q
+python3 .github/scripts/policy_checks.py --base origin/main --worktree   # the `policy` gate (Python 3.12+)
 
-uvx ruff@0.17.4 check .                        # lint; CI runs this exact command (rules in pyproject.toml); keep the pin equal to .github/workflows/ci.yml
+uvx ruff@0.17.4 check .                        # lint; CI runs this exact command (rules in pyproject.toml); keep the pin equal to .github/workflows/ci.yml and the pack's `lint` gate
 uv tool install --reinstall --from . agentflow # install or refresh the packaged tool from this checkout
 bin/agentflow validate [--fix [--dry-run]]     # run after every config edit; it must print "0 warnings"
 bin/agentflow explain <lane> --module <id>     # what a lane would run, with no agent calls
@@ -50,6 +51,12 @@ agentflow -C <path> <cmd>                      # like `git -C`; `status|inbox|ag
 Other commands (`sync-prs`, `retro`, `lessons`, `scorecard`, `graph …`, `ask`, `workspace list`, `init`) are listed in `docs/feature-map.md` and playbook §10. The `graph` subcommands that build or diagram the index refuse to run inside a run (`AGENTFLOW_GRAPH_SNAPSHOT` or `AGENTFLOW_RUN` set); only `graph build` may download the parser's packages.
 
 The full suite takes 25–60 minutes, so it runs in CI only: never run it locally, by hand or as a run's gate. While you work and before you finish, run the test files your change touches and the `portability` gate. CI's `test` job (`.github/workflows/ci.yml`) runs the full suite on every PR, on Python 3.12 with a git identity configured, because tests build throwaway repos and commit in them.
+
+**Change files with the file-editing tool, not `sed -i`:** its syntax differs between macOS and Linux.
+
+**After the last edit**, tests and temporary files included, run every affected check again before you call work done. In a run that means the commands you ran yourself: the runner runs the gates again, and the verify prompt tells you not to.
+
+**Code with a failure mode gets a test for it.** In code that parses external data (YAML, HTML, dates, API responses, config values): malformed or oversized input, out-of-range values, unusual paths, and loops that may not end. In code that runs a check or calls something that can fail: a failure that is ignored, or recorded as a pass.
 
 **Lint is required.** Before you commit, push or call work done, you MUST run `uvx ruff@0.17.4 check .` locally and see `All checks passed!`. CI fails the PR on any error, and tests don't catch lint (an assigned `lambda` in a test, E731, has already broken CI once). This applies to `agentflow/tests/` too. Fix the code instead of adding a `noqa` or loosening `pyproject.toml`. Run it again after any follow-up edit, even a small one. `test_invariants.py` counts `# noqa`, `# type: ignore` and `# pragma: no cover` per file against `agentflow/tests/fixtures/invariants/baseline.json`, so a new one fails the `portability` gate; only a human lowers the baseline.
 
@@ -111,7 +118,7 @@ A change that drops or rewords text in an engine prompt (`agentflow/prompts/*.md
 
 ## Agent workflow
 
-The workflow skills are vendored in `.claude/skills/` (see `.claude/skills/VENDORED.md`), one owner per stage; the pack's `skills.map` records the same mapping:
+The workflow skills are vendored in `.claude/skills/` (see `.claude/skills/VENDORED.md`), one owner per stage; the pack's `skills.map` sets only the review-feedback skill of a run's task reviews (`agentflow-respond`):
 
 | Stage | Skill |
 |---|---|

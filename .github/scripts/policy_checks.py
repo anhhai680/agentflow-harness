@@ -2,7 +2,11 @@
 """CI policy checks: CLAUDE.md's hard rules that a test can't see, because they compare a pull
 request with its base branch, or cover edits that skip Claude Code's hooks (Bash, Codex).
 
-    python .github/scripts/policy_checks.py --base origin/main
+    python .github/scripts/policy_checks.py --base origin/main              # CI: the commits, every check
+    python .github/scripts/policy_checks.py --base origin/main --worktree   # the pack's `policy` gate
+
+`--worktree` also checks uncommitted and untracked files, compares with the merge target while a merge is in
+progress, and leaves out the version and changelog check, which only the branch's last commit can pass.
 
 Each check is a pure function over text; `main` does the git I/O. Stdlib only. Exit 1 on any failure.
 The private-names check reads its terms from the PRIVATE_NAMES environment variable (a repository
@@ -11,8 +15,10 @@ secret), never from a file in the repository, and reports only file and line, ne
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 
 MAX_LINES = 1000
@@ -117,10 +123,10 @@ def ruff_pins(text):
     return set(re.findall(r"ruff@([0-9][0-9.]*[0-9])", text or ""))
 
 
-def check_ruff_pin(claude_md, ci_yml):
-    pins = ruff_pins(claude_md) | ruff_pins(ci_yml)
+def check_ruff_pin(claude_md, ci_yml, pack_config):
+    pins = ruff_pins(claude_md) | ruff_pins(ci_yml) | ruff_pins(pack_config)
     if len(pins) > 1:
-        return [f"ruff pins differ between CLAUDE.md and .github/workflows/ci.yml: {sorted(pins)}"]
+        return [f"ruff pins differ between CLAUDE.md, .github/workflows/ci.yml and .agentflow/config.yaml: {sorted(pins)}"]
     return []
 
 
@@ -147,6 +153,11 @@ def check_pack_config_only(pack_files):
 def frontmatter(text):
     m = re.match(r"^---\n(.*?)\n---\n", text or "", re.S)
     return m.group(1) if m else ""
+
+
+def check_new_file_names(added):
+    return [f"{p}: a new file's name starts with `-`, which commands read as an option: remove or rename it"
+            for p in added if p.rsplit("/", 1)[-1].startswith("-")]
 
 
 def check_no_doubt_in_agents(agent_files):
@@ -192,8 +203,9 @@ def check_private_names(terms, diff_text, commit_messages):
 
 # ---- git I/O ----
 
-def git(*args):
-    return subprocess.run(["git", *args], capture_output=True, text=True, check=True).stdout
+def git(*args, env=None):
+    return subprocess.run(["git", *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          check=True, env=env).stdout
 
 
 def show(ref, path):
@@ -203,14 +215,49 @@ def show(ref, path):
         return ""
 
 
+def names(*args):
+    """The NUL-separated fields a `-z` git command prints."""
+    return [f for f in git(*args).split("\0") if f]
+
+
+def tree_files(ref, folder):
+    return names("ls-tree", "-r", "-z", "--name-only", ref, "--", folder)
+
+
+def worktree_tree():
+    """A tree of the work tree as it stands, untracked files included and ignored ones left out. It is built in a
+    copy of the index, so the real one is untouched; `copy2` keeps the mtime git compares files against."""
+    with tempfile.TemporaryDirectory() as tmp:
+        index = os.path.join(tmp, "index")
+        shutil.copy2(git("rev-parse", "--git-path", "index").strip(), index)
+        env = {**os.environ, "GIT_INDEX_FILE": index}
+        git("add", "-A", env=env)
+        return git("write-tree", env=env).strip()
+
+
+def compare_from(base, worktree):
+    """The commit the changes are counted from: the merge base with `base`, or, with `worktree` and a merge in
+    progress, the commit being merged in, so what it brings doesn't count as the branch's."""
+    if worktree:
+        try:
+            return git("rev-parse", "-q", "--verify", "MERGE_HEAD").strip()
+        except subprocess.CalledProcessError:
+            pass
+    return git("merge-base", base, "HEAD").strip()
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="CI policy checks for CLAUDE.md's hard rules")
     ap.add_argument("--base", required=True, help="the base branch ref, such as origin/main")
-    base = ap.parse_args(argv).base
-    mb = git("merge-base", base, "HEAD").strip()
-    status = [ln.split("\t") for ln in git("diff", "--name-status", "--no-renames", mb, "HEAD").splitlines()]
-    changed = {cols[-1] for cols in status}
-    present = {cols[-1] for cols in status if not cols[0].startswith("D")}
+    ap.add_argument("--worktree", action="store_true",
+                    help="include uncommitted files, and leave out the version and changelog check")
+    args = ap.parse_args(argv)
+    mb = compare_from(args.base, args.worktree)
+    head = worktree_tree() if args.worktree else "HEAD"
+    status = names("diff", "--name-status", "--no-renames", "-z", mb, head)
+    status = list(zip(status[::2], status[1::2]))
+    changed = {path for _, path in status}
+    present = {path for code, path in status if not code.startswith("D")}
 
     def read(path):
         if not os.path.exists(path):
@@ -219,30 +266,34 @@ def main(argv=None):
             return f.read()
 
     checks = {
-        "version bumped": check_version_bumped(show(mb, "pyproject.toml"), read("pyproject.toml"), changed),
+        "version bumped": None if args.worktree else check_version_bumped(
+            show(mb, "pyproject.toml"), read("pyproject.toml"), changed),
         "pack schema version": check_pack_schema_version(show(mb, ".agentflow/config.yaml"), read(".agentflow/config.yaml")),
         "ruff not loosened": check_ruff_not_loosened(show(mb, "pyproject.toml"), read("pyproject.toml")),
         "golden explain files": check_golden_unchanged(changed),
-        "retired prompt text": check_retired_entry(git("diff", mb, "HEAD", "--", "agentflow/prompts/"), changed),
+        "retired prompt text": check_retired_entry(git("diff", mb, head, "--", "agentflow/prompts/"), changed),
         "feature ids kept": check_feature_ids_kept(show(mb, "docs/feature-map.md"), read("docs/feature-map.md")),
-        "ruff pin": check_ruff_pin(read("CLAUDE.md"), read(".github/workflows/ci.yml")),
+        "ruff pin": check_ruff_pin(read("CLAUDE.md"), read(".github/workflows/ci.yml"), read(".agentflow/config.yaml")),
         "file size": [f for p in sorted(present) for f in check_file_size(p, show(mb, p), read(p))],
-        "pack is config only": check_pack_config_only(git("ls-files", PACK_DIR).split()),
-        "doubt skill not in agents": check_no_doubt_in_agents(
-            {p: read(p) for p in git("ls-files", ".claude/agents/").split()}),
-        "plan header": [f for p in sorted(present - set(git("ls-tree", "-r", "--name-only", mb, "docs/plans/").split()))
+        "new file names": check_new_file_names(sorted(path for code, path in status if code == "A")),
+        "pack is config only": check_pack_config_only(tree_files(head, PACK_DIR)),
+        "doubt skill not in agents": check_no_doubt_in_agents({p: read(p) for p in tree_files(head, ".claude/agents/")}),
+        "plan header": [f for p in sorted(present - set(tree_files(mb, "docs/plans/")))
                         if PLAN_RE.match(p) for f in check_plan_header(p, read(p))],
     }
     terms = os.environ.get("PRIVATE_NAMES", "").splitlines()
     if terms:
         log = git("log", "--format=%H%x1f%B%x1e", f"{mb}..HEAD")
         messages = [tuple(e.strip().split("\x1f", 1)) for e in log.split("\x1e") if "\x1f" in e]
-        checks["private names"] = check_private_names(terms, git("diff", mb, "HEAD"), messages)
+        checks["private names"] = check_private_names(terms, git("diff", mb, head), messages)
     else:
         print("skip: private names (no PRIVATE_NAMES secret)")
 
     failed = False
     for name, fails in checks.items():
+        if fails is None:
+            print(f"skip: {name} (--worktree)")
+            continue
         print(f"{'FAIL' if fails else 'ok'}: {name}")
         for f in fails:
             print(f"  - {f}")

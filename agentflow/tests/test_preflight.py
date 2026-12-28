@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 import pytest
+from conftest import run_git
 
 from agentflow import doctor, preflight, run_control
 from agentflow.events import LOCK_NAME, lock_state
@@ -178,6 +179,22 @@ def test_a_passing_preflight_is_cached_for_the_day(flow, tmp_path):
     assert [e["cached"] for e in of(flow, first, "preflight_checked")] == [False]
     assert [e["cached"] for e in of(flow, second, "preflight_checked")] == [True]
     assert counter.read_text(encoding="utf-8").splitlines() == ["ran"]
+
+
+def test_a_new_starting_tree_runs_setup_again(flow, tmp_path):
+    counter = tmp_path / "counter.txt"
+    flow.configure({"preflight": {"enabled": True}, "gates": {"s": {"run": f"echo ran >> {counter}"}},
+                    "gate_sets": {"setup": ["s"]}})
+    go(flow, begin(flow, module="one"))
+    (flow.root / "README.md").write_text("changed\n", encoding="utf-8")
+    run_git(flow.root, "commit", "-q", "-m", "change the tree", "--", "README.md")
+    run_git(flow.root, "push", "-q", "origin", "HEAD:main")
+    second, third = begin(flow, module="two"), begin(flow, module="three")
+    go(flow, second)
+    go(flow, third)
+    assert [e["cached"] for e in of(flow, second, "preflight_checked")] == [False]
+    assert [e["cached"] for e in of(flow, third, "preflight_checked")] == [True]
+    assert counter.read_text(encoding="utf-8").splitlines() == ["ran", "ran"]
 
 
 def test_a_run_that_already_started_skips_preflight(flow):
