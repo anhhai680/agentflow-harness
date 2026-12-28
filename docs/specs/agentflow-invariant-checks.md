@@ -171,6 +171,7 @@ only a human changes it.
 
 - The pack's `portability` gate runs `test_portability.py` and `test_invariants.py` together. The full suite
   (`engine_tests`) includes the new file as usual.
+- The scans that `check-l-0006` moved into `test_invariants.py` are in [`agentflow-check-l-0006.md`](agentflow-check-l-0006.md).
 - In CLAUDE.md's "Invariants" section, the stdlib + `pyyaml` and config-key bullets each name the test that
   enforces them now. The "Lint is required" paragraph names the suppression ratchet.
 - `CHANGELOG.md` gets one line under `Changed`.

@@ -7,6 +7,11 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.124] - 2026-12-28
+
+### Changed
+- The `portability` gate now runs the scans for merge words, `gh` calls, host-client imports, the keychain tool and GitLab text, so a break fails in `build` instead of in CI.
+
 ## [3.123] - 2026-12-28
 
 ### Added

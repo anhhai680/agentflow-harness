@@ -842,7 +842,7 @@ flowchart LR
 - **Fixture packs.** `fixtures/packs/python` (the main one, with `feature`, `bug`, `eval` and `design` lanes) and `fixtures/packs/node`.
 - **Plug and play.** `test_plug_and_play.py` runs `init`, `doctor`, `validate`, `explain` and `run --dry-run` on three toy repos with no pack (`python`, `node`, `docs`).
 - **Golden files.** `fixtures/explain/*.txt` pin `explain` output and must stay byte-identical.
-- **Portability.** `test_portability.py` scans every engine file against a project-name denylist.
+- **Portability.** `test_portability.py` scans every engine file against a project-name denylist. `test_invariants.py` scans the engine for merge words, `gh` calls, host-client imports, the keychain tool, and GitLab text made or sent outside the modules that may do so; its rules are in `merge_word_scan.py` and `host_seam_scan.py`. The `portability` gate runs both files.
 
 ```bash
 # one file while you work
