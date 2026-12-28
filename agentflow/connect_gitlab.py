@@ -33,7 +33,7 @@ _TOKEN_PAGE = "open_token_page"
 _NEW_TOKEN = "Make a new token and paste it here."
 _NO_API = "Make a token with the `api` scope and paste it here."
 _WAIT = "GitLab didn't answer. Nothing was saved. Press Connect again."
-_OLD_SERVER = "Upgrade GitLab to {}.{} or newer, or write the connection by hand (playbook §14)."
+_OLD_SERVER = "Upgrade GitLab to {}.{} or newer, or write the connection by hand (playbook §21)."
 # the `detail`s of `doctor_gitlab`'s rows that no error kind names
 _DEAD_TOKEN = ("the token is revoked", "the token is not active")
 _NO_DESCRIPTION = "this GitLab server can't describe a token"

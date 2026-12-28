@@ -467,7 +467,7 @@ def test_every_starter_validates_clean_on_gitlab(toy_repo, on_gitlab, kind, star
 - Consumes: the notes and blocks of Tasks 2, 3 and 5; the rows of `doctor_gitlab.py`; `integrations.PARKED_LINE`, `integrations.NO_GITLAB_CONNECTION_LINE`.
 - Produces: the heading `## 21. GitLab`, which Task 8's docs link to.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - `test_connect_gitlab.py:518`: the expected text ends in `(playbook §21).`
   - `test_ghe_docs.py`: `_chapter()` ends at `"\n## 21. GitLab"`. The "last chapter" test now checks that §19, §20 and §21 are in order.
   - `test_gitlab_docs.py`, modelled on `test_ghe_docs.py`:
@@ -485,16 +485,16 @@ PARTS = ["### Connect with the form", "### 1. Turning it on", "### 2. The token"
     - it holds no `glpat-`, no `http.sslVerify` and no `GIT_SSL_NO_VERIFY`, and no command in it takes a token as an argument;
     - each of the four `gitlab*` keys has its §14 line, which points to section 21; "Storing a GitLab token by hand" is in §21 and not in §14;
     - no line of the playbook, `docs/feature-map.md`, `README.md`, `SETUP.md` or `agentflow/*.py` sends a reader to §14 for the GitLab setup. Check it as: no line holds both `GitLab` and `playbook §14`, and `GitLab (section 14)` is nowhere. `docs/feature-map.md:265` fails this today, so fix that one pointer in this task.
-- [ ] **Step 2: Run them.** Run tests: `agentflow/tests/test_gitlab_docs.py agentflow/tests/test_ghe_docs.py agentflow/tests/test_connect_gitlab.py`. Expected: FAIL on the missing chapter and the old number.
-- [ ] **Step 3: Write the docs.** Use the table in §7 for what each part holds, with the shape and tone of §19 and §20.
+- [x] **Step 2: Run them.** Run tests: `agentflow/tests/test_gitlab_docs.py agentflow/tests/test_ghe_docs.py agentflow/tests/test_connect_gitlab.py`. Expected: FAIL on the missing chapter and the old number.
+- [x] **Step 3: Write the docs.** Use the table in §7 for what each part holds, with the shape and tone of §19 and §20.
   - Move the by-hand token text (§14, lines 1023–1028) and the setup text of "GitLab runs: the pack lines" (§12, lines 793–799) into §21. Leave a pointer.
   - Part 2 recommends a group or project token. Part 3 says to connect first and run `init` second, because an unknown self-managed host is treated as GitHub (§1). Part 6 lists what is read, noted and skipped, in the words of the notes.
   - §12: "GitLab (section 14)" becomes section 21. Add an entry for a parked GitLab repository, a refused token and a stopped `ci_manual_job` where one is missing.
   - §13 step 2 names `.gitlab-ci.yml` beside the workflow files. §14: `lanes` and `backlog.claim_ref` say what `init` writes on GitLab, and the four `gitlab*` lines agree with `config_keys.py`.
   - Check each statement about behaviour against the code (`doctor_gitlab.py`, `gitlab_auth.py`, `git_auth.py`, `gitlab_checks.py`, `forge_gitlab.py`). Part 10 comes from "Out of scope" in `docs/specs/agentflow-gitlab.md`.
   - `connect_gitlab.py:36`: `§14` becomes `§21`.
-- [ ] **Step 4: Run them again**, with `agentflow/tests/test_feature_map.py`. Expected: PASS.
-- [ ] **Step 5: Gate and lint.** Commit message: `Add the GitLab chapter to the playbook`
+- [x] **Step 4: Run them again**, with `agentflow/tests/test_feature_map.py`. Expected: PASS.
+- [x] **Step 5: Gate and lint.** Commit message: `Add the GitLab chapter to the playbook`
 
 ---
 

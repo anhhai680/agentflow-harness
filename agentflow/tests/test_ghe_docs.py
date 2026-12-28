@@ -21,13 +21,14 @@ def _between(text: str, start: str, end: str | None) -> str:
 
 
 def _chapter() -> str:
-    return _between(PLAYBOOK.read_text(encoding="utf-8"), "## 20. GitHub Enterprise", None)
+    return _between(PLAYBOOK.read_text(encoding="utf-8"), "## 20. GitHub Enterprise", "\n## 21. GitLab")
 
 
-def test_playbook_ends_with_the_github_enterprise_chapter():
+def test_playbook_has_the_host_chapters_in_order():
     text = PLAYBOOK.read_text(encoding="utf-8")
-    assert text.index("\n## 19. Azure DevOps") < text.index("\n## 20. GitHub Enterprise")
-    assert "\n## " not in _chapter().split("\n", 1)[1]  # no chapter after it
+    found = [text.index(f"\n## {name}") for name in ("19. Azure DevOps", "20. GitHub Enterprise", "21. GitLab")]
+    assert found == sorted(found)
+    assert "\n## " not in _chapter().split("\n", 1)[1]  # nothing between it and the GitLab chapter
 
 
 def test_ghe_chapter_has_its_parts_in_order():
