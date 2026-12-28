@@ -3,7 +3,9 @@
 Pure: every function takes text, bytes or sets of paths. `policy_checks.py` and `release.py` do the git and file I/O.
 Stdlib only.
 """
+import ast
 import re
+import tomllib
 
 DIR = "changelog.d/"
 README = DIR + "README.md"
@@ -77,17 +79,31 @@ def sections(changelog):
     return found
 
 
-def _version(pattern, text):
-    m = pattern.search(text or "")
-    return m.group(2) if m else None
-
-
 def pyproject_version(text):
-    return _version(_PYPROJECT_VERSION, text)
+    """`[project] version` as a TOML reader sees it, or None: a `version =` line elsewhere doesn't count."""
+    try:
+        version = tomllib.loads(text or "").get("project", {}).get("version")
+    except (tomllib.TOMLDecodeError, AttributeError, RecursionError):
+        return None
+    return version if isinstance(version, str) else None
 
 
 def pack_version(text):
-    return _version(_PACK_VERSION, text)
+    """`ENGINE_VERSION` of `pack.py`, or None unless exactly one statement binds it, at the top level, to a string.
+    The text is parsed, never run."""
+    try:
+        tree = ast.parse(text or "")
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return None
+    bound = 0
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            bound += node.id == "ENGINE_VERSION" and not isinstance(node.ctx, ast.Load)
+        elif isinstance(node, ast.alias):
+            bound += (node.asname or node.name) == "ENGINE_VERSION"
+    values = [n.value.value for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant)
+              and [getattr(t, "id", None) for t in n.targets] == ["ENGINE_VERSION"]]
+    return values[0] if bound == 1 and len(values) == 1 and isinstance(values[0], str) else None
 
 
 def set_version(path, text, version):
@@ -106,13 +122,15 @@ def next_minor(version):
 
 
 def release_problems(changed, base_entries, head_entries, base, head):
-    """Why a diff is not a release; [] when it is one. `base` and `head` map the three files to their text."""
+    """Why a diff is not a release; [] when it is one. `base` and `head` map the three files to their text, and
+    `base_entries` and `head_entries` each changelog file to its blob id. A file may survive, unchanged: one merged
+    to `main` after the release branch was cut."""
     problems = []
     other = sorted(p for p in changed if p not in (CHANGELOG, PYPROJECT, PACK) and not p.startswith(DIR))
     if other:
         problems.append(f"it also changes {', '.join(other[:5])}")
-    if not base_entries or head_entries:
-        problems.append(f"it must delete every changelog file of the base ({len(base_entries)}) and add none")
+    if not set(base_entries) - set(head_entries) or any(base_entries.get(p) != o for p, o in head_entries.items()):
+        problems.append("it must delete changelog files, and add or edit none")
     version = pyproject_version(base.get(PYPROJECT))
     before, after = sections(base.get(CHANGELOG, "")), sections(head.get(CHANGELOG, ""))
     added = set(after) - set(before)

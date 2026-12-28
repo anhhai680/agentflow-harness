@@ -74,6 +74,41 @@ def test_worktree_mode_leaves_out_the_presence_check(repo, capsys):
     assert run_checks(capsys)[0] == 0
 
 
+def test_a_mode_change_is_not_a_changelog_file(repo, capsys):
+    write(repo, "changelog.d/old.md", ENTRY)
+    commit_all(repo, "an earlier change")
+    run_git(repo, "branch", "-f", "main", "work")
+    write(repo, "agentflow/new.py", "x = 2\n")
+    run_git(repo, "add", "-A")
+    run_git(repo, "update-index", "--chmod=+x", "changelog.d/old.md")
+    run_git(repo, "commit", "-q", "-m", "chmod")
+    assert run_checks(capsys, "--changelog")[0] == 1
+
+
+def test_a_version_hidden_behind_a_decoy_is_refused(repo, capsys):
+    write(repo, "pyproject.toml", '[tool.decoy]\nversion = "1.0"\n[project]\nversion = "99.0"\n')
+    write(repo, "agentflow/pack.py", 'ENGINE_VERSION = "1.0"\nENGINE_VERSION = "99.0"\n')
+    code, out = run_checks(capsys, "--worktree")
+    assert code == 1 and "pyproject.toml: the version changed" in out and "pack.py: the version changed" in out
+
+
+def test_an_unreadable_version_is_refused_even_when_the_base_was_too(repo, capsys):
+    write(repo, "agentflow/pack.py", "x = 1\n")
+    commit_all(repo, "no version")
+    run_git(repo, "branch", "-f", "main", "work")
+    write(repo, "agentflow/pack.py", "x = 2\n")
+    code, out = run_checks(capsys, "--worktree")
+    assert code == 1 and "pack.py: the version changed" in out
+
+
+def test_another_use_of_changelog_d_is_not_judged(repo, capsys):
+    run_git(repo, "rm", "-q", "changelog.d/README.md")
+    write(repo, "changelog.d/12.bugfix", "towncrier\n")
+    commit_all(repo, "theirs")
+    run_git(repo, "branch", "-f", "main", "work")
+    assert run_checks(capsys, "--versions")[0] == 0
+
+
 def test_engine_tests_and_other_files_need_no_changelog_file(repo, capsys):
     write(repo, "agentflow/tests/test_x.py", "x = 2\n")
     write(repo, "docs/a.md", "a\n")

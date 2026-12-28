@@ -3,6 +3,7 @@ checks in `.github/scripts/policy_checks.py`. They enforce CLAUDE.md's hard rule
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -176,6 +177,8 @@ def test_private_term_blocks_a_pr_body_and_a_file_edit(tmp_path):
 
 
 def test_pr_create_needs_the_changelog_file(tmp_path):
+    if shutil.which("uv") is None:
+        pytest.skip("uv is not installed")
     repo = _repo(tmp_path)
 
     def git(*args):

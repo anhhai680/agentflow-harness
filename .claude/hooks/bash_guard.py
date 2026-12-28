@@ -17,7 +17,6 @@ Inside an agentflow run the runner's own guards apply, so this hook does nothing
 import os
 import re
 import subprocess
-import sys
 
 import hooklib
 
@@ -93,7 +92,8 @@ def is_force_push(args):
 
 def check_pr_changelog(args, cwd):
     """`gh pr create` only when HEAD passes CI's `changelog.d/` checks against its base (changelog.d/README.md).
-    It runs `policy_checks.py` itself, so the two can't disagree. Fails open when the script can't run."""
+    It runs `policy_checks.py` itself, so the two can't disagree, on the Python the `changelog` gate uses (the hook's
+    own may be too old for `tomllib`). Fails open when the script can't run."""
     base = "main"
     for i, a in enumerate(args):
         if a in ("--base", "-B") and i + 1 < len(args):
@@ -106,8 +106,9 @@ def check_pr_changelog(args, cwd):
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".github", "scripts",
                           "policy_checks.py")
     try:
-        out = subprocess.run([sys.executable, script, "--base", f"origin/{base}", "--versions"], cwd=top.strip(),
-                             capture_output=True, text=True, timeout=60)
+        out = subprocess.run(["uv", "run", "--no-project", "--python", "3.12", "python", script,
+                              "--base", f"origin/{base}", "--versions"], cwd=top.strip(),
+                             capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.SubprocessError):
         return None
     if out.returncode != 1 or "FAIL:" not in out.stdout:

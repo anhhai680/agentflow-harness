@@ -33,13 +33,14 @@ maintainer assigns versions by cutting a release.
 
 | Check | Fails when | Runs in |
 |---|---|---|
-| version and changelog untouched | `CHANGELOG.md`, the `version =` line of `pyproject.toml` or `ENGINE_VERSION` differs from the base, unless the diff is a release or a major bump | CI, the `policy` gate |
+| version and changelog untouched | `CHANGELOG.md`, `[project] version` (read as TOML) or `ENGINE_VERSION` (bound exactly once) differs from the base, unless the diff is a release or a major bump | CI, the `policy` gate |
 | changelog files well formed | a file in `changelog.d/` breaks section 1, or `changelog.d/README.md` is deleted | CI, the `policy` gate |
 | changelog file present | `agentflow/` changed outside its tests and no `changelog.d/` file was added or edited, unless the diff is a release | CI, the `changelog` gate |
 
 - **A release (here)** is recognised by what the diff does, never by a branch name or a label. All of these hold:
   - It changes only `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py` and files in `changelog.d/`.
-  - It deletes every changelog file the base has, and adds none. The base has at least one.
+  - It deletes at least one changelog file, and adds or edits none. One may survive unchanged: a file merged to
+    `main` after the release branch was cut, which the base of the PR then holds.
   - `CHANGELOG.md` gains one dated section for the base's version, and the other version sections are unchanged.
   - Both version files go to the base's next minor, and nothing else in them changes.
 - **A major bump (here)** sets both version files to `<base major + 1>.0`. It may not edit `CHANGELOG.md`: it adds a
@@ -69,10 +70,11 @@ Stdlib only. It starts `git` with an argument list, never a shell, and writes UT
 tags or opens a PR.
 
 It refuses, changing nothing, when: the tree is not clean; HEAD is not `origin/main` after a fetch; there is no changelog
-file, or one is malformed; the two version files disagree; `CHANGELOG.md` already has a section for the current version;
-or the branch `release/<version>` or the tag `v<version>` exists.
+file, or one is malformed; the two version files disagree; `CHANGELOG.md` already has a section for the current version, or
+its `## [Unreleased]` section is not empty; or the branch `release/<version>` or the tag `v<version>` exists.
 
-Otherwise it creates `release/<version>` and makes two commits:
+Otherwise it creates `release/<version>` and makes two commits. A failure returns to where it started and deletes the
+branch. The commits:
 
 1. Collects the files into a `## [<version>] - <today>` section under `## [Unreleased]`, then deletes them. Headings are
    in the order Added, Changed, Fixed, Removed; within one heading, files are in name order. The version is unchanged.

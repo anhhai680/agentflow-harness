@@ -135,18 +135,58 @@ def remote_branch_exists(root):
     run_git(root, "push", "-q", "origin", "main:release/3.2")
 
 
+def unreleased_has_text(root):
+    write(root, "CHANGELOG.md", LOG.replace("## [Unreleased]\n", "## [Unreleased]\n\n### Fixed\n- x\n"))
+    push(root)
+
+
+def decoy_version(root):
+    write(root, "pyproject.toml", '[tool.x]\nversion = "3.2"\n[project]\nversion = "3.2"\n')
+    push(root)
+
+
 def tag_exists(root):
     run_git(root, "tag", "v3.2")
 
 
 @pytest.mark.parametrize("break_it", [dirty, not_origin_main, no_files, malformed, disagree, has_section,
-                                      branch_exists, remote_branch_exists, tag_exists])
+                                      branch_exists, remote_branch_exists, tag_exists, unreleased_has_text,
+                                      decoy_version])
 def test_a_refusal_changes_nothing(repo, capsys, break_it):
     break_it(repo)
     before = state(repo)
     assert release.main([]) == 1
     assert capsys.readouterr().err.startswith("release: ")
     assert state(repo) == before
+
+
+@pytest.mark.parametrize("failing", [1, 2])
+def test_a_failed_commit_leaves_nothing_behind(repo, monkeypatch, capsys, failing):
+    real, seen = release.git, []
+
+    def git(*args):
+        if args[0] == "commit":
+            seen.append(args)
+            if len(seen) == failing:
+                raise release.Refusal("git commit failed: hook")
+        return real(*args)
+
+    monkeypatch.setattr(release, "git", git)
+    before = state(repo)
+    assert release.main([]) == 1 and "hook" in capsys.readouterr().err
+    assert state(repo) == before
+    assert run_git(repo, "branch", "--show-current").strip() == "main"
+
+
+def test_a_file_merged_after_the_cut_does_not_fail_the_release(repo, capsys):
+    assert release.main([]) == 0
+    run_git(repo, "checkout", "-q", "main")
+    write(repo, "changelog.d/later.md", "### Added\n- later\n")
+    push(repo)
+    run_git(repo, "checkout", "-q", "-b", "merge-ref")
+    run_git(repo, "merge", "-q", "--no-ff", "-m", "merge", "release/3.2")
+    capsys.readouterr()
+    assert policy.main(["--base", "origin/main", "--versions"]) == 0, capsys.readouterr().out
 
 
 def test_a_bad_date_is_refused(repo):

@@ -24,7 +24,8 @@ class Refusal(Exception):
 def git(*args):
     proc = subprocess.run(["git", *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
     if proc.returncode:
-        raise Refusal(f"git {' '.join(args[:2])} failed: {proc.stderr.strip()}")
+        why = (proc.stderr.strip() or proc.stdout.strip() or f"exit {proc.returncode}")
+        raise Refusal(f"git {' '.join(args[:2])} failed: {why}")
     return proc.stdout
 
 
@@ -77,6 +78,11 @@ def plan(date):
     if (git("for-each-ref", f"refs/heads/release/{version}", f"refs/remotes/origin/release/{version}")
             or git("for-each-ref", f"refs/tags/v{version}")):
         raise Refusal(f"release/{version} or the tag v{version} already exists")
+    if changelog_files.sections(log).get("Unreleased", "") != "## [Unreleased]":
+        raise Refusal("CHANGELOG.md has no empty `## [Unreleased]` section: move what it holds to changelog.d/")
+    project = changelog_files.set_version(changelog_files.PYPROJECT, read(changelog_files.PYPROJECT), following)
+    if changelog_files.pyproject_version(project) != following:
+        raise Refusal("pyproject.toml: the first `version =` line must be the one under [project]")
     found = entries()
     try:
         section = changelog_files.render(version, date, list(found.values()))
@@ -90,7 +96,25 @@ def release(date):
     os.chdir(git("rev-parse", "--show-toplevel").strip())
     version, following, found, new_log = plan(date)
     branch = f"release/{version}"
+    start = git("rev-parse", "--abbrev-ref", "HEAD").strip()
+    start = git("rev-parse", "HEAD").strip() if start == "HEAD" else start
     git("checkout", "-q", "-b", branch)
+    try:
+        first = commits(version, following, found, new_log)
+    except BaseException:
+        git("checkout", "-q", "-f", start)  # the tree was clean, so this drops only what the script wrote
+        git("branch", "-q", "-D", branch)
+        raise
+    print(f"{branch} is ready. Next:\n"
+          f"  git push -u origin {branch}\n"
+          f"  gh pr create --base main --title \"Release {version}\"\n"
+          "Merge it with a merge commit, not a squash or a rebase. Then:\n"
+          f"  git tag v{version} {first}\n"
+          f"  git push origin v{version}")
+
+
+def commits(version, following, found, new_log):
+    """Makes the two commits and returns the first one's id."""
     write(changelog_files.CHANGELOG, new_log)
     git("rm", "-q", "--", *found)
     git("add", "--", changelog_files.CHANGELOG)
@@ -100,12 +124,7 @@ def release(date):
         write(path, changelog_files.set_version(path, read(path), following))
         git("add", "--", path)
     git("commit", "-q", "-m", f"Start {following}")
-    print(f"{branch} is ready. Next:\n"
-          f"  git push -u origin {branch}\n"
-          f"  gh pr create --base main --title \"Release {version}\"\n"
-          "Merge it with a merge commit, not a squash or a rebase. Then:\n"
-          f"  git tag v{version} {first}\n"
-          f"  git push origin v{version}")
+    return first
 
 
 def main(argv=None):

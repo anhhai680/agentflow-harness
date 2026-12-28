@@ -69,7 +69,7 @@ def release(**over):
     base = {**version_files("3.124"), "CHANGELOG.md": LOG}
     head = {**version_files("3.125"), "CHANGELOG.md": files.insert(LOG, SECTION)}
     args = {"changed": {"CHANGELOG.md", "pyproject.toml", "agentflow/pack.py", "changelog.d/a.md"},
-            "base_entries": {"changelog.d/a.md"}, "head_entries": set(), "base": base, "head": head, **over}
+            "base_entries": {"changelog.d/a.md": "1"}, "head_entries": {}, "base": base, "head": head, **over}
     return files.release_problems(**args)
 
 
@@ -79,8 +79,10 @@ def test_a_release_is_recognised():
 
 @pytest.mark.parametrize("over", [
     {"changed": {"CHANGELOG.md", "pyproject.toml", "agentflow/pack.py", "changelog.d/a.md", "x.py"}},
-    {"base_entries": set()},
-    {"head_entries": {"changelog.d/b.md"}},
+    {"base_entries": {}},
+    {"head_entries": {"changelog.d/b.md": "2"}},
+    {"base_entries": {"changelog.d/a.md": "1", "changelog.d/b.md": "2"}, "head_entries": {"changelog.d/b.md": "3"}},
+    {"head_entries": {"changelog.d/a.md": "1"}},
     {"head": {**version_files("3.125"), "CHANGELOG.md": LOG}},
     {"head": {**version_files("3.125"), "CHANGELOG.md": files.insert(LOG, SECTION).replace("- old", "- edited")}},
     {"head": {**version_files("3.125"), "CHANGELOG.md": files.insert(LOG, SECTION.replace("3.124", "3.130"))}},
@@ -91,6 +93,28 @@ def test_a_release_is_recognised():
 ])
 def test_each_release_condition_is_needed(over):
     assert release(**over)
+
+
+def test_a_file_that_landed_after_the_cut_may_stay():
+    assert release(base_entries={"changelog.d/a.md": "1", "changelog.d/later.md": "2"},
+                   head_entries={"changelog.d/later.md": "2"}) == []
+
+
+@pytest.mark.parametrize("text", [
+    '[tool.decoy]\nversion = "3.124"\n[project]\nversion = "99.0"\n', "not toml [", "project = 1\n",
+    "[project]\nversion = 3\n", "",
+])
+def test_the_project_version_is_read_as_toml(text):
+    assert files.pyproject_version(text) == ("99.0" if "99.0" in text else None)
+
+
+@pytest.mark.parametrize("extra", [
+    'ENGINE_VERSION = "99.0"\n', 'ENGINE_VERSION: str = "99.0"\n', "ENGINE_VERSION += '.1'\n",
+    'if A:\n    ENGINE_VERSION = "99.0"\n', "from x import y as ENGINE_VERSION\n", "def (\n",
+])
+def test_a_second_binding_of_the_engine_version_is_not_a_version(extra):
+    assert files.pack_version('ENGINE_VERSION = "3.124"\n') == "3.124"
+    assert files.pack_version('ENGINE_VERSION = "3.124"\n' + extra) is None
 
 
 @pytest.mark.parametrize("head, ok", [("4.0", True), ("4.1", False), ("5.0", False), ("3.125", False), ("x", False)])

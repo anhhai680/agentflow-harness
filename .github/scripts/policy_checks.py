@@ -50,7 +50,8 @@ def check_version_untouched(changed, base, head, release, major):
     for path, read in ((changelog_files.PYPROJECT, changelog_files.pyproject_version),
                        (changelog_files.PACK, changelog_files.pack_version)):
         before, after = read(base.get(path)), read(head.get(path))
-        if before != after and not major:
+        unreadable = after is None and path in head
+        if (before != after or unreadable) and not major:
             fails.append(f"{path}: the version changed from {before} to {after}: only a release or a major bump "
                          "of both version files does that (changelog.d/README.md)")
     return fails
@@ -79,10 +80,10 @@ def check_changelog_entries(entries, base_has_readme):
     return fails
 
 
-def check_changelog_present(status, release):
-    """`status` is (code, path) pairs of the diff."""
+def check_changelog_present(status, written, release):
+    """`status` is (code, path) pairs of the diff; `written` the changelog files whose content is new."""
     engine = [p for _, p in status if p.startswith("agentflow/") and not p.startswith("agentflow/tests/")]
-    if release or not engine or any(c[0] in "AM" and changelog_files.entry_name_ok(p) for c, p in status):
+    if release or not engine or any(changelog_files.entry_name_ok(p) for p in written):
         return []
     return [f"{engine[0]} changed and no changelog file was added or edited: add changelog.d/<name>.md "
             "(changelog.d/README.md)"]
@@ -293,13 +294,17 @@ def changelog_checks(mb, head, status):
 
     base, new = texts(mb), texts(head)
     changed = {p for _, p in status}
-    release = not changelog_files.release_problems(
-        changed, set(base_tree) - {changelog_files.README}, set(head_tree) - {changelog_files.README}, base, new)
+    before, after = ({p: oid for p, (_, _, oid) in tree.items() if p != changelog_files.README}
+                     for tree in (base_tree, head_tree))
+    release = not changelog_files.release_problems(changed, before, after, base, new)
+    written = {p for p, oid in after.items() if before.get(p) != oid}
+    # a repository that keeps something else in `changelog.d/` (the hook runs this there too) is not judged
+    ours = enforced or changelog_files.README in head_tree
     checks = {
         "version and changelog untouched": check_version_untouched(
             changed, base, new, release, changelog_files.is_major_bump(base, new)) if enforced else None,
-        "changelog files": check_changelog_entries(entries, enforced),
-        "changelog file present": check_changelog_present(status, release) if enforced else None,
+        "changelog files": check_changelog_entries(entries, enforced) if ours else None,
+        "changelog file present": check_changelog_present(status, written, release) if enforced else None,
     }
     return checks
 
