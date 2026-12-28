@@ -3,15 +3,12 @@
 from __future__ import annotations
 
 import ast
-from pathlib import Path
 
 import pytest
+from host_seam_scan import SAFE_MAKERS, SENDERS, makes_safe, safe_text_hits, send_hits, uses_send
 
 from agentflow import gitlab_text
 from agentflow.gitlab_text import Safe, label, labels
-
-ENGINE = Path(__file__).resolve().parent.parent
-SENDERS = {"forge_gitlab.py", "tracker_gitlab.py"}
 
 
 @pytest.mark.parametrize("text, wanted", [
@@ -95,59 +92,12 @@ def test_no_labels_are_refused():
 # -- only this module makes safe text, and only the forge and the tracker send it -------------------------------------
 
 
-def _name(node: ast.expr) -> str:
-    return node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else ""
-
-
-def _imports_from(tree: ast.AST, module: str, names: set[str]) -> bool:
-    return any(
-        isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[-1] == module
-        and any(alias.name in names for alias in node.names)
-        for node in ast.walk(tree)
-    )
-
-
-def _makes_safe(tree: ast.AST) -> bool:
-    """True when the source calls or subclasses `Safe`, or imports the name, under which it could do either unseen."""
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and _name(node.func) == "Safe":
-            return True
-        if isinstance(node, ast.ClassDef) and any(_name(base) == "Safe" for base in node.bases):
-            return True
-    return _imports_from(tree, "gitlab_text", {"Safe", "*"})
-
-
-def _uses_send(tree: ast.AST) -> bool:
-    """True when the source imports `send` from the client, or reads `send` from a name the client is bound to."""
-    bound = {"gitlab_http"}
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Import, ast.ImportFrom)):
-            bound.update(a.asname for a in node.names if a.asname and a.name.split(".")[-1] == "gitlab_http")
-    return _imports_from(tree, "gitlab_http", {"send", "*"}) or any(
-        isinstance(node, ast.Attribute) and node.attr == "send" and _name(node.value) in bound for node in ast.walk(tree)
-    )
-
-
-def _engine_trees() -> dict[str, ast.AST]:
-    return {
-        path.relative_to(ENGINE).as_posix(): ast.parse(path.read_text(encoding="utf-8"))
-        for path in ENGINE.rglob("*.py")
-        if path.relative_to(ENGINE).parts[0] != "tests"
-    }
-
-
-def test_only_the_text_module_creates_safe_text():
-    trees = _engine_trees()
-    assert {name for name, tree in trees.items() if _makes_safe(tree)} == {"gitlab_text.py"}
-    assert {name for name, tree in trees.items() if _uses_send(tree)} == SENDERS
-
-
 @pytest.mark.parametrize("source", [
     "from agentflow.gitlab_text import Safe", "from .gitlab_text import Safe as S", "gitlab_text.Safe('x')",
     "class Loose(gitlab_text.Safe): pass",
 ])
 def test_the_scan_sees_safe_text_being_made(source):
-    assert _makes_safe(ast.parse(source))
+    assert makes_safe(ast.parse(source))
 
 
 @pytest.mark.parametrize("source", [
@@ -156,4 +106,32 @@ def test_the_scan_sees_safe_text_being_made(source):
     "import agentflow.gitlab_http\nagentflow.gitlab_http.send(c, t, 'PUT', p, b)",
 ])
 def test_the_scan_sees_a_use_of_send(source):
-    assert _uses_send(ast.parse(source))
+    assert uses_send(ast.parse(source))
+
+
+SAFE, SEND = "gitlab_text.Safe('x')", "from agentflow.gitlab_http import send"
+
+
+@pytest.mark.parametrize("hits, source, listed, fix", [
+    (safe_text_hits, SAFE, SAFE_MAKERS, "gitlab_text.safe"), (send_hits, SEND, SENDERS, "forge.for_repo"),
+])
+def test_the_lists_are_checked_in_both_directions(hits, source, listed, fix):
+    trees = {name: ast.parse(source) for name in listed}
+    assert hits(trees) == []
+    [hit] = hits(trees | {"sub/new_lane.py": ast.parse(source)})
+    assert hit.startswith("agentflow/sub/new_lane.py:1: ") and fix in hit
+    gone = sorted(listed)[0]
+    for broken in (trees | {gone: ast.parse("")}, {k: v for k, v in trees.items() if k != gone}):
+        [hit] = hits(broken)
+        assert hit.startswith(f"agentflow/{gone}: ") and "Take it off" in hit
+
+
+def test_a_list_of_one_module_names_it_alone():
+    [hit] = safe_text_hits({"gitlab_text.py": ast.parse(SAFE), "new_lane.py": ast.parse(SAFE)})
+    assert "Only gitlab_text.py may" in hit
+
+
+@pytest.mark.parametrize("source", ["from agentflow.gitlab_text import safe", "gitlab_text.safe('x')", "sock.send(b'x')",
+                                    "from agentflow.gitlab_http import get"])
+def test_the_scan_ignores_lookalikes(source):
+    assert makes_safe(ast.parse(source)) == [] and uses_send(ast.parse(source)) == []

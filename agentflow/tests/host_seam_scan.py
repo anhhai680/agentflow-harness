@@ -1,4 +1,5 @@
-"""Which engine modules may run `gh`, import a host client or name the Linux keychain tool. The rules read no file.
+"""Which engine modules may run `gh`, import a host client, send text to GitLab or name the Linux keychain tool.
+The rules read no file.
 
 `trees` maps a path relative to `agentflow/` (`lanes.py`) to its parsed tree.
 """
@@ -37,6 +38,11 @@ GITLAB_REPO_REQUIRED = {"forge_gitlab.py"}
 
 KEYCHAIN_MODULES = {"token_store.py", "github_auth.py"}
 
+# -- only one module makes safe text, and only the forge and the tracker send it (issue-280) ---------------------------
+
+SAFE_MAKERS = {"gitlab_text.py"}
+SENDERS = {"forge_gitlab.py", "tracker_gitlab.py"}
+
 
 def string_value(node: ast.AST | None) -> str | None:
     """The value of a string constant node, else None."""
@@ -73,9 +79,9 @@ def _exempt(name: str, tree: ast.AST) -> set[int]:
 
 
 def _names(modules: set[str]) -> str:
-    """The sorted modules as `a, b and c`."""
+    """The sorted modules as `a, b and c`, or one module alone."""
     *head, last = sorted(modules)
-    return f"{', '.join(head)} and {last}"
+    return f"{', '.join(head)} and {last}" if head else last
 
 
 def violations(name: str, tree: ast.AST) -> list[str]:
@@ -148,6 +154,43 @@ def engine_imports(tree: ast.AST) -> dict[str, list[int]]:
     return {module: sorted(lines) for module, lines in found.items()}
 
 
+def _name(node: ast.expr) -> str:
+    return node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else ""
+
+
+def _imports_from(tree: ast.AST, module: str, names: set[str]) -> list[int]:
+    return [
+        node.lineno for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[-1] == module
+        and any(alias.name in names for alias in node.names)
+    ]
+
+
+def makes_safe(tree: ast.AST) -> list[int]:
+    """The lines that call or subclass `Safe`, or import the name, under which the source could do either unseen."""
+    found = set(_imports_from(tree, "gitlab_text", {"Safe", "*"}))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and _name(node.func) == "Safe":
+            found.add(node.lineno)
+        if isinstance(node, ast.ClassDef) and any(_name(base) == "Safe" for base in node.bases):
+            found.add(node.lineno)
+    return sorted(found)
+
+
+def uses_send(tree: ast.AST) -> list[int]:
+    """The lines that import `send` from the client, or read `send` from a name the client is bound to."""
+    bound = {"gitlab_http"}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            bound.update(a.asname for a in node.names if a.asname and a.name.split(".")[-1] == "gitlab_http")
+    found = set(_imports_from(tree, "gitlab_http", {"send", "*"}))
+    found.update(
+        node.lineno for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute) and node.attr == "send" and _name(node.value) in bound
+    )
+    return sorted(found)
+
+
 def _list_hits(found: Mapping[str, list[int]], allowed: set[str], required: set[str], listed: str, does: str,
                rule: str, fix: str) -> list[str]:
     """`found` maps each module to the lines that do what `does` says. Every such line in a module off `allowed` is a
@@ -190,6 +233,17 @@ def gitlab_repo_hits(trees: Mapping[str, ast.AST]) -> list[str]:
 def azure_client_hits(trees: Mapping[str, ast.AST]) -> list[str]:
     return _list_hits(_client_lines(trees, AZURE_CLIENT), AZURE_CLIENT_IMPORTERS, AZURE_CLIENT_REQUIRED,
                       "AZURE_CLIENT_REQUIRED", "imports the Azure client (ado_http or ado_auth)", _SEAM_RULE, _SEAM_FIX)
+
+
+def safe_text_hits(trees: Mapping[str, ast.AST]) -> list[str]:
+    found = {name: lines for name, tree in trees.items() if (lines := makes_safe(tree))}
+    return _list_hits(found, SAFE_MAKERS, SAFE_MAKERS, "SAFE_MAKERS", "makes a Safe text", _SEAM_RULE,
+                      "make the text with gitlab_text.safe, title, label or labels")
+
+
+def send_hits(trees: Mapping[str, ast.AST]) -> list[str]:
+    found = {name: lines for name, tree in trees.items() if (lines := uses_send(tree))}
+    return _list_hits(found, SENDERS, SENDERS, "SENDERS", "uses gitlab_http.send", _SEAM_RULE, _SEAM_FIX)
 
 
 def keychain_hits(trees: Mapping[str, ast.AST]) -> list[str]:

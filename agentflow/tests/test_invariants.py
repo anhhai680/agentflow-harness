@@ -18,7 +18,15 @@ from typing import NamedTuple
 import pytest
 from config_key_scan import OPEN_MAPS, code_sourced, form_field_keys, known_keys, message, undecided
 from conftest import PYTHON_CONFIG
-from host_seam_scan import azure_client_hits, gitlab_client_hits, gitlab_repo_hits, keychain_hits, violations
+from host_seam_scan import (
+    azure_client_hits,
+    gitlab_client_hits,
+    gitlab_repo_hits,
+    keychain_hits,
+    safe_text_hits,
+    send_hits,
+    violations,
+)
 from merge_word_scan import flag_hits, merge_hits
 
 from agentflow import config_edit, config_keys, layers
@@ -640,6 +648,11 @@ def test_only_these_modules_import_the_azure_client(engine_modules):
 
 def test_only_the_token_modules_name_the_linux_keychain_tool(engine_modules):
     hits = keychain_hits(engine_modules)
+    assert not hits, "\n\n".join(hits)
+
+
+def test_only_the_text_module_creates_safe_text(engine_trees):
+    hits = safe_text_hits(engine_trees) + send_hits(engine_trees)
     assert not hits, "\n\n".join(hits)
 
 
