@@ -16,7 +16,8 @@ A1, A2, B1 = "GHSA-cccc-2222-ffff", "CVE-2024-1111", "GHSA-ffff-3333-cccc"
 ADVISORY_ROW = {"number": 42, "severity": "high", "ids": [A1, A2], "vulnerable_range": "< 2.32.0",
                 "patched": "2.32.0", "url": "https://github.com/acme/app/security/dependabot/42"}
 ROW = {"ecosystem": "pip", "package": "requests", "manifest": "requirements.txt", "severity": "high",
-       "ids": [A1, A2], "alerts": [42], "advisories": [ADVISORY_ROW], "dependabot_prs": [7]}
+       "ids": [A1, A2], "alerts": [42], "advisories": [ADVISORY_ROW], "dependabot_prs": [7],
+       "scope": "development", "relationship": "transitive"}
 ROW_B = {**ROW, "package": "flask", "severity": "critical", "ids": [B1, A2], "alerts": [44], "advisories": [],
          "dependabot_prs": [7, 8]}
 FACTS = {"source": "dependabot", "alert": 42, **ROW}
@@ -246,10 +247,15 @@ def _written(run) -> tuple[dict, list]:
     return facts, facts["targets"]
 
 
+def _one_target_of(facts: dict) -> dict:
+    """The target row of a one-package run's top-level facts; this alert names no scope or relationship."""
+    return {**{key: facts[key] for key in ROW if key not in ("scope", "relationship")}, "scope": "", "relationship": ""}
+
+
 def test_a_new_run_writes_targets(flow_repo, gh_alerts):
     run = start(flow_repo.cfg, flow_repo.root, "vuln", {"alert": "42"}, RunOptions())
     facts, targets = _written(run)
-    assert targets == [{key: facts[key] for key in ROW}]
+    assert targets == [_one_target_of(facts)]
     assert targets[0]["alerts"] == [42] and vuln_batch.is_batch(facts) is False
 
 
@@ -257,5 +263,5 @@ def test_a_new_advisory_run_writes_targets(flow_repo, gh_advisories):
     params = {"advisory": "GHSA-cfgh-2345-vwxj", "package": "requests", "manifest": "requirements.txt"}
     run = start(flow_repo.cfg, flow_repo.root, "vuln", params, RunOptions())
     facts, targets = _written(run)
-    assert targets == [{key: facts[key] for key in ROW}]
+    assert targets == [_one_target_of(facts)]
     assert targets[0]["alerts"] == [] and vuln_batch.is_batch(facts) is False

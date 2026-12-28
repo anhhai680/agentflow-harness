@@ -6,17 +6,18 @@ refusal stops for a person), and `recheck` is the audit's and each later push's 
 never passes: it stops for a person, and approving the stop only runs it again. Each verdict is one `pin_checked`
 event, bound to the tree it read. Direct or transitive is read at the run's fork commit; the pins it compares with are
 the merge base's. In a batch run (`vuln_batch`) one check covers every kept target, each in its own manifest's folder,
-and passes only when all of them do. The work tree's `package.json` is untrusted: it is never read through a symlink,
-and nothing is written."""
+and passes only when all of them do. Each folder that holds an npm target, a direct dependency's and a major's
+included, is also checked by `pin_folders`, one `workspace` row each in that event. The work tree's `package.json` is
+untrusted: it is never read through a symlink, and nothing is written."""
 
 from __future__ import annotations
 
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
-from agentflow import gitops, safeio, vuln, vuln_batch, vuln_pr
+from agentflow import gitops, pin_folders, safeio, vuln, vuln_batch, vuln_pr
 from agentflow.gates import GateResult
 from agentflow.gitops import GitError
 from agentflow.guards import snapshot
@@ -67,7 +68,7 @@ def current_rule(cfg: Config, run: Run) -> PinRule | None:
     if not worktree or not _applies(cfg, run):
         return None
     try:
-        found = _rules(run, _alert(run), Path(worktree))
+        found = _rules(run, _targets(run, _alert(run)), Path(worktree))
     except (_CannotRun, *_GIT_ERRORS):
         return None
     rules = [ruled[0] for _, ruled in found if not isinstance(ruled, Verdict)]
@@ -75,31 +76,35 @@ def current_rule(cfg: Config, run: Run) -> PinRule | None:
 
 
 def run_check(cfg: Config, run: Run, worktree: Path, key: str) -> Verdict | None:
-    """Check the work tree's `package.json` of each target and record one `pin_checked`; None, with no event, when
-    nothing is checked."""
+    """Check the work tree's `package.json` of each target, and each npm folder, and record one `pin_checked`; None,
+    with no event, when there is neither a pin rule nor an npm folder."""
     if not _applies(cfg, run):
         return None
     batch, package, tree = False, "", ""
     rows: list[_Row] = []
+    workspace: list[dict] = []
     verdict = None
     try:
         alert = _alert(run)
         batch = vuln_batch.is_batch(alert)
         package = "" if batch else _package(alert)
-        found = _rules(run, alert, worktree)
-        if not found:
+        targets = _targets(run, alert)
+        found, folders = _rules(run, targets, worktree), _npm_folders(targets)
+        if not found and not folders:
             return None
         tree = snapshot(worktree)  # before a manifest is read: the verdicts are about this tree or a later one
-        rows = _judged(run, worktree, found)
+        rows, workspace = _judged(run, worktree, tree, found, folders)
     except (_CannotRun, *_GIT_ERRORS) as exc:
         verdict = _cannot_run(exc)
-    verdict = verdict or (_overall(rows) if batch else rows[0].verdict)
+    verdict = verdict or (_overall(rows) if batch or not rows else rows[0].verdict)
+    if verdict.status == OK and (failed := pin_folders.failure(workspace)):  # the pin's own failure comes first
+        verdict = Verdict(failed.status, failed.reason, verdict.fields, verdict.version)
     modes = [row.mode for row in rows if row.mode]
     mode = REQUIRED if REQUIRED in modes else next(iter(modes), "")
     each = {"targets": [_event_row(row) for row in rows]} if batch else {}
     run.emit("pin_checked", key=key, ok=verdict.status == OK, status=verdict.status,
              tree=tree or _tree_or_empty(worktree), package=package, mode=mode, fields=list(verdict.fields),
-             version=verdict.version, reason=verdict.reason, **each)
+             version=verdict.version, reason=verdict.reason, workspace=workspace, **each)
     return verdict
 
 
@@ -110,7 +115,7 @@ def go_on(cfg: Config, run: Run, key: str, verdict: Verdict | None, refused_kind
         return True
     refused = verdict.status == REFUSED
     kind = refused_kind if refused else "blocked"
-    what = "refused package.json" if refused else "cannot run"
+    what = "refused package.json or pnpm-workspace.yaml" if refused else "cannot run"
     raise_hitl(cfg, run, kind, key, f"The transitive pin check {what}: {verdict.reason}. {WAYS_OUT}",
                human_only=kind == "blocked")
     return False
@@ -121,24 +126,33 @@ def recheck(cfg: Config, run: Run, worktree: Path, key: str) -> bool:
     return go_on(cfg, run, key, run_check(cfg, run, worktree, key), "gate_failed")
 
 
+def unproven(events: Sequence[Mapping], tree: str) -> bool:
+    """Whether the audit has to check `tree`: no check passed on it, or the one that did was made by an engine that
+    did not check the folders."""
+    passed = last_passed(events, tree)
+    return passed is None or "workspace" not in passed
+
+
 def pr_lines(cfg: Config | None, run: Run, pushed_tree: str) -> list[str]:
-    """The `Pin:` line of the pull request, the last of its Security advisory section; [] for a run with no readable
-    alert. A batch run has one for each kept npm target, naming it. A pin, or "not required" for its bump, shows only
-    when the last check on `pushed_tree` passed under the rule's mode. With no `cfg` the line never says "switched
-    off"."""
+    """The `Pin:` line of the pull request, then the `Workspace pins:` line of a check that passed on `pushed_tree`,
+    the last of its Security advisory section; [] for a run with no readable alert. A batch run has a `Pin:` line for
+    each kept npm target, naming it. A pin, or "not required" for its bump, shows only when the last check on
+    `pushed_tree` passed under the rule's mode. With no `cfg` the line never says "switched off"."""
     try:
         alert = _alert(run)
     except _CannotRun:
         return []
+    passed = last_passed(run.events.read(), pushed_tree) or {}
+    folders = pin_folders.pr_lines(passed.get("workspace") or [])
     if not vuln_batch.is_batch(alert):
-        return [_pin_line(cfg, run, alert, _triage_facts(run), pushed_tree)]
+        return [_pin_line(cfg, run, alert, _triage_facts(run), pushed_tree), *folders]
     try:
         targets = _targets(run, alert)
     except _CannotRun:
         return [f"Pin: {_UNCHECKED}"]
     lines = [_pin_line(cfg, run, target, facts, pushed_tree, batch=True)
              for target, facts in targets if target.get("ecosystem") == "npm"]
-    return lines or ["Pin: not checked (no npm target)"]
+    return (lines or ["Pin: not checked (no npm target)"]) + folders
 
 
 class PinLane:
@@ -199,10 +213,27 @@ def _targets(run: Run, alert: Mapping) -> list[tuple[Mapping, Mapping | None]]:
     return [(target.row(), found if isinstance(found := facts.get(target.key), Mapping) else None) for target in kept]
 
 
-def _rules(run: Run, alert: Mapping, repo: Path) -> list[tuple[Mapping, tuple[PinRule, str] | Verdict]]:
-    """Each target that is checked, with its (rule, folder), or with the verdict that says why it has none."""
+def _npm_folders(targets: list[tuple[Mapping, Mapping | None]]) -> dict[str, list[tuple[str, Mapping | None]]]:
+    """The (package, facts) of the npm targets of each folder, a direct dependency's too. A target with no usable
+    package or manifest path is left to `_rules`, which says why it can't be checked."""
+    folders: dict[str, list[tuple[str, Mapping | None]]] = {}
+    for target, facts in targets:
+        if target.get("ecosystem") != "npm" or not _package(target):
+            continue
+        try:
+            folder = _folder(target)
+        except _CannotRun:
+            continue
+        folders.setdefault(folder, []).append((_package(target), facts))
+    return folders
+
+
+def _rules(run: Run, targets: list[tuple[Mapping, Mapping | None]],
+           repo: Path) -> list[tuple[Mapping, tuple[PinRule, str] | Verdict]]:
+    """Each of `targets` that has a pin rule, with its (rule, folder), or with the verdict that says why it has
+    none."""
     found: list[tuple[Mapping, tuple[PinRule, str] | Verdict]] = []
-    for target, facts in _targets(run, alert):
+    for target, facts in targets:
         try:
             ruled: tuple[PinRule, str] | Verdict | None = _rule(run, target, facts, repo)
         except (_CannotRun, *_GIT_ERRORS) as exc:
@@ -229,31 +260,53 @@ def _rule(run: Run, alert: Mapping, facts: Mapping | None, repo: Path) -> tuple[
     return None if rule is None else (rule, folder)
 
 
-def _judged(run: Run, worktree: Path,
-            found: list[tuple[Mapping, tuple[PinRule, str] | Verdict]]) -> list[_Row]:
-    """The verdict on each of `found`. A folder's manifests are read and refused once. The other rules of the same
-    folder are `check`'s `also`, so an entry one rule lets pass is judged by its own."""
+def _judged(run: Run, worktree: Path, tree: str, found: list[tuple[Mapping, tuple[PinRule, str] | Verdict]],
+            folders: Mapping[str, list[tuple[str, Mapping | None]]]) -> tuple[list[_Row], list[dict]]:
+    """The verdict on each of `found`, then the `workspace` row of each of `folders`, whose files are read once. The
+    other rules of the same folder are `check`'s `also`, so an entry one rule lets pass is judged by its own."""
     ruled = [r for _, r in found if not isinstance(r, Verdict)]
-    manifests: dict[str, tuple[str | None, str | None] | Verdict] = {}
+    ruled_in = {folder: {rule.package for rule, theirs in ruled if theirs == folder} for folder in folders}
+    targets = {folder: pin_folders.targets_of(mine) for folder, mine in folders.items()}
+    read = {folder: _read_folder(run, worktree, tree, folder, standalone=bool(ruled_in[folder])) for folder in folders}
     rows = []
     for target, mine in found:
         mode, verdict = "", mine
         if not isinstance(mine, Verdict):
             rule, folder = mine
-            if folder not in manifests:
-                manifests[folder] = _manifests(run, worktree, folder)
-            read = manifests[folder]
-            also = {other.package for other, theirs in ruled if theirs == folder} - {rule.package}
-            mode, verdict = rule.mode, read if isinstance(read, Verdict) else check(rule, *read, also)
+            mode, verdict = rule.mode, read[folder]
+            if not isinstance(verdict, Verdict):
+                texts, workspace = verdict
+                unruled = {p: v for p, v in targets[folder].versions.items() if p not in ruled_in[folder]}
+                verdict = check(rule, *texts, ruled_in[folder] - {rule.package},
+                                pin_folders.copies(workspace, unruled))
         rows.append(_Row(_package(target), str(target.get("manifest") or ""), mode, verdict))
-    return rows
+    judged = []
+    for folder, got in read.items():
+        verdict, keys = (got, 0) if isinstance(got, Verdict) else pin_folders.judge(got[1], *got[0], targets[folder])
+        judged.append(pin_folders.row(folder, verdict, keys))
+    return rows, judged
 
 
-def _manifests(run: Run, worktree: Path, folder: str) -> tuple[str | None, str | None] | Verdict:
-    """The texts of `folder`'s `package.json` in the work tree and at the merge base, or why they can't be judged."""
+def _read_folder(run: Run, worktree: Path, tree: str, folder: str, *,
+                 standalone: bool) -> tuple[tuple[str | None, str | None], pin_folders.Workspace] | Verdict:
+    """`folder`'s `package.json` texts and workspace file, or why they can't be judged."""
+    texts = _manifests(run, worktree, folder, standalone=standalone)
+    if isinstance(texts, Verdict):
+        return texts
     try:
-        _require_standalone(run, worktree, folder)
-        base = _blob_text(worktree, _comparison_sha(run), _join(folder, "package.json"))
+        return texts, pin_folders.read(worktree, folder, comparison_sha(run), tree)
+    except _GIT_ERRORS as exc:
+        return _cannot_run(exc)
+
+
+def _manifests(run: Run, worktree: Path, folder: str, *,
+               standalone: bool) -> tuple[str | None, str | None] | Verdict:
+    """The texts of `folder`'s `package.json` in the work tree and at the merge base, or why they can't be judged.
+    `standalone`, for a folder with a pin rule, also refuses one that a workspace above it owns."""
+    try:
+        if standalone:
+            _require_standalone(run, worktree, folder)
+        base = _blob_text(worktree, comparison_sha(run), _join(folder, "package.json"))
     except (_CannotRun, *_GIT_ERRORS) as exc:
         return _cannot_run(exc)
     return _head_text(worktree, folder), base
@@ -350,7 +403,7 @@ def _require_standalone(run: Run, repo: Path, folder: str) -> None:
                          "be read")
 
 
-def _comparison_sha(run: Run) -> str:
+def comparison_sha(run: Run) -> str:
     """The last merged target tip the run recorded, else its fork commit; a session can't move either."""
     synced = [str(e["target"]) for e in run.events.read()
               if e["type"] in ("base_synced", "auto_merge_synced") and e.get("target")]

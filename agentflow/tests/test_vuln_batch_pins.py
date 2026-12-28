@@ -58,15 +58,16 @@ def alert(number: int, ecosystem: str, package: str, path: str, ghsa: str, patch
 
 def npm_batch(flow_repo, gh_alerts, folders: dict[str, str] | None = None, *, extra_alerts: list[dict] = (),
               extra_files: dict[str, str] | None = None, facts: dict[str, dict] | None = None,
-              skip: tuple[str, ...] = ()) -> Run:
+              skip: tuple[str, ...] = (), fields: dict | None = None) -> Run:
     """A batch run over `lodash` and `minimist`, each in the folder `folders` names (both at the root by default), with
-    the `triage_rendered` rows a walked run has by `build`; `skip` is approved by a person."""
+    the `triage_rendered` rows a walked run has by `build`; `skip` is approved by a person, and `fields` are added to
+    each `package.json` of the fork commit."""
     folders = folders or {"lodash": "", "minimist": ""}
     files = {"audit.py": AUDIT_NPM, **(extra_files or {})}
     alerts = []
     for number, (package, folder) in zip((42, 50), folders.items()):
         prefix = f"{folder}/" if folder else ""
-        files[f"{prefix}package.json"] = manifest()
+        files[f"{prefix}package.json"] = manifest(**(fields or {}))
         files[f"{prefix}package-lock.json"] = lock(*[p for p, f in folders.items() if f == folder])
         alerts.append(alert(number, "npm", package, f"{prefix}package-lock.json", PACKAGES[package][2],
                             PACKAGES[package][1]))
@@ -196,6 +197,42 @@ def test_two_folders_are_checked_apart(flow_repo, gh_alerts):
     write(run, {"web/package.json": manifest({"lodash": "4.17.21"}),
                 "api/package.json": manifest({"minimist": "1.2.8"})})
     assert checked(flow_repo, run)["ok"] is True
+
+
+def workspace(**overrides: str) -> str:
+    return "overrides:\n" + "".join(f"  {name}: {version}\n" for name, version in overrides.items())
+
+
+def test_each_folder_has_its_own_workspace_row(flow_repo, gh_alerts):
+    files = {"web/pnpm-workspace.yaml": workspace(lodash="4.17.20"),
+             "api/pnpm-workspace.yaml": workspace(minimist="1.2.5")}
+    run = npm_batch(flow_repo, gh_alerts, {"lodash": "web", "minimist": "api"}, extra_files=files)
+    write(run, {"web/package.json": manifest({"lodash": "4.17.21"}),
+                "web/pnpm-workspace.yaml": workspace(lodash="4.17.21"),
+                "api/package.json": manifest({"minimist": "1.2.8"})})  # api's workspace file is not raised
+    refused = checked(flow_repo, run)
+    assert [(r["folder"], r["status"]) for r in refused["workspace"]] == [("web", "ok"), ("api", "refused")]
+    assert (refused["ok"], refused["status"]) == (False, "refused") and refused["reason"].startswith("api: ")
+    assert [t["ok"] for t in refused["targets"]] == [True, True]  # the pins themselves pass
+    write(run, {"api/pnpm-workspace.yaml": workspace(minimist="1.2.8")})
+    event = checked(flow_repo, run)
+    assert event["ok"] is True
+    assert pin_lane.pr_lines(flow_repo.cfg, run, event["tree"])[-1] == (
+        "Workspace pins: `resolutions` holds all 1 override of `web/pnpm-workspace.yaml`; "
+        "`resolutions` holds all 1 override of `api/pnpm-workspace.yaml`")
+
+
+def test_a_direct_target_beside_a_pinned_one_can_raise_its_workspace_override(flow_repo, gh_alerts):
+    """The folder check wants the direct target in both files, so the pin check must not call it another package's."""
+    listed = {"devDependencies": {"minimist": "^1.2.0"}}
+    run = npm_batch(flow_repo, gh_alerts, fields=listed,
+                    extra_files={"pnpm-workspace.yaml": workspace(minimist="1.2.5")})
+    write(run, {"package.json": manifest(BOTH, **listed), "pnpm-workspace.yaml": workspace(minimist="1.2.8")})
+    event = checked(flow_repo, run)
+    assert (event["ok"], rows(event)) == (True, [("lodash", "package-lock.json", True)])
+    write(run, {"package.json": manifest({**BOTH, "minimist": "1.2.9"}, **listed),
+                "pnpm-workspace.yaml": workspace(minimist="1.2.9")})  # not the target: still another package's
+    assert checked(flow_repo, run)["targets"][0]["ok"] is False
 
 
 @pytest.mark.parametrize("how", ["skipped", "dropped"])

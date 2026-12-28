@@ -43,17 +43,66 @@ def test_the_later_prompts_read_targets_md():
         assert "{run_dir}/targets.md" in _paragraph(name), name
     _says(_paragraph("vuln_patch"), "every target under `## Patch`", "its own manifest", "its own package manager",
           "nothing under `## Left out`", "`signals.release_date`", "`<package> <date>` pairs separated by `, `")
-    _says(_paragraph("vuln_plan"), "one upgrade task per target in place of Task 1", "`Skip:`",
-          "under `## Left out`, change nothing and finish as done")
-    _says(_paragraph("vuln_plan_review"), "a target with no upgrade task", "a skipped target that has one",
+    _says(_paragraph("vuln_plan"), "in place of Task 1", "`Skip:`", "under `## Left out`, change nothing for it")
+    _says(_paragraph("vuln_plan_review"), "a target in no upgrade task", "a skipped target in one",
           "an upgrade task without")
     _says(_paragraph("vuln_review"), "every item", "each target under `## Patch`", "an upgrade no target needs",
           "a change for a target under `## Left out`", "is a finding")
 
 
+def _skill() -> str:
+    return (pack.ENGINE_PROMPTS.parent / "skills" / "agentflow-patch" / "SKILL.md").read_text(encoding="utf-8")
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+GROUPED_TASKS = (
+    "one task for all targets whose bump is patch or minor",
+    "one task per major package",
+    "under `## Left out`, change nothing for it",
+    "if every target of the task is left out, change nothing and finish as done",
+    "a target with no triage entry counts as major",
+)
+PIN_BY_MANAGER = (
+    "pnpm 9",
+    "With pnpm 10–12, the pin goes in both files at the same version",
+    "every other override of `pnpm-workspace.yaml` is copied into `resolutions` unchanged",
+    "With no workspace override yet, add the target's own to `pnpm-workspace.yaml`",
+    "With npm, the target's version is the same in `overrides` and `resolutions`",
+)
+
+
+def test_the_prompts_of_issue_306():
+    plan, review_of_plan, patch, review = (_flat(_engine(name)) for name in (
+        "vuln_plan", "vuln_plan_review", "vuln_patch", "vuln_review"))
+    skill = _flat(_skill())
+    for text in (plan, skill):
+        _says(text, *GROUPED_TASKS)
+        assert "one upgrade task per target" not in text
+    _says(review_of_plan, "a target in no upgrade task or in two", "a skipped target in one",
+          "patch and minor targets split over several tasks",
+          "a major package split by manifest or sharing a task with another package",
+          "an upgrade task without this sentence", "change nothing for it",
+          "if every target of the task is left out, change nothing and finish as done",
+          "a target with no triage entry counts as major")
+    assert "a target with no upgrade task" not in review_of_plan
+    for text in (plan, patch, skill):
+        _says(text, *PIN_BY_MANAGER)
+        assert "pnpm 9–10" not in text and "pnpm 11" not in text
+    # the session may copy the workspace's overrides, which are entries of packages that are not targets
+    for text in (plan, patch):
+        _says(text, "other than an unchanged copy of a `pnpm-workspace.yaml` override")
+    _says(patch, "A consolidation", "raise any other entry of that package to the same version")
+    _says(review, "A major bump with no code or test change is a finding unless the summary shows, from the release "
+          "notes, that no breaking change applies",
+          "a copy in `resolutions` of an override that `pnpm-workspace.yaml` already held at the base, unchanged")
+    assert "The runner does not read" not in review
+
+
 def test_the_patch_skill_has_the_same_rules():
-    skill = (pack.ENGINE_PROMPTS.parent / "skills" / "agentflow-patch" / "SKILL.md").read_text(encoding="utf-8")
-    section = skill.split("\n## More than one target\n", 1)[1].split("\n## ", 1)[0]
+    section = _skill().split("\n## More than one target\n", 1)[1].split("\n## ", 1)[0]
     _says(section, "`package`", "`manifest`", "`skip`", "only a person's approval", "Never skip to save work",
           "`## Patch`", "`## Left out`", "its own package manager", "`<package> <date>`", "no target needs")
 
@@ -61,7 +110,8 @@ def test_the_patch_skill_has_the_same_rules():
 @pytest.mark.parametrize("entry_id, name, old, new", [
     ("vuln_patch-one-package-pin", "vuln_patch",
      "Add no entry for another package, and do not lower or remove one.",
-     "Add no entry for a package that is not a target of this run, and do not lower or remove one."),
+     "Add no entry for a package that is not a target of this run, other than an unchanged copy of a "
+     "`pnpm-workspace.yaml` override, and do not lower or remove one."),
     ("vuln_review-one-package-pin", "vuln_review",
      "A pin in `resolutions` names the alert's package at the triage's target version.",
      "A pin in `resolutions` names a package the alert file lists, at its target version in the triage."),

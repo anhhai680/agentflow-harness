@@ -1,7 +1,8 @@
 """A step's gates while it runs, mixed into `lanes.Executor`.
 
 `StepGates` runs a step's gates and doc checks at the tier the step gets, starts a fix attempt with the failed tests,
-and waits for the other gates when one timed out. The tier rules come from `gate_tier.py`.
+and waits for the other gates when one timed out. The tier rules come from `gate_tier.py`. `run_lockfiles` runs the
+vuln lane's frozen installs.
 """
 
 from __future__ import annotations
@@ -10,10 +11,11 @@ import subprocess
 import time
 from typing import TYPE_CHECKING
 
-from agentflow import gate_registry, gate_report, gate_tier, verification
+from agentflow import gate_registry, gate_report, gate_tier, pin_lane, verification
 from agentflow.config import gate_timeout_s
 from agentflow.flow_control import halted
-from agentflow.gates import gates_ok, record_results, run_doc_checks, run_gates_reusing
+from agentflow.gate_select import LOCKFILES, matching
+from agentflow.gates import GateResult, gates_ok, record_results, run_doc_checks, run_gates_reusing
 from agentflow.gates import resolve as resolve_gates
 from agentflow.gitops import GitError, changed_since
 from agentflow.guards import HARDENED, changed_paths, snapshot
@@ -23,7 +25,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from agentflow.config import Config, Step
-    from agentflow.gates import GateResult
     from agentflow.state import Run
     from agentflow.step_state import StepRun
 
@@ -33,6 +34,28 @@ TIMEOUT_POLL_S = 10.0  # how often a timed-out gate looks again for the other ga
 def _seconds(seconds: float) -> str:
     """A gate's timeout for a stop summary: `1.2 s`, or minutes from a minute on (`30 min`)."""
     return f"{seconds / 60:g} min" if seconds >= 60 else f"{seconds:g} s"
+
+
+def run_lockfiles(cfg: Config, run: Run, worktree: Path, key: str) -> list[GateResult]:
+    """In a vuln run, run (or reuse) the frozen installs of `gate_sets.lockfiles` whose `inputs` match a file changed
+    since the merge base (`pin_lane.comparison_sha`), and record them on `key`; [] for any other run, with no such set
+    or with no member to run. Changes that cannot be read are one failing result named `lockfiles`, never []."""
+    if run.state.get("pipeline") != "vuln" or LOCKFILES not in cfg.gate_sets:
+        return []
+    tree = ""
+    try:
+        tree = snapshot(worktree)
+        changed = changed_paths(worktree, pin_lane.comparison_sha(run), tree)
+    except (GitError, subprocess.CalledProcessError, OSError, UnicodeError) as exc:
+        results = [GateResult(LOCKFILES, False, False, "the files changed since the merge base cannot be read", None,
+                              str(exc))]
+    else:
+        names = [g.name for g in resolve_gates(cfg, LOCKFILES) if matching(g, changed)]
+        if not names:
+            return []
+        results = run_gates_reusing(cfg, run, key, names, worktree, run.gate_log_dir(key), tree)
+    record_results(run, key, results, tree, with_tail=True)
+    return results
 
 
 class StepGates:
@@ -154,15 +177,25 @@ class StepGates:
         `affected` command still runs in full (`gates.run_gates`), and a run whose changes cannot be read runs the full tier.
 
         A `ci` step's fix session under that evidence names its own paths (`extra["ci_fix_paths"]`, one per line): the
-        run's changes and the files the failed check's log names, so its gates run at the affected tier too."""
+        run's changes and the files the failed check's log names, so its gates run at the affected tier too, over those
+        and what the step itself changed."""
         fix_paths = gate_tier.fix_paths(sr.extra)
         ci_tier = None if fix_paths else self._ci_tier(sr.step, sr.key)
-        tier = gate_tier.choose(fix_paths, ci_tier, sr.step.gate_tier, sr.start_head)
-        if tier is None:
+        touched = self._touched(sr, tree)
+        tier = gate_tier.choose(fix_paths, ci_tier, sr.step.gate_tier, sr.start_head, touched)
+        return tier if tier is not None else {"tier": "affected", "changed": touched}
+
+    def _touched(self, sr: StepRun, tree: str) -> list[str] | None:
+        """The paths the step changed: those that differ between its start commit and `tree` (a renamed file gives both
+        names), and those a person accepted while it was unfinished. None with no start commit or when git cannot say."""
+        if not sr.start_head:
+            return None
+        try:
             changed = set(changed_paths(self.worktree, sr.start_head, tree))
-            changed.update(p for e in self._accepted_unfinished(sr.key) for p in e.get("paths") or [])
-            return {"tier": "affected", "changed": sorted(changed)}
-        return tier
+        except (subprocess.CalledProcessError, OSError, UnicodeError):
+            return None
+        changed.update(p for e in self._accepted_unfinished(sr.key) for p in e.get("paths") or [])
+        return sorted(changed)
 
     def _ci_verifies(self, key: str) -> bool:
         """Whether `key` is the verify step of a run whose evidence is CI's."""

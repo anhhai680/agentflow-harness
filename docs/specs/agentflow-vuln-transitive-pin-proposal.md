@@ -338,6 +338,10 @@ The spec of the build, [`agentflow-issue-266.md`](agentflow-issue-266.md), recor
 proposal left open and the places where the code corrects it (D2–D24). **Where the two differ, that spec wins.**
 Issue 299 changed D2 and D3 there: a consolidation of several locked major lines is a major bump that requires the pin.
 
+## Changes made by issue 306
+
+[Issue 306](agentflow-issue-306.md) amends this proposal. The pin of a pnpm workspace is checked for completeness: with a non-empty `resolutions`, `resolutions` must hold every override of `pnpm-workspace.yaml` with the same value, and an override of a target must be the exact target version. The workspace file does not have to carry an override for a target, and it may keep other packages' overrides: the branch may not add, remove or change one (a folder with a major target leaves that to the reviewer), and may not remove the file or its overrides. `package.json`'s npm `overrides` and `resolutions` must agree for a target.
+
 ## Open Questions
 
 None.

@@ -79,6 +79,8 @@ class Alert:
     summary: str
     description: str
     references: tuple[str, ...]
+    scope: str = ""  # `dependency.scope`, "" unless one of `vuln_batch.SCOPES`
+    relationship: str = ""  # `dependency.relationship`, "" unless one of `vuln_batch.RELATIONSHIPS`
 
 
 def _obj(data: object, what: str) -> dict:
@@ -137,6 +139,8 @@ def _references(advisory: dict) -> tuple[str, ...]:
 
 def parse_alert(data: object) -> Alert:
     """The validated facts of one Dependabot alert (GitHub's REST shape); `AlertError` when a used field is bad."""
+    from agentflow.vuln_batch import RELATIONSHIPS, SCOPES, listed  # it imports this module
+
     root = _obj(data, "the alert")
     number = root.get("number")
     if isinstance(number, bool) or not isinstance(number, int) or number < 1:
@@ -166,7 +170,8 @@ def parse_alert(data: object) -> Alert:
         patched=patched, url=str(root.get("html_url") or ""),
         summary=str(advisory.get("summary") or "")[:MAX_TEXT],
         description=str(advisory.get("description") or "")[:MAX_TEXT],
-        references=_references(advisory))
+        references=_references(advisory), scope=listed(dependency.get("scope"), SCOPES),
+        relationship=listed(dependency.get("relationship"), RELATIONSHIPS))
 
 
 @dataclass(frozen=True)
@@ -400,7 +405,8 @@ def run_probe(cfg: Config, run: Run, worktree: Path, key: str, expect: str, *,
     evidence is ever recorded for a tree the guards refuse. The caller acts on them; the verdict stays the probe's.
 
     The verdict is "failed", and nothing is run, when the run's facts cannot be read, no target (so no id) is left to
-    look for, or `vuln.probe` names no gate: a probe that cannot run is never a clean scan."""
+    look for, or `vuln.probe` names no gate: a probe that cannot run is never a clean scan.
+    It is "failed" too, whatever the probe printed, when a gate the probe needs failed (the probe still runs)."""
     from agentflow import vuln_batch  # it imports this module
     from agentflow.config import ADVISORY_CLEARED, ADVISORY_PRESENT
     from agentflow.gates import GateResult, run_gates
@@ -428,13 +434,15 @@ def run_probe(cfg: Config, run: Run, worktree: Path, key: str, expect: str, *,
                  exit_code=None, log=None, tree=tree, reason=why, forbidden=[])
         return "failed", [], result
     gate = cfg.gates[name]
-    [result] = run_gates(cfg, [name], worktree, run.gate_log_dir(key) / PROBE_LOG_DIR)
+    *needs, result = run_gates(cfg, [name], worktree, run.gate_log_dir(key) / PROBE_LOG_DIR)  # what it needs runs first
+    broken = next((f"gate {r.name!r}, which the probe needs, failed ({r.reason})" for r in needs
+                   if not (r.passed or r.skipped)), "")  # it read missing or stale output: never a clean scan
     output = _probe_output(result, gate.run)
-    verdict, matched = judge(result.exit_code, output, ids, gate.ok_exit, gate.found_exit)
+    verdict, matched = ("failed", []) if broken else judge(result.exit_code, output, ids, gate.ok_exit, gate.found_exit)
     reason = ""
     if verdict == "failed":
-        reason = failure_reason(result.exit_code, output, gate.ok_exit, gate.found_exit)
-        if result.reason and result.exit_code is None:  # the gate runner's own word: "timed out after …", a skip
+        reason = broken or failure_reason(result.exit_code, output, gate.ok_exit, gate.found_exit)
+        if not broken and result.reason and result.exit_code is None:  # the gate runner's own word: "timed out after …", a skip
             reason = f"{reason}: {result.reason}"
         result = replace(result, reason=reason)
     found = guard(tree) if guard is not None else []
@@ -714,7 +722,10 @@ def gather_alert(policy: VulnPolicy, ref: object, repo: Path, *, fork: str,
                        for a in group],
         "dependabot_prs": prs,
     }
-    facts["targets"] = _target_rows(facts)
+    from agentflow.vuln_batch import agreed
+
+    facts["targets"] = _target_rows({**facts, "scope": agreed(a.scope for a in group),
+                                     "relationship": agreed(a.relationship for a in group)})
     files = {ALERT_JSON: (json.dumps(facts, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
              ALERT_FILE: _alert_text(group, ids, severity).encode("utf-8")}
     params = {"alert": number, "slug": slugify(f"{primary.package}-{primary.ids[0]}"), "advisory_ids": ids}

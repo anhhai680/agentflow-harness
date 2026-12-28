@@ -62,6 +62,7 @@ from agentflow.config import ADVISORY_CLEARED, ADVISORY_PRESENT
 from agentflow.gates import GateResult, gates_ok, record_results, run_gates, summarize
 from agentflow.guards import Violation, changed_paths, command_allowed, path_matches, snapshot
 from agentflow.hitl import StepResult, raise_hitl
+from agentflow.step_gates_lane import run_lockfiles
 
 if TYPE_CHECKING:
     from agentflow.config import Config, Phase, Step
@@ -260,16 +261,22 @@ class BugEvalLane:
     def _check_cleared(self, sr: Any) -> list[GateResult] | Literal["stopped"]:
         """`expect: advisory_cleared` (the patch): the probe must run cleanly and name none of the run's advisory ids.
         Still named, it is a failing "gate" for the fix loop; a probe that did not run cleanly stops the run. A clean
-        probe is followed by the transitive pin check (`pin_lane`)."""
+        probe is followed by the transitive pin check (`pin_lane`) and the frozen installs (`run_lockfiles`), whose
+        failures go to the fix loop together."""
         verdict, matched, result, touched = self._probe(sr.key, ADVISORY_CLEARED)
         if touched:
             return self._fail(sr, touched)
         if verdict == "failed":
             return self._probe_failed(sr, result)
         if verdict == "absent":
-            return self._check_pinned(sr)
+            pinned = self._check_pinned(sr)
+            return pinned if pinned == "stopped" else [*pinned, *self._failed_installs(sr.key)]
         return [GateResult(ADVISORY_CLEARED, False, False, f"advisory still reported: {', '.join(matched)}",
                            result.log_path, result.tail)]
+
+    def _failed_installs(self, key: str) -> list[GateResult]:
+        """The frozen installs that failed on the tree `key` has now (`step_gates_lane.run_lockfiles`)."""
+        return [r for r in run_lockfiles(self.cfg, self.run, self.worktree, key) if not (r.passed or r.skipped)]
 
     def _run_probe_step(self, step: Step, key: str) -> str:
         """A gate step with `expect: advisory_present` (`advisory_red`): the probe must run cleanly and name at least
@@ -324,7 +331,7 @@ class BugEvalLane:
     def _run_cleared_step(self, step: Step, key: str) -> str:
         """A gate step with `expect: advisory_cleared` (`advisory_green`): the probe must run cleanly and name none of
         the run's advisory ids. It runs no agent and no fix loop: a probe that still names one is a `gate_failed` stop,
-        and a refused transitive pin (`pin_lane`) stops for a person."""
+        and a refused transitive pin (`pin_lane`) or a failed frozen install stops for a person."""
         if self.current_wait() is not None:
             return "stopped"
         sr = GateStepRef(key, step)
@@ -339,6 +346,12 @@ class BugEvalLane:
                               "after the build: the upgrade did not clear the advisory.", extra=report)
         pin = pin_lane.run_check(self.cfg, self.run, self.worktree, key)
         if not pin_lane.go_on(self.cfg, self.run, key, pin, "blocked"):
+            return "stopped"
+        if failed := self._failed_installs(key):
+            names = ", ".join(r.name for r in failed)
+            raise_hitl(self.cfg, self.run, "blocked", key, f"The frozen install failed after the build: {names}. "
+                       "Approving this only runs the checks again: fix the manifest or its lockfile in the work tree "
+                       "first.", extra=self._gate_report(failed), human_only=True)
             return "stopped"
         standing = vuln_batch.standing(vuln.read_alert(self.run.dir), self.run.events.read())
         ids = vuln_batch.union(standing.kept)["ids"]

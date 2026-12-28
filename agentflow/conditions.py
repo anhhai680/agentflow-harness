@@ -414,10 +414,13 @@ def _refine_round(spec: dict, ctx: Ctx) -> tuple[bool | None, str]:
 
 
 def _vuln_major_bump(spec: dict, ctx: Ctx) -> tuple[bool | None, str]:
-    assessment = vuln_bump.from_events(ctx.run.events.read()) if ctx.run is not None else None
-    if assessment is None:
+    """Despite its name, true only for "a major bump that needs the full path" (`vuln_bump.path_from_events`, with
+    `vuln.major_path`). Auto-merge asks `vuln_bump.from_events` instead, so it still refuses every major bump."""
+    events = ctx.run.events.read() if ctx.run is not None else []
+    verdict = vuln_bump.path_from_events(events, ctx.cfg.vuln.major_path)
+    if verdict is None:
         return None, "no triage yet"
-    return assessment.major, assessment.reason
+    return verdict.full, verdict.reason
 
 
 def _vuln_transitive_pin(spec: dict, ctx: Ctx) -> tuple[bool | None, str]:

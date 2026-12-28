@@ -39,7 +39,7 @@ _BY_KIND = {
     ),
     "commits": (
         "step_committed", "task_committed", "module_added", "pr_opened", "pr_updated", "pr_marked_ready",
-        "early_pr_failed", "ci_watching", "ci_round", "base_synced", "sync_started", "lessons_committed",
+        "early_pr_failed", "ci_watching", "ci_handed", "ci_round", "base_synced", "sync_started", "lessons_committed",
         "checks_committed", "backlog_updated", "backlog_skipped",
     ),
     "stops": (

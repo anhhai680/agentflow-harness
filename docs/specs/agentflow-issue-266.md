@@ -444,6 +444,10 @@ overrides only there), and a pin per major line (D3).
 One live `gh api` call on a repository with npm alerts, to see whether `dependency.manifest_path` is the lockfile or
 `package.json`. It was not made for this draft. The rule uses only the folder, so it works either way.
 
+## Changes made by issue 306
+
+[Issue 306](agentflow-issue-306.md) amends this spec. In each folder that holds an npm target, the pin check also reads `pnpm-workspace.yaml`, in the engine process and from the parser's events only. With a non-empty `resolutions`, `resolutions` must hold every override of the workspace file with the same value, and an override of a target must be the exact target version. The workspace file does not have to carry an override for a target, and it may keep other packages' overrides: the branch may not add, remove or change one (a folder with a major target leaves that to the reviewer), and may not remove the file or its overrides. `package.json`'s npm `overrides` and `resolutions` must agree for a target. The lane also runs the frozen installs (`gate_sets.lockfiles`) after the patch.
+
 ## Open Questions
 
 None.

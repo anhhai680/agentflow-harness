@@ -184,6 +184,21 @@ def job_log(worktree: Path, job_id: str, *, host: GhHost = GITHUB_COM) -> str:
     return proc.stdout if proc.returncode == 0 else f"(gh could not fetch this log: {proc.stderr.strip()})"
 
 
+def early_job_log(worktree: Path, job_id: str, *, host: GhHost = GITHUB_COM) -> str | None:
+    """One Actions job's log while its workflow run may still be going, or None when it can't be read yet; never
+    raises. REST gives the job's whole log. When it gives nothing, the read of `job_log` is tried, which `gh` answers
+    only once the run has finished. Like `job_log`, it cuts nothing: the caller does."""
+    for args in (["api", f"repos/{{owner}}/{{repo}}/actions/jobs/{job_id}/logs"],
+                 ["run", "view", "--job", job_id, "--log-failed"]):
+        try:
+            proc = _gh(args, Path(worktree), timeout=180, host=host)
+        except (GhError, ValueError):  # ValueError: a log that is not UTF-8
+            continue
+        if proc.returncode == 0 and proc.stdout.removeprefix("\ufeff").strip():
+            return proc.stdout
+    return None
+
+
 def rerun_failed(worktree: Path, run_id: str, *, host: GhHost = GITHUB_COM) -> None:
     """Run the failed jobs of one Actions run again."""
     proc = _gh(["run", "rerun", run_id, "--failed"], Path(worktree), host=host)
@@ -404,6 +419,13 @@ class GitHubForge:
         if job is None:
             raise ValueError("the check has no Actions job to read a log from")
         return job_log(wt, job, **self._kw)
+
+    def early_log(self, wt: Path, check: Check) -> str | None:
+        match, job = self._job(check), self.job_of(check)
+        # Stricter than `job_of`: the id is ASCII digits and ends the link's path.
+        if match is None or job is None or not job.isascii() or check.link[match.end():][:1] not in ("", "?", "#"):
+            return None
+        return early_job_log(wt, job, **self._kw)
 
     def rerun(self, wt: Path, checks: Sequence[Check], *, seen_manual: Sequence[ManualJob] = ()) -> None:
         """Run the failed jobs of each check's Actions run again. `seen_manual` is ignored (no manual jobs here)."""

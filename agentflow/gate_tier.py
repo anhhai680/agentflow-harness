@@ -14,15 +14,18 @@ def fix_paths(extra: Mapping[str, str]) -> list[str]:
     return [p for p in extra.get("ci_fix_paths", "").split("\n") if p]
 
 
-def choose(fix: list[str], ci_tier: dict | None, step_tier: str, start_head: str) -> dict | None:
-    """`run_gates_reusing`'s `tier` and `changed` for a step, or None: the affected tier over the paths changed since
-    `start_head`, which the caller reads."""
+def choose(fix: list[str], ci_tier: dict | None, step_tier: str, start_head: str,
+           touched: Sequence[str] | None = ()) -> dict | None:
+    """`run_gates_reusing`'s `tier` and `changed` for a step, or None: the affected tier over `touched`, the paths the
+    step changed since `start_head`, which the caller reads. With `fix` paths the list is both, since the session may
+    edit a file the failed checks never named. `touched` None means it could not be read: the full tier."""
+    full = {"tier": "full", "changed": ()}
     if fix:
-        return {"tier": "affected", "changed": fix}
+        return full if touched is None else {"tier": "affected", "changed": list(dict.fromkeys([*fix, *touched]))}
     if ci_tier is not None:
         return ci_tier
-    if step_tier != "affected" or not start_head:
-        return {"tier": "full", "changed": ()}
+    if step_tier != "affected" or not start_head or touched is None:
+        return full
     return None
 
 

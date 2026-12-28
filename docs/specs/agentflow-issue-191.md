@@ -411,6 +411,10 @@ well under the limit.
 | D7 | A current version with no non-zero component (`0.0.0`) counts as major whenever the target differs. Derived from the issue's "missing or unusable facts count as major" (the first non-zero component is undefined there). |
 | D8 | The new runner-only gate step is named `advisory_green`, mirroring `advisory_red`. When the probe still names the advisory, it stops with `gate_failed` and runs no agent (the build phase's resolver runs first). Derived from the issue's "a runner-only gate step… mirrors `advisory_red`". |
 
+## Changes made by issue 306
+
+[Issue 306](agentflow-issue-306.md) amends this spec. A major bump no longer always takes the plan, per-task build and branch review path: with `vuln.major_path: by_risk` (the default), a major of a development, transitive dependency takes the lane's short path, and `full` keeps the behaviour above. The `major_bump` condition now means a major bump that needs the full path. No major bump is auto-merged.
+
 ## Open Questions
 
 None open. The run's idea questions q1–q5 were answered before this draft (D1–D5).

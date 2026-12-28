@@ -316,6 +316,45 @@ def test_the_vuln_triage_consolidation_entry_is_retired(pack_repo_python):
     assert [f.after for f in got.fixes] == [None]  # fixed, it equals the engine's file: the override goes
 
 
+OLD_VULN_SENTENCES = [  # (entry id, engine prompt, the sentence it shipped before)
+    ("vuln_plan-grouped-tasks", "vuln_plan.md",
+     "write one upgrade task per target in place of Task 1, leaving out the ones `triage.md` marks `Skip:`."),
+    ("vuln_plan-left-out", "vuln_plan.md",
+     "Each task's text says: if `{run_dir}/targets.md` lists this target under `## Left out`, change nothing and "
+     "finish as done."),
+    ("vuln_plan-workspace-copy", "vuln_plan.md", "adds or changes no entry for a package that is not a target."),
+    ("vuln_plan-pnpm-pin", "vuln_plan.md",
+     "npm and pnpm 11 only record `resolutions`, so there the task also adds the manager's own override at the same "
+     "version (`overrides` for npm, `pnpm-workspace.yaml` for pnpm 11; pnpm 9–10 may mirror it there too)."),
+    ("vuln_plan_review-grouped-tasks", "vuln_plan_review.md",
+     "look also for a target with no upgrade task, a skipped target that has one, and an upgrade task without this "
+     "sentence: if `{run_dir}/targets.md` lists this target under `## Left out`, change nothing and finish as done."),
+    ("vuln_patch-workspace-copy", "vuln_patch.md",
+     "Add no entry for a package that is not a target of this run, and do not lower or remove one."),
+    ("vuln_patch-pnpm-pin", "vuln_patch.md",
+     "Yarn and pnpm 9–10 apply it. npm and pnpm 11 only record it, so there the parent upgrade, the lockfile refresh "
+     "or the manager's own override at the same version clears the audit."),
+    ("vuln_review-major-without-change", "vuln_review.md", "A major bump with no code or test change is a finding."),
+    ("vuln_review-workspace-copy", "vuln_review.md",
+     "The only other manifest changes beside it are a parent upgrade the triage named and an override of the same "
+     "package at the same version, in `overrides` or `pnpm.overrides` of `package.json` (npm does not read "
+     "`resolutions`) or in `pnpm-workspace.yaml`."),
+    ("vuln_review-reads-workspace-file", "vuln_review.md",
+     "The runner does not read `pnpm-workspace.yaml`, so check the version there yourself."),
+]
+
+
+@pytest.mark.parametrize("entry_id, name, old", OLD_VULN_SENTENCES, ids=[s[0] for s in OLD_VULN_SENTENCES])
+def test_the_vuln_batch_sentences_are_retired(pack_repo_python, entry_id, name, old):
+    entry = next(e for e in pack_fix.RETIRED if e.id == entry_id)
+    assert (entry.file, entry.retired_in, entry.old) == (name, "3.121", old)
+    assert entry.new and entry.new in engine(name)
+    put(pack_repo_python, name, engine(name).replace(entry.new, old) + "\nPack rule.\n")
+    got = found(pack_repo_python)
+    assert [(i.path, i.fixable, entry_id in i.message) for i in got.issues] == [(f"prompts/{name}", True, True)]
+    assert [f.after.decode("utf-8") for f in got.fixes] == [engine(name) + "\nPack rule.\n"]
+
+
 def test_the_vuln_prompts_ask_for_the_pin():
     triage, patch, review = (engine(f"vuln_{name}.md") for name in ("triage", "patch", "review"))
     skill = (pack.ENGINE_PROMPTS.parent / "skills" / "agentflow-patch" / "SKILL.md").read_text(encoding="utf-8")

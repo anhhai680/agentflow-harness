@@ -307,6 +307,15 @@ class GitLabForge(GitLabRepo):
         lines = int(self._cfg.context.gate_output_lines)
         return gitlab_pipelines.failed_log(calls, project_url, self.job_of(check) or "", check.link, lines)
 
+    def early_log(self, wt: Path, check: Check) -> str | None:
+        """Never raises: None for whatever can't be read."""
+        try:
+            calls, project_url = self._calls(wt)
+        except HostError:
+            return None
+        lines = int(self._cfg.context.gate_output_lines)
+        return gitlab_pipelines.early_log(calls, project_url, self.job_of(check) or "", check.link, lines)
+
     def rerun(self, wt: Path, checks: Sequence[Check], *, seen_manual: Sequence[ManualJob] = ()) -> None:
         calls, project_url = self._calls(wt)
         gitlab_pipelines.rerun(calls, project_url, checks, seen_manual)

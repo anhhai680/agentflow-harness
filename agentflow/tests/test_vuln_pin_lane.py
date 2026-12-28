@@ -161,7 +161,9 @@ def test_nothing_is_checked(flow_repo, gh_alerts, case):
         fix = {f"{folder}package-lock.json": lock("4.17.21")}
     flow_repo.script({vl.PATCH: [patch_act(fix)]})
     assert vl._build(flow_repo, run) == "done"
-    assert flow_repo.events(run, "pin_checked") == []
+    # a direct dependency has no pin rule, but its folder is still checked
+    assert [(e["mode"], e["ok"]) for e in flow_repo.events(run, "pin_checked")] == (
+        [("", True)] if case.startswith("direct") else [])
 
 
 def test_a_dependency_the_session_adds_does_not_make_it_direct(flow_repo, gh_alerts):

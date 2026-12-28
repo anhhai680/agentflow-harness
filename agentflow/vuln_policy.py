@@ -11,6 +11,7 @@ DEPENDENCY_FILES = (
     "**/Cargo.lock", "**/Gemfile", "**/Gemfile.lock", "**/Directory.Packages.props", "**/Directory.Build.props",
     "**/*.csproj", "**/*.fsproj", "**/*.vbproj", "**/packages.lock.json")
 PIN_MODES = ("required", "off")
+MAJOR_PATHS = ("by_risk", "full")
 # MSBuild files can run commands in a build, so no list in a pack lets a change to one merge without a person.
 MERGE_CODE_GLOBS = ("**/*.csproj", "**/*.fsproj", "**/*.vbproj", "**/*.props", "**/*.targets")
 # The ways on from the two stops of the dependency review (`hitl._way_on` fills `{run}` and `{key}`).
@@ -40,6 +41,7 @@ class VulnPolicy:
     forbid: tuple[str, ...] = ()  # added to `vuln.ENGINE_FORBID`, never in place of it
     dependency_review: bool = False  # true: GitHub's dependency review of the pushed head must pass before CI marks the PR ready
     transitive_pin: str = "required"  # one of PIN_MODES; every value but "off" counts as "required"
+    major_path: str = "by_risk"  # one of MAJOR_PATHS: which major bumps need the full path
 
 
 def merge_code_paths(changed: list[str], code_paths: list[str]) -> list[str]:
@@ -59,3 +61,9 @@ def pin_mode(value: object) -> str:
     if value is False:
         return "off"
     return value if isinstance(value, str) else str(value)
+
+
+def major_path(value: object) -> str:
+    """`vuln.major_path`: unset is `by_risk`; anything else loads as its text and `validate` refuses what is not a
+    path."""
+    return "by_risk" if value is None else str(value)

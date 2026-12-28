@@ -22,10 +22,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal, Sequence
 
-from agentflow import claims, forge, ghe_checks, integrations, integrations_run, keepawake, layers, metrics, pack, platform_compat, platform_report, repo_set, run_env, safeio
+from agentflow import claims, forge, ghe_checks, integrations, integrations_run, keepawake, layers, pack, platform_compat, platform_report, repo_set, run_env, safeio
 from agentflow.config import AzureBoardsPolicy, Config, ConfigError, load_config
 from agentflow.integrations import Connection, Hosts
-from agentflow.state import runs_root
 from agentflow.vuln import REVIEW_API
 
 TIMEOUT_S = 20  # each external command
@@ -1181,17 +1180,6 @@ def _program_check(label: str, command: str, path: str, has_setup: bool, *, soft
     return Check(label, worst.status, "; ".join(p.detail for p in problems), worst.fix), programs
 
 
-def _gate_time_checks(cfg: Config, repo: Path, names: list[str]) -> list[Check]:
-    """A `gate_time:<name>` warning for each gate whose median passing duration is above 70 % of its timeout (from
-    this repository's runs; a gate with fewer than three passing runs, or unreadable runs, gives none)."""
-    try:
-        slow = metrics.slow_gates_of(cfg, runs_root(repo), names)
-    except OSError:
-        return []
-    return [Check(f"gate_time:{row['gate']}", "warn", metrics.slow_gate_text(row),
-                  f"set `gates.{row['gate']}.timeout_min` higher") for row in slow]
-
-
 def _gate_checks(cfg: Config) -> tuple[list[Check], bool]:
     """The `gate:<name>` checks (then `probe:<name>` for the vuln probe, when no gate set holds it), and whether any
     gate runs `docker`."""
@@ -1212,8 +1200,8 @@ def _gate_checks(cfg: Config) -> tuple[list[Check], bool]:
 
 def run_checks(cfg: Config, repo: Path) -> list[Check]:
     """Every check, in order: the integrations (the forge and tracker this repository uses, or why it is parked), the agents, the user's Claude settings a run skips, then, when GitHub is on and the repository uses it, `gh`, its issue fields (with `issues.sync_label`), Dependabot alerts (when the pack can run the vuln lane), the dependency review API (with `vuln.dependency_review`) and the merge method (with `ci.auto_merge`); the Azure DevOps rows (when it is on and the repository uses it); the GitHub Enterprise or GitLab rows (when the repository uses that host); one warning per write owed to a host that was off; the remote, the claims on it (a `backlog` pack with `backlog.claims`), Docker (when a gate runs it), the state dir, the workspace (when the user's settings name one), the Windows platform rows (on `win32`), keeping the
-    machine awake, the inherited environment, the knowledge graph (with `graph.enabled`), the gates and the vuln probe."""
-    from agentflow import doctor_integrations  # here: it imports this module
+    machine awake, the inherited environment, the knowledge graph (with `graph.enabled`), the gates, the vuln probe, CI."""
+    from agentflow import doctor_ci, doctor_integrations  # here: they import this module
 
     gate_checks, uses_docker = _gate_checks(cfg)
     checks = [doctor_integrations.integrations_check(cfg, repo), *_agent_checks(cfg, repo)]
@@ -1246,7 +1234,7 @@ def run_checks(cfg: Config, repo: Path) -> list[Check]:
     checks.append(_environment_check(cfg))
     if cfg.graph.enabled:
         checks.extend(_graph_checks(repo))
-    return [*checks, *gate_checks, *_gate_time_checks(cfg, repo, _gate_names(cfg))]
+    return [*checks, *gate_checks, *doctor_ci.gate_time_checks(cfg, repo, _gate_names(cfg)), *doctor_ci.checks(cfg, repo)]
 
 
 def _graph_checks(repo: Path) -> list[Check]:
