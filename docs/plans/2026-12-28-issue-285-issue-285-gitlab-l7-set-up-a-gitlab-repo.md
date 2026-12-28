@@ -73,7 +73,7 @@ Build order: 1 and 2 together; then 3, 4 and 5 together; then 6, 7, 8.
 - Consumes: `layers.origin_of(origins, dotted)`, `layers.base_layers(None)[0].data["lanes"]`, `Config.layer_origins`, `Step.path` (such as `phases.verify.steps[1]`).
 - Produces, in `config_validate_rules.py`: `_engine_lanes() -> frozenset[str]` (cached: the engine defaults are parsed once) and `_inherited_lane(cfg: Config, path: str, lane: str) -> bool`.
 
-- [ ] **Step 1: Write the failing tests.** Add a helper `sparse(tmp_path, **extra) -> Path` that writes `.agentflow/config.yaml` with `version: 2`, `engine: ">=3,<4"`, `starter: python-uv`, `gates_confirmed: true` and `extra`, and `lane_errors(path) -> list[str]`, the paths of the errors whose message ends with "is not in `lanes`".
+- [x] **Step 1: Write the failing tests.** Add a helper `sparse(tmp_path, **extra) -> Path` that writes `.agentflow/config.yaml` with `version: 2`, `engine: ">=3,<4"`, `starter: python-uv`, `gates_confirmed: true` and `extra`, and `lane_errors(path) -> list[str]`, the paths of the errors whose message ends with "is not in `lanes`".
 
 ```python
 def test_inherited_steps_may_name_a_lane_the_pack_leaves_out(tmp_path):
@@ -95,10 +95,10 @@ def test_a_step_outside_the_phases_is_still_checked(tmp_path):
 
   Both step helpers deep-copy from `layers.base_layers(None)[0].data`. Copy only the first verify step: the second refers to `@skills.map.verify`, which this small pack doesn't resolve. Parametrize the first test over a plain repository and one whose user file connects GitLab and whose `_origin_url` is patched to `https://gitlab.com/contoso/web.git`.
 
-- [ ] **Step 2: Run them.** Run tests: `agentflow/tests/test_config_validate.py`. Expected: the first test FAILS with 16 lane errors, and the third because `_engine_lanes` doesn't exist. The second fails too, because it also gets the inherited steps' errors; so does the fourth.
-- [ ] **Step 3: Implement.** `_inherited_lane` is true only when `path` starts with `phases.<phase>.steps`, the origin of that key is `"engine"` and `lane in _engine_lanes()`. The check becomes `if lane not in self.cfg.lanes and not _inherited_lane(self.cfg, step.path, lane)`, with its text unchanged. Use module functions, not a new mixin method: `test_no_method_was_dropped` pins the methods. `config_validate_rules.py` now imports `layers`, so correct its docstring.
-- [ ] **Step 4: Run them again.** Same file, plus `agentflow/tests/test_plug_and_play.py -k starter`. Expected: PASS.
-- [ ] **Step 5: Gate and lint** (Global Constraints). Commit message: `Accept a left-out lane in the engine's own default steps`
+- [x] **Step 2: Run them.** Run tests: `agentflow/tests/test_config_validate.py`. Expected: the first test FAILS with 16 lane errors, and the third because `_engine_lanes` doesn't exist. The second fails too, because it also gets the inherited steps' errors; so does the fourth.
+- [x] **Step 3: Implement.** `_inherited_lane` is true only when `path` starts with `phases.<phase>.steps`, the origin of that key is `"engine"` and `lane in _engine_lanes()`. The check becomes `if lane not in self.cfg.lanes and not _inherited_lane(self.cfg, step.path, lane)`, with its text unchanged. Use module functions, not a new mixin method: `test_no_method_was_dropped` pins the methods. `config_validate_rules.py` now imports `layers`, so correct its docstring.
+- [x] **Step 4: Run them again.** Same file, plus `agentflow/tests/test_plug_and_play.py -k starter`. Expected: PASS.
+- [x] **Step 5: Gate and lint** (Global Constraints). Commit message: `Accept a left-out lane in the engine's own default steps`
 
 ---
 

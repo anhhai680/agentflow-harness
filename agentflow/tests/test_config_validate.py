@@ -2,16 +2,18 @@
 from __future__ import annotations
 
 import ast
+import copy
 import subprocess
 import sys
 import types
 from pathlib import Path
 
 import pytest
-from conftest import add_vuln_lane
+import yaml
+from conftest import add_vuln_lane, run_git, user_config_file
 
 import agentflow.config
-from agentflow import vuln_policy
+from agentflow import config_validate_rules, integrations_run, layers, vuln_policy
 from agentflow.config import Issue, load_config
 from agentflow.config_validate import WORK_SOURCE_DEPRECATED, _Validator, validate, validate_usage
 from agentflow.config_validate_hosts import _HostChecks
@@ -183,3 +185,56 @@ def test_dependency_files_cover_nuget_and_shrinkwrap(tmp_cfg):
     assert globs == vuln_policy.DEPENDENCY_FILES
     assert {"**/Directory.Packages.props", "**/Directory.Build.props", "**/*.csproj", "**/*.fsproj", "**/*.vbproj",
             "**/packages.lock.json", "**/npm-shrinkwrap.json"} <= set(globs)
+
+
+def sparse(tmp_path: Path, **extra) -> Path:
+    """A pack that writes no workflow of its own, so its steps are the engine's."""
+    path = tmp_path / ".agentflow" / "config.yaml"
+    path.parent.mkdir()
+    pack = {"version": 2, "engine": ">=3,<4", "starter": "python-uv", "gates_confirmed": True, **extra}
+    path.write_text(yaml.safe_dump(pack), encoding="utf-8")
+    return path
+
+
+def lane_errors(path: Path) -> list[str]:
+    return [i.path for i in validate(load_config(path), path.parent.parent)
+            if i.level == "error" and i.message.endswith("is not in `lanes`")]
+
+
+def setup_step() -> dict:
+    """The engine's `verify/setup` gate step, with `lanes: [feature, vuln]`."""
+    step = copy.deepcopy(layers.base_layers(None)[0].data["phases"]["verify"]["steps"][0])
+    return {**step, "lanes": ["feature", "vuln"]}
+
+
+def record_step() -> dict:
+    """The engine's `record_step`, with `lanes: [vuln]`."""
+    return {**copy.deepcopy(layers.base_layers(None)[0].data["record_step"]), "lanes": ["vuln"]}
+
+
+@pytest.mark.parametrize("host", ["plain", "gitlab"])
+def test_inherited_steps_may_name_a_lane_the_pack_leaves_out(tmp_path, monkeypatch, host):
+    run_git(tmp_path, "init", "-q", "-b", "main")
+    if host == "gitlab":
+        connection = {"path": "contoso", "token": "env:GL_PAT"}
+        user_config_file().write_text(yaml.safe_dump({"gitlab": {"enabled": True, "connections": [connection]}}),
+                                      encoding="utf-8")
+        monkeypatch.setattr(integrations_run, "_origin_url", lambda repo: "https://gitlab.com/contoso/web.git")
+    path = sparse(tmp_path, lanes=["feature", "bug"])
+    assert load_config(path).hosts.forge == ("gitlab" if host == "gitlab" else "github")
+    assert lane_errors(path) == []
+
+
+def test_a_packs_own_steps_are_still_checked(tmp_path):
+    path = sparse(tmp_path, lanes=["feature", "bug"], phases={"verify": {"steps": [setup_step()]}})
+    assert lane_errors(path) == ["phases.verify.steps[0].lanes"]
+
+
+def test_an_inherited_lane_the_engine_does_not_name_is_an_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(config_validate_rules, "_engine_lanes", lambda: frozenset({"feature", "bug"}))
+    assert lane_errors(sparse(tmp_path, lanes=["feature", "bug"]))
+
+
+def test_a_step_outside_the_phases_is_still_checked(tmp_path):
+    path = sparse(tmp_path, lanes=["feature", "bug"], record_step=record_step())
+    assert lane_errors(path) == ["record_step.lanes"]
