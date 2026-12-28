@@ -510,25 +510,25 @@ PARTS = ["### Connect with the form", "### 1. Turning it on", "### 2. The token"
 - Consumes: playbook §21 (Task 7).
 - Produces: version `3.123`.
 
-- [ ] **Step 1: Write the failing tests** in `test_gitlab_docs.py`: `README.md` and `SETUP.md` each name GitLab and playbook §21, §19 and §20; `SETUP.md` names `.gitlab-ci.yml`; `ARCHITECTURES.md`, `CLAUDE.md` and the `setup` and `gitlab` entries of `docs/feature-map.md` each name `detect_gitlab.py`.
-- [ ] **Step 2: Run them.** Run tests: `agentflow/tests/test_gitlab_docs.py`. Expected: the new cases FAIL.
-- [ ] **Step 3: Write the docs.**
+- [x] **Step 1: Write the failing tests** in `test_gitlab_docs.py`: `README.md` and `SETUP.md` each name GitLab and playbook §21, §19 and §20; `SETUP.md` names `.gitlab-ci.yml`; `ARCHITECTURES.md`, `CLAUDE.md` and the `setup` and `gitlab` entries of `docs/feature-map.md` each name `detect_gitlab.py`.
+- [x] **Step 2: Run them.** Run tests: `agentflow/tests/test_gitlab_docs.py`. Expected: the new cases FAIL.
+- [x] **Step 3: Write the docs.**
   - `README.md` "Requirements": `gh` signed in for a GitHub repository, a connection for a GitLab one, and one sentence that points to playbook §19 and §20 for the other hosts.
   - `SETUP.md`: the same in the prerequisites table and wherever it asks for the `gh` login (lines 26, 41, 80, 123, 154, 305); line 59 looks for `.gitlab-ci.yml` too. On GitLab, connect comes before `init`.
   - `ARCHITECTURES.md`: `detect_gitlab.py` in the Setup row (line 384); one sentence each in the setup and safety sections on what the reader refuses: no `include:`, no unknown tag, a limit on aliases and merge keys.
   - `CLAUDE.md`: "§21 GitLab" in the playbook list, and `detect_gitlab.py` beside `detect.py` in the "Setup commands" sentence.
   - `docs/feature-map.md`: what `init` and `doctor` do on GitLab, in both entries. No id changes.
-- [ ] **Step 4: Bump the version.** `3.123` in `pyproject.toml` and `agentflow/pack.py`. If `main` already has 3.123, use the next free minor. `CHANGELOG.md`: a fresh empty `## [Unreleased]`, then `## [3.123] - 2026-12-28` with:
+- [x] **Step 4: Bump the version.** `3.123` in `pyproject.toml` and `agentflow/pack.py`. If `main` already has 3.123, use the next free minor. `CHANGELOG.md`: a fresh empty `## [Unreleased]`, then `## [3.123] - 2026-12-28` with:
   - `Added`: `agentflow init` on a GitLab repository reads gates from `.gitlab-ci.yml` and writes the claim and lane settings GitLab needs; `doctor` compares the gates with the GitLab jobs; playbook §21 is the GitLab guide. Not yet tried against a real GitLab.
   - `Changed`: `validate` no longer reports "lane … is not in `lanes`" for the engine's own default steps when a pack leaves out one of the engine's lanes. A pack's own steps are still checked.
-- [ ] **Step 5: Run the slice's tests.** Expected: PASS.
+- [x] **Step 5: Run the slice's tests.** Expected: PASS.
   - Run tests: `agentflow/tests/test_gitlab_docs.py agentflow/tests/test_ghe_docs.py agentflow/tests/test_feature_map.py agentflow/tests/test_packaging.py`
   - Run tests: `agentflow/tests/test_detect_gitlab.py agentflow/tests/test_init_gitlab.py agentflow/tests/test_doctor_ci.py agentflow/tests/test_config_validate.py agentflow/tests/test_connect_gitlab.py`
-- [ ] **Step 6: Final checks.**
+- [x] **Step 6: Final checks.**
   - `bin/agentflow validate` → 0 warnings, unless a warning was there before this branch.
   - `git diff --stat origin/main -- agentflow/tests/fixtures/explain agentflow/tests/fixtures/invariants .agentflow .claude` → prints nothing.
   - `wc -l agentflow/detect.py agentflow/detect_gitlab.py` → at most 1000, and about 300.
-- [ ] **Step 7: Gate and lint.** Commit message: `Document GitLab setup and release 3.123`
+- [x] **Step 7: Gate and lint.** Commit message: `Document GitLab setup and release 3.123`
 
 ---
 

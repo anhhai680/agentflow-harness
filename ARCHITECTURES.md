@@ -381,7 +381,7 @@ A command's argparse declaration lives in the module that holds its handler, as 
 | **Work intake** | `work_source.py`, `module_queue.py`, `backlog.py`, `finished.py` | `next`, `queue`, the dashboard Backlog (its issue cards come from GitHub issues, or from tagged Azure Boards work items through `tracker_azure.py` and `boards_sync.py`), and which modules are done. |
 | **Learning** | `signals.py`, `lessons.py`, `scorecard.py`, `retro.py`, `metrics.py` | Signals per run, lessons injected into prompts, before/after effects, baseline scorecard, retro PRs. |
 | **Views** | `views.py`, `activity.py`, `sessions.py`, `transcripts.py`, `artifacts.py`, `plan_view.py`, `inbox_view.py`, `run_files.py`, `verification.py` | Pure or read-only passes over events and git for the CLI and dashboard. |
-| **Setup** | `detect.py`, `init.py`, `vuln_setup.py`, `doctor.py` | Read a repo from its base branch, write a sparse pack, check the machine. `vuln_setup.py` is the pure rule for the vuln keys `init` writes and what it says when `vuln.sync` stays off. |
+| **Setup** | `detect.py`, `detect_gitlab.py`, `init.py`, `vuln_setup.py`, `doctor.py` | Read a repo from its base branch, write a sparse pack, check the machine. `detect_gitlab.py` reads the plain jobs of `.gitlab-ci.yml` into gates. `vuln_setup.py` is the pure rule for the vuln keys `init` writes and what it says when `vuln.sync` stays off. |
 | | `user_seed.py` | Creates the user config once, when nothing is at its path: `init` (after the pack is written) and single-repository `doctor` (once its pack loads) call it. `workspace.roots` is the checkout's parent folder, or the file holds only comments when no entry can name it; the write is `safeio.write_new` at mode `0600` plus the `platform_compat` seam, it removes the folders it made when the write fails, and it never raises. `root_entry` and `render` are pure; `seed` is the only function that touches the file system. |
 | **Workspace** | `repo_set.py` | Resolves the user's `workspace.roots`, `repos` and `exclude` into repositories (main checkout, `live` or `not_set_up`). A scan reads directory names and whether `.git` and `.agentflow/config.yaml` exist, and nothing inside a repository; its one subprocess is the `git rev-parse --git-common-dir` of `pack.checkout_root`. The CLI's `--all` `chdir`s into each one and calls the command's own function. |
 | | `repo_context.py` | One repository as the dashboard serves it: checkout, pack and state (`live`, `not_set_up`, `missing`, `error`) together, so a request uses one repository's `repo`, `cfg` and `config` and never a mix. `reconcile` is the pure rescan that turns a `RepoSet` into the next map (a broken repository becomes an `error` context and never costs the others their place), `settle_dirs` refuses a runs dir a context may not use, `plan_start` decides what `agentflow dashboard` serves. A context carries a config stamp (the SHA-256 of the pack file and of the user file), and its config is loaded again when the stamp changes. `dashboard.py` checks the stamp before each request and each background round, so a hand edit takes effect on the next refresh. Starts no server or thread. |
@@ -758,6 +758,8 @@ flowchart TB
 | **Dashboard** | binds `127.0.0.1`, needs a token on every data route, token only in the URL fragment |
 | **Security overlay** | changes to guards, agents, config_trust, safeio, workspace, pack, layers, detect, init, pack_fix or brief add security skills and a security review agent |
 
+The setup reader for `.gitlab-ci.yml` (`detect_gitlab.py`) runs nothing and opens nothing the file names: no `include:`, no unknown YAML tag, and a limit on what aliases and merge keys may expand to.
+
 **Residual risk:** gate commands execute code from the worktree, which the agent wrote, with your permissions. Review diffs at approvals, and use a disposable environment for risky work (playbook §11).
 
 ---
@@ -820,6 +822,8 @@ flowchart LR
 ```
 
 `detect.py` proposes the base branch, a starter, gates (CI workflow steps first, then `package.json` scripts, `pyproject.toml` tool sections and `Makefile` targets), docs folders and skills. Repository contents are untrusted: a malformed file becomes a note, not an error.
+
+On a GitLab repository `detect_gitlab.py` reads `.gitlab-ci.yml` first: it opens no `include:`, gives no gate for a file with an unknown YAML tag (`!reference` excepted, and never followed), and limits what aliases and merge keys may expand to.
 
 ---
 

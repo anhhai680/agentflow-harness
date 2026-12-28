@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
 from agentflow import integrations
 
 REPO = Path(__file__).resolve().parents[2]
@@ -71,6 +73,36 @@ def test_pack_reference_gitlab_lines_point_to_section_21():
         assert "section 21" in line.lower(), key
     assert "Storing a GitLab token by hand" not in section
     assert "Storing a GitLab token by hand" in _chapter()
+
+
+@pytest.mark.parametrize("name", ["README.md", "SETUP.md"])
+def test_entry_docs_name_gitlab_and_the_host_chapters(name):
+    text = (REPO / name).read_text(encoding="utf-8")
+    for fact in ("GitLab", "§21", "§19", "§20"):
+        assert fact in text, fact
+
+
+def test_setup_guide_looks_for_the_gitlab_ci_file():
+    assert ".gitlab-ci.yml" in (REPO / "SETUP.md").read_text(encoding="utf-8")
+
+
+def test_setup_guide_says_init_cannot_tell_an_unconnected_self_managed_host():
+    part = _between((REPO / "SETUP.md").read_text(encoding="utf-8"), "**On GitLab, connect before `init`.**", "```bash")
+    assert "`init` refuses a GitLab repository while GitLab is switched off" not in part
+    for fact in ("gitlab.com", "self-managed host that no connection names", "taken for GitHub", "GitHub pack"):
+        assert fact in part, fact
+
+
+@pytest.mark.parametrize("name", ["ARCHITECTURES.md", "CLAUDE.md"])
+def test_contributor_docs_name_the_gitlab_reader(name):
+    assert "detect_gitlab.py" in (REPO / name).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("feature", ["setup", "gitlab"])
+def test_feature_map_entry_names_the_gitlab_reader(feature):
+    text = (DOCS / "feature-map.md").read_text(encoding="utf-8")
+    entry = text.split(f"\n### `{feature}`:", 1)[1].split("\n##", 1)[0]
+    assert "detect_gitlab.py" in entry
 
 
 def test_no_line_sends_a_reader_to_section_14_for_the_gitlab_setup():

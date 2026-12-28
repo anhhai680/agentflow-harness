@@ -23,7 +23,7 @@ The reference material is `docs/agentflow-playbook.md`: §2 prerequisites, §3 o
 - **Never commit, push or open a PR** unless the user said yes to that in Step 2. Outside an agentflow run, the rule is "commit only when asked".
 - **Never paste the dashboard URL** (it carries a token) into a chat, ticket or file.
 - **Edit settings files by merging.** `.claude/settings.json`, `.claude/settings.local.json`, `~/.codex/config.toml` and the user config file may already hold the user's rules. Read the file first, add only your entry, and keep everything else.
-- **Interactive logins are the user's.** You can't finish `claude` sign-in, `gh auth login` or `codex login` yourself. Ask the user to run the command with the `!` prefix (for example `! gh auth login`) so that its output lands in the session, then check it again.
+- **Interactive logins are the user's.** You can't finish `claude` sign-in, `gh auth login` or `codex login` yourself. Ask the user to run the command with the `!` prefix (for example `! gh auth login`) so that its output lands in the session, then check it again. `gh` is for a GitHub repository. A GitLab repository needs a connection instead, and the user pastes its token into the Connect form themselves (playbook §21); Azure DevOps is playbook §19 and GitHub Enterprise §20.
 - **Report what actually happened.** If something failed or was skipped, say so and show the output.
 
 ---
@@ -38,7 +38,7 @@ Run these checks quietly and keep the results for the plan. None of them changes
 | Python 3.12+ | `python3 --version` | `uv` can provide Python itself, so a missing system Python isn't a blocker |
 | `uv` | `uv --version` | required |
 | `git` | `git --version` | required |
-| GitHub CLI and login | `gh --version`, `gh auth status` | needed by `ship`, `--issue` and `queue` |
+| GitHub CLI and login | `gh --version`, `gh auth status` | needed by `ship`, `--issue` and `queue` on a GitHub repository; a GitLab one needs a connection instead (playbook §21) |
 | Claude Code and login | `claude --version`, `claude auth status` | the default agent |
 | Codex CLI (optional) | `codex --version`, `codex login status` | only if the user wants Codex |
 | Is `agentflow` installed already? | `command -v agentflow`, `agentflow --help` | if it is, the install step becomes a reinstall, and a request to *update* means the [update flow](#updating-an-existing-install) |
@@ -56,7 +56,7 @@ For the target repository, if you know it, also check:
 | Already has a pack? | `ls <repo>/.agentflow/config.yaml` |
 | Likely starter | `pyproject.toml` → `python-uv`; `package.json` → `node-pnpm`; `go.mod` → `go`; none of these → `docs-only` |
 | Own skills | `ls <repo>/.claude/skills` (if it's missing, the bundled `agentflow-*` skills are used) |
-| CI workflows | `ls <repo>/.github/workflows` (`init` reads gates from them first) |
+| CI workflows | `ls <repo>/.github/workflows`, or `ls <repo>/.gitlab-ci.yml` on GitLab (`init` reads gates from them first) |
 
 ---
 
@@ -77,7 +77,7 @@ Option 2 deletes files. If the user picks it, name `.agentflow/` explicitly in t
 **Q2a. Native Windows or WSL** (ask only if Step 1 found native Windows)
 > This is native Windows. 1) Use WSL (recommended: every guarantee in full), or 2) Native Windows (experimental)?
 
-If the user picks WSL, tell them to open their WSL shell and start this guide there, and stop. If they pick native Windows, the native path applies: install `uv`, `gh` and Git for Windows from their official installers (https://docs.astral.sh/uv/, https://cli.github.com, https://gitforwindows.org); install agentflow only as a `uv` tool (Q4 and the plan don't offer the symlink to `bin/agentflow`); and Step 5 expects the `platform` row and the nine guarantee rows in `doctor`, with `gate shell` `ok`.
+If the user picks WSL, tell them to open their WSL shell and start this guide there, and stop. If they pick native Windows, the native path applies: install `uv`, `gh` (for a GitHub repository) and Git for Windows from their official installers (https://docs.astral.sh/uv/, https://cli.github.com, https://gitforwindows.org); install agentflow only as a `uv` tool (Q4 and the plan don't offer the symlink to `bin/agentflow`); and Step 5 expects the `platform` row and the nine guarantee rows in `doctor`, with `gate shell` `ok`.
 
 **Q3. Missing prerequisites** (ask only if something required is missing)
 > `<tools>` aren't installed. Should I install them with `<brew | the official installer>`? 1) Yes (recommended), 2) No, I'll install them myself.
@@ -120,7 +120,7 @@ Here's the plan. Nothing has changed yet.
 Machine
   1. Install <uv | gh | claude | …> with <command>
   2. Install agentflow: uv tool install --from <harness> agentflow   (or: symlink <harness>/bin/agentflow → ~/.local/bin/agentflow; never on native Windows)
-  3. Logins you'll run yourself: <! gh auth login | ! claude | none needed>
+  3. Logins you'll run yourself: <! gh auth login (GitHub) | Connect with your token (GitLab) | ! claude | none needed>
 
 Repository <repo> (base branch <base>, starter <starter>)
   4. agentflow init --starter <starter> [--baseline]     → writes .agentflow/config.yaml, plus an empty backlog.yml when the repository has no specs folder, and the user config (~/.config/agentflow/config.yaml) once if there is none
@@ -151,7 +151,7 @@ Run the steps in order. After each one, check that it worked before you move on.
 
 - **uv**: on macOS, `brew install uv`; on native Windows, the official installer at https://docs.astral.sh/uv/; otherwise `curl -LsSf https://astral.sh/uv/install.sh | sh`. Check with `uv --version`.
 - **Git for Windows** (native Windows only): from https://gitforwindows.org, with `git` on `PATH`. Its `sh` runs gate and condition commands, and a run is refused without it.
-- **gh**: on macOS, `brew install gh`; on Linux and native Windows, follow the instructions at https://cli.github.com. Then the user runs `! gh auth login`. Check with `gh auth status`.
+- **gh** (GitHub repositories only; for GitLab see 4.3): on macOS, `brew install gh`; on Linux and native Windows, follow the instructions at https://cli.github.com. Then the user runs `! gh auth login`. Check with `gh auth status`.
 - **Claude Code**: `npm install -g @anthropic-ai/claude-code` (or the installer the user prefers). Then the user runs `! claude` once to sign in. Check with `claude auth status`.
 - **Codex** (only if Q5 = 2): `npm install -g @openai/codex`, then the user runs `! codex login`. Check with `codex login status`.
 - If `~/.local/bin` isn't on `PATH`, run `uv tool update-shell` and tell the user to open a new shell. For the rest of this session, call the command by its full path (`~/.local/bin/agentflow`).
@@ -176,6 +176,8 @@ Check: `agentflow --help` prints the subcommands, including `init` and `doctor`.
 ### 4.3 Write the pack (skip this when the target is `<harness>`, or when Q2 = keep)
 
 If Q2 = fresh pack: `rm -rf <repo>/.agentflow`, as the plan said.
+
+**On GitLab, connect before `init`.** `init` refuses a gitlab.com repository while GitLab is off, and a self-managed one while its switch is off only when a connection names its host. A self-managed host that no connection names is taken for GitHub, so with GitHub on (the default) `init` writes a GitHub pack, and a second `init` then refuses because the pack exists (delete `.agentflow/` only with the user's yes, after connecting). The user connects in the dashboard (start `agentflow dashboard` from a folder outside any git checkout, then Your settings → Integrations → **Connect**) or sets it up by hand (playbook §21). Azure DevOps (§19) and GitHub Enterprise (§20) have their own switches too.
 
 From `<repo>`:
 
@@ -271,7 +273,7 @@ uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_port
 
    On "yes", set `gates_confirmed: true` and run `agentflow validate` again until it prints 0 warnings (apart from the "not on the backlog" ones the user is still deciding). On changes, edit `gates:` and `gate_sets:` in the pack, then validate again.
 
-2. **Commit** (only if Q11 = 2): create a branch (`git switch -c agentflow-setup`), stage only `.agentflow/config.yaml` (and `backlog.yml`, when `init` wrote it: left untracked, the first run's first commit creates it on its branch, and `git pull` is refused after that PR merges), plus the shared `.claude/settings.json` if you changed it, and commit with one imperative sentence. Then push and open a PR with `gh pr create`, so the team can review the gates and the `permission_mode: bypassPermissions` line. Never stage `.claude/settings.local.json`.
+2. **Commit** (only if Q11 = 2): create a branch (`git switch -c agentflow-setup`), stage only `.agentflow/config.yaml` (and `backlog.yml`, when `init` wrote it: left untracked, the first run's first commit creates it on its branch, and `git pull` is refused after that PR merges), plus the shared `.claude/settings.json` if you changed it, and commit with one imperative sentence. Then push and open a PR with `gh pr create` (on GitLab, a merge request in GitLab), so the team can review the gates and the `permission_mode: bypassPermissions` line. Never stage `.claude/settings.local.json`.
 
 3. **Report**, in one short message:
    - what you installed, and how (`agentflow` path and version);
@@ -302,7 +304,7 @@ uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_port
 | `git pull --ff-only` refuses | The checkout has local commits or has diverged. Stop and ask: never `reset --hard`, `stash` or rebase on your own |
 | `init`: *this repository already has a pack* | Go back to Q2. Delete `.agentflow/` only with the user's yes |
 | `init`: *unknown starter* | Use one of `python-uv`, `node-pnpm`, `go`, `docs-only` |
-| `doctor` fails on a login | The user runs `! claude`, `! gh auth login` or `! codex login`, then you run `doctor` again |
+| `doctor` fails on a login | The user runs `! claude`, `! gh auth login` (GitHub) or `! codex login`, or replaces the GitLab token (playbook §21), then you run `doctor` again |
 | `doctor` fails on a gate program | Install that tool, or fix the gate's command. Don't delete the gate to get past the check |
 | `validate` names a YAML path | Fix that line and validate again (playbook §12) |
 | The baseline says every verify gate fails | Report it. The user fixes the base branch or the gate commands. Runs can't pass verify until then |
