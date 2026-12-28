@@ -7,6 +7,12 @@ The version is `pack.ENGINE_VERSION`; `pyproject.toml` must carry the same numbe
 
 ## [Unreleased]
 
+## [3.122] - 2026-12-28
+
+### Fixed
+
+- The dashboard ends a request quietly when the host aborts the connection (`WinError 10053` on native Windows), for example on `/api/events`, instead of printing a traceback and logging a 500.
+
 ## [3.121] - 2026-12-27
 
 ### Added
