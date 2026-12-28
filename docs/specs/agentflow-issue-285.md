@@ -6,8 +6,8 @@ Status: proposed
 
 Module `issue-285`, from GitHub issue #285. It is slice **L7**, the last one, of the approved
 [`agentflow-gitlab.md`](agentflow-gitlab.md) ("the GitLab spec": §9, §10, D8, D20, D21). Line numbers are from `744d57a0`.
-D1–D7 are the developer's answers to the seven idea questions. D8–D24 are derived from the issue, that spec and the code,
-and D25–D28 come from the API review.
+D1–D7 are the developer's answers to the seven idea questions. D8–D24 are derived from the issue, that spec and the code.
+D25–D28 come from the API review, and D29–D30 are the answers to the two questions it left.
 
 In short:
 
@@ -17,8 +17,9 @@ In short:
 - `agentflow doctor` lists a GitLab job's command that no gate covers, as it does for workflow steps.
 - Playbook §21 takes a developer from no token to a passing `doctor`. The other docs that list the hosts name GitLab.
 - No config key is added, renamed or removed.
-- **Two questions are open.** Q1: a pack without the `vuln` lane doesn't pass `validate` today, and a GitLab pack may not have that
-  lane. Q2: which name `ci_checks` gets for a job with a numeric `parallel:`.
+- `validate` stops refusing the engine's own steps when a pack leaves out a lane they name, such as `vuln`. This holds on every
+  host (D29).
+- A job with a numeric `parallel:` stays out of the commented `ci_checks` line, and a note gives the names GitLab reports (D30).
 
 ## Objective
 
@@ -60,6 +61,7 @@ switch on, today's `init` ignores `.gitlab-ci.yml` and writes a pack that `valid
 | `init` writes no `backlog.claim_ref` and no `lanes` for GitLab | it writes `claim_ref: branch` and `lanes: [feature, bug]` |
 | `init` proposes `vuln.sync` advice and an audit probe on GitLab | it says in one note that the vuln lane isn't available there |
 | `doctor`'s `ci checks` row knows workflows and Azure pipelines | on a GitLab forge it knows `.gitlab-ci.yml` too |
+| `validate` refuses a pack whose `lanes` leaves out a lane the engine's default steps name | those inherited steps give no error, on any host |
 | GitLab setup text is in playbook §8, §12, §13 and §14 | it is in §21; §14 keeps one line per key |
 | `README.md` and `SETUP.md` ask for the `gh` login only | they say what a GitLab repository needs instead |
 
@@ -90,7 +92,7 @@ def job_gates(src: detect._Source, notes: list[str], gates: detect._Gates) -> No
 | `name` | `""` for a command that is no check, and `detect.AUDIT` for an audit scanner, both as `_step_gate` returns them; otherwise the name below |
 | `run`, `cwd` | as `_step_gate` returns them; `cwd` is always None |
 | `step` | `("", <the command without its installs>)`: a GitLab command has no name of its own (section 6) |
-| `job` | the job's key as text, untouched, for `Detected.ci_test_jobs`. For a job with a numeric `parallel:`, see Q2 |
+| `job` | the job's key as text, untouched, for `Detected.ci_test_jobs`. None for a job with a numeric `parallel:` (D30) |
 
 - The name is `_slug(job)` when one command of the job is a check, and `_slug(job) + "_" + word` when several are. `word` is the
   first match of `detect._GATE_WORDS` in the command, in lower case. When `_slug(job)` is empty, the name `_step_gate` gave stands.
@@ -136,8 +138,14 @@ def render_pack(d, *, base, red=frozenset(), azure_repos=False, gitlab=False, al
 
 **P6. `connect_gitlab._OLD_SERVER`**, a fix text that Connect's answer carries, ends in "(playbook §21)." instead of "(playbook §14).".
 
-**P7. `validate`'s step-lane check** (`config_validate_steps.py`, the error "lane '…' is not in `lanes`") is open: its contract is the
-answer to Q1.
+**P7. `validate`'s step-lane check** (`config_validate_steps.py`, the error "lane '…' is not in `lanes`") keeps its text and
+adds no error when both hold (D29):
+
+- the phase's steps come from the engine's defaults: `layers.origin_of(cfg.layer_origins, "phases.<phase>.steps")` is `"engine"`;
+- the engine layer's own `lanes` holds the lane.
+
+It holds on every host. Steps a pack writes itself are checked as today, so a misspelt lane is still found. No pack that passes
+today fails.
 
 No other spec's "Contracts this module needs" names `issue-285` (checked 2026-12-28).
 
@@ -232,7 +240,12 @@ Notes of one kind are one line that lists the jobs, at most 10 names and then "a
 usable letters falls back to the command's first two words. Clashes get today's number suffix. P1 has the exact rule.
 
 The commented `ci_checks` proposal at the end of the pack lists the job names as GitLab shows them, which is what
-`verify.ci_checks` matches on GitLab. A job with a numeric `parallel:` has no single name there (Q2).
+`verify.ci_checks` matches on GitLab.
+
+A job with a numeric `parallel:` has no single name there: with `parallel: 5`, GitLab reports `test` as `test 1/5` to `test 5/5`.
+Its gates are proposed, but it is left out of the line (D30). One note names each such job with its `<job> 1/N` to `<job> N/N`
+names and says to add them after seeing them on a merge request. The note is needed because when such a job is the only test
+job, no `ci_checks` line is written at all.
 
 ### 5. What `init` writes for GitLab
 
@@ -250,7 +263,8 @@ lanes: [feature, bug]
   scanner, one note says it was seen and that the lane isn't available. `vuln_setup.init_note` prints nothing, as on Azure Repos.
 - `gates_confirmed: false` and the printed next steps stay. "0 warnings" is measured after those steps: the gates are confirmed
   and the bug-lane rule that `init` prints is added.
-- `lanes: [feature, bug]` alone fails `validate` today with 16 errors. See Q1; this section assumes its option A.
+- `lanes: [feature, bug]` alone fails `validate` today with 16 errors, "lane 'vuln' is not in `lanes`", because the pack inherits
+  the engine's default steps, which name `vuln`. P7 removes them (D29).
 
 ### 6. `doctor`
 
@@ -294,7 +308,7 @@ Commands are written `agentflow …`, and examples use `contoso` and `fabrikam`.
 | `docs/feature-map.md` | `setup` and `gitlab` say what `init` and `doctor` do on GitLab, and link the module. No id changes |
 | `README.md`, `SETUP.md` | the prerequisite is `gh` for GitHub and a connection for GitLab; `SETUP.md` looks for `.gitlab-ci.yml` too |
 | `connect_gitlab.py:36` | the "write the connection by hand" fix names playbook §21, with its test |
-| `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py` | one `Added` line and the next minor version |
+| `CHANGELOG.md`, `pyproject.toml`, `agentflow/pack.py` | one `Added` line, one `Changed` line for P7 and the next minor version |
 
 `README.md` and `SETUP.md` name neither Azure DevOps nor GitHub Enterprise today. One sentence points to §19 and §20 for them;
 their setup isn't written out here.
@@ -314,7 +328,7 @@ Everything runs on toy repositories. No test calls a real GitLab.
 | `test_init_gitlab.py` (new) | the two blocks for both kinds, no vuln output, the order "host first", other hosts byte-identical |
 | `fixtures/repos/gitlab/` (new), `test_plug_and_play.py` | `init` → next steps → `validate` with 0 warnings → `explain` → `run --dry-run` |
 | `test_doctor_ci.py` | the row on a GitLab forge, and no read of `.gitlab-ci.yml` on another forge |
-| the steps check's test file | Q1's change |
+| `test_config_validate.py` | P7: no error for inherited steps on GitLab and another forge; still an error for a pack's own steps and for a lane the engine's `lanes` doesn't name |
 | `test_connect_gitlab.py` | the new playbook section number |
 
 `test_init.py` is over 1,000 lines and `test_detect.py` close to it, so the new cases go in new files.
@@ -347,7 +361,7 @@ branch writes it.
 
 ```bash
 uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_detect_gitlab.py agentflow/tests/test_init_gitlab.py agentflow/tests/test_plug_and_play.py agentflow/tests/test_doctor_ci.py --import-mode=prepend -q
-uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_detect.py agentflow/tests/test_init.py agentflow/tests/test_feature_map.py agentflow/tests/test_packaging.py --import-mode=prepend -q
+uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_detect.py agentflow/tests/test_init.py agentflow/tests/test_config_validate.py agentflow/tests/test_feature_map.py agentflow/tests/test_packaging.py --import-mode=prepend -q
 uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q
 uvx ruff@0.17.4 check .
 bin/agentflow validate
@@ -361,7 +375,7 @@ The full suite runs in CI only.
 agentflow/detect_gitlab.py                 new: reads .gitlab-ci.yml into gates and notes
 agentflow/detect.py, doctor_ci.py          the `gitlab` flag
 agentflow/init.py, vuln_setup.py           the pack lines, the order, the silent vuln note
-agentflow/config_validate_steps.py         Q1, option A
+agentflow/config_validate_steps.py         P7: inherited steps and a left-out lane
 agentflow/connect_gitlab.py                one section number
 agentflow/tests/test_detect_gitlab.py, test_init_gitlab.py, fixtures/repos/gitlab/     new
 docs/agentflow-playbook.md                 §21, and the lines that point to it
@@ -388,7 +402,7 @@ Docstrings say what a reader can't see. A note names the file and the job, and s
 - **Always:** read the base branch through git; turn what can't be read into a note; keep the output for GitHub, GitHub
   Enterprise and Azure repositories as it is; check each sentence of §21 against the code.
 - **Ask first:** a new config key; reading a second file; a request to GitLab from `init`; a change to what `validate` accepts
-  beyond Q1's answer.
+  beyond D29.
 - **Never:** follow an `include:`; run anything from the repository; load YAML with anything but the safe loader; write to
   `.gitlab-ci.yml`; edit the explain golden files or `.agentflow/**`; fix a GitLab gap found while writing the docs here.
 
@@ -400,6 +414,10 @@ Docstrings say what a reader can't see. A note names the file and the job, and s
       printed next steps `validate` prints 0 warnings, with each starter.
 - [ ] The toy repository's gates come from its job scripts on the base branch. A different `.gitlab-ci.yml` in the working tree
       changes nothing.
+- [ ] On every host, a pack whose `lanes` leaves out `vuln` and that writes no steps of its own has no step-lane error; a lane
+      missing from `lanes` in a step the pack writes is still an error.
+- [ ] A job with a numeric `parallel:` gives its gates, no name in the commented `ci_checks`, and one note with its `1/N` to `N/N`
+      names.
 - [ ] A file that gives no gate falls back to the workflow files, then the project's scripts, then the starter.
 - [ ] No vuln block, audit gate, lockfile gate or `vuln.sync` advice is written or printed.
 - [ ] For GitHub, GitHub Enterprise and Azure origins, the pack and the printed text are byte-identical to today's, also when the
@@ -454,7 +472,7 @@ changes `init.py` and `detect.py`, which are listed, so the overlay starts for i
 | The vuln lane on GitLab | the GitLab spec defers it |
 | Setup guides for Azure DevOps and GitHub Enterprise in `README.md` and `SETUP.md` | §19 and §20 hold them |
 | A merge limit for the workflow and pipeline readers | they load YAML as today; if wanted, its own issue |
-| `lanes` in the pack `init` writes for Azure Repos | it has the same gap, but its behaviour stays unchanged here; its own issue |
+| `lanes` in the pack `init` writes for Azure Repos | D29 lets an Azure pack drop the lane, but what `init` writes there stays unchanged here; its own issue |
 
 ## Decisions
 
@@ -501,37 +519,23 @@ changes `init.py` and `detect.py`, which are listed, so the overlay starts for i
 | D27 | `gate_source` stays `"ci"` with today's words | Azure pipelines already use them, and a new value would reach every reader of the field |
 | D28 | A file over a limit gives no gate at all | the workflow reader does the same, and half a file would look like a whole one |
 
+**Answered after the API review** (2026-12-28)
+
+| # | Decision | Why |
+|---|---|---|
+| D29 | On every host, `validate` reports no step-lane error for steps that come from the engine's defaults, when the lane is one the engine's own `lanes` names (P7) | a step whose lane isn't in `lanes` is never picked, so the error is false, and without this `init` can't reach 0 warnings |
+| D30 | A job with a numeric `parallel:` is left out of the commented `ci_checks` line, and one note gives its `<job> 1/N` to `<job> N/N` names | `verify.ci_checks` matches exact names (`gitlab_checks.py:278`), so no proposed name is wrong or goes stale |
+
 ## Open Questions
 
-- **Q1 — How does a GitLab pack without the `vuln` lane pass `validate`?** `validate` refuses `vuln` in `lanes` on GitLab
-  (`config_validate_gitlab.py:56`), and the engine's default `lanes` has it (`defaults/config.yaml:278`). But when a pack writes
-  `lanes: [feature, bug]`, `validate` gives 16 errors, "lane 'vuln' is not in `lanes`" (`config_validate_steps.py:233`), because the
-  engine's default steps name `vuln` and the pack inherits them. Tried on a toy repository on 2026-12-28, with today's code.
-  Without a change here, `init` can't meet the issue's "0 warnings". The issue didn't foresee it, and the idea step took
-  `lanes: [feature, bug]` to be enough. The fix touches what `validate` accepts, so a person should decide.
-  - **A (recommended).** `validate` stops reporting this when the steps come from the engine's defaults and the lane is one the
-    engine's own `lanes` names. Such a step is never picked, so the error is false. A pack that writes its own steps keeps the error,
-    so a misspelt lane is still found. The cost: it holds for every host, so a GitHub or Azure pack that drops a lane now validates
-    too. No pack that passes today fails.
-  - **B.** The same, but only on a GitLab forge. Other hosts stay exactly as they are, but `validate` then judges the same lines
-    differently per host, and Azure packs keep the false error.
-  - **C.** `init` writes the whole workflow into the pack without the vuln steps. `validate` doesn't change, but the pack grows by
-    every phase, and later improvements to the engine's steps no longer reach it.
+None.
 
-  What the answer fixes in P7. With A, the check adds no error when `layers.origin_of(cfg.layer_origins, "phases.<phase>.steps")` is
-  `"engine"` and the engine layer's own `lanes` holds the lane. With B, the same and `cfg.hosts.forge` is in `GITLAB_KINDS`. With C, the
-  check stays, and P3's data also gains `phases`. The API review saw the same 16 errors again (2026-12-28).
-- **Q2 — Which name does the commented `ci_checks` line get for a job with a numeric `parallel:`?** Section 4 says the line lists the
-  names as GitLab shows them. For `test` with `parallel: 5` these are `test 1/5` to `test 5/5` (GitLab's `/ci/yaml/`, read
-  2026-12-28), and D17 reads the job as one, `test`. `verify.ci_checks` matches exact names (`gitlab_checks.py:278`), so `test` would
-  never report. A run would wait `ci.appear_min` minutes and then run the full suite locally.
-  - **A (recommended).** Such a job is left out of the line: `job_gates` passes `job=None` to `_Gates.add`. Its gates are still
-    proposed. The person adds the names by hand after seeing them on a merge request, which the line's comment already asks for.
-  - **B.** The line lists all N names. It is then right as written, but goes stale when N changes, and the ten names the line may hold
-    (`detect_folders.MAX_CI_JOBS`) are soon used up.
-  - **C.** The line lists `test`, with a note that the name must be corrected.
+**Resolved (2026-12-28, API review, each as recommended)**
+
+- **Q1 — A pack without the `vuln` lane and `validate`.** Inherited engine steps give no error for a lane the pack leaves out, on every host; a pack's own steps are still checked (D29; P7, sections 5 and 10).
+- **Q2 — `ci_checks` for a numeric `parallel:` job.** The job is left out of the line and a note gives the names GitLab reports (D30; P1, sections 4 and 10).
 
 ## Next step
 
-The contracts were reviewed on 2026-12-28; P7 and one cell of P1 wait for Q1 and Q2. After both are answered and a person has
-approved this spec: `writing-plans` with `security-and-hardening` (lane: feature).
+The contracts were reviewed on 2026-12-28. After a person has approved this spec: `writing-plans` with `security-and-hardening`
+(lane: feature).

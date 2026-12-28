@@ -307,6 +307,8 @@ No row writes anything to GitLab.
 - `init` proposes `backlog.claim_ref: branch`, and `detect.py` reads `.gitlab-ci.yml` job scripts to propose gates, as it
   reads workflow steps today. It reads that one file from the base branch and never follows an `include:`. Which jobs become
   gates is settled in `agentflow-issue-285.md` (D56–D61).
+- The GitLab pack keeps only the `feature` and `bug` lanes, and `validate` accepts the engine's default steps without
+  `vuln` (D63). A numbered `parallel:` job is not proposed in `ci_checks` (D64).
 
 ### 10. macOS and Windows
 
@@ -617,12 +619,15 @@ recorded here.
 | D60 | `.gitlab-ci.yml` is read only when `origin` is on GitLab. It comes first there, and other CI files are read only when it gives no gate (developer, 2026-12-28). |
 | D61 | `doctor`'s `ci checks` row covers GitLab jobs, as a warning. Tool versions are not compared with a job's `image:` (developer, 2026-12-28). |
 | D62 | L7 ships on tests with stand-ins, with one walk through playbook §21 on a real GitLab listed as not run. §21 says so (developer, 2026-12-28). |
+| D63 | On every host, `validate` reports no step-lane error for the engine's default steps when a pack leaves out a lane they name, such as `vuln`. A pack's own steps are still checked (developer, 2026-12-28). |
+| D64 | A job with a numeric `parallel:` is left out of the commented `ci_checks` line, and one note gives the names GitLab reports for it (developer, 2026-12-28). |
 
 D20–D22 come from the macOS and Windows review on 2026-12-23, after the first approval; the developer approved them the
 same day. D23–D25 answer the idea questions of L1 (`agentflow-issue-279.md`), D26–D28 those of L2
 (`agentflow-issue-280.md`), D29–D36 those of L3 (`agentflow-issue-281.md`, D35–D36 from its API review), D37–D44 those of
 L4 (`agentflow-issue-282.md`, which records D44 as its D32), D45–D48 those of L5 (`agentflow-issue-283.md`), D49–D55 those
-of L6 (`agentflow-issue-284.md`), and D56–D62 those of L7 (`agentflow-issue-285.md`).
+of L6 (`agentflow-issue-284.md`), and D56–D64 those
+of L7 (`agentflow-issue-285.md`, D63–D64 from the questions its API review left).
 
 D3–D19 were put to the developer with a recommendation, and each was accepted (grilling, 2026-12-23).
 
