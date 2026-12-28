@@ -17,6 +17,8 @@ from typing import NamedTuple
 
 import pytest
 from config_key_scan import OPEN_MAPS, code_sourced, form_field_keys, known_keys, message, undecided
+from conftest import PYTHON_CONFIG
+from merge_word_scan import flag_hits, merge_hits
 
 from agentflow import config_edit, config_keys, layers
 from agentflow.config import load_config
@@ -585,6 +587,20 @@ def test_the_parser_worker_imports_only_the_stdlib_and_tree_sitter():
     reached = _reach(sources, WORKER)
     assert "graph_syntax.py" in reached
     hits = _rule4_hits(sources, reached)
+    assert not hits, "\n\n".join(hits)
+
+
+def test_nothing_in_agentflow_can_merge():
+    files = {f"agentflow/{name}": text for name, text in _sources(ENGINE).items()}
+    others = [*ENGINE.glob("prompts/*.md"), PYTHON_CONFIG]
+    files |= {p.relative_to(REPO).as_posix(): p.read_text(encoding="utf-8") for p in others}
+    assert "agentflow/lanes.py" in files and any(name.endswith(".md") for name in files)
+    hits = merge_hits(files)
+    assert not hits, "\n\n".join(hits)
+
+
+def test_no_merge_module_builds_a_forbidden_flag():
+    hits = flag_hits({f"agentflow/{name}": text for name, text in _sources(ENGINE).items()})
     assert not hits, "\n\n".join(hits)
 
 

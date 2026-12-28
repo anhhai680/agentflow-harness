@@ -1,33 +1,44 @@
-"""Which engine modules may name a merge, and the flags none of them may build."""
+"""Controls for the merge-word rules in merge_word_scan.py. test_invariants.py runs the scan on the real tree."""
 
 from __future__ import annotations
 
-import re
-from pathlib import Path
+import pytest
+from merge_word_scan import MERGE_MODULES, flag_hits, merge_hits
 
-from conftest import PYTHON_CONFIG
-
-AGENTFLOW = Path(__file__).resolve().parents[1]
-
-# The runner merges only for a lane in `ci.auto_merge` (off by default), and only through these modules: the argv
-# builder, the ci step that calls it, the guarded `gh pr merge` wrapper, `doctor`'s read of the repository's
-# merge-method settings, `azure_checks.py`'s pure table from `ci.merge_method` to Azure's completion strategy, and for
-# GitLab `forge_gitlab.py`'s merge call, pinned to the pushed sha, with `gitlab_merge.py`'s pure rules for it.
-# Nothing else in the engine, no prompt and no pack config may name a merge.
-MERGE_MODULES = {
-    "auto_merge.py", "azure_checks.py", "ci_lane.py", "doctor.py", "forge_github.py", "forge_gitlab.py", "gitlab_merge.py",
-}
+LISTED = {f"agentflow/{name}": "" for name in MERGE_MODULES}
 
 
-def test_nothing_in_agentflow_can_merge():
-    merge = re.compile(r"""["']merge["']|pr\s+merge|--auto\b|--admin\b""")
-    others = [p for p in AGENTFLOW.glob("*.py") if p.name not in MERGE_MODULES]
-    for path in [*others, *AGENTFLOW.glob("prompts/*.md"), PYTHON_CONFIG]:
-        assert not merge.search(path.read_text(encoding="utf-8")), path
+@pytest.mark.parametrize("text", ['x = "merge"', "x = 'merge'", "gh pr merge 7", "gh pr\n  merge", "--auto", "--admin"])
+def test_each_merge_word_is_found(text):
+    [hit] = merge_hits({"agentflow/new_lane.py": f"\n{text}\n"})
+    assert hit.startswith("agentflow/new_lane.py:2: ") and "forge.for_repo" in hit
 
 
-def test_no_merge_module_builds_a_forbidden_flag():
-    # `--admin`, `--auto` and `--delete-branch` are named only in `forge_github.pr_merge`, which refuses them.
-    flag = re.compile(r"""["']--(admin|auto|delete-branch)["']""")
-    for name in MERGE_MODULES - {"forge_github.py"}:
-        assert not flag.search((AGENTFLOW / name).read_text(encoding="utf-8")), name
+@pytest.mark.parametrize("text", ["merge = 1", "dict(merge=1)", 'x = "merged"', "--automatic", "pr_merge(url)"])
+def test_a_lookalike_is_not_a_merge_word(text):
+    assert merge_hits({"agentflow/new_lane.py": text}) == []
+
+
+def test_every_merge_word_is_listed():
+    hits = merge_hits({"agentflow/a.py": '"merge"\n--auto', "agentflow/prompts/b.md": "pr merge"})
+    assert [h.split(": ")[0] for h in hits] == ["agentflow/a.py:1", "agentflow/a.py:2", "agentflow/prompts/b.md:1"]
+
+
+def test_an_allowed_module_may_name_a_merge():
+    assert merge_hits(dict.fromkeys(LISTED, 'x = "merge"')) == []
+
+
+@pytest.mark.parametrize("flag", ['"--admin"', "'--auto'", '"--delete-branch"'])
+def test_each_forbidden_flag_is_found(flag):
+    [hit] = flag_hits(LISTED | {"agentflow/auto_merge.py": f"\nx = {flag}"})
+    assert hit.startswith("agentflow/auto_merge.py:2: ") and "remove it" in hit
+
+
+def test_a_flag_lookalike_and_the_refusing_module_are_no_hit():
+    assert flag_hits(LISTED | {"agentflow/auto_merge.py": '# --admin\nx = "--auto-x"',
+                               "agentflow/forge_github.py": 'x = "--admin"'}) == []
+
+
+def test_a_listed_module_that_is_gone_is_a_hit():
+    [hit] = flag_hits({k: v for k, v in LISTED.items() if k != "agentflow/doctor.py"})
+    assert hit.startswith("agentflow/doctor.py: ") and "Take it off" in hit
