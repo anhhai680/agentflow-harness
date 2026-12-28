@@ -282,3 +282,10 @@ def test_a_dtd_manifest_gives_a_note_and_no_node(tmp_path, cfg):
     assert [n.kind for n in read(repo, graph_store.nodes_at, "pom.xml")] == ["file"]
     assert "pom.xml: xml declares a DTD" in result.notes
     assert rows(repo)["pom.xml"].state == "indexed"
+
+
+def test_a_new_engine_version_alone_rebuilds_nothing(tmp_path, cfg, monkeypatch):
+    repo = make_repo(tmp_path, {"a.py": b"A = 1\n"})
+    build(repo, cfg, download=False)
+    monkeypatch.setattr(pack, "ENGINE_VERSION", "99.0")
+    assert not build(repo, cfg, download=False).full

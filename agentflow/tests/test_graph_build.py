@@ -448,12 +448,6 @@ def test_a_failed_blob_read_is_a_build_error_never_a_verdict(repo_a, cfg, tmp_pa
     assert full_graph_of(repo_a, cfg, monkeypatch, tmp_path / "elsewhere") == delta
 
 
-def test_a_new_engine_version_alone_rebuilds_nothing(repo_a, cfg, monkeypatch):
-    build(repo_a, cfg, download=False)
-    monkeypatch.setattr(pack, "ENGINE_VERSION", "99.0")
-    assert not build(repo_a, cfg, download=False).full
-
-
 def test_a_new_index_version_judges_every_path_again(repo_a, cfg, monkeypatch):
     first = build(repo_a, cfg, download=False)
     monkeypatch.setattr(graph_index_version, "index_version", lambda: "99.0")
