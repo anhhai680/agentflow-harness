@@ -139,6 +139,7 @@ def test_a_bad_changelog_file_and_a_deleted_readme_are_refused(repo, capsys):
 
 
 def test_a_symlinked_changelog_file_is_refused(repo, capsys):
+    run_git(repo, "config", "core.symlinks", "true")  # git on Windows may otherwise store a plain file
     try:
         (repo / "changelog.d" / "link.md").symlink_to("README.md")
     except OSError:

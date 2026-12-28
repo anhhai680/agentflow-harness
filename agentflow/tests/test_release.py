@@ -80,6 +80,15 @@ def test_two_commits(repo, capsys):
     assert policy.main(["--base", "origin/main", "--versions"]) == 0, capsys.readouterr().out
 
 
+def test_a_checkout_with_windows_endings_is_released_with_lf(repo):
+    run_git(repo, "config", "core.autocrlf", "true")
+    (repo / "CHANGELOG.md").unlink()
+    run_git(repo, "checkout", "-q", "--", "CHANGELOG.md")
+    assert b"\r\n" in (repo / "CHANGELOG.md").read_bytes()
+    assert release.main([]) == 0
+    assert b"\r" not in (repo / "CHANGELOG.md").read_bytes()
+
+
 def test_it_runs_from_a_subfolder(repo, monkeypatch):
     monkeypatch.chdir(repo / "changelog.d")
     assert release.main([]) == 0
