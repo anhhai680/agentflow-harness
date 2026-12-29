@@ -15,7 +15,7 @@ from fake_ado import AZ_SENTINEL, FakeAdo, leaks, relation
 from test_azure_boards_run import boards_repo
 from test_tracker_azure import RUN_ID, WHEN, note_progress
 
-from agentflow import backlog, boards_sync, dashboard
+from agentflow import backlog, boards_sync, dashboard, synced_issues
 from agentflow.integrations import Hosts, Switches
 
 PRED = "System.LinkTypes.Dependency-Reverse"
@@ -125,7 +125,7 @@ def test_claims_off_taken_note(flow_repo, ado, monkeypatch):
     backlog.sync_issues(flow_repo.cfg, flow_repo.root)
     cards, _ = cards_of(flow_repo)
     card = cards["issue:7"]
-    assert card["status"] == "taken" and card["note"] == backlog.TAKEN_BOARDS
+    assert card["status"] == "taken" and card["note"] == synced_issues.TAKEN_BOARDS
     assert not {"by", "run", "phase", "updated", "age_s", "stale"} & set(card)
     assert [r for r in ado.requests if "comments" in r["path"]] == []
 
@@ -194,7 +194,7 @@ def test_synced_boards_hostile_cache(flow_repo, ado, monkeypatch):
         {**base, "number": "10", "url": "http://dev.azure.com/c/p/_workitems/edit/10", "epic": False, "claim": None},
     ]
     backlog._save_state(flow_repo.root, issues=entries, issues_label=boards_sync.cache_key(cfg.azure_boards))
-    synced = {e["number"]: e for e in backlog._synced(cfg, backlog._load_state(flow_repo.root))}
+    synced = {e["number"]: e for e in synced_issues.synced(cfg, backlog._load_state(flow_repo.root))}
     assert synced["7"]["url"] == good and synced["7"]["epic"] is True and synced["7"]["claim"]["by"] == "Lee"
     assert synced["8"]["url"] == "" and synced["8"]["epic"] is False and synced["8"]["claim"] == dict(boards_sync.UNKNOWN_CLAIM)
     assert synced["9"]["url"] == "" and synced["9"]["epic"] is False and synced["9"]["claim"] == dict(boards_sync.UNKNOWN_CLAIM)
@@ -223,13 +223,13 @@ EMPTY_NOTE = "no work items in the current iteration of the project's default te
 def test_sync_off_note_on_boards_with_azure_on(flow_repo, ado, monkeypatch):
     rig(flow_repo, ado, monkeypatch, extra=SYNC_OFF)
     assert flow_repo.cfg.azure_boards.sync_tag == ""
-    assert backlog.BOARDS_SYNC_OFF == 'Azure Boards sync is off: set azure_boards.sync_tag in Settings ("*" for every work item).'
-    assert backlog.snapshot(flow_repo.cfg, flow_repo.root)["issues_note"] == backlog.BOARDS_SYNC_OFF
+    assert synced_issues.BOARDS_SYNC_OFF == 'Azure Boards sync is off: set azure_boards.sync_tag in Settings ("*" for every work item).'
+    assert backlog.snapshot(flow_repo.cfg, flow_repo.root)["issues_note"] == synced_issues.BOARDS_SYNC_OFF
 
 
 def test_no_sync_off_note_with_azure_off_or_on_github(flow_repo, ado, monkeypatch):
     cfg = flow_repo.cfg
-    assert cfg.hosts.tracker != backlog.BOARDS and not cfg.issues.sync_label
+    assert cfg.hosts.tracker != synced_issues.BOARDS and not cfg.issues.sync_label
     assert backlog.snapshot(cfg, flow_repo.root)["issues_note"] == ""  # GitHub, sync_label ""
     rig(flow_repo, ado, monkeypatch, extra=SYNC_OFF)
     off = dataclasses.replace(flow_repo.cfg, switches=Switches(github=True, azure_devops=False))
@@ -241,7 +241,7 @@ def test_an_empty_sync_stores_the_empty_note(flow_repo, ado, monkeypatch):
     assert backlog.sync_issues(flow_repo.cfg, flow_repo.root) == EMPTY_NOTE
     assert backlog.snapshot(flow_repo.cfg, flow_repo.root)["issues_note"] == EMPTY_NOTE
     stored = backlog._load_state(flow_repo.root)
-    assert stored["issues_note"] == EMPTY_NOTE and backlog.BOARDS_SYNC_OFF not in str(stored)
+    assert stored["issues_note"] == EMPTY_NOTE and synced_issues.BOARDS_SYNC_OFF not in str(stored)
 
 
 def test_a_failed_sync_gets_no_empty_note(flow_repo, ado, monkeypatch):
@@ -291,7 +291,7 @@ def test_refresh_syncs_boards_with_github_off(flow_repo, ado, monkeypatch):
     monkeypatch.setattr(dashboard.worktree_cleanup_run, "sweep", lambda cfg, repo: None)
     monkeypatch.setattr(dashboard.integrations_run, "settle_pending", lambda cfg, repo: 0)
     seen = []
-    monkeypatch.setattr(backlog, "sync_issues", lambda cfg, repo: seen.append(backlog.sync_on(cfg)) or "")
+    monkeypatch.setattr(backlog, "sync_issues", lambda cfg, repo: seen.append(synced_issues.sync_on(cfg)) or "")
     dashboard._refresh(SimpleNamespace(), SimpleNamespace(cfg=flow_repo.cfg, repo=flow_repo.root))
     assert seen == [True]
 
@@ -299,13 +299,13 @@ def test_refresh_syncs_boards_with_github_off(flow_repo, ado, monkeypatch):
 def test_remove_refusal_on_boards(flow_repo, ado, monkeypatch):
     rig(flow_repo, ado, monkeypatch)
     cfg = flow_repo.cfg
-    assert backlog.leaves_text(cfg, "7") == "AB#7 leaves Backlog when it is closed on Azure Boards"
+    assert synced_issues.leaves_text(cfg, "7") == "AB#7 leaves Backlog when it is closed on Azure Boards"
     tagged = dataclasses.replace(cfg, azure_boards=dataclasses.replace(cfg.azure_boards, sync_tag="ready"))
-    assert (backlog.leaves_text(tagged, "7")
+    assert (synced_issues.leaves_text(tagged, "7")
             == "AB#7 leaves Backlog when it is closed or loses the 'ready' tag on Azure Boards")
     github = dataclasses.replace(cfg, hosts=Hosts("github", "github"),
                                  issues=dataclasses.replace(cfg.issues, sync_label="ready"))
-    assert (backlog.leaves_text(github, "7")
+    assert (synced_issues.leaves_text(github, "7")
             == "issue #7 leaves Backlog when it is closed or loses the 'ready' label on GitHub")
 
 
@@ -313,14 +313,14 @@ def test_sync_on_and_ref_text(flow_repo):
     cfg = flow_repo.cfg
     github = dataclasses.replace(cfg, hosts=Hosts("github", "github"), issues=dataclasses.replace(cfg.issues, sync_label="x"),
                                  azure_boards=dataclasses.replace(cfg.azure_boards, sync_tag="y"))
-    assert backlog.sync_on(github) is True and backlog.sync_on(
+    assert synced_issues.sync_on(github) is True and synced_issues.sync_on(
         dataclasses.replace(github, issues=dataclasses.replace(cfg.issues, sync_label=""))) is False
-    assert backlog.ref_text(github, "5") == "issue #5" and backlog.issue_module(github, "5") == "issue-5"
+    assert synced_issues.ref_text(github, "5") == "issue #5" and synced_issues.issue_module(github, "5") == "issue-5"
     boards = dataclasses.replace(github, hosts=Hosts("github", "azure_boards"))
-    assert backlog.sync_on(boards) is True  # its own tag, not the GitHub label
+    assert synced_issues.sync_on(boards) is True  # its own tag, not the GitHub label
     off = dataclasses.replace(boards, azure_boards=dataclasses.replace(cfg.azure_boards, sync_tag=""))
-    assert backlog.sync_on(off) is False  # whatever the GitHub label says
-    assert backlog.ref_text(boards, "5") == "AB#5" and backlog.issue_module(boards, "5") == "ab-5"
+    assert synced_issues.sync_on(off) is False  # whatever the GitHub label says
+    assert synced_issues.ref_text(boards, "5") == "AB#5" and synced_issues.issue_module(boards, "5") == "ab-5"
 
 
 def test_no_sentinel_after_sync(flow_repo, ado, monkeypatch):
@@ -399,7 +399,7 @@ def test_claims_off_taken_start_refused_with_the_tag_text(flow_repo, ado, monkey
     backlog.sync_issues(flow_repo.cfg, flow_repo.root)
     with pytest.raises(backlog.Refused) as refused:
         backlog.begin_start(flow_repo.cfg, flow_repo.root, "issue:7")
-    assert str(refused.value) == f"AB#7 {backlog.TAKEN_BOARDS}"
+    assert str(refused.value) == f"AB#7 {synced_issues.TAKEN_BOARDS}"
 
 
 def test_taken_now_refuses_closed_and_blocked(flow_repo, ado, monkeypatch):  # acceptance 4
@@ -424,7 +424,7 @@ def test_taken_now_leaves_tagged_to_take_with_claims_on(flow_repo, ado, monkeypa
 def test_taken_now_tag_folded_claims_off(flow_repo, ado, monkeypatch):  # review focus 5
     state = fresh(flow_repo, ado, monkeypatch, CLAIMS_OFF, n7={})
     state.items[7]["fields"]["System.Tags"] = f"Other; {tag_of(flow_repo).upper()}"
-    assert backlog._taken_now(flow_repo.cfg, flow_repo.root, "7") == f"AB#7 {backlog.TAKEN_BOARDS}"
+    assert backlog._taken_now(flow_repo.cfg, flow_repo.root, "7") == f"AB#7 {synced_issues.TAKEN_BOARDS}"
 
 
 def test_taken_now_failed_read_is_none(flow_repo, ado, monkeypatch):
@@ -460,7 +460,7 @@ def test_issue_blocker_texts_say_ab(flow_repo, ado, monkeypatch):
     pic["file_items"]["ab-7"] = backlog.BacklogItem(id="ab-7", deps=[], title="t", lane="", status="ready", spec="",
                                                     issue=7, notes="")
     assert backlog._issue_blocker("7", pic) == "AB#7 is item ab-7: start module:ab-7 instead"
-    assert backlog.ref_text(flow_repo.cfg, "7") == "AB#7"
+    assert synced_issues.ref_text(flow_repo.cfg, "7") == "AB#7"
     with pytest.raises(backlog.Refused) as refused:
         backlog.begin_start(flow_repo.cfg, flow_repo.root, "issue:99")
     assert str(refused.value).startswith("AB#99 is not open")

@@ -64,7 +64,7 @@ The seam is the saved state: a dict goes in, the keys to save come out. The modu
   - `synced(cfg: Config, state: dict, host: IssueHost = GITHUB_HOST) -> list[dict]`
   - `taken_card(cfg: Config, entry: dict | None, now: datetime) -> tuple[str, dict]`
 
-- [ ] **Step 1: Write the failing test** in `agentflow/tests/test_synced_issues.py`, after the pattern of `test_backlog_boards.py:259` (that test stays):
+- [x] **Step 1: Write the failing test** in `agentflow/tests/test_synced_issues.py`, after the pattern of `test_backlog_boards.py:259` (that test stays):
 
 ```python
 def test_the_module_loads_neither_the_backlog_nor_an_azure_client():
@@ -79,7 +79,7 @@ def test_the_module_loads_neither_the_backlog_nor_an_azure_client():
     assert done.returncode == 0, done.stdout + done.stderr
 ```
 
-- [ ] **Step 2: Point the existing tests at the new module.** Add `synced_issues` to an existing `from agentflow import ...` line in each file.
+- [x] **Step 2: Point the existing tests at the new module.** Add `synced_issues` to an existing `from agentflow import ...` line in each file.
 
 | File | Names that become `synced_issues.<name>` |
 |---|---|
@@ -91,28 +91,28 @@ def test_the_module_loads_neither_the_backlog_nor_an_azure_client():
 
 `_taken_now`, `ISSUES_MAX`, `_parse_issues` and the `datetime` patch change in Task 2. `backlog._synced_alerts` never changes.
 
-- [ ] **Step 3: Run the new test and see it fail**
+- [x] **Step 3: Run the new test and see it fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_synced_issues.py --import-mode=prepend -q`
 Expected: FAIL with `ModuleNotFoundError: No module named 'agentflow.synced_issues'`
 
-- [ ] **Step 4: Create `agentflow/synced_issues.py`** with the names under Produces, cut from `backlog.py` with their comments.
+- [x] **Step 4: Create `agentflow/synced_issues.py`** with the names under Produces, cut from `backlog.py` with their comments.
   - The module docstring says what the module does and, as `alert_cards.py`'s does, that `backlog` owns `backlog_state.json`, that nothing here writes, and that this module never imports `backlog`.
   - In `synced`, rename the local `boards` to `on_boards`. Without that, `boards(cfg)` raises `UnboundLocalError`.
   - Docstrings name the new names (`ref`, `module_of`). `sync_on`'s says that the Azure switch is `refreshed`'s check.
   - Imports are at the top and only what this code uses.
 
-- [ ] **Step 5: Update `backlog.py`.** Delete what moved and import `synced_issues` in the `from agentflow import (...)` block. Reach every moved name through the module, in the code that stays and in the code that Task 2 moves (`_synced_words`, `_sync_boards`, `sync_issues`, `_taken_now`, `_taken_now_boards`).
+- [x] **Step 5: Update `backlog.py`.** Delete what moved and import `synced_issues` in the `from agentflow import (...)` block. Reach every moved name through the module, in the code that stays and in the code that Task 2 moves (`_synced_words`, `_sync_boards`, `sync_issues`, `_taken_now`, `_taken_now_boards`).
   - `_picture` keeps its choice of the `taken` and `responsibility` texts (D2).
   - The docstrings of the module, `_module_issue` and `add_issue_item` name `synced_issues` where they name moved code.
   - Remove the imports `ruff` reports as unused.
 
-- [ ] **Step 6: Update the other engine files.**
+- [x] **Step 6: Update the other engine files.**
   - `dashboard.py`: the import line becomes `synced_issues, untrusted, worktree_cleanup_run,`. `:833` calls `synced_issues.sync_on(cfg)`, and `:1412` raises `backlog.Refused(synced_issues.leaves_text(ctx.cfg, name))`. `:834` still calls `backlog.sync_issues`.
   - `module_queue.py:152`, comment only: `synced_issues.ISSUE_MODULE_BOARDS`.
   - `gitlab_issues.py:91`, docstring only: `issue_cards._fold`.
 
-- [ ] **Step 7: Run the tests**
+- [x] **Step 7: Run the tests**
 
 Run each; expected: all pass.
 
@@ -124,7 +124,7 @@ uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_conf
 uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q
 ```
 
-- [ ] **Step 8: Check the move**
+- [x] **Step 8: Check the move**
 
 Run: `grep -nE "^(ISSUE_|ALL_ISSUES|TAKEN|BOARDS)|^def (_boards|sync_on|_issues_note|_ref|_module_of|ref_text|issue_module|leaves_text|_synced|_taken_card)\(" agentflow/backlog.py`
 Expected: no output.
@@ -132,7 +132,7 @@ Expected: no output.
 Run: `wc -l agentflow/dashboard.py agentflow/module_queue.py agentflow/tests/test_backlog.py agentflow/tests/test_config.py`
 Expected: none above its number in Global Constraints.
 
-- [ ] **Step 9: Lint, then commit** (`Move the synced issues' wording and cache checks into synced_issues.py`)
+- [x] **Step 9: Lint, then commit** (`Move the synced issues' wording and cache checks into synced_issues.py`)
 
 **Failure modes and their tests.** The cached issues are untrusted input, so every field check in `synced` moves unchanged. These existing tests must pass with only the new name:
 - a damaged or hostile cache: `test_a_tampered_cached_ref_reads_as_unknown`, `test_a_cached_unknown_reason_is_kept_only_when_it_is_one_of_ours`, `test_a_cached_url_is_checked_again_before_the_board_shows_it` (`test_backlog.py`), `test_synced_boards_hostile_cache` (`test_backlog_boards.py`);

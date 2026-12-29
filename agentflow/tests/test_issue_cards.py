@@ -7,7 +7,7 @@ import pytest
 from conftest import user_config_file
 from test_git_auth_gitlab import write_gitlab_user
 
-from agentflow import backlog, gitlab_auth, integrations, integrations_run, issue_cards, tracker
+from agentflow import backlog, gitlab_auth, integrations, integrations_run, issue_cards, synced_issues, tracker
 from agentflow.issue_cards import (
     GITHUB_HOST,
     UNKNOWN_BAD,
@@ -174,4 +174,4 @@ def test_both_new_notes_survive_the_cache(monkeypatch, tmp_path, note):
              "deps_complete": False, "deps_note": note}
 
     assert note in issue_cards.UNKNOWN_REASONS
-    assert backlog._synced(_cfg("gitlab"), {"issues_label": "*", "issues": [entry]}, host) == [entry]
+    assert synced_issues.synced(_cfg("gitlab"), {"issues_label": "*", "issues": [entry]}, host) == [entry]

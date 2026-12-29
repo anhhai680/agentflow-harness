@@ -4701,11 +4701,11 @@ def test_boards_sync_defaults_are_every_item_in_the_current_iteration(tmp_cfg):
 
 
 def test_a_pack_that_turns_the_sync_off_keeps_it_off(tmp_cfg):
-    from agentflow import backlog
+    from agentflow import synced_issues
 
     cfg = load_config(tmp_cfg({**_BOARDS, "azure_boards": {"project": "Fabrikam", "sync_tag": "", "iteration": ""}}))
     assert (cfg.azure_boards.sync_tag, cfg.azure_boards.iteration) == ("", "")
-    assert backlog.sync_on(cfg) is False
+    assert synced_issues.sync_on(cfg) is False
 
 
 def test_engine_sync_tag_skips_the_module_lane_warning(tmp_cfg):

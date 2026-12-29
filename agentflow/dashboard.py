@@ -180,7 +180,7 @@ from agentflow import (
     repo_context,
     repo_set,
     reverts_run,
-    untrusted, worktree_cleanup_run,
+    synced_issues, untrusted, worktree_cleanup_run,
 )
 from agentflow.artifacts import (
     SHA,
@@ -830,7 +830,7 @@ def _refresh(snap: Snapshot, ctx: RepoContext) -> None:
         if module_queue.backlog_settings(cfg):
             backlog.refresh(cfg, ctx.repo)
         else:
-            if backlog.sync_on(cfg):
+            if synced_issues.sync_on(cfg):
                 backlog.sync_issues(cfg, ctx.repo)
             if backlog._alerts_on(cfg):
                 backlog.sync_alerts(cfg, ctx.repo)
@@ -1409,7 +1409,7 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 kind, name = backlog.parse_key(_text(body, "item", required=True))
                 if kind == "issue":
-                    raise backlog.Refused(backlog.leaves_text(ctx.cfg, name))
+                    raise backlog.Refused(synced_issues.leaves_text(ctx.cfg, name))
                 if kind == "alert":
                     raise backlog.Refused("the alert card leaves Backlog when Dependabot closes the alerts, or when "
                                           "vuln.sync is turned off")
