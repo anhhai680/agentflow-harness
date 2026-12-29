@@ -141,6 +141,7 @@ Expected: PASS (the engine and the parser worker still reach only what they may)
 ### Task 2: The engine's own files: Settings, the digest and the backlog
 
 **Depends on:** Task 1
+**Parallel group:** A
 
 **Files:**
 - Modify: `agentflow/config_edit.py` (`_layers` 381, `form_fields` 516, `_apply_changes` 841, `_set_deep` 899, `_edit` 984, `_comments` 1082, `_parse_user` 1175, `_prune_empty` 1259, `_propose_user` 1341), `agentflow/hitl.py:27,514`, `agentflow/backlog_file.py:161-171,265-269`
@@ -400,6 +401,7 @@ Run each; expected: PASS or exit 0.
 ### Task 6: No network in tests
 
 **Depends on:** none
+**Parallel group:** A
 
 **Files:**
 - Create: `agentflow/tests/network_block.py`, `agentflow/tests/test_network_block.py`
