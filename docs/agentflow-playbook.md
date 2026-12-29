@@ -658,7 +658,7 @@ agentflow pause | resume | cancel <run>
 agentflow archive <run>                             # file a finished run away (it can't be undone): its card moves to Done.
                                                     #   Here <run> may also be the card's title; when several runs share
                                                     #   it, the only one that can still be archived is taken, else they are
-                                                    #   listed and none is. The Board has Archive on a cancelled card
+                                                    #   listed and none is. The Board has Archive on a cancelled card (it asks first)
 agentflow resume <run> --mark-done                  # a ready run: skip to ship, open the draft PR
 agentflow dashboard                                 # token is in the URL fragment; keep it private. With a workspace set it
                                                     #   runs from any directory and serves every repository (section 17)

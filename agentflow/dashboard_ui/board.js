@@ -106,6 +106,7 @@ const archiving = new Set();
 function archiveNode(card) {
   const button = el("button", { type: "button", text: "Archive", disabled: card.archiving ? "disabled" : null, onclick: async (ev) => {
     ev.stopPropagation();
+    if (!confirm("Archive " + card.module + " (" + card.run_id + ")? This can't be undone.")) return;  // runs can share a title
     const target = ev.currentTarget;
     target.disabled = true;
     archiving.add(card.run_id);

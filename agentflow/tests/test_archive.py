@@ -135,7 +135,8 @@ def test_the_dashboard_archives_a_run_that_holds_unaccepted_commits(flow_repo, s
 # --------------------------------------------------------------------------- the Board's button
 
 
-DRAW = FAKE_EL + "ui = {}; money = limits = arrow = ago = dur = () => ''; goRun = openPeek = () => {};"
+DRAW = (FAKE_EL + "ui = {}; money = limits = arrow = ago = dur = () => ''; goRun = openPeek = () => {};"
+        " confirm = () => true;")
 CARD = {"run_id": "r1", "module": "m", "status": "cancelled", "column": "plan", "badge": "cancelled", "gates": [],
         "strip": [], "agent": None, "agents": [], "time_in_phase_s": 1, "wall_s": 1}
 
@@ -176,6 +177,23 @@ def test_a_card_drawn_again_during_the_request_keeps_its_button_off():
         return [during, drawn()];
       })()""", CARD)
     assert got == ["disabled", None]
+
+
+def test_declining_the_question_archives_nothing():
+    got = js_async(["board.js"], DRAW + """
+      var asked = [], sent = 0, opened = 0, stopped = 0;
+      confirm = (text) => { asked.push(text); return false; };
+      goRun = () => { opened += 1; };
+      act = () => { sent += 1; return Promise.resolve(true); };
+      entry = (key, data) => data;
+      (async () => {
+        const find = (n) => n.tag === "button" ? n : (n.c || []).map(find).find(Boolean);
+        const target = { disabled: false };
+        await find(cardNode(args)).p.onclick({ stopPropagation: () => { stopped += 1; }, currentTarget: target });
+        const redrawn = find(cardNode(columnEntries({}, "plan", [args])[1])).p.disabled;
+        return [asked, sent, opened, stopped, target.disabled, redrawn];
+      })()""", CARD)
+    assert got == [["Archive m (r1)? This can't be undone."], 0, 0, 1, False, None]
 
 
 def test_the_button_sends_the_run_id_once_and_does_not_open_the_run():
