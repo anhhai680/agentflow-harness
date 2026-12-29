@@ -245,9 +245,9 @@ def add_agents(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
 def cmd_metrics(args: argparse.Namespace) -> int:
     """Time and cost by phase, bucket and model · effort: one run, or every run started in a date range."""
     import json as _json
-    from datetime import date
 
     from agentflow.state import find_run
+    from agentflow.untrusted import iso_date
     from agentflow.views import metrics_csv, metrics_table, metrics_view
 
     try:
@@ -256,8 +256,8 @@ def cmd_metrics(args: argparse.Namespace) -> int:
             view = metrics_view(repo, cfg, run_id=find_run(repo, args.run).id)
         else:
             view = metrics_view(repo, cfg, args.lane,
-                                date.fromisoformat(args.date_from) if args.date_from else None,
-                                date.fromisoformat(args.date_to) if args.date_to else None, all_time=args.all)
+                                iso_date(args.date_from) if args.date_from else None,
+                                iso_date(args.date_to) if args.date_to else None, all_time=args.all)
     except _human_errors() as exc:
         print(f"error: {exc}")
         return 1
@@ -288,18 +288,19 @@ def add_metrics(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
 def cmd_scorecard(args: argparse.Namespace) -> int:
     """The finished runs' signals against a frozen baseline; `--freeze` writes the baseline."""
     import json as _json
-    from datetime import UTC, date, datetime
+    from datetime import UTC, datetime
 
     from agentflow import reverts_run
     from agentflow.config import check_lane
     from agentflow.scorecard import freeze, scorecard_table, scorecard_view
+    from agentflow.untrusted import iso_date
 
     try:
         repo, cfg = _find_repo(), _load_cfg(args)
         if args.lane is not None:
             check_lane(cfg, args.lane)
-        date_from = date.fromisoformat(args.date_from) if args.date_from else None
-        date_to = date.fromisoformat(args.date_to) if args.date_to else None
+        date_from = iso_date(args.date_from) if args.date_from else None
+        date_to = iso_date(args.date_to) if args.date_to else None
         now = datetime.now(UTC)
         full_suite = tuple(cfg.gate_sets.get("verify") or ())
         if args.replace and not args.freeze:

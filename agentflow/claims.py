@@ -25,7 +25,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import git_network, gitops
+from agentflow import git_network, gitops, untrusted
 from agentflow.sources import MODULE_ID
 
 if TYPE_CHECKING:
@@ -217,7 +217,7 @@ def _when(text: object) -> datetime | None:
             or not text.isprintable()):
         return None
     try:
-        found = datetime.fromisoformat(text)
+        found = untrusted.iso_datetime(text, _TIME_MAX)
     except ValueError:
         return None
     return found if found.tzinfo is not None else None

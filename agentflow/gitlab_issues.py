@@ -11,6 +11,8 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Literal
 
+from agentflow import untrusted
+
 BLOCKERS_EVERY_S = 600  # the least time between two good reads of one card's blockers
 # one name of a project's path: GitLab has no name `-`, `.` or `..`
 _NAME = r"(?!(?:-|\.\.?)(?:/|\Z))[A-Za-z0-9_.-]+"
@@ -151,7 +153,7 @@ def _read_at(value: object, now: datetime) -> datetime | None:
     if not isinstance(value, str):
         return None
     try:
-        at = datetime.fromisoformat(value)
+        at = untrusted.iso_datetime(value)
     except ValueError:
         return None
     return at if at.tzinfo is not None and at <= now else None

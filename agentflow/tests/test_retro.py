@@ -1158,7 +1158,7 @@ def _nearly_full() -> str:
     (_base(BACKLOG_TEXT + "  - id: check-l-0001\n    title: Old\n"), "already in"),
     (_base("items: [{id: a}]\n"), "flow style"),
     (_base(_full_items()), "more than 2000 items"),
-    (_base(_nearly_full()), "would pass"),
+    (_base(_nearly_full()), "larger than 1000000 bytes"),
 ], ids=["no_backlog", "not_utf8", "parse_error", "duplicate", "flow", "items_max", "file_max"])
 def test_each_reason_keeps_the_lesson_and_writes_nothing(tmp_git, cfg, base, shown):
     a = _finished(tmp_git, gate_fail="unit")

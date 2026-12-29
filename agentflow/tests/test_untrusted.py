@@ -1,12 +1,16 @@
 """`untrusted` parses YAML and dates that nobody vouches for: two exception types, whatever the text holds."""
 
-from datetime import date, datetime
+from argparse import Namespace
+from datetime import UTC, date, datetime
+from types import SimpleNamespace
 
 import pytest
 import yaml
 from test_layers import merge_chain, nested_alias_bomb
+from test_retro import _apply, _finished, _lesson
 
-from agentflow import backlog_file, ci_tools, config, detect, detect_gitlab, hitl, layers, untrusted
+from agentflow import backlog_file, ci_tools, claims, claims_boards, config, dashboard, detect, detect_gitlab
+from agentflow import doctor_gitlab, events, gitlab_issues, hitl, layers, lessons, untrusted, views_cli
 
 BAD_VALUES = [("a: 2001-99-99", ValueError), ("a: !!int zz", ValueError), ("a: !!bool x", KeyError),
               ("a: !!timestamp foo", AttributeError), ("a: !!int ''", IndexError)]
@@ -216,6 +220,92 @@ def test_a_date_must_be_text(read, value):
 
 def test_a_naive_time_stays_naive():
     assert untrusted.iso_datetime("2026-01-01T00:00").tzinfo is None
+
+
+T64 = "2026-12-11T14:20:00." + "0" * 43 + "Z"   # 64 characters, a valid time
+T65 = "2026-12-11T14:20:00." + "0" * 44 + "Z"   # 65 characters: `fromisoformat` alone reads it
+AT = datetime(2026, 12, 11, 14, 20, tzinfo=UTC)
+NOT_A_TIME = [T65, "", None, 3, "2026-13-01T00:00:00Z"]
+
+
+def test_event_and_deps_times_have_the_limit():
+    now = datetime(2027, 1, 1, tzinfo=UTC)
+    assert events.parse_iso(T64) == AT
+    assert gitlab_issues._read_at(T64, now) == AT
+    for value in NOT_A_TIME:
+        assert events.parse_iso(value) is None, value
+        assert gitlab_issues._read_at(value, now) is None, value
+    assert events.parse_iso("2026-12-11T14:20:00") == AT
+
+
+def test_a_claim_time_keeps_its_rules():
+    text = "2026-12-11T14:20:00." + "0" * 19 + "Z"
+    assert len(text) == 40
+    assert claims._when(text) == AT
+    for value in (text.replace("Z", "0Z"), "2026-12-11T14:20:00", "2026-12-11\n14:20:00Z", "2026-12-1١T14:20:00Z",
+                  ""):
+        assert claims._when(value) is None, value
+
+
+def test_a_boards_time_is_cut_as_today():
+    assert claims_boards._utc(T64) == "2026-12-11 14:20 UTC"
+    for value in (T65, "Z" * 64, "0001-01-01T00:00:00+05:00"):
+        assert claims_boards._utc(value) == claims_boards.UNKNOWN, value
+
+
+def test_a_day_is_ten_characters():
+    assert doctor_gitlab._expiry("2026-12-11") == date(2026, 12, 11)
+    assert doctor_gitlab._expiry("2026-12-11" + " " * 55) is None
+    assert doctor_gitlab._expiry("2026-02-30") is None
+    for raw in ("2026-12-11" + "0" * 55, "2026-02-30"):
+        found, problems = lessons.parse(f"## L-0001 A title\n- review_by: {raw}\nA body.\n", "L")
+        assert found == [] and len(problems) == 1
+        assert "is not a date (YYYY-MM-DD)" in problems[0]
+
+
+@pytest.mark.parametrize("raw", ["2027-01-01" + "0" * 55, "2026-02-30"], ids=["long", "no-such-day"])
+def test_a_renewal_whose_date_is_no_date_is_dropped(tmp_git, cfg, raw):
+    _finished(tmp_git, gate_fail="unit")
+    current = [_lesson("L-0001")]
+    found, dropped = _apply(tmp_git, cfg, current=current, renews=[{"id": "L-0001", "review_by": raw}])
+    assert found == current
+    assert len(dropped) == 1 and dropped[0].endswith("review_by is not a date (YYYY-MM-DD)")
+
+
+class _Stub:
+    """What a date route reads from its handler; it keeps the replies."""
+
+    def __init__(self) -> None:
+        self._ctx = SimpleNamespace(cfg=SimpleNamespace(lanes={}), repo=None)
+        self.errors: list[tuple[int, str]] = []
+
+    def _error(self, status: int, message: str) -> None:
+        self.errors.append((status, message))
+
+
+@pytest.mark.parametrize("name", ["from", "to"])
+@pytest.mark.parametrize("route", [dashboard._Handler._metrics, dashboard._Handler._scorecard],
+                         ids=["metrics", "scorecard"])
+def test_a_long_date_in_a_query_is_a_400(route, name):
+    stub = _Stub()
+    route(stub, {name: [T65]})
+    assert stub.errors == [(400, "bad date range: a date is at most 64 characters")]
+    stub = _Stub()
+    route(stub, {name: ["2026-13-01"]})
+    [(status, message)] = stub.errors
+    assert status == 400 and message.startswith("bad date range: ")
+
+
+@pytest.mark.parametrize("name", ["date_from", "date_to"])
+@pytest.mark.parametrize("command", [views_cli.cmd_metrics, views_cli.cmd_scorecard], ids=["metrics", "scorecard"])
+def test_a_long_date_on_the_command_line_is_an_error(command, name, monkeypatch, capsys):
+    monkeypatch.setattr(views_cli, "_find_repo", lambda: None)
+    monkeypatch.setattr(views_cli, "_load_cfg", lambda args: None)
+    args = Namespace(run=None, lane=None, date_from=None, date_to=None, all=False, json=False, csv=False,
+                     replace=False, freeze=False)
+    setattr(args, name, T65)
+    assert command(args) == 1
+    assert capsys.readouterr().out == "error: a date is at most 64 characters\n"
 
 
 def test_layers_shares_the_names():

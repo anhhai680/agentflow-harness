@@ -260,7 +260,7 @@ Expected: at most 1000.
 
 **Failure modes, each with a test below:** an over-long, malformed or out-of-range date from a claim, a host's reply, an event, a query string or the command line.
 
-- [ ] **Step 1: Write the failing tests in `test_untrusted.py`**
+- [x] **Step 1: Write the failing tests in `test_untrusted.py`**
 
 ```python
 T64 = "2026-12-11T14:20:00." + "0" * 43 + "Z"   # 64 characters, a valid time
@@ -278,23 +278,23 @@ T65 = "2026-12-11T14:20:00." + "0" * 44 + "Z"   # 65 characters: `fromisoformat`
 
 In `test_retro.py`, beside `test_apply_expires_and_renews_only_existing_pack_lessons`: a renewal whose `review_by` has 65 characters, and one of `2026-02-30`, are dropped with `review_by is not a date (YYYY-MM-DD)`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_untrusted.py agentflow/tests/test_retro.py --import-mode=prepend -q`
 Expected: FAIL for `T65` in `events`, `gitlab_issues`, `dashboard` and `views_cli`. The others guard Step 3.
 
-- [ ] **Step 3: Move the callers**
+- [x] **Step 3: Move the callers**
 
 Replace each `fromisoformat` call, with these limits: `claims.py` `_TIME_MAX` (its printable and ASCII checks and its zone rule stay); `claims_boards.py` 69, after its cut at 64, still catching `OverflowError` for the conversion; `lessons.py`, `retro.py` and `doctor_gitlab.py` 10, after their own patterns; the other four the default. Remove imports that become unused. In `dashboard.py`, put `untrusted` on the line of `worktree_cleanup_run` in the import list; in `retro.py`, on an existing import line.
 
-- [ ] **Step 4: Run the tests**
+- [x] **Step 4: Run the tests**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_untrusted.py agentflow/tests/test_retro.py agentflow/tests/test_events.py agentflow/tests/test_claims.py agentflow/tests/test_claims_boards.py agentflow/tests/test_lessons.py agentflow/tests/test_doctor_gitlab.py agentflow/tests/test_gitlab_issues.py agentflow/tests/test_metrics.py agentflow/tests/test_scorecard.py agentflow/tests/test_graph_index_version.py --import-mode=prepend -q`
 Expected: PASS.
 Run: `wc -l agentflow/dashboard.py agentflow/retro.py`
 Expected: at most 1886 and 1423.
 
-- [ ] **Step 5: Finish.** Message: `Read dates through untrusted.py with a length limit`
+- [x] **Step 5: Finish.** Message: `Read dates through untrusted.py with a length limit`
 
 ### Task 5: The rule, and the documents for parsing
 

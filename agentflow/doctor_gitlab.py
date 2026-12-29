@@ -25,6 +25,7 @@ from agentflow import (
     integrations_run,
     layers,
     token_store,
+    untrusted,
 )
 from agentflow.ci_evidence import ci_paths_changed, effective_ci_paths
 from agentflow.claims import one_line
@@ -61,7 +62,7 @@ def _expiry(value: object) -> date | None:
     if not isinstance(value, str) or _DATE.fullmatch(value) is None:
         return None
     try:
-        return date.fromisoformat(value)
+        return untrusted.iso_date(value, 10)
     except ValueError:
         return None
 
