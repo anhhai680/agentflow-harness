@@ -405,33 +405,35 @@ def test_claims_off_taken_start_refused_with_the_tag_text(flow_repo, ado, monkey
 def test_taken_now_refuses_closed_and_blocked(flow_repo, ado, monkeypatch):  # acceptance 4
     state = fresh(flow_repo, ado, monkeypatch, n7={}, n8={})
     cfg, root = flow_repo.cfg, flow_repo.root
-    assert backlog._taken_now(cfg, root, "7") is None
+    assert synced_issues.taken_now(cfg, root, "7", backlog._load_state(root)) is None
     state.items[7]["fields"]["System.State"] = "Closed"
-    assert backlog._taken_now(cfg, root, "7") == "AB#7 is closed on Azure Boards"
+    assert synced_issues.taken_now(cfg, root, "7", backlog._load_state(root)) == "AB#7 is closed on Azure Boards"
     state.add_item(5)
     state.add_item(6, state="Closed")
     state.add_item(4)
     state.items[8]["relations"] = [relation(PRED, 5), relation(PRED, 6), relation(PRED, 4)]
-    assert backlog._taken_now(cfg, root, "8") == "AB#8 is blocked: runs after AB#5 (open), AB#4 (open)"
+    says = "AB#8 is blocked: runs after AB#5 (open), AB#4 (open)"
+    assert synced_issues.taken_now(cfg, root, "8", backlog._load_state(root)) == says
 
 
 def test_taken_now_leaves_tagged_to_take_with_claims_on(flow_repo, ado, monkeypatch):
     state = fresh(flow_repo, ado, monkeypatch, n7={})
     state.items[7]["fields"]["System.Tags"] = f"Other; {tag_of(flow_repo).upper()}"
-    assert backlog._taken_now(flow_repo.cfg, flow_repo.root, "7") is None
+    assert synced_issues.taken_now(flow_repo.cfg, flow_repo.root, "7", backlog._load_state(flow_repo.root)) is None
 
 
 def test_taken_now_tag_folded_claims_off(flow_repo, ado, monkeypatch):  # review focus 5
     state = fresh(flow_repo, ado, monkeypatch, CLAIMS_OFF, n7={})
     state.items[7]["fields"]["System.Tags"] = f"Other; {tag_of(flow_repo).upper()}"
-    assert backlog._taken_now(flow_repo.cfg, flow_repo.root, "7") == f"AB#7 {synced_issues.TAKEN_BOARDS}"
+    said = synced_issues.taken_now(flow_repo.cfg, flow_repo.root, "7", backlog._load_state(flow_repo.root))
+    assert said == f"AB#7 {synced_issues.TAKEN_BOARDS}"
 
 
 def test_taken_now_failed_read_is_none(flow_repo, ado, monkeypatch):
     state = fresh(flow_repo, ado, monkeypatch, n7={})
     state.items[7]["fields"]["System.State"] = "Closed"
     state.fail("GET", "wit/workitems", 503, times=3)
-    assert backlog._taken_now(flow_repo.cfg, flow_repo.root, "7") is None
+    assert synced_issues.taken_now(flow_repo.cfg, flow_repo.root, "7", backlog._load_state(flow_repo.root)) is None
 
 
 def test_add_issue_item_writes_ab_id(flow_repo, ado, monkeypatch):

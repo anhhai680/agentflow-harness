@@ -12,14 +12,14 @@ interrupted is never repeated: `settle_interrupted` turns it into a failure for 
 Names here are agentflow's own vocabulary (`issue`, `task`, `topic`, `new_module`, `after`). Lanes, phases, the map
 file and the base branch all come from `config.yaml`; this module names none of them.
 
-Open GitHub issues that carry `issues.sync_label` (every open issue, when it is `*`) are a third kind: `refresh` reads them with `gh issue list` into
-`backlog_state.json`, and `snapshot` shows them from there (it never calls `gh`). An issue that carries
+Open GitHub issues that carry `issues.sync_label` (every open issue, when it is `*`) are a third kind: `refresh` saves what `synced_issues.refreshed`
+reads (`gh issue list`) into `backlog_state.json`, and `snapshot` shows them from there (it never calls `gh`). An issue that carries
 `issues.in_progress_label` with no run on this machine is "taken": someone else picked it up, so it cannot start.
 Nothing from an issue's text reaches an argv, a module id, a map row or a refusal: an issue-backed run in the
 module lane works on the derived module `issue-<N>`, and the issue is named only by its number.
 
 On an Azure Boards tracker the same cards are work items: `azure_boards.sync_tag` is the gate (`synced_issues.sync_on`),
-`refresh` reads them through `tracker_azure.sync`, a card is labelled `AB#<N> · <title>`, and the in-progress tag is the
+`synced_issues` reads them through `tracker_azure.sync`, a card is labelled `AB#<N> · <title>`, and the in-progress tag is the
 claim (`synced_issues.taken_card`: its owner, phase and age, from the cached progress comment).
 
 Open Dependabot alerts are a fourth kind, when `vuln.sync` is on: `refresh` saves what `alert_cards` reads into
@@ -43,8 +43,8 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal
 
 from agentflow import (
-    alert_cards, backlog_file, boards_sync, claim_sync, claims, claims_boards, finished, integrations_run, intake,
-    module_queue, sources, synced_issues, tracker, vuln, work_source,
+    alert_cards, backlog_file, boards_sync, claim_sync, claims, claims_boards, finished, intake,
+    module_queue, sources, synced_issues, vuln, work_source,
 )
 from agentflow.alert_cards import alerts_on as _alerts_on, reason_of as _reason, synced as _synced_alerts
 from agentflow.backlog_file import BacklogItem
@@ -54,10 +54,10 @@ from agentflow.events import EventLog, nfc
 from agentflow.forge import HostError
 from agentflow.gitops import commit_at, fetch_remote_branch, sync_branch
 from agentflow.issue_cards import (  # `X as X`: moved there, and only tests still reach it through `backlog`
-    ISSUE_REF_URL as ISSUE_REF_URL, ISSUE_URL as ISSUE_URL, ISSUES_MAX, LABEL_MAX as LABEL_MAX,
+    ISSUE_REF_URL as ISSUE_REF_URL, ISSUE_URL as ISSUE_URL, LABEL_MAX as LABEL_MAX,
     REF_URL_MAX as REF_URL_MAX, REFS_MAX as REFS_MAX, REPO_MAX as REPO_MAX, REPO_NAME as REPO_NAME, TITLE_MAX,
-    UNKNOWN_BAD as UNKNOWN_BAD, UNKNOWN_CACHE, UNKNOWN_GITLAB, UNKNOWN_OLD_GH, UNKNOWN_TRUNCATED as UNKNOWN_TRUNCATED,
-    _clean_title, _fold, _here, _label_names, _one_line, _parse_issues, _parse_refs, host_for, host_name, with_blockers,
+    UNKNOWN_BAD as UNKNOWN_BAD, UNKNOWN_CACHE, UNKNOWN_TRUNCATED as UNKNOWN_TRUNCATED,
+    _clean_title, _one_line, host_for, host_name,
 )
 from agentflow.state import TERMINAL, Run, list_runs, runs_root
 from agentflow.views import lane_first_phase, lane_phases
@@ -442,78 +442,14 @@ def _save_state(repo: Path, **changes: Any) -> None:
 # --------------------------------------------------------------------------- synced GitHub issues
 
 
-def _synced_words(label: str) -> str:
-    """How the board names the synced set: open issues `labelled 'x'`, or no words for `*` (every open issue)."""
-    return "" if label == synced_issues.ALL_ISSUES else f" labelled {label!r}"
-
-
-def _boards_reason(exc: BaseException) -> str:
-    """Why a Boards sync failed, as the board may say it: an `AdoError`'s kind, a query-grammar text (the pack's own
-    config, fixed words), else `refused`. Never a reply body."""
-    kind = getattr(exc, "kind", None)
-    if isinstance(exc, HostError) and isinstance(kind, str):
-        return kind
-    if isinstance(exc, ValueError) and str(exc).startswith("azure_boards."):
-        return _reason(exc)
-    return "refused"
-
-
-def _sync_boards(cfg: Config, repo: Path) -> str:
-    """`sync_issues` for an Azure Boards tracker: `tracker_azure.sync` into `backlog_state.json`, the cache key as the
-    label. With Azure DevOps off it writes nothing (the repository is parked, and the client is never loaded)."""
-    if integrations_run.azure_off(cfg):
-        return ""
-    if not cfg.azure_boards.sync_tag:
-        if _load_state(repo).get("issues_label"):
-            _save_state(repo, issues=[], issues_label="", issues_note="")
-        return ""
-    from agentflow import tracker_azure  # here: a repository with Azure DevOps off never loads the client
-
-    try:
-        entries, key, note = tracker_azure.sync(cfg, repo)
-    except (HostError, OSError, ValueError, TypeError, RecursionError) as exc:  # RecursionError: absurdly nested JSON
-        failed = f"Azure Boards not updated: {_boards_reason(exc)}"
-        _save_state(repo, issues_note=failed)
-        return failed
-    if not entries:
-        note = "; ".join(part for part in (boards_sync.empty_note(cfg.azure_boards), note) if part)
-    _save_state(repo, issues=entries, issues_label=key, issues_note=note,
-                issues_at=datetime.now(UTC).isoformat(timespec="seconds"))
-    return note
-
-
 def sync_issues(cfg: Config, repo: Path) -> str:
-    """Read the open issues that carry `issues.sync_label` (every open issue for `*`) into `backlog_state.json`;
-    returns the note the board shows ("" when all is well). It never raises: when `gh` fails, the last list stays
-    and the note says why. On an Azure Boards tracker it reads the work items `azure_boards.sync_tag` selects instead
-    (`_sync_boards`)."""
+    """Save what `synced_issues.refreshed` returns into `backlog_state.json`; returns the note the board shows ("" when
+    all is well). It never raises when the host fails."""
     repo = Path(repo)
-    if synced_issues.boards(cfg):
-        return _sync_boards(cfg, repo)
-    label = cfg.issues.sync_label
-    if not label:
-        if _load_state(repo).get("issues_label"):
-            _save_state(repo, issues=[], issues_label="", issues_note="")
-        return ""
-    host = host_for(cfg, repo)
-    try:
-        source = tracker.for_repo(repo, cfg)
-        reply, old_gh = source.open_issues(repo, None if label == synced_issues.ALL_ISSUES else label, ISSUES_MAX)
-        issues = _parse_issues(cfg, reply, with_deps=not old_gh, host=host)
-        if hasattr(source, "read_blockers"):  # GitLab: a card's blockers are a request of their own
-            issues = with_blockers(source, issues, synced_issues.synced(cfg, _load_state(repo), host), host, datetime.now(UTC))
-    except (HostError, OSError, ValueError, TypeError, RecursionError) as exc:  # RecursionError: absurdly nested JSON
-        note = f"{host.name} issues not updated: {_reason(exc)}"
-        _save_state(repo, issues_note=note)
-        return note
-    notes = [f"only the first {ISSUES_MAX} open issues{_synced_words(label)} are shown"] if len(reply) >= ISSUES_MAX else []
-    if old_gh:
-        notes.append(f"issue dependencies not read: {UNKNOWN_OLD_GH}")
-    notes += [UNKNOWN_GITLAB] if any(issue["deps_note"] == UNKNOWN_GITLAB for issue in issues) else []
-    note = "; ".join(notes)
-    _save_state(repo, issues=issues, issues_label=label, issues_note=note,
-                issues_at=datetime.now(UTC).isoformat(timespec="seconds"))
-    return note
+    changes = synced_issues.refreshed(cfg, repo, _load_state(repo))
+    if changes:
+        _save_state(repo, **changes)
+    return changes.get("issues_note", "")
 
 
 # --------------------------------------------------------------------------- synced Dependabot alerts
@@ -585,81 +521,6 @@ def _refuse_starting_issue(number: str, ref: str, book: Backlog) -> None:
     record = book.issue_overlay(number)
     if record is not None and record.status == "starting":
         raise Refused(f"{ref} is starting from its synced card")
-
-
-def _waiting_on(repo: Path, refs: list[dict]) -> list[dict]:
-    """The `refs` (a blocker's `{"number", "state", "repo"}`) that are not done: still open, or closed with a run here
-    whose pull request is not merged."""
-    state = _load_state(repo)
-    runs = {r.id: r for r in list_runs(repo)}
-    merged = {k: v for k, v in (state.get("merged") or {}).items() if isinstance(k, str)}
-    return [ref for ref in refs if not module_queue.issue_ref_done(ref, runs, merged)]
-
-
-def _taken_now_boards(cfg: Config, repo: Path, number: str) -> str | None:
-    """`_taken_now` on Azure Boards (D14): the work item itself, read at the moment of starting. Closed; tagged with
-    the in-progress tag while claims are off (with claims on, A6's `take` refuses a tagged item with the holder's name
-    and handles a race); its Predecessors unreadable; or a Predecessor not done. None when it is free or Azure Boards
-    can't say (a failed read: the cached decision stands)."""
-    if not cfg.azure_boards.sync_tag or integrations_run.azure_off(cfg):
-        return None
-    from agentflow import tracker_azure  # here: a repository with Azure DevOps off never loads the client
-
-    ref = f"AB#{number}"
-    try:
-        status = tracker_azure.for_config(repo, cfg).status(number)
-    except (HostError, OSError, ValueError, RecursionError):
-        return None  # the run's own start asks again and stops on a real failure
-    if status.closed:
-        return f"{ref} is closed on Azure Boards"
-    tag = boards_sync.fold(cfg.azure_boards.in_progress_tag)
-    if not cfg.backlog.claims and tag and any(boards_sync.fold(found) == tag for found in status.tags):
-        return f"{ref} {synced_issues.TAKEN_BOARDS}"
-    if status.deps_note:
-        return f"{ref}: its dependencies could not be read: {status.deps_note}"
-    waiting = _waiting_on(repo, list(status.blocked_by))
-    if waiting:  # numbers and a state word only: never a title
-        return f"{ref} is blocked: runs after " + ", ".join(f"AB#{blocker['number']} (open)" for blocker in waiting)
-    return None
-
-
-def _taken_now(cfg: Config, repo: Path, number: str) -> str | None:
-    """Why issue `number` can't start, asked of its host at the moment of starting (the board's list can be a minute
-    old): it was closed, someone put the in-progress label on it, or an issue it runs after is not done. None when
-    it is free or the host can't say (a failed call: the cached decision stands). An old `gh` with no `blockedBy` is
-    asked once more for the state and labels alone, and the cached decision on the blockers stands. On Azure Boards
-    it asks the work item itself (`_taken_now_boards`)."""
-    if synced_issues.boards(cfg):
-        return _taken_now_boards(cfg, repo, number)
-    if not cfg.issues.sync_label:
-        return None
-    try:
-        reply, old_gh = tracker.for_repo(repo, cfg).issue_status_facts(repo, number)
-    except (HostError, OSError, ValueError, RecursionError):
-        return None  # the run's own intake asks the host again and stops on a real failure
-    if not isinstance(reply, dict):
-        return None
-    if str(reply.get("state") or "OPEN").upper() == "CLOSED":
-        return f"issue #{number} was closed on {host_name(cfg)}"
-    marker = cfg.issues.in_progress_label
-    if marker and _fold(marker) in _label_names(reply.get("labels")):
-        return f"issue #{number} {synced_issues.TAKEN_GITLAB if host_name(cfg) == 'GitLab' else synced_issues.TAKEN}"
-    if old_gh:
-        return None
-    host = host_for(cfg, repo)
-    synced = synced_issues.synced(cfg, _load_state(repo), host)
-    # this repository is the one in the issue's own cached url, else in any synced issue's: all are of this one
-    urls = [i["url"] for i in synced if i["number"] == number] + [i["url"] for i in synced]
-    here = next((found for found in (_here(url, host) for url in urls) if found), None)
-    refs, note = _parse_refs(reply.get("blockedBy"), here, host)
-    if note:
-        return f"issue #{number}: its dependencies could not be read: {note}"
-    waiting = _waiting_on(repo, refs)
-    if waiting:  # a number, a repository name and a state word only: never a title
-        names = ", ".join(f"{ref['repo']}#{ref['number']} (open)" if ref["repo"] else f"issue #{ref['number']} (open)"
-                          for ref in waiting)
-        return f"issue #{number} is blocked: runs after {names}"
-    return None
 
 
 def _refuse_taken(number: str, pic: dict) -> None:
@@ -1789,7 +1650,7 @@ def run_start(
     spawn = spawn or module_queue.spawn_run
     log = _log(repo)
     with _SPAWN_LOCK:
-        taken = _taken_now(cfg, repo, str(job.params["issue"])) if job.params.get("issue") else None
+        taken = synced_issues.taken_now(cfg, repo, str(job.params["issue"]), _load_state(repo)) if job.params.get("issue") else None
         if taken is not None:
             log.append("item_failed", by=BY, id=job.item_id, reason=taken)
             return None

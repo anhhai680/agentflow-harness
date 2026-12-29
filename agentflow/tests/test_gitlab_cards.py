@@ -92,13 +92,13 @@ def board(request, bdash, served, monkeypatch):
 
 
 def later(monkeypatch, seconds: int) -> None:
-    """`backlog`'s clock reads `seconds` from now."""
+    """`synced_issues`' clock reads `seconds` from now."""
     class Later(datetime):
         @classmethod
         def now(cls, tz=None):
             return datetime.now(tz) + timedelta(seconds=seconds)
 
-    monkeypatch.setattr(backlog, "datetime", Later)
+    monkeypatch.setattr(synced_issues, "datetime", Later)
 
 
 # --------------------------------------------------------------------------- the switch
@@ -271,7 +271,7 @@ def test_a_start_asks_gitlab_now(repo):
     repo.refresh()
 
     def asked() -> str | None:
-        return backlog._taken_now(repo.cfg, repo.root, "12")
+        return synced_issues.taken_now(repo.cfg, repo.root, "12", backlog._load_state(repo.root))
 
     assert asked() is None
     issue["state"] = "closed"

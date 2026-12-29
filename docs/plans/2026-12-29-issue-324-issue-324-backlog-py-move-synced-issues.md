@@ -157,7 +157,7 @@ Expected: none above its number in Global Constraints.
   - module-private: `_synced_words(label: str) -> str`, `_boards_reason(exc: BaseException) -> str`, `_sync_boards(cfg, repo, state) -> dict`, `_waiting_on(repo, refs, state) -> list[dict]`, `_taken_now_boards(cfg, repo, number, state) -> str | None`
 - Kept: `backlog.sync_issues(cfg: Config, repo: Path) -> str`
 
-- [ ] **Step 1: Write the failing tests** in `agentflow/tests/test_synced_issues.py`:
+- [x] **Step 1: Write the failing tests** in `agentflow/tests/test_synced_issues.py`:
 
 ```python
 NONE = {"nodes": [], "totalCount": 0}
@@ -235,7 +235,7 @@ def test_the_start_check_uses_the_state_it_is_given(monkeypatch, tmp_path):
 
 Imports this needs: `subprocess`, `sys`, `Path`, `SimpleNamespace`, `pytest`; `backlog`, `synced_issues`, `tracker`, `tracker_azure` from `agentflow`; `HostError` from `agentflow.forge`; `Hosts`, `Switches` from `agentflow.integrations`; `runs_root` from `agentflow.state`.
 
-- [ ] **Step 2: Point the existing tests at the new names**
+- [x] **Step 2: Point the existing tests at the new names**
 
 | File | Change |
 |---|---|
@@ -245,12 +245,12 @@ Imports this needs: `subprocess`, `sys`, `Path`, `SimpleNamespace`, `pytest`; `b
 | `test_issue_cards.py` | `_taken_now` (`:166`) → `taken_now`, with `backlog._load_state(tmp_path)` |
 | `test_boards_sync.py` | `:454` reads `issue_cards.ISSUES_MAX`; its other names stay on `backlog` |
 
-- [ ] **Step 3: Run the new tests and see them fail**
+- [x] **Step 3: Run the new tests and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_synced_issues.py --import-mode=prepend -q`
 Expected: the new tests FAIL with `AttributeError: module 'agentflow.synced_issues' has no attribute 'refreshed'` or `'taken_now'`; Task 1's test passes.
 
-- [ ] **Step 4: Move the functions into `synced_issues.py`** with the signatures under Produces.
+- [x] **Step 4: Move the functions into `synced_issues.py`** with the signatures under Produces.
   - `refreshed` is today's `sync_issues` body. Each `_save_state(repo, **x)` followed by a return becomes `return x`, and each bare `return ""` becomes `return {}`. `_sync_boards` changes the same way. The table in §Design 1 gives the keys of every case.
   - Every `_load_state(repo)` becomes the `state` argument. `_waiting_on` still calls `list_runs(repo)`.
   - The `except` tuples stay as they are, so a failed host call still never raises.
@@ -258,12 +258,12 @@ Expected: the new tests FAIL with `AttributeError: module 'agentflow.synced_issu
   - `from agentflow import tracker_azure` stays inside `_sync_boards` and `_taken_now_boards`, with its comment. `reason_of` comes from `alert_cards`. `datetime` is imported at module level.
   - Docstrings say what is returned, not what is written.
 
-- [ ] **Step 5: Update `backlog.py`.**
+- [x] **Step 5: Update `backlog.py`.**
   - `sync_issues` gets exactly the body in §Design 2.
   - In `run_start`, inside `_SPAWN_LOCK`: call `synced_issues.taken_now(cfg, repo, str(job.params["issue"]), _load_state(repo))`, still only when `job.params.get("issue")`.
   - Remove the imports `ruff` reports as unused. §Design 2 lists the ones to expect. `HostError`, `boards_sync`, `claims_boards`, `list_runs`, `_reason`, `UNKNOWN_CACHE`, `host_for` and `host_name` are still used.
 
-- [ ] **Step 6: Run the tests**
+- [x] **Step 6: Run the tests**
 
 Run each; expected: all pass. `test_gitlab_cards.py` must include the two tests that use `later`: a patch left on `backlog` raises nothing and only stops moving the clock.
 
@@ -274,7 +274,7 @@ uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_dash
 uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q
 ```
 
-- [ ] **Step 7: Check the move**
+- [x] **Step 7: Check the move**
 
 Run: `grep -nE "^def (_synced_words|_boards_reason|_sync_boards|_waiting_on|_taken_now_boards|_taken_now)\(" agentflow/backlog.py`
 Expected: no output.
@@ -285,7 +285,7 @@ Expected: only the two indented `from agentflow import tracker_azure` lines, the
 Run: `wc -l agentflow/backlog.py agentflow/synced_issues.py`
 Expected: `backlog.py` about 250 lines shorter than 2020 (an estimate, D7), `synced_issues.py` under 500 (a limit).
 
-- [ ] **Step 8: Lint, then commit** (`Move the issue sync and the start check into synced_issues.py`)
+- [x] **Step 8: Lint, then commit** (`Move the issue sync and the start check into synced_issues.py`)
 
 **Failure modes and their tests:**
 - a sync that fails is saved as a good one, or clears the cards: `test_a_failed_sync_returns_the_note_alone`;

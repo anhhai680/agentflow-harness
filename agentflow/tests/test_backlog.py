@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from agentflow import backlog, claims, finished, module_queue, run_control, synced_issues, tracker_github, vuln
+from agentflow import backlog, claims, finished, issue_cards, module_queue, run_control, synced_issues, tracker_github, vuln
 from agentflow.flow import main
 from agentflow.backlog import Invalid, Refused
 from agentflow.state import Run, runs_root
@@ -982,8 +982,8 @@ def test_a_star_sync_label_lists_every_open_issue_whatever_its_labels(ibk, monke
 
 def test_a_star_sync_label_names_no_label_when_the_list_is_cut(ibk, monkeypatch):
     ibk.fr.configure({"issues": {"sync_label": "*"}, **ISSUE_FORM})
-    _list_issues(monkeypatch, *(_issue(n) for n in range(1, backlog.ISSUES_MAX + 1)))
-    assert ibk.refresh()["issues_note"] == f"only the first {backlog.ISSUES_MAX} open issues are shown"
+    _list_issues(monkeypatch, *(_issue(n) for n in range(1, issue_cards.ISSUES_MAX + 1)))
+    assert ibk.refresh()["issues_note"] == f"only the first {issue_cards.ISSUES_MAX} open issues are shown"
 
 
 def test_the_sync_asks_for_blocked_by_and_keeps_bare_refs(ibk, monkeypatch):
@@ -1140,7 +1140,7 @@ def test_a_gh_failure_keeps_the_last_list_and_says_so(ibk, monkeypatch):
 @pytest.mark.parametrize("reply", [{"number": 1}, "[]", None])
 def test_a_reply_that_is_not_a_list_is_refused(bk, reply):
     with pytest.raises(ValueError):
-        backlog._parse_issues(bk.cfg, reply)
+        issue_cards._parse_issues(bk.cfg, reply)
 
 
 def test_odd_entries_are_dropped_and_titles_come_back_bounded_and_on_one_line(bk):
@@ -1151,7 +1151,7 @@ def test_odd_entries_are_dropped_and_titles_come_back_bounded_and_on_one_line(bk
         _issue(6, url="https://github.com/example/repo/issues/7"),  # the url names another issue
         {"number": 8, "title": 42, "labels": "bug"},
     ]
-    out = backlog._parse_issues(bk.cfg, reply)
+    out = issue_cards._parse_issues(bk.cfg, reply)
     assert [e["number"] for e in out] == ["5", "6", "8"]
     five = out[0]
     assert five["title"].startswith("a b c") and len(five["title"]) == backlog.TITLE_MAX and "\n" not in five["title"]
@@ -1161,9 +1161,9 @@ def test_odd_entries_are_dropped_and_titles_come_back_bounded_and_on_one_line(bk
 
 
 def test_at_most_issues_max_are_kept_and_the_note_says_so(ibk, monkeypatch):
-    _list_issues(monkeypatch, *[_issue(n) for n in range(1, backlog.ISSUES_MAX + 6)])
+    _list_issues(monkeypatch, *[_issue(n) for n in range(1, issue_cards.ISSUES_MAX + 6)])
     assert "only the first 100" in ibk.refresh()["issues_note"]
-    assert len([k for k in ibk.cards() if k.startswith("issue:")]) == backlog.ISSUES_MAX
+    assert len([k for k in ibk.cards() if k.startswith("issue:")]) == issue_cards.ISSUES_MAX
 
 
 def test_a_changed_sync_label_ignores_the_list_read_for_the_old_one(ibk, monkeypatch):
