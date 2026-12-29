@@ -735,6 +735,7 @@ items:
     issue: 311
     notes: "Interactive session only: it edits .agentflow/** and .claude/**. Don't start a run. Merge only when no run and no pull request is open."
   - id: issue-312
+    spec: docs/specs/agentflow-issue-312.md
     title: "GitHub issue #312"
     status: ready
     issue: 312
