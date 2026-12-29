@@ -1,8 +1,8 @@
 """Read the plain jobs of a GitLab repository's `.gitlab-ci.yml` into `detect`'s gates.
 
-The file is untrusted. It is read as text through `detect`'s reader of the base branch, parsed by a `yaml.SafeLoader`
-subclass and never run: nothing it includes is opened, and every walk over it has a limit. `detect` imports this
-module only for a GitLab repository.
+The file is untrusted. It is read as text through `detect`'s reader of the base branch, parsed by `untrusted` and never
+run: nothing it includes is opened, and every walk over it has a limit. `detect` imports this module only for a GitLab
+repository.
 """
 
 from __future__ import annotations
@@ -13,9 +13,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-import yaml
-
-from agentflow import detect, layers
+from agentflow import detect, untrusted
 
 FILE = ".gitlab-ci.yml"
 _KEYWORDS = frozenset({"default", "include", "stages", "variables", "workflow", "spec", "image", "services", "cache",
@@ -35,25 +33,15 @@ class _Reference:
     """What `!reference [...]` builds. It isn't followed, and it is no text, list or map."""
 
 
-class _Loader(yaml.SafeLoader):
-    """`SafeLoader` with `!reference`, refusing merge keys that build too much before anything is built."""
-
-    def construct_document(self, node: yaml.Node) -> Any:
-        if layers._merged_entries(node) > layers.MAX_EXPANDED_NODES:
-            raise yaml.constructor.ConstructorError(None, None, "merge keys build too many entries", node.start_mark)
-        return super().construct_document(node)
-
-
-_Loader.add_constructor("!reference", lambda loader, node: _Reference())
-
-
 def job_gates(src: detect._Source, notes: list[str], gates: detect._Gates) -> None:
     """Add a gate for each command of each job in `FILE`. A file that can't be read is one note and no gate."""
     text = src.read(FILE)
     if text is None:
         return
     try:
-        _read(yaml.load(text, Loader=_Loader), notes, gates)
+        # no value limits: every walk over the document has its own
+        document = untrusted.parse_yaml(text, detect.MAX_BYTES, value_limits=False, tags={"!reference": _Reference})
+        _read(document, notes, gates)
     except detect._Skip as skip:
         notes.append(f"{FILE}: skipped, {skip}")
     except detect.UNPARSABLE:  # raised before the first gate: the exception's text is the file's, so it isn't shown

@@ -7,21 +7,21 @@ import pytest
 import yaml
 from test_layers import _write, merge_chain, nested_alias_bomb
 
-from agentflow import layers
+from agentflow import layers, untrusted
 from agentflow.layers import LayerError
 
 
 def test_a_pack_of_nested_aliases_is_refused_quickly(tmp_path, monkeypatch):
     """Quickly means each shared node is measured once (about a hundred steps here), not once per use (9 ** 9); a
     walk that loses its memo fails at the cap."""
-    measure, steps = layers._measure, []
+    measure, steps = untrusted._measure, []
 
     def counted(*args, **kwargs):
         steps.append(1)
         assert len(steps) < 1000, "the alias bomb is being walked once per use, not once per node"
         return measure(*args, **kwargs)
 
-    monkeypatch.setattr(layers, "_measure", counted)
+    monkeypatch.setattr(untrusted, "_measure", counted)
     path = _write(tmp_path, nested_alias_bomb())
     with pytest.raises(LayerError) as err:
         layers._read(path)

@@ -24,7 +24,7 @@ HASHED = (
     "graph_resolve_jvm.py", "graph_resolve_razor.py", "graph_resolve_routes.py", "graph_resolve_script.py",
     "graph_runs.py", "graph_schema.py", "graph_screens.py", "graph_select.py", "graph_store.py", "graph_syntax.py",
     "graph_syntax_base.py", "graph_syntax_csharp.py", "graph_syntax_go.py", "graph_syntax_java.py",
-    "graph_worker.py", "graph_xml.py", "graph_yaml.py", "lessons.py", "state.py",
+    "graph_worker.py", "graph_xml.py", "graph_yaml.py", "lessons.py", "state.py", "untrusted.py",
 )
 # Imported by a hashed module, and no part of what is indexed: settings (their values are in the build's settings),
 # files and locks, views of a built index, and the parts of the engine `lessons` and `state` use for other things.

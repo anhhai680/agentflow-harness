@@ -64,7 +64,7 @@ Tasks 1 to 4 all add to `test_untrusted.py`, so none of them share a parallel gr
 
 **Failure modes, each with a test below:** malformed text, oversized text, expansion bombs, self-references, deep nesting, out-of-range dates, and an error swallowed or given the wrong type.
 
-- [ ] **Step 1: Write the failing tests in `test_untrusted.py`**
+- [x] **Step 1: Write the failing tests in `test_untrusted.py`**
 
 Import `merge_chain` and `nested_alias_bomb` from `test_layers`, as `test_layers_bombs.py` does.
 
@@ -107,12 +107,12 @@ READERS = {"parse": lambda t, n=10_000: untrusted.parse_yaml(t, n),
 | `test_a_bad_value_in_a_config_names_the_file` (`BAD_VALUES`, `BIG_ESCAPE`, `DEEP`) | `config.load_config(path)` raises `ConfigError` and `layers.load_user_settings(path)` raises `LayerError`, each with `str(path)` in its text |
 | `test_gitlab_ci_keeps_its_limits` | `detect_gitlab.job_gates(src, notes, gates)`, with a stub `src` whose `read` returns the text. `nested_alias_bomb(6)` and 70 nested lists beside a good job still give that job's gate; `merge_chain(16_000)` and each of `BAD_VALUES` give the one existing "can't be read" note; a job with an ordinary anchor, `<<` and `!reference` reads as today |
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_untrusted.py --import-mode=prepend -q`
 Expected: FAIL, `cannot import name 'untrusted'`.
 
-- [ ] **Step 3: Write `agentflow/untrusted.py`**
+- [x] **Step 3: Write `agentflow/untrusted.py`**
 
 Move `_measure`, `expanded_size`, `expansion_problem`, `_MERGE_TAG`, `_merged_entries` and the two limits from `layers.py`. Only the exception's name changes. The choices that the tests don't fix:
 
@@ -121,14 +121,14 @@ Move `_measure`, `expanded_size`, `expansion_problem`, `_MERGE_TAG`, `_merged_en
 - Always parse with `yaml.SafeLoader` itself. Put `tags` on the loader instance (`loader.yaml_constructors = {**loader.yaml_constructors, ...}`), so nothing is registered on a class. Dispose of the loader in a `finally`.
 - The docstring says what each exception means and that only `Refused` is safe to show.
 
-- [ ] **Step 4: Move `layers.py` and `detect_gitlab.py` onto it**
+- [x] **Step 4: Move `layers.py` and `detect_gitlab.py` onto it**
 
 - `layers.py`: bind the public names to `untrusted`'s objects, make `parse_config(text)` return `untrusted.parse_yaml(text, MAX_CONFIG_BYTES)`, and drop the `except RecursionError` of `_read`.
 - `detect_gitlab.py`: delete `_Loader`. `job_gates` calls `untrusted.parse_yaml(text, detect.MAX_BYTES, value_limits=False, tags={"!reference": _Reference})` and catches `(untrusted.Refused, yaml.YAMLError)` for the same note. Correct the module's docstring.
 - `test_layers_bombs.py`: patch `untrusted._measure`.
 - `graph_index_version.py`: add `"untrusted.py"` at the end of `HASHED`.
 
-- [ ] **Step 5: Run the tests**
+- [x] **Step 5: Run the tests**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_untrusted.py agentflow/tests/test_layers.py agentflow/tests/test_layers_bombs.py agentflow/tests/test_detect_gitlab.py agentflow/tests/test_graph_index_version.py agentflow/tests/test_pack.py --import-mode=prepend -q`
 Expected: PASS.
@@ -136,7 +136,7 @@ Expected: PASS.
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q`
 Expected: PASS (the engine and the parser worker still reach only what they may).
 
-- [ ] **Step 6: Finish.** Message: `Add untrusted.py as the one YAML and date parser`
+- [x] **Step 6: Finish.** Message: `Add untrusted.py as the one YAML and date parser`
 
 ### Task 2: The engine's own files: Settings, the digest and the backlog
 
