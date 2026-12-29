@@ -99,6 +99,26 @@ function movesNode(card) {
   return moves;
 }
 
+// A cancelled run's card stays in the phase it stopped in until it is archived. The ids whose request is in flight: a
+// card a refresh draws again meanwhile keeps its button off.
+const archiving = new Set();
+
+function archiveNode(card) {
+  const button = el("button", { type: "button", text: "Archive", disabled: card.archiving ? "disabled" : null, onclick: async (ev) => {
+    ev.stopPropagation();
+    if (!confirm("Archive " + card.module + " (" + card.run_id + ")? This can't be undone.")) return;  // runs can share a title
+    const target = ev.currentTarget;
+    target.disabled = true;
+    archiving.add(card.run_id);
+    await act(card.run_id, "archive");
+    archiving.delete(card.run_id);
+    target.disabled = false;
+    if (ui.board) renderBoard(ui.board);  // a card drawn during the request is still off
+  } });
+  button.addEventListener("keydown", (ev) => ev.stopPropagation());  // as `movesNode`: it must not open the run
+  return el("div", { class: "moves" }, button);
+}
+
 function prNode(card) {
   const link = el("a", { href: card.pr_link, target: "_blank", rel: "noopener noreferrer", text: pageWords().short + " ↗",
     onclick: (ev) => ev.stopPropagation() });
@@ -195,7 +215,8 @@ function cardNode(card) {
     card.worktree_removed ? el("div", { class: "sub", text: "worktree removed" }) : null,
     el("div", { class: "sub", text: "in phase " + ago(card.time_in_phase_s) + " · total " + dur(card.wall_s) }),
     card.pr_link ? prNode(card) : null,
-    card.ready ? movesNode(card) : null);
+    card.ready ? movesNode(card) : null,
+    card.status === "cancelled" && card.column !== "Done" ? archiveNode(card) : null);
   node.addEventListener("keydown", (ev) => {  // Enter opens the Run page, Space a peek at it
     if (ev.key === "Enter") goRun(card.run_id);
     else if (ev.key === " ") { ev.preventDefault(); openPeek(card.run_id); }
@@ -695,7 +716,7 @@ function columnEntries(data, name, shownCards) {
       onclick: () => { ui.doneAll = false; if (ui.board) renderBoard(ui.board); } })));
     return entries;
   }
-  entries.push(...cards.map((card) => entry(card.run_id, card, cardNode)));
+  entries.push(...cards.map((card) => entry(card.run_id, archiving.has(card.run_id) ? Object.assign({}, card, { archiving: true }) : card, cardNode)));
   if (name !== "Backlog") entries.push(...claims.map(claimEntry));  // Backlog drew its own, above its notes
   return entries;
 }
