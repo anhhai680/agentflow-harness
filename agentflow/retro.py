@@ -52,7 +52,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any, TextIO
 
-from . import backlog_file, forge, pack, platform_compat, prompt_build, run_env, safeio, views, workspace
+from . import backlog_file, forge, pack, platform_compat, prompt_build, run_env, safeio, untrusted, views, workspace
 from .agents import ADAPTERS, make_agents
 from .conditions import fmt, make_ctx
 from .config import (ASK_PIPELINE, PR_SYNC_PIPELINE, RETRO_PIPELINE, Config, Phase, Step, backlog_path,
@@ -888,7 +888,7 @@ def check_proposals(current: list[Lesson], p: Proposals, repo: Path, cfg: Config
             dropped.append(f"{label}: {'expired' if lid in gone else 'renewed'} above already")
             continue
         try:
-            when = date.fromisoformat(raw) if _DATE.match(raw) else None
+            when = untrusted.iso_date(raw, 10) if _DATE.match(raw) else None
         except ValueError:
             when = None
         if when is None:

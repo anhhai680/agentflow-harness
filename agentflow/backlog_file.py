@@ -19,7 +19,7 @@ from typing import Literal
 
 import yaml
 
-from . import safeio, sources
+from . import safeio, sources, untrusted
 
 STATUSES = ("backlog", "ready", "done", "dropped")
 FILE_MAX = 1_000_000
@@ -166,8 +166,10 @@ def parse_indexed(text: str) -> tuple[list[tuple[int, BacklogItem]], list[Proble
         return [], [Problem("error", where, message)]
 
     try:
-        data = yaml.safe_load(text.removeprefix("﻿"))
-    except (yaml.YAMLError, RecursionError, ValueError) as exc:
+        data = untrusted.parse_yaml(text.removeprefix("\ufeff"), FILE_MAX, merge_limit=False, value_limits=False)
+    except untrusted.Refused as refused:
+        return broken(FILE, str(refused))
+    except yaml.YAMLError as exc:
         return broken(FILE, f"is not valid YAML: {str(exc).splitlines()[0] if str(exc) else type(exc).__name__}")
     if not isinstance(data, dict):
         return broken(FILE, "must be a mapping with `version` and `items`")
@@ -264,8 +266,8 @@ class Stale(EditRefused):
 
 def _reads_back(text: str, as_value: str, expect: object) -> bool:
     try:
-        return yaml.safe_load(text) == expect
-    except (yaml.YAMLError, RecursionError, ValueError):
+        return untrusted.parse_yaml(text.removeprefix("\ufeff"), FILE_MAX, merge_limit=False, value_limits=False) == expect
+    except (untrusted.Refused, yaml.YAMLError):
         return False
 
 

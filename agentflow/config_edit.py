@@ -51,7 +51,7 @@ from typing import Any
 import yaml
 from yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
 
-from agentflow import config_groups, config_keys, config_rows, integrations, layers, platform_compat, repo_set, safeio
+from agentflow import config_groups, config_keys, config_rows, integrations, layers, platform_compat, repo_set, safeio, untrusted
 from agentflow.auto_merge import MERGE_METHODS
 from agentflow.config import (
     CACHE_TTLS, CLAIM_REFS, CLAIM_STALE_H_MAX, KNOWN_EFFORT_LEVELS, PRICE_KEYS, QUESTION_KINDS, RESIDUAL_MODES, ROUTE_MODES, Config,
@@ -381,10 +381,7 @@ _RANK = {"engine": 0, "project": 2, "user": 3}  # a starter (`starter:<name>`) s
 def _layers(path: Path, text: str) -> _Layers:
     """The layered view of the pack at `path`, whose text is `text`. A user file the pack refuses is left out; a
     pack that does not load at all falls back to the file alone, as the form was before the layers."""
-    try:  # every walk below copies each alias out: refuse an unbounded file before any of them
-        project = layers.parse_config(text) or {}
-    except layers.ConfigRefused as refused:
-        raise EditError(f"{path.name} {refused}; fix it in git") from refused
+    project = _limited(text, what=path.name, fix="fix it in git") or {}  # refused before a walk copies aliases out
     project = project if isinstance(project, dict) else {}
     comments = _comments(text)
     try:
@@ -435,6 +432,15 @@ def _below_source(lay: _Layers, key: tuple[str, ...]) -> str:
     return max(_under(lay.below_origins, key), key=lambda origin: _RANK.get(origin, 1), default="engine")
 
 
+def _limited(text: str, read: Callable[[str, int], Any] = untrusted.parse_yaml, what: str = "the file with this change",
+             fix: str = "make a smaller change") -> Any:
+    """`read(text, MAX_TEXT)`, a text over a limit being an `EditError`; a `yaml.YAMLError` passes."""
+    try:
+        return read(text, MAX_TEXT)
+    except untrusted.Refused as refused:
+        raise EditError(f"{what} {refused}; {fix}") from refused
+
+
 def _catalog(raw: dict, *, boards: bool = False) -> list[dict]:
     """The form's sections, each with its fields' definitions (no values yet). `boards` adds the Azure Boards section
     after "Issues"."""
@@ -452,21 +458,16 @@ def _catalog(raw: dict, *, boards: bool = False) -> list[dict]:
             {"key": ["agents", name, "models"], "label": "Model by role", "kind": "map", "value_kind": "text"},
             {"key": ["agents", name, "max_turns"], "label": "Max turns", "kind": "int", "min": 1},
             {"key": ["agents", name, "read_only_roles"], "label": "Read-only roles (no edits, no tests)", "kind": "list"},
-            {"key": ["agents", name, "prices"], "label": "Prices (USD per 1M tokens)", "kind": "table",
-             "columns": list(PRICE_KEYS), "value_kind": "number", "min": 0},
+            {"key": ["agents", name, "prices"], "label": "Prices (USD per 1M tokens)", "kind": "table", "columns": list(PRICE_KEYS), "value_kind": "number", "min": 0},
         ]
         if name == "claude":  # the cache and session keys are read by the claude agent alone
             fields += [
-                {"key": ["agents", name, "cache_ttl"], "label": "Prompt-cache lifetime", "kind": "enum",
-                 "options": list(CACHE_TTLS)},
+                {"key": ["agents", name, "cache_ttl"], "label": "Prompt-cache lifetime", "kind": "enum", "options": list(CACHE_TTLS)},
                 {"key": ["agents", name, "lean"], "label": "Lean sessions (no project MCP servers)", "kind": "bool"},
                 {"key": ["agents", name, "user_settings"], "label": "Read my own settings and agents", "kind": "bool"},
-                {"key": ["agents", name, "max_turns_by_role"], "label": "Max turns by role (0 = no cap)", "kind": "map",
-                 "value_kind": "int", "min": 0},
-                {"key": ["agents", name, "session_budget_usd"], "label": "Spend cap per session by role (USD, 0 = no cap)",
-                 "kind": "map", "value_kind": "number", "min": 0},
-                {"key": ["agents", name, "bash_output_chars"], "label": "Shell output cap (chars, 0 = the CLI's own)",
-                 "kind": "int", "min": 0, "max": 1000000},
+                {"key": ["agents", name, "max_turns_by_role"], "label": "Max turns by role (0 = no cap)", "kind": "map", "value_kind": "int", "min": 0},
+                {"key": ["agents", name, "session_budget_usd"], "label": "Spend cap per session by role (USD, 0 = no cap)", "kind": "map", "value_kind": "number", "min": 0},
+                {"key": ["agents", name, "bash_output_chars"], "label": "Shell output cap (chars, 0 = the CLI's own)", "kind": "int", "min": 0, "max": 1000000},
             ]
         sections.append({"title": f"Agent: {name}", "note": "Models by role, and the turn limit for the roles "
                          "the turn map by role does not name. Its command line is protected.", "fields": fields})
@@ -474,20 +475,15 @@ def _catalog(raw: dict, *, boards: bool = False) -> list[dict]:
     for name, phase in config_rows.mapping(raw.get("phases")).items():
         if not isinstance(phase, dict):
             continue
-        phase_fields.append({"key": ["phases", name, "needs_approval"], "label": f"{name}: a human approves",
-                             "kind": "bool", "row": name, "column": "A human approves"})
-        phase_fields.append({"key": ["phases", name, "resolve"], "label": f"{name}: resolver first", "kind": "bool",
-                             "row": name, "column": "Resolver first"})
+        phase_fields.append({"key": ["phases", name, "needs_approval"], "label": f"{name}: a human approves", "kind": "bool", "row": name, "column": "A human approves"})
+        phase_fields.append({"key": ["phases", name, "resolve"], "label": f"{name}: resolver first", "kind": "bool", "row": name, "column": "Resolver first"})
         model = phase.get("model")
         if isinstance(model, dict):
-            phase_fields.append({"key": ["phases", name, "model"], "label": f"{name}: model by role", "kind": "map",
-                                 "value_kind": "text", "row": name, "column": "Model (by role)"})
+            phase_fields.append({"key": ["phases", name, "model"], "label": f"{name}: model by role", "kind": "map", "value_kind": "text", "row": name, "column": "Model (by role)"})
         else:
-            phase_fields.append({"key": ["phases", name, "model"], "label": f"{name}: model", "kind": "text",
-                                 "optional": True, "row": name, "column": "Model (by role)"})
+            phase_fields.append({"key": ["phases", name, "model"], "label": f"{name}: model", "kind": "text", "optional": True, "row": name, "column": "Model (by role)"})
     if phase_fields:
-        sections.append({"title": "Phases", "note": "A phase's steps are the workflow: change them in the file.",
-                         "layout": "table", "fields": phase_fields})
+        sections.append({"title": "Phases", "note": "A phase's steps are the workflow: change them in the file.", "layout": "table", "fields": phase_fields})
     return sections
 
 
@@ -838,7 +834,7 @@ def _apply_changes(text: str, changes: Any, lay: _Layers, index: dict[tuple[str,
         else:
             text = _set_deep(text, tuple(key), value)
             _put(expected, tuple(key), value)
-    if (yaml.safe_load(text) or {}) != expected:
+    if (_limited(text) or {}) != expected:
         raise EditError("the change could not be made while keeping the file's layout; make it in the YAML tab")
     return text
 
@@ -896,7 +892,7 @@ _DELETE = object()
 
 def _set_deep(text: str, key: tuple[str, ...], value: Any) -> str:
     """Set `key` to `value`; a mapping value is set key by key, so the block's own layout stays."""
-    present, old = _get(yaml.safe_load(text) or {}, key)
+    present, old = _get(_limited(text) or {}, key)
     if present and isinstance(old, dict) and isinstance(value, dict):
         for child in old:
             if child not in value:
@@ -981,7 +977,7 @@ def _edit(text: str, key: tuple[str, ...], value: Any) -> str:
     """One text edit: replace, add (with any missing parents) or delete (`_DELETE`) the value at `key`. A document
     with no node (empty, or comments only) takes the key on a new line at its end, and a parent whose value is null
     (a key with nothing, or only comments, under it) takes the rest of the key as a flow mapping."""
-    root = yaml.compose(text, Loader=yaml.SafeLoader)
+    root = _limited(text, untrusted.compose_yaml)
     if root is None:
         if value is _DELETE:
             return text
@@ -1079,8 +1075,8 @@ def _delete(text: str, mapping: MappingNode, index: int) -> str:
 def _comments(text: str) -> dict[tuple[str, ...], str]:
     """The comment at the end of each key's line (`key: value   # this`), by key path."""
     try:
-        root = yaml.compose(text, Loader=yaml.SafeLoader)
-    except yaml.YAMLError:
+        root = untrusted.compose_yaml(text, MAX_TEXT)
+    except (untrusted.Refused, yaml.YAMLError):
         return {}
     out: dict[tuple[str, ...], str] = {}
 
@@ -1175,13 +1171,9 @@ def user_sha256(path: Path | None = None) -> str:
 def _parse_user(text: str, path: Path) -> dict:
     """The user file's text as a mapping (an empty file is `{}`); `EditError` when it is not one."""
     try:
-        parsed = layers.parse_config(text)
-    except layers.ConfigRefused as refused:
-        raise EditError(f"{path} {refused}; fix it by hand") from refused
+        parsed = _limited(text, what=str(path), fix="fix it by hand")
     except yaml.YAMLError as exc:
         raise EditError(f"{path} is not valid YAML; fix it by hand: {exc}") from exc
-    except RecursionError as exc:
-        raise EditError(f"{path} is nested too deeply to read; fix it by hand") from exc
     if parsed is None:
         return {}
     if not isinstance(parsed, dict):
@@ -1256,7 +1248,7 @@ def _prune_empty(text: str, key: tuple[str, ...]) -> str:
     """`text` with each parent of `key` that a removal left an empty mapping removed too, deepest first: a user file
     may hold personal settings and nothing else, so `agents: {claude: {}}` would not load."""
     for depth in range(len(key) - 1, 0, -1):
-        present, parent = _get(yaml.safe_load(text) or {}, key[:depth])
+        present, parent = _get(_limited(text) or {}, key[:depth])
         if not present or parent != {}:
             break
         text = _edit(text, key[:depth], _DELETE)
@@ -1338,8 +1330,6 @@ def _propose_user(base_sha256: str, changes: list, packs: UserPacks, path: Path 
     for change in changes:
         if change["value"] is None:
             new_text = _prune_empty(new_text, tuple(change["key"]))
-    if len(new_text.encode("utf-8")) > MAX_TEXT:
-        raise EditError(f"your user config would be larger than {MAX_TEXT} bytes")
     if _without_user_fields(data, tuple(extra)) != _without_user_fields(_parse_user(new_text, path), tuple(extra)):
         raise Refused("the change would touch more of your user config than its personal settings; edit it by hand")
     candidate = _parse_user(new_text, path)

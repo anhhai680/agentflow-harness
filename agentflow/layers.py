@@ -16,6 +16,8 @@ from typing import Any, NamedTuple
 
 import yaml
 
+from agentflow import untrusted
+
 ENGINE_DEFAULTS = Path(__file__).resolve().parent / "defaults" / "config.yaml"
 STARTERS = Path(__file__).resolve().parent / "starters"  # one directory per starter, each holding a `config.yaml`
 WORKFLOW_KEYS = (
@@ -109,139 +111,20 @@ def base_layers(starter: object) -> list[Layer]:
     return stack
 
 
-MAX_DEPTH = 64  # a config file nested deeper than this is refused: no config needs it, and every pass recurses
-MAX_EXPANDED_NODES = 100_000  # a file whose aliases expand past this many values is refused (the shipped ones hold < 1000)
 MAX_CONFIG_BYTES = 128 * 1024  # a config file longer than this is not parsed (the shipped ones are under 32 KiB)
 
-
-class ConfigRefused(ValueError):
-    """A config file `parse_config` refuses; its text completes a sentence that starts with the file's name."""
-
-
-def _measure(node: Any, depth: int, memo: dict[int, tuple[int, int]], open_: set[int]) -> tuple[int, int]:
-    """`(size, height)` of `node` with every alias copied out: its value count (a mapping's keys are not counted) and
-    how many container levels lie below it. A shared node is walked once and its result reused at every use, and its
-    height is checked again at the depth of each use, so nine anchored lists of nine references each cost 81 steps,
-    and a chain of shallow anchors is measured at the depth it really reaches. The recursion never goes deeper than
-    `MAX_DEPTH + 1` containers."""
-    if not isinstance(node, (dict, list)):
-        return 1, 0
-    key = id(node)
-    if key in open_:
-        raise ConfigRefused("holds a YAML anchor that refers to itself")
-    if key not in memo:
-        if depth > MAX_DEPTH:
-            raise ConfigRefused(f"is nested more than {MAX_DEPTH} levels deep")
-        open_.add(key)
-        size, height = 1, 0
-        for child in node.values() if isinstance(node, dict) else node:
-            child_size, child_height = _measure(child, depth + 1, memo, open_)
-            size += child_size
-            height = max(height, child_height + 1)
-        open_.discard(key)
-        memo[key] = (size, height)
-    size, height = memo[key]
-    if depth + height > MAX_DEPTH:
-        raise ConfigRefused(f"is nested more than {MAX_DEPTH} levels deep")
-    return size, height
-
-
-def expanded_size(node: Any) -> int:
-    """How many values `node` holds once every YAML alias is copied out: 1 for a scalar, 1 plus its children's sizes
-    for a mapping (its values; keys are not counted) or a list. Raises `ValueError` for a value that contains itself
-    or nests past `MAX_DEPTH` (`expansion_problem` says which)."""
-    return _measure(node, 0, {}, set())[0]
-
-
-def expansion_problem(node: Any) -> str | None:
-    """Why a parsed config file is refused, as the end of a sentence that starts with the file's name, or None: it
-    holds a value that contains itself (an anchor used inside its own node), nests past `MAX_DEPTH` (counted through
-    every alias), or expands past `MAX_EXPANDED_NODES` values. Every later pass copies aliases out and recurses, so
-    this is checked on each config file right after it is parsed."""
-    try:
-        size, _ = _measure(node, 0, {}, set())
-    except ConfigRefused as refused:
-        return str(refused)
-    if size > MAX_EXPANDED_NODES:
-        return f"expands to more than {MAX_EXPANDED_NODES} values (nested aliases)"
-    return None
-
-
-_MERGE_TAG = "tag:yaml.org,2002:merge"
-
-
-def _merged_entries(root: yaml.Node) -> int:
-    """An upper bound on the mapping entries PyYAML's constructor builds for the composed document `root`: each
-    mapping's own entries plus, for each `<<` merge key, the entries of every mapping it merges (after their own
-    merges, counted again for each use), summed over every mapping node once. One pass over the node graph, with no
-    recursion; the count stops just past `MAX_EXPANDED_NODES`. A merge that reaches its own mapping is refused."""
-    cap = MAX_EXPANDED_NODES + 1
-    mappings: list[yaml.MappingNode] = []
-    seen: set[int] = set()
-    stack: list[yaml.Node] = [root]
-    while stack:
-        node = stack.pop()
-        if id(node) in seen:
-            continue
-        seen.add(id(node))
-        if isinstance(node, yaml.MappingNode):
-            mappings.append(node)
-            for key, value in node.value:
-                stack.extend((key, value))
-        elif isinstance(node, yaml.SequenceNode):
-            stack.extend(node.value)
-
-    def sources(node: yaml.MappingNode) -> list[yaml.MappingNode]:
-        found = []
-        for key, value in node.value:
-            if key.tag == _MERGE_TAG:
-                merged = value.value if isinstance(value, yaml.SequenceNode) else [value]
-                found.extend(source for source in merged if isinstance(source, yaml.MappingNode))
-        return found
-
-    sizes: dict[int, int] = {}
-    total = 0
-    for start in mappings:
-        work: list[tuple[yaml.MappingNode, bool]] = [(start, False)]
-        open_: set[int] = set()
-        while work:
-            node, finished = work.pop()
-            key = id(node)
-            if key in sizes:
-                continue
-            if finished:
-                own = sum(1 for k, _ in node.value if k.tag != _MERGE_TAG)
-                sizes[key] = min(cap, own + sum(sizes[id(source)] for source in sources(node)))
-                open_.discard(key)
-                continue
-            if key in open_:  # popped again before it finished: a merge it holds leads back to it
-                raise ConfigRefused("holds a YAML merge key (<<) that merges itself")
-            open_.add(key)
-            work.append((node, True))
-            work.extend((source, False) for source in sources(node) if id(source) not in sizes)
-        total = min(cap, total + sizes[id(start)])
-    return total
+# The parsers and their limits are `untrusted`'s; these names are the same objects, for the callers of this module
+MAX_DEPTH = untrusted.MAX_DEPTH
+MAX_EXPANDED_NODES = untrusted.MAX_EXPANDED_NODES
+ConfigRefused = untrusted.Refused  # its text completes a sentence that starts with the file's name
+expanded_size = untrusted.expanded_size
+expansion_problem = untrusted.expansion_problem
 
 
 def parse_config(text: str) -> Any:
-    """`text` parsed as one YAML document, for a config file. It is composed first (one pass) and refused with
-    `ConfigRefused` before it is built when its merge keys would build more than `MAX_EXPANDED_NODES` entries (a
-    chain of `<<` costs the square of its length to build), and after it is built when it has an
-    `expansion_problem`. Raises `yaml.YAMLError` for text that is not YAML."""
-    loader = yaml.SafeLoader(text)
-    try:
-        node = loader.get_single_node()
-        if node is None:
-            return None
-        if _merged_entries(node) > MAX_EXPANDED_NODES:
-            raise ConfigRefused(f"expands to more than {MAX_EXPANDED_NODES} values (merge keys)")
-        data = loader.construct_document(node)
-    finally:
-        loader.dispose()
-    problem = expansion_problem(data)
-    if problem:
-        raise ConfigRefused(problem)
-    return data
+    """`text` parsed as one YAML document, for a config file: `untrusted.parse_yaml` with `MAX_CONFIG_BYTES`. Raises
+    `ConfigRefused` for a text over a limit and `yaml.YAMLError` for text that is not YAML."""
+    return untrusted.parse_yaml(text, MAX_CONFIG_BYTES)
 
 
 def read_config_text(path: Path) -> str | None:
@@ -269,8 +152,6 @@ def _read(path: Path, what: str = "layer", *, empty_ok: bool = False) -> dict:
         raise LayerError(str(path), f"cannot read the {what} file: {exc}") from exc
     except UnicodeDecodeError as exc:
         raise LayerError(str(path), f"the {what} file is not valid UTF-8 text") from exc
-    except RecursionError as exc:
-        raise LayerError(str(path), f"the {what} file is nested too deeply to read") from exc
     if loaded is None and empty_ok:
         return {}
     if not isinstance(loaded, dict):

@@ -24,9 +24,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, NamedTuple
 
-import yaml
-
-from . import layers, pack, repo_set, safeio, vuln_policy
+from . import layers, pack, repo_set, safeio, untrusted, vuln_policy
 from .config import (
     ASK_PIPELINE, CONFORMANCE_FAILED, PR_SYNC_PIPELINE, QUESTION_KINDS, RECONCILE_CHANGED, RETRO_PIPELINE, Config,
     for_lane,
@@ -511,7 +509,7 @@ def _uses_default_state(path: Path) -> bool:
     data = safeio.read_bytes(path / pack.PACK_DIR / "config.yaml", layers.MAX_CONFIG_BYTES)
     if data is None:
         return False
-    raw = yaml.safe_load(data.decode("utf-8"))
+    raw = untrusted.parse_yaml(data.decode("utf-8"), layers.MAX_CONFIG_BYTES, merge_limit=False, value_limits=False)
     if not isinstance(raw, dict):
         return False
     paths = raw.get("paths")

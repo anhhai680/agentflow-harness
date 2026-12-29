@@ -23,7 +23,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from agentflow import ado_html
+from agentflow import ado_html, untrusted
 
 if TYPE_CHECKING:
     from agentflow.config import Config
@@ -108,7 +108,7 @@ def _utc(text: object) -> str:
     if not isinstance(text, str):
         return UNKNOWN
     try:
-        when = datetime.fromisoformat(text[:64].replace("Z", "+00:00"))
+        when = untrusted.iso_datetime(text[:64].replace("Z", "+00:00"), 69)  # 64, and a `Z` grows by 5
         if when.tzinfo is None:  # Azure always names the zone; a bare time would be a guess
             return UNKNOWN
         return f"{when.astimezone(UTC):%Y-%m-%d %H:%M} UTC"

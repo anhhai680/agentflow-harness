@@ -42,7 +42,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 
-from . import backlog_file, pack, safeio
+from . import backlog_file, pack, safeio, untrusted
 from .config import ASK_PIPELINE, PR_SYNC_PIPELINE, RETRO_PIPELINE
 from .events import EventError, EventLog, parse_iso
 from .hitl import FACT_MAX, clean_fact
@@ -178,7 +178,7 @@ def _lesson(entry: _Entry, prefix: str) -> Lesson | None:
     if entry.values.get("review_by"):
         raw = entry.values["review_by"]
         try:
-            review_by = date.fromisoformat(raw) if _DATE.match(raw) else None
+            review_by = untrusted.iso_date(raw, 10) if _DATE.match(raw) else None
         except ValueError:
             review_by = None
         if review_by is None:

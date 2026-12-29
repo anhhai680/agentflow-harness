@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from agentflow import platform_compat
+from agentflow import platform_compat, untrusted
 
 LOCK_NAME = "runner.lock"
 RESERVED_KEYS = ("seq", "ts", "type", "by")
@@ -46,7 +46,7 @@ def parse_iso(text: Any) -> datetime | None:
     if not isinstance(text, str) or not text:
         return None
     try:
-        parsed = datetime.fromisoformat(text)
+        parsed = untrusted.iso_datetime(text)
     except ValueError:
         return None
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)

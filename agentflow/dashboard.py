@@ -154,7 +154,7 @@ import time
 import traceback
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -180,7 +180,7 @@ from agentflow import (
     repo_context,
     repo_set,
     reverts_run,
-    worktree_cleanup_run,
+    untrusted, worktree_cleanup_run,
 )
 from agentflow.artifacts import (
     SHA,
@@ -1309,7 +1309,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._error(404, f"unknown lane {lane!r}")
             return
         try:
-            days = {name: date.fromisoformat(v) if (v := (query.get(name) or [""])[0]) else None
+            days = {name: untrusted.iso_date(v) if (v := (query.get(name) or [""])[0]) else None
                     for name in ("from", "to")}
             view = metrics_view(self._ctx.repo, self._ctx.cfg, lane, days["from"], days["to"],
                                 all_time=(query.get("all") or [""])[0] in ("1", "true"))
@@ -1324,7 +1324,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._error(404, f"unknown lane {lane!r}")
             return
         try:
-            days = {name: date.fromisoformat(v) if (v := (query.get(name) or [""])[0]) else None
+            days = {name: untrusted.iso_date(v) if (v := (query.get(name) or [""])[0]) else None
                     for name in ("from", "to")}
             if days["from"] and days["to"] and days["from"] > days["to"]:
                 raise ValueError("from is after to")

@@ -107,4 +107,13 @@ jobs:
           agentflow/tests/test_policy_checks.py
           agentflow/tests/test_changelog_files.py agentflow/tests/test_release.py
           agentflow/tests/test_graph_index_version.py
+          agentflow/tests/test_untrusted.py
+          agentflow/tests/test_network_block.py
+          agentflow/tests/test_invariants.py::test_yaml_and_dates_are_parsed_only_in_untrusted
+          agentflow/tests/test_invariants.py::test_the_parse_rule_fires_on
+          agentflow/tests/test_invariants.py::test_the_parse_rule_names_the_replacement
+          agentflow/tests/test_invariants.py::test_the_parse_rule_allows
+          agentflow/tests/test_invariants.py::test_the_parse_rule_exceptions_are_one_call_each
+          agentflow/tests/test_invariants.py::test_the_parse_rule_limits_off_by_file
+          agentflow/tests/test_invariants.py::test_the_parse_rule_skips_only_untrusted
           --import-mode=prepend -q -rs
