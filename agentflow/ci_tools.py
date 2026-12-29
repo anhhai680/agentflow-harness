@@ -14,7 +14,8 @@ from typing import Any
 
 import yaml
 
-from agentflow.detect import MAX_JOBS, MAX_STEPS, UNPARSABLE
+from agentflow import untrusted
+from agentflow.detect import MAX_BYTES, MAX_JOBS, MAX_STEPS, UNPARSABLE
 
 _PLAIN = re.compile(r"v?([0-9]{1,9}(?:\.[0-9]{1,9}){0,2})(?:\.x)?")
 _ACTIONS = {  # action: (tool, its version input, its version-file input)
@@ -107,8 +108,8 @@ def _from_file(tool: str, path: str, read: Callable[[str], str | None]) -> list[
 def _steps(text: str) -> list[dict]:
     """The steps of one workflow; none when it can't be parsed or passes `detect`'s job and step limits."""
     try:
-        workflow = yaml.safe_load(text)
-    except UNPARSABLE:
+        workflow = untrusted.parse_yaml(text, MAX_BYTES, merge_limit=False, value_limits=False)
+    except (untrusted.Refused, yaml.YAMLError):
         return []
     jobs = _mapping(_mapping(workflow).get("jobs"))
     lists = [job["steps"] for job in jobs.values() if isinstance(job, dict) and isinstance(job.get("steps"), list)]

@@ -2,7 +2,7 @@
 
 The repository is untrusted input. Nothing in it is run, imported or followed: files are read as text from the base
 branch with `git show`, `git cat-file -e` and `git ls-tree` (the working tree is read only when the repository has no
-commit yet), parsed with `yaml.safe_load`, `json` and `tomllib`, and a file that is malformed, too large or not a shape
+commit yet), parsed with `untrusted.py`, `json` and `tomllib`, and a file that is malformed, too large or not a shape
 this module knows becomes a note and never an exception. Everything detected is a proposal; the caller writes it.
 """
 
@@ -23,7 +23,7 @@ from typing import Any
 
 import yaml
 
-from agentflow import backlog_file, detect_folders, layers
+from agentflow import backlog_file, detect_folders, layers, untrusted
 
 MAX_BYTES = 1024 * 1024  # a larger file is not read
 MAX_STEPS = 500  # a workflow file with more steps (across its jobs) is not read: YAML aliases can repeat a list cheaply
@@ -558,13 +558,18 @@ def _one_step(step: Any, wf_env: dict, job_env: dict, wf_run: dict, job_run: dic
     return _step_gate(name or "", step, {**wf_env, **job_env, **step_env}, shell, working_dir)
 
 
+def _load(text: str) -> Any:
+    """The YAML of one CI file; `_Skip` says why it can't be read."""
+    try:
+        return untrusted.parse_yaml(text, MAX_BYTES, merge_limit=False, value_limits=False)
+    except (untrusted.Refused, yaml.YAMLError) as exc:
+        why = f"not valid YAML ({str(exc).splitlines()[0] if str(exc) else 'unreadable'})"
+        raise _Skip(f"it {exc}" if isinstance(exc, untrusted.Refused) else why) from None
+
+
 def _workflow_gates(name: str, text: str, notes: list[str], gates: _Gates) -> None:
     try:
-        wf = yaml.safe_load(text)
-    except UNPARSABLE as exc:
-        notes.append(f"{name}: skipped, not valid YAML ({str(exc).splitlines()[0] if str(exc) else 'unreadable'})")
-        return
-    try:
+        wf = _load(text)
         if not isinstance(wf, dict):
             raise _Skip("it is empty or not a mapping")
         counts = _triggers(wf.get("on", wf.get(True)))
@@ -703,11 +708,7 @@ def _job_entries(jobs: list) -> list[tuple[str, Any]]:
 
 def _pipeline_gates(name: str, text: str, notes: list[str], gates: _Gates) -> None:
     try:
-        pipeline = yaml.safe_load(text)
-    except UNPARSABLE as exc:
-        notes.append(f"{name}: skipped, not valid YAML ({str(exc).splitlines()[0] if str(exc) else 'unreadable'})")
-        return
-    try:
+        pipeline = _load(text)
         if not isinstance(pipeline, dict):
             raise _Skip("it is empty or not a mapping")
         if "extends" in pipeline:

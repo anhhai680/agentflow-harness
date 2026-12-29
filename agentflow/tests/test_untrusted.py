@@ -6,7 +6,7 @@ import pytest
 import yaml
 from test_layers import merge_chain, nested_alias_bomb
 
-from agentflow import backlog_file, config, detect, detect_gitlab, hitl, layers, untrusted
+from agentflow import backlog_file, ci_tools, config, detect, detect_gitlab, hitl, layers, untrusted
 
 BAD_VALUES = [("a: 2001-99-99", ValueError), ("a: !!int zz", ValueError), ("a: !!bool x", KeyError),
               ("a: !!timestamp foo", AttributeError), ("a: !!int ''", IndexError)]
@@ -291,6 +291,54 @@ def test_the_digest_has_no_expansion_limit(tmp_path, extra):
     (tmp_path / ".agentflow").mkdir()
     (tmp_path / ".agentflow" / "config.yaml").write_text(extra, encoding="utf-8")
     assert hitl._uses_default_state(tmp_path) is True
+
+
+WORKFLOW = ".github/workflows/ci.yml"
+PIPELINE = "azure-pipelines.yml"
+NODE_WORKFLOW = ("on: push\njobs:\n  test:\n    runs-on: x\n    steps:\n"
+                 "      - uses: actions/setup-node@v4\n        with: {node-version: 22}\n"
+                 "      - name: Tests\n        run: pytest\n")
+CI_FILES = {WORKFLOW: (detect._workflow_gates, NODE_WORKFLOW),
+            PIPELINE: (detect._pipeline_gates, "steps:\n- script: pytest\n  displayName: Tests\n")}
+
+
+def _ci(name: str, text: str) -> tuple[dict, list[str]]:
+    notes, gates = [], detect._Gates(set())
+    CI_FILES[name][0](name, text, notes, gates)
+    return gates.items, notes
+
+
+def _stated(text: str) -> list[tuple[str, str]]:
+    return [(entry.tool, entry.version) for entry in ci_tools.stated({WORKFLOW: text}, {}.get)]
+
+
+@pytest.mark.parametrize("extra", EXTRA, ids=EXTRA_IDS)
+@pytest.mark.parametrize("name", CI_FILES)
+def test_ci_files_have_no_expansion_limit(name, extra):
+    text = CI_FILES[name][1]
+    items, notes = _ci(name, text)
+    assert items == {"tests": {"run": "pytest"}}
+    assert _ci(name, text + extra) == (items, notes)
+    assert _stated(NODE_WORKFLOW + extra) == [("node", "22")]
+
+
+@pytest.mark.parametrize(("text", "note"), [
+    *[(text, "not valid YAML (") for text, _ in BAD_VALUES],
+    (BIG_ESCAPE, "not valid YAML ("),
+    (DEEP, "it is nested too deeply to read"),
+    (None, "it is larger than 1048576 bytes"),  # None: the file's own good text, padded past the limit
+], ids=["date", "int", "bool", "timestamp", "empty-int", "escape", "deep", "large"])
+@pytest.mark.parametrize("name", CI_FILES)
+def test_a_hostile_ci_file_is_one_note(name, text, note):
+    if text is None:
+        text = CI_FILES[name][1] + "#" * detect.MAX_BYTES
+    items, notes = _ci(name, text)
+    assert items == {} and len(notes) == 1
+    if note.endswith("("):
+        assert notes[0].startswith(f"{name}: skipped, {note}") and notes[0].endswith(")")
+    else:
+        assert notes == [f"{name}: skipped, {note}"]
+    assert _stated(text) == []
 
 
 def test_gitlab_ci_reads_anchors_merges_and_references():

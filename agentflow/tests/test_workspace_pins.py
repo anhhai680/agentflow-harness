@@ -102,6 +102,12 @@ def test_refused(data):
     assert refused.value.__suppress_context__ or refused.value.__context__ is None  # no traceback quotes the file
 
 
+def test_a_huge_escape_is_not_valid_yaml():
+    with pytest.raises(WorkspaceFileError) as refused:
+        read_overrides(b'a: "\\UFFFFFFFF"')
+    assert str(refused.value) == "is not valid YAML"
+
+
 @pytest.mark.parametrize("text", [
     pytest.param(f'# c{{B}}note: |\n  overrides:\n    lodash: "npm:{SECRET}@1.0.0"\n', id="hidden overrides"),
     pytest.param(f"# c{{B}}overrides:{{B}}  a: 1.0.0{{B}}note: |\n"

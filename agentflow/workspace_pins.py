@@ -12,6 +12,8 @@ from dataclasses import dataclass
 
 import yaml
 
+from agentflow import untrusted
+
 MAX_BYTES = 1 << 20
 _MAX_DEPTH = 20  # open collections, the document's own mapping included
 _MAX_ENTRIES = 2000
@@ -45,14 +47,12 @@ def read_overrides(data: bytes) -> dict[str, str]:
         text = data.decode("utf-8-sig")
         if _ODD_BREAKS.search(text):
             raise WorkspaceFileError("holds a line break that YAML parsers read differently")
-        return _walk(yaml.parse(text, Loader=yaml.SafeLoader))
-    except UnicodeDecodeError:
+        return _walk(untrusted.yaml_events(text, MAX_BYTES))  # inside the `try`: it checks nothing before an event
+    except UnicodeDecodeError:  # first: it is a `ValueError` too
         raise WorkspaceFileError("is not UTF-8 text") from None
-    except RecursionError:
-        raise WorkspaceFileError("is nested too deeply to read") from None
-    except WorkspaceFileError:
-        raise
-    except (yaml.YAMLError, ValueError, OverflowError):  # their texts quote the file
+    except untrusted.Refused as refused:
+        raise WorkspaceFileError(str(refused)) from None
+    except yaml.YAMLError:  # its text quotes the file
         raise WorkspaceFileError("is not valid YAML") from None
 
 

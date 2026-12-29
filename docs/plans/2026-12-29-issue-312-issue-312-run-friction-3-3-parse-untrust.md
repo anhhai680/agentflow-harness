@@ -214,7 +214,7 @@ Expected: at most 1540 and 1363.
 
 **Failure modes, each with a test below:** a hostile CI file, a file that stops loading, and a refusal that quotes the file.
 
-- [ ] **Step 1: Write the tests**
+- [x] **Step 1: Write the tests**
 
 `test_untrusted.py`. Call `detect._workflow_gates` and `detect._pipeline_gates` directly with `(name, text, notes, detect._Gates(set()))`, so no git repository is needed:
 
@@ -226,25 +226,25 @@ Expected: at most 1540 and 1363.
 - `test_a_huge_escape_is_not_valid_yaml`: `b'a: "\\UFFFFFFFF"'` gives `WorkspaceFileError("is not valid YAML")`, and the error's text doesn't hold the file's text.
 - Assert that the file's present cases for aliases, anchors, tags, merge keys, two documents, and 1 MiB plus one byte are still there. Add any that is missing.
 
-- [ ] **Step 2: Run them**
+- [x] **Step 2: Run them**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_untrusted.py agentflow/tests/test_workspace_pins.py --import-mode=prepend -q`
 Expected: FAIL for the deep and the oversized CI file. The others guard Step 3.
 
-- [ ] **Step 3: Move the callers**
+- [x] **Step 3: Move the callers**
 
 - `detect.py`: `_load(text)` returns `untrusted.parse_yaml(text, MAX_BYTES, merge_limit=False, value_limits=False)`. It raises `_Skip(f"it {refused}")` for a `Refused`, and `_Skip` with today's `not valid YAML (<first line, or unreadable>)` for a `yaml.YAMLError`. Both readers call it inside the `try` that already turns a `_Skip` into the note. That replaces their own `except UNPARSABLE` blocks and nets about 2 lines. Correct line 5 of the docstring.
 - `ci_tools.py`: the same call with `detect.MAX_BYTES`; `(untrusted.Refused, yaml.YAMLError)` gives `[]`. `UNPARSABLE` stays for its JSON and TOML.
 - `workspace_pins.py`: `_walk(untrusted.yaml_events(text, MAX_BYTES))` inside the `try`, because nothing is checked before the first event. `Refused` becomes `WorkspaceFileError(str(refused)) from None`, and `yaml.YAMLError` stays `is not valid YAML`. `UnicodeDecodeError` is caught first, because it is a `ValueError` too. Its own rules don't change.
 
-- [ ] **Step 4: Run the tests**
+- [x] **Step 4: Run the tests**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_untrusted.py agentflow/tests/test_workspace_pins.py agentflow/tests/test_vuln_workspace_pins.py agentflow/tests/test_detect.py agentflow/tests/test_detect_gitlab.py agentflow/tests/test_ci_tools.py --import-mode=prepend -q`
 Expected: PASS.
 Run: `wc -l agentflow/detect.py`
 Expected: at most 1000.
 
-- [ ] **Step 5: Finish.** Message: `Read CI and pnpm files through untrusted.py`
+- [x] **Step 5: Finish.** Message: `Read CI and pnpm files through untrusted.py`
 
 ### Task 4: Dates
 
