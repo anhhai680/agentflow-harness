@@ -10,6 +10,8 @@ A release writes its section here from the files in `changelog.d/`, so a pull re
 
 ## [3.124] - 2026-12-28
 
+### Changed
+- The `portability` gate now runs the scans for merge words, `gh` calls, host-client imports, the keychain tool and GitLab text, so a break fails in `build` instead of in CI.
 ### Added
 
 - `agentflow init` on a GitLab repository reads gates from `.gitlab-ci.yml` and writes the claim and lane settings GitLab needs; `doctor` compares the gates with the GitLab jobs; playbook §21 is the GitLab guide. Not yet tried against a real GitLab.

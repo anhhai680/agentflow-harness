@@ -17,6 +17,17 @@ from typing import NamedTuple
 
 import pytest
 from config_key_scan import OPEN_MAPS, code_sourced, form_field_keys, known_keys, message, undecided
+from conftest import PYTHON_CONFIG
+from host_seam_scan import (
+    azure_client_hits,
+    gitlab_client_hits,
+    gitlab_repo_hits,
+    keychain_hits,
+    safe_text_hits,
+    send_hits,
+    violations,
+)
+from merge_word_scan import flag_hits, merge_hits
 
 from agentflow import config_edit, config_keys, layers
 from agentflow.config import load_config
@@ -585,6 +596,63 @@ def test_the_parser_worker_imports_only_the_stdlib_and_tree_sitter():
     reached = _reach(sources, WORKER)
     assert "graph_syntax.py" in reached
     hits = _rule4_hits(sources, reached)
+    assert not hits, "\n\n".join(hits)
+
+
+def test_nothing_in_agentflow_can_merge():
+    files = {f"agentflow/{name}": text for name, text in _sources(ENGINE).items()}
+    others = [*ENGINE.glob("prompts/*.md"), PYTHON_CONFIG]
+    files |= {p.relative_to(REPO).as_posix(): p.read_text(encoding="utf-8") for p in others}
+    assert "agentflow/lanes.py" in files and any(name.endswith(".md") for name in files)
+    hits = merge_hits(files)
+    assert not hits, "\n\n".join(hits)
+
+
+def test_no_merge_module_builds_a_forbidden_flag():
+    hits = flag_hits({f"agentflow/{name}": text for name, text in _sources(ENGINE).items()})
+    assert not hits, "\n\n".join(hits)
+
+
+@pytest.fixture(scope="module")
+def engine_trees() -> dict[str, ast.AST]:
+    """Every engine file outside `tests/`, parsed, by its path relative to `agentflow/`."""
+    paths = {p.relative_to(ENGINE).as_posix(): p for p in sorted(ENGINE.rglob("*.py"))}
+    return {name: ast.parse(p.read_text(encoding="utf-8")) for name, p in paths.items() if not name.startswith("tests/")}
+
+
+@pytest.fixture(scope="module")
+def engine_modules(engine_trees) -> dict[str, ast.AST]:
+    return {name: tree for name, tree in engine_trees.items() if "/" not in name and name != "__init__.py"}
+
+
+def test_no_engine_module_runs_gh_outside_the_host_modules(engine_modules):
+    assert "lanes.py" in engine_modules
+    hits = [hit for name, tree in engine_modules.items() for hit in violations(name, tree)]
+    assert not hits, "\n\n".join(hits)
+
+
+def test_only_these_modules_import_the_gitlab_client(engine_modules):
+    hits = gitlab_client_hits(engine_modules)
+    assert not hits, "\n\n".join(hits)
+
+
+def test_only_the_two_adapters_import_gitlab_repo(engine_modules):
+    hits = gitlab_repo_hits(engine_modules)
+    assert not hits, "\n\n".join(hits)
+
+
+def test_only_these_modules_import_the_azure_client(engine_modules):
+    hits = azure_client_hits(engine_modules)
+    assert not hits, "\n\n".join(hits)
+
+
+def test_only_the_token_modules_name_the_linux_keychain_tool(engine_modules):
+    hits = keychain_hits(engine_modules)
+    assert not hits, "\n\n".join(hits)
+
+
+def test_only_the_text_module_creates_safe_text(engine_trees):
+    hits = safe_text_hits(engine_trees) + send_hits(engine_trees)
     assert not hits, "\n\n".join(hits)
 
 

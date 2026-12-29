@@ -110,7 +110,7 @@ def user_status(switches: Switches, connections: object, log_lines: Sequence[dic
         url = entry.get("url") if isinstance(entry, dict) else None
         served = (azure_served or {}).get(conn.index, ())
         found.append(_status(conn.index, url if isinstance(url, str) else "", conn, log_lines, served))
-    # keyword arguments, not a "gh" key: test_host_seams allows no `gh` string constant outside the host modules
+    # keyword arguments, not a "gh" key: test_invariants allows no `gh` string constant outside the host modules
     return {"github": dict(enabled=switches.github, gh=gh if switches.github and gh in GH_STATES else None),
             "azure_devops": {"enabled": switches.azure_devops, "connections": found},
             "github_enterprise": ghe_status.status(switches.github_enterprise, ghe_connections, log_lines, repos),

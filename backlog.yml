@@ -703,9 +703,11 @@ items:
     status: done
     issue: 283
   - id: check-l-0006
+    plan: docs/plans/2026-12-28-check-l-0006-check-l-0006.md
+    spec: docs/specs/agentflow-check-l-0006.md
     title: "Test for L-0006: Move the whole-engine source scans (no-merge words, GitLab sender set) into test_invariants.py so the portability gate runs them at build."
     lane: feature
-    status: ready
+    status: done
     notes: "Lesson L-0006: Run the engine-wide scan tests after adding engine code. Enforcement: test. Retro run: 20261226-2257-retro-retro. Sources: 20261225-1415-feature-issue-282-gitlab-l4-auto-merge-the-merge#2194, 20261226-1222-feature-issue-283-gitlab-l5-add-the-tracker-so-g#949. Expire L-0006 once this item is done."
   - id: issue-284
     plan: docs/plans/2026-12-27-issue-284-issue-284-gitlab-l6-add-the-gitlab-setti.md
