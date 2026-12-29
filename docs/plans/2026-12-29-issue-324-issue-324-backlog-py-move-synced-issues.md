@@ -309,9 +309,9 @@ Expected: `backlog.py` about 250 lines shorter than 2020 (an estimate, D7), `syn
 - Consumes: the final `wc -l agentflow/backlog.py` from Task 2.
 - Produces: nothing for later tasks.
 
-- [ ] **Step 1: `docs/large-files.md`.** Put the real count in the `backlog.py` row, move the row to its place by size (after `gitops.py` 1801 and before `graph_store.py` 1626, if the count is between them) and renumber the `#` column. Append to the header paragraph, with the real count: `` `backlog.py` recounted on 2026-12-29, after issue 324 moved the synced issues into `synced_issues.py` (<count> lines). `` Change no other count.
+- [x] **Step 1: `docs/large-files.md`.** Put the real count in the `backlog.py` row, move the row to its place by size (after `gitops.py` 1801 and before `graph_store.py` 1626, if the count is between them) and renumber the `#` column. Append to the header paragraph, with the real count: `` `backlog.py` recounted on 2026-12-29, after issue 324 moved the synced issues into `synced_issues.py` (<count> lines). `` Change no other count.
 
-- [ ] **Step 2: `ARCHITECTURES.md`.** Three edits:
+- [x] **Step 2: `ARCHITECTURES.md`.** Three edits:
   - after the `alert_cards.py` row, add:
 
 ```markdown
@@ -321,9 +321,9 @@ Expected: `backlog.py` about 250 lines shorter than 2020 (an estimate, D7), `syn
   - in the **Work intake** row, name `synced_issues.py` after `backlog.py`;
   - in the `work[...]` diagram node, add `synced_issues.py` after `backlog.py`.
 
-- [ ] **Step 3: `docs/feature-map.md`.** On the **Code** line of `issue-cards`, add `[synced_issues.py](../agentflow/synced_issues.py)` after `backlog.py`. The `board` entry does not change (D8).
+- [x] **Step 3: `docs/feature-map.md`.** On the **Code** line of `issue-cards`, add `[synced_issues.py](../agentflow/synced_issues.py)` after `backlog.py`. The `board` entry does not change (D8).
 
-- [ ] **Step 4: Create `changelog.d/issue-324.md`:**
+- [x] **Step 4: Create `changelog.d/issue-324.md`:**
 
 ```markdown
 ### Changed
@@ -331,7 +331,7 @@ Expected: `backlog.py` about 250 lines shorter than 2020 (an estimate, D7), `syn
   not change.
 ```
 
-- [ ] **Step 5: Run the checks**
+- [x] **Step 5: Run the checks**
 
 ```bash
 uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_feature_map.py agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q
@@ -343,6 +343,6 @@ git diff --stat origin/main -- agentflow/tests/fixtures CHANGELOG.md pyproject.t
 
 Expected: the tests pass, the policy check reports no failure, `All checks passed!`, the count equals the one in `docs/large-files.md`, and the last command prints nothing.
 
-- [ ] **Step 6: Commit** (`Document synced_issues.py`)
+- [x] **Step 6: Commit** (`Document synced_issues.py`)
 
 **Failure modes:** none in code. A wrong link in the feature map fails `test_feature_map.py`, and a malformed changelog file fails the policy check.
