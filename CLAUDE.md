@@ -15,7 +15,7 @@ Where to read more (by section, using `grep -n '^## '`):
 - `docs/proposals/agentflow-harness-proposal.md`: the overall design (`approved`): engine/pack split §1b, plug and play §1c, backlog §1d, rollout slices §5.
 - `docs/specs/agentflow-<module>-proposal.md` (and `agentflow-issue-N.md`, `agentflow-knowledge-graph-k*.md`): one spec per module, each with a `Status:` line. A module's spec is its source of truth. The doubt review's is `docs/proposals/agentflow-doubt-review-proposal.md`.
 - `docs/feature-map.md`: what an operator can do, one entry per feature, with commands, tabs and code. `test_feature_map.py` checks it.
-- `docs/agentflow-playbook.md`: operating runs. §10 cheat sheet, §12 troubleshooting, §13 other repositories, §14 pack reference (one line per config key), §15 lessons and retros, §16 backlog, §17 workspace, §18 knowledge graph, §19 Azure DevOps, §20 GitHub Enterprise.
+- `docs/agentflow-playbook.md`: operating runs. §10 cheat sheet, §12 troubleshooting, §13 other repositories, §14 pack reference (one line per config key), §15 lessons and retros, §16 backlog, §17 workspace, §18 knowledge graph, §19 Azure DevOps, §20 GitHub Enterprise, §21 GitLab.
 - `docs/plans/`: implementation plans (`YYYY-MM-DD-<feature>.md`). Completed plans are records and aren't edited.
 - `SETUP.md`: a guided install script for an agent ("Follow SETUP.md and set up agentflow"), including updating an install.
 
@@ -33,9 +33,10 @@ uv run --no-project --with pyyaml --with pytest pytest agentflow/tests --import-
 uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_pack.py --import-mode=prepend -q         # one file
 uv run --no-project --with pyyaml --with pytest pytest "agentflow/tests/test_pack.py::test_name" --import-mode=prepend -q
 
-# The pack's gates: `portability`, `policy` and `lint` gate build and verify; `verify` also runs the affected tests and takes CI's `test` job as the full suite (`verify.evidence: ci`)
+# The pack's gates: `portability`, `policy` and `lint` gate build and verify; `verify` also checks the changelog file (`changelog`), runs the affected tests and takes CI's `test` job as the full suite (`verify.evidence: ci`)
 uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q
 python3 .github/scripts/policy_checks.py --base origin/main --worktree   # the `policy` gate (Python 3.12+)
+python3 .github/scripts/policy_checks.py --base origin/main --worktree --changelog   # the `changelog` gate
 
 uvx ruff@0.17.4 check .                        # lint; CI runs this exact command (rules in pyproject.toml); keep the pin equal to .github/workflows/ci.yml and the pack's `lint` gate
 uv tool install --reinstall --from . agentflow # install or refresh the packaged tool from this checkout
@@ -62,14 +63,11 @@ The full suite takes 25–60 minutes, so it runs in CI only: never run it locall
 
 ## Changelog and versions
 
-`CHANGELOG.md` ([Keep a Changelog](https://keepachangelog.com)) records every user-visible change: one line under `## [Unreleased]` (`Added`, `Changed`, `Fixed` or `Removed`).
+`CHANGELOG.md` ([Keep a Changelog](https://keepachangelog.com)) records every user-visible change. A release writes it; a PR never edits it. `changelog.d/README.md` holds the file format and the release steps.
 
-**Every new PR bumps the version**, whatever it changes (docs and tests too). Before the PR's last commit, commit this on the PR's branch:
-1. Raise the version in both `pyproject.toml` (`[project] version`) and `agentflow/pack.py` (`ENGINE_VERSION`) to the same number. Default: the next minor (`3.1` → `3.2`). Bump the major only for a change that breaks existing packs, and then widen `engine: ">=3,<4"` in `.agentflow/config.yaml` and the fixture packs in the same change.
-2. Rename `## [Unreleased]` to `## [<new version>] - YYYY-MM-DD` and add a fresh, empty `## [Unreleased]` above it.
-3. Run `test_packaging.py` (it checks both versions match and the changelog has the entry).
+**A PR that changes `agentflow/` outside its tests adds `changelog.d/<name>.md`** (lowercase letters, digits and hyphens), with bullets under `### Added`, `### Changed`, `### Fixed` or `### Removed`. Any other PR with a user-visible change adds one too.
 
-Don't create a PR until the bump is committed. Never reuse a version already on `main`: if `main` moved on after you bumped, bump again past it. The pack's `version:` key in `.agentflow/config.yaml` is the pack schema version, so leave it alone.
+**Never edit the version** (`[project] version` in `pyproject.toml`, `ENGINE_VERSION` in `agentflow/pack.py`). `main` carries the next, unreleased number, and the maintainer moves it with `.github/scripts/release.py`. The one exception is a change that breaks existing packs: set both to the next major `.0`, unless `main` already carries an unreleased one, and widen `engine: ">=3,<4"` in `.agentflow/config.yaml` and the fixture packs in the same change. The pack's `version:` key in `.agentflow/config.yaml` is the pack schema version, so leave it alone.
 
 A change that drops or rewords text in an engine prompt (`agentflow/prompts/*.md`) also adds a `Retired` entry to `agentflow/pack_fix.py`, so `validate --fix` can repair packs whose overrides carry the old text (`docs/specs/agentflow-validate-fix-proposal.md`).
 
@@ -97,7 +95,7 @@ A change that drops or rewords text in an engine prompt (`agentflow/prompts/*.md
 - Repository bytes are untrusted. The engine never parses them in its own process: `graph_worker.py` is a separate `uv` script (the only importer of tree-sitter) run as a limited child, and every reply is checked by `graph_model.check_facts`. Anything a browser sends (a path, sha, file name) is allow-listed against the run's own commits or a fixed pattern.
 - The dashboard is a stdlib HTTP server on 127.0.0.1 with a token and SSE; its views are read-only modules (`inbox_view.py`, `plan_view.py`, `activity.py`, …) and its JS is `dashboard_ui/*.js`, tested by `test_dashboard_js.py`. Labels are always set as text, never `innerHTML`.
 
-**Feature families** (each has a spec in `docs/specs/` and a section in `ARCHITECTURES.md`; read the spec before changing one): backlog and claims (`claims.py`, `backlog_file.py`), throughput (`sizing`, `route`, `waves`, `park`, `speculation`, `approval_ramp`, `slots`, `run_cap`, `governor`), cost, verify proof (`verify_proof.py`, `proof_lane.py`), merge doors (`auto_merge.py`, `ci_evidence.py`, `reverts.py`), `pr_sync`, worktree cleanup, `vuln`, lessons and retros (`signals.py`, `lessons.py`, `retro.py`), workspace (`repo_set.py`, `repo_context.py`), Azure DevOps, and the knowledge graph (`graph_*`, K1–K9; playbook §18). Setup commands (`detect.py`, `init.py`, `doctor.py`) read a repository from its base branch through git and run nothing from it.
+**Feature families** (each has a spec in `docs/specs/` and a section in `ARCHITECTURES.md`; read the spec before changing one): backlog and claims (`claims.py`, `backlog_file.py`), throughput (`sizing`, `route`, `waves`, `park`, `speculation`, `approval_ramp`, `slots`, `run_cap`, `governor`), cost, verify proof (`verify_proof.py`, `proof_lane.py`), merge doors (`auto_merge.py`, `ci_evidence.py`, `reverts.py`), `pr_sync`, worktree cleanup, `vuln`, lessons and retros (`signals.py`, `lessons.py`, `retro.py`), workspace (`repo_set.py`, `repo_context.py`), Azure DevOps, and the knowledge graph (`graph_*`, K1–K9; playbook §18). Setup commands (`detect.py`, `detect_gitlab.py` for `.gitlab-ci.yml`, `init.py`, `doctor.py`) read a repository from its base branch through git and run nothing from it.
 
 ## Invariants that changes must keep
 

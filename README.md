@@ -15,7 +15,7 @@ Each step is one agent session (`claude -p` or `codex exec`). The runner, not th
 
 ## Requirements
 
-Python 3.12+, [`uv`](https://docs.astral.sh/uv/), `git` with an `origin` remote, the GitHub CLI (`gh`) signed in, and Claude Code (or the Codex CLI) signed in. `agentflow doctor` checks all of them.
+Python 3.12+, [`uv`](https://docs.astral.sh/uv/), `git` with an `origin` remote, access to that remote's host (the GitHub CLI `gh` signed in for a GitHub repository, a connection for a GitLab one), and Claude Code (or the Codex CLI) signed in. `agentflow doctor` checks all of them. The other hosts have their own chapters in the playbook: Azure DevOps ([§19](docs/agentflow-playbook.md#19-azure-devops)), GitHub Enterprise ([§20](docs/agentflow-playbook.md#20-github-enterprise)) and GitLab ([§21](docs/agentflow-playbook.md#21-gitlab)).
 
 ## Setup
 

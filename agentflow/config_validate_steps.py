@@ -19,7 +19,9 @@ from agentflow.config import (
     SIZER_STEP_ID, SKILLS_MAP_KEYS, STEP_TYPES, Step, WORK_SOURCE_KINDS, _ENV_PATTERN, _PLACEHOLDER,
     _engine_cap_roles, _is_int, _join, brief_files, brief_partial, memory_blockers, rules_path_problem,
 )
-from agentflow.config_validate_rules import _all_step_ids, _bad_source_path, _condition_names, _find_cycle
+from agentflow.config_validate_rules import (
+    _all_step_ids, _bad_source_path, _condition_names, _find_cycle, _inherited_lane,
+)
 from agentflow.config_validate_step_agents import edit_key
 from agentflow.step_agent import step_agent
 
@@ -231,7 +233,7 @@ class _StepChecks:
         if step.commit not in (True, False, "per_task"):
             self.error(_join(p, "commit"), "commit must be true, false or per_task")
         for lane in step.lanes:
-            if lane not in self.cfg.lanes:
+            if lane not in self.cfg.lanes and not _inherited_lane(self.cfg, p, lane):
                 self.error(_join(p, "lanes"), f"lane '{lane}' is not in `lanes`")
         if step.type == "group" and not step.steps:
             self.error(_join(p, "steps"), "a group needs at least one step")

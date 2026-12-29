@@ -305,7 +305,10 @@ No row writes anything to GitLab.
 - Dashboard pages about one GitLab run or repository say "merge request" (D54). Event names, config keys and function names
   keep `pr`.
 - `init` proposes `backlog.claim_ref: branch`, and `detect.py` reads `.gitlab-ci.yml` job scripts to propose gates, as it
-  reads workflow steps today. It reads that one file from the base branch and never follows an `include:`.
+  reads workflow steps today. It reads that one file from the base branch and never follows an `include:`. Which jobs become
+  gates is settled in `agentflow-issue-285.md` (D56–D61).
+- The GitLab pack keeps only the `feature` and `bug` lanes, and `validate` accepts the engine's default steps without
+  `vuln` (D63). A numbered `parallel:` job is not proposed in `ci_checks` (D64).
 
 ### 10. macOS and Windows
 
@@ -493,6 +496,12 @@ token may not read, when `closes_issues` is complete, labels, and the roles a to
 **None was run (2026-12-27).** L6 is built on the fake server's tests (D55). The list is in `agentflow-issue-284.md`, "Checks
 by hand": one connect on gitlab.com, one on a self-managed server, and the token page links. A result is recorded here.
 
+### Checks by hand (L7)
+
+**None was run (2026-12-28).** L7 is built on tests with stand-ins (D62). The list is in `agentflow-issue-285.md`, "Checks by
+hand": one walk through playbook §21 from no token to a passing `doctor`, and `init` on a real `.gitlab-ci.yml`. A result is
+recorded here.
+
 ## Boundaries
 
 - **Always:**
@@ -603,12 +612,22 @@ by hand": one connect on gitlab.com, one on a self-managed server, and the token
 | D53 | There is no `gitlab/token` route: tokens go only through the shared `connect` route. This narrows the route list first written in section 9 (developer, 2026-12-27). |
 | D54 | Dashboard pages about one GitLab run or repository say "merge request", with "MR" on short links. Shared command-line and Inbox texts, and totals that can mix hosts, keep "pull request" (developer, 2026-12-27). |
 | D55 | L6 ships on the fake server's tests, with its checks by hand listed as not run (developer, 2026-12-27). |
+| D56 | `init` reads a `.gitlab-ci.yml` job with an `image:`, with one note that the image's tools must be installed locally. A job with `services:` is skipped with a note (developer, 2026-12-28). |
+| D57 | A job with `rules:`, `only:` or `except:` is read, with a note that names it. A job that is plainly no merge check is skipped with a note: `when: manual`, `delayed` or `on_failure`, `allow_failure`, or an `environment:` (developer, 2026-12-28). |
+| D58 | Each command of a script is one gate, without the installs. When a command changes things for the next ones, the job is skipped with a note (developer, 2026-12-28). |
+| D59 | Only a job's own `script:` is read. `extends:` gets a note, and `before_script:` is never a gate (developer, 2026-12-28). |
+| D60 | `.gitlab-ci.yml` is read only when `origin` is on GitLab. It comes first there, and other CI files are read only when it gives no gate (developer, 2026-12-28). |
+| D61 | `doctor`'s `ci checks` row covers GitLab jobs, as a warning. Tool versions are not compared with a job's `image:` (developer, 2026-12-28). |
+| D62 | L7 ships on tests with stand-ins, with one walk through playbook §21 on a real GitLab listed as not run. §21 says so (developer, 2026-12-28). |
+| D63 | On every host, `validate` reports no step-lane error for the engine's default steps when a pack leaves out a lane they name, such as `vuln`. A pack's own steps are still checked (developer, 2026-12-28). |
+| D64 | A job with a numeric `parallel:` is left out of the commented `ci_checks` line, and one note gives the names GitLab reports for it (developer, 2026-12-28). |
 
 D20–D22 come from the macOS and Windows review on 2026-12-23, after the first approval; the developer approved them the
 same day. D23–D25 answer the idea questions of L1 (`agentflow-issue-279.md`), D26–D28 those of L2
 (`agentflow-issue-280.md`), D29–D36 those of L3 (`agentflow-issue-281.md`, D35–D36 from its API review), D37–D44 those of
-L4 (`agentflow-issue-282.md`, which records D44 as its D32), D45–D48 those of L5 (`agentflow-issue-283.md`), and D49–D55
-those of L6 (`agentflow-issue-284.md`).
+L4 (`agentflow-issue-282.md`, which records D44 as its D32), D45–D48 those of L5 (`agentflow-issue-283.md`), D49–D55 those
+of L6 (`agentflow-issue-284.md`), and D56–D64 those
+of L7 (`agentflow-issue-285.md`, D63–D64 from the questions its API review left).
 
 D3–D19 were put to the developer with a recommendation, and each was accepted (grilling, 2026-12-23).
 

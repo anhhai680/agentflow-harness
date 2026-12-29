@@ -185,9 +185,10 @@ def empty_backlog(d: Detected) -> bool:
 
 
 def pack_data(d: Detected, *, base: dict, red: frozenset[str] = frozenset(), azure_repos: bool = False,
-              alert_sync: bool = False) -> dict:
-    """The data `render_pack` writes: what the pack states on top of `base` (`base_of(d.starter)`). `azure_repos` is
-    whether `origin` is on Azure Repos: its backlog claims then live on a branch. `alert_sync` turns `vuln.sync` on."""
+              gitlab: bool = False, alert_sync: bool = False) -> dict:
+    """The data `render_pack` writes: what the pack states on top of `base` (`base_of(d.starter)`). `azure_repos` and
+    `gitlab` say where `origin` is: on both, backlog claims live on a branch, and GitLab has no `vuln` lane.
+    `alert_sync` turns `vuln.sync` on."""
     gates, sets, docs, _notes = _checked(d)
     data: dict[str, Any] = {"version": pack.PACK_VERSION, "engine": ENGINE_RANGE, "starter": d.starter,
                             "gates_confirmed": False, "agents": {"claude": {"permission_mode": "bypassPermissions"}}}
@@ -204,8 +205,10 @@ def pack_data(d: Detected, *, base: dict, red: frozenset[str] = frozenset(), azu
     data["dashboard"] = {"backlog": {"module_lane": "feature",
                                      "new_task": {"feature": ["new_module", "issue", "after"],
                                                   "bug": ["issue", "task", "after"]}}}
-    if azure_repos:
+    if azure_repos or gitlab:
         data["backlog"] = {"claim_ref": "branch"}
+    if gitlab:
+        data["lanes"] = ["feature", "bug"]  # the engine's lanes without `vuln`
     base_gates = base.get("gates") if isinstance(base.get("gates"), dict) else {}
     for name in [*gates, *(n for n in base_gates if n not in gates)]:
         if name in red:
@@ -216,6 +219,9 @@ def pack_data(d: Detected, *, base: dict, red: frozenset[str] = frozenset(), azu
         data["gate_sets"] = _red_sets(sets, base, red)
     elif sets:
         data["gate_sets"] = sets
+    if gitlab:  # no vuln lane, so neither its probe nor the frozen installs only it runs
+        data.get("gate_sets", {}).pop(LOCKFILES, None)
+        return data
     probe = d.probe if d.probe in gates else None  # the probe gate survived `_checked`
     if vuln := vuln_setup.vuln_block(probe, base, sync=alert_sync):
         data["vuln"] = vuln
@@ -228,9 +234,9 @@ def pack_data(d: Detected, *, base: dict, red: frozenset[str] = frozenset(), azu
 
 
 def render_pack(d: Detected, *, base: dict, red: frozenset[str] = frozenset(), azure_repos: bool = False,
-                alert_sync: bool = False) -> str:
+                gitlab: bool = False, alert_sync: bool = False) -> str:
     """The pack's text: top-level blocks dumped one by one, with whole comment lines between them."""
-    data = pack_data(d, base=base, red=red, azure_repos=azure_repos, alert_sync=alert_sync)
+    data = pack_data(d, base=base, red=red, azure_repos=azure_repos, gitlab=gitlab, alert_sync=alert_sync)
     blocks = [HEADER + _dump({key: data[key] for key in ("version", "engine", "starter", "gates_confirmed")}),
               f"# {PERMISSION_COMMENT}\n" + _dump({"agents": data["agents"]})]
     if "project" in data:
@@ -242,8 +248,15 @@ def render_pack(d: Detected, *, base: dict, red: frozenset[str] = frozenset(), a
                    "`agentflow backlog import` builds it from spec files\n")
     blocks.append(comment + _dump({"work_source": data["work_source"], "dashboard": data["dashboard"]}))
     if "backlog" in data:
-        blocks.append("# Azure Repos is not known to keep refs/agentflow/claims over git, so a hand-written item's claim "
-                      "is a branch\n" + _dump({"backlog": data["backlog"]}))
+        if gitlab:
+            comment = ("# this engine keeps a GitLab claim on a branch, and `agentflow validate` asks for this line "
+                       "(playbook section 21)\n")
+        else:
+            comment = ("# Azure Repos is not known to keep refs/agentflow/claims over git, so a hand-written item's "
+                       "claim is a branch\n")
+        blocks.append(comment + _dump({"backlog": data["backlog"]}))
+    if "lanes" in data:
+        blocks.append(f"# the vuln lane is not available on GitLab\nlanes: [{', '.join(data['lanes'])}]\n")
     if "gates" in data:
         comment = f"# {_GATES_FROM.get(d.gate_source, 'detected')}; each gate replaces the starter's gate of its name\n"
         if red:
@@ -764,16 +777,16 @@ def init(repo: Path, *, starter: str | None, run_baseline: bool, out: TextIO) ->
     if off is not None:
         return refuse(off)
 
-    found = detect.detect(repo, starter)
+    hosts = _origin_hosts(repo)  # first: the host says which CI file `detect` reads
+    azure, gitlab = hosts.forge == "azure_repos", hosts.forge in integrations.GITLAB_KINDS
+    found = detect.detect(repo, starter, gitlab=gitlab)
     base = base_of(found.starter)
-    hosts = _origin_hosts(repo)
-    azure = hosts.forge == "azure_repos"
     notes = [*found.notes, *_checked(found)[3]]
     provisional = pack.state_dir(repo) / "init" / "config.yaml"
     rows: list[BaselineRow] | None = None
     why_not = None
     try:
-        safeio.write_text(provisional, render_pack(found, base=base, azure_repos=azure))
+        safeio.write_text(provisional, render_pack(found, base=base, azure_repos=azure, gitlab=gitlab))
         try:
             cfg, extra = doctor.load_checked(provisional)
         except ConfigError as exc:
@@ -792,11 +805,12 @@ def init(repo: Path, *, starter: str | None, run_baseline: bool, out: TextIO) ->
                     return refuse(f"{exc}; no pack was written")
         red = frozenset(r.gate for r in rows or [] if r.status == "fail")
         sync = vuln_setup.alert_sync(hosts.forge, checks)
-        data = pack_data(found, base=base, red=red, azure_repos=azure, alert_sync=sync)
+        data = pack_data(found, base=base, red=red, azure_repos=azure, gitlab=gitlab, alert_sync=sync)
         try:
             if os.path.islink(folder):
                 return refuse(SYMLINKED)
-            safeio.write_new(target, render_pack(found, base=base, red=red, azure_repos=azure, alert_sync=sync))
+            safeio.write_new(target, render_pack(found, base=base, red=red, azure_repos=azure, gitlab=gitlab,
+                                                 alert_sync=sync))
         except FileExistsError:
             return refuse(ALREADY)
         except safeio.SymlinkRefused:

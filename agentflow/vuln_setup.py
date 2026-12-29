@@ -6,6 +6,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
+from agentflow.integrations import GITLAB_KINDS
+
 if TYPE_CHECKING:
     from agentflow.doctor import Check
 
@@ -53,8 +55,9 @@ def alert_sync(forge: str, checks: Sequence[Check]) -> bool:
 
 def init_note(forge: str, data: dict, base: dict, checks: Sequence[Check]) -> str | None:
     """Why the pack `data` (over `base`) leaves `vuln.sync` off, for `init` to print; None when there is nothing to
-    say: sync is on, the forge is Azure Repos (no vuln lane), or a github.com pack that already has an audit gate."""
-    if forge == "azure_repos" or _vuln(data).get("sync"):
+    say: sync is on, the forge is Azure Repos or GitLab (no vuln lane), or a github.com pack that already has an audit
+    gate."""
+    if forge in ("azure_repos", *GITLAB_KINDS) or _vuln(data).get("sync"):
         return None
     if not (_vuln(data).get("probe") or _vuln(base).get("probe")):
         return ("vuln.sync is off: no audit gate was found, and the vuln lane needs one to prove a patch worked.\n"

@@ -35,6 +35,7 @@ try:
     from agentflow import (
         graph_build,
         graph_git,
+        graph_index_version,
         graph_links,
         graph_refresh,
         graph_store,
@@ -50,6 +51,7 @@ except ImportError:  # run as a script: the repo root goes on sys.path, as in fl
     from agentflow import (
         graph_build,
         graph_git,
+        graph_index_version,
         graph_links,
         graph_refresh,
         graph_store,
@@ -172,7 +174,7 @@ class PassResult:
 
 def _facts(path: Path, store: Path) -> tuple[str, float | None, int, bool]:
     """What the store at `store` says: the commit it indexes ("" when it has none, or is missing or unusable), its
-    `built_at`, how many files the extractors cut or dropped, and whether another engine version built it (its
+    `built_at`, how many files the extractors cut or dropped, and whether another index version built it (its
     cached facts are then not trusted, so it is rebuilt at the same commit). The store is untrusted input; never
     raises."""
     try:
@@ -186,7 +188,7 @@ def _facts(path: Path, store: Path) -> tuple[str, float | None, int, bool]:
             commit if _SHA.fullmatch(commit) else "",
             _float(meta.get("built_at")),
             sum(graph_store.dropped(conn).values()),
-            meta.get("engine") != pack.ENGINE_VERSION,
+            meta.get("index") != graph_index_version.index_version(),
         )
     except Exception:
         return "", None, 0, False

@@ -3,6 +3,7 @@ checks in `.github/scripts/policy_checks.py`. They enforce CLAUDE.md's hard rule
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -175,20 +176,33 @@ def test_private_term_blocks_a_pr_body_and_a_file_edit(tmp_path):
                     CLAUDE_PROJECT_DIR=str(repo)).returncode == 0
 
 
-def test_pr_create_needs_the_bump(tmp_path):
+def test_pr_create_needs_the_changelog_file(tmp_path):
+    if shutil.which("uv") is None:
+        pytest.skip("uv is not installed")
     repo = _repo(tmp_path)
 
     def git(*args):
         subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
 
-    (repo / "pyproject.toml").write_text('[project]\nversion = "3.1"\n')
-    git("add", ".")
-    git("commit", "-qm", "base")
+    def write(path, text):
+        target = repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-qm", path)
+
+    write("pyproject.toml", '[project]\nversion = "3.1"\n')
     git("update-ref", "refs/remotes/origin/main", "HEAD")
-    assert "Bump the version" in bash_guard.check_pr_version([], str(repo))
-    (repo / "pyproject.toml").write_text('[project]\nversion = "3.2"\n')
-    git("commit", "-qam", "bump")
-    assert bash_guard.check_pr_version([], str(repo)) is None
+    write("agentflow/new.py", "x = 1\n")
+    assert bash_guard.check_pr_changelog([], str(repo)) is None  # the base has no changelog.d/README.md yet
+    write("changelog.d/README.md", "how\n")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    write("agentflow/new.py", "x = 2\n")
+    assert "add changelog.d/<name>.md" in bash_guard.check_pr_changelog([], str(repo))
+    write("changelog.d/new.md", "### Fixed\n- x\n")
+    assert bash_guard.check_pr_changelog(["--base", "main"], str(repo / "agentflow")) is None
+    write("pyproject.toml", '[project]\nversion = "3.2"\n')
+    assert "version changed from 3.1 to 3.2" in bash_guard.check_pr_changelog([], str(repo))
 
 
 # ---- after_edit ----
@@ -214,12 +228,6 @@ def test_security_reminder_comes_once_per_session(tmp_path):
 
 
 # ---- policy_checks ----
-
-def test_version_must_rise_and_changelog_change():
-    base, head = 'version = "3.9"', 'version = "3.10"'
-    assert policy.check_version_bumped(base, head, {"CHANGELOG.md"}) == []
-    assert len(policy.check_version_bumped(base, base, set())) == 2
-
 
 def test_pack_schema_version_is_left_alone():
     assert policy.check_pack_schema_version("version: 2\n", "version: 2\n") == []

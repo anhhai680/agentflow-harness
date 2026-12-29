@@ -1,0 +1,11 @@
+include:
+  - local: ci/included.yml
+
+default:
+  before_script:
+    - touch ran-before
+
+unit:
+  script:
+    - touch ran-job
+    - python3 -m unittest -q

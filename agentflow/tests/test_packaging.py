@@ -4,6 +4,7 @@ file and no tests, and the installed script runs from outside this checkout."""
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import tomllib
@@ -81,10 +82,12 @@ def test_pyproject_version_is_the_engine_version():
     assert tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"] == pack.ENGINE_VERSION
 
 
-def test_changelog_has_an_entry_for_the_current_version():
+def test_no_changelog_section_is_above_the_current_version():
+    """`main` carries the next, unreleased version, and a release writes that version's section."""
     text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     assert "## [Unreleased]" in text
-    assert f"## [{pack.ENGINE_VERSION}]" in text
+    dated = [tuple(map(int, v.split("."))) for v in re.findall(r"^## \[([0-9.]+)\]", text, re.M)]
+    assert dated and max(dated) <= tuple(map(int, pack.ENGINE_VERSION.split(".")))
 
 
 def test_wheel_holds_every_engine_file_and_no_tests(tmp_path):

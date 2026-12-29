@@ -15,7 +15,7 @@ import yaml
 from conftest import PYTHON_CONFIG
 from test_graph_build import build, commit, make_repo, need_grammars, read, rows, spy_on_parser, stdlib_only
 
-from agentflow import graph_build, graph_select, graph_store, pack
+from agentflow import graph_build, graph_index_version, graph_select, graph_store, pack
 from agentflow.config import GraphPolicy, load_config
 from agentflow.graph_model import is_coarse
 
@@ -214,7 +214,7 @@ def test_a_k1_store_upgrades_without_parsing_old_languages(tmp_path, cfg, monkey
     repo = make_repo(tmp_path, K1_REPO)
     real = graph_select.language
     with pytest.MonkeyPatch.context() as k1:  # an engine older than any release, with K1's language table
-        k1.setattr(pack, "ENGINE_VERSION", "3.19-k1-sentinel")
+        k1.setattr(graph_index_version, "index_version", lambda: "k1-sentinel")
         k1.setattr(graph_select, "language", lambda path: None if path.endswith(".go") else real(path))
         first = build(repo, cfg, download=False)
     assert "go" not in first.languages and first.languages["typescript"] == "exact"
@@ -282,3 +282,10 @@ def test_a_dtd_manifest_gives_a_note_and_no_node(tmp_path, cfg):
     assert [n.kind for n in read(repo, graph_store.nodes_at, "pom.xml")] == ["file"]
     assert "pom.xml: xml declares a DTD" in result.notes
     assert rows(repo)["pom.xml"].state == "indexed"
+
+
+def test_a_new_engine_version_alone_rebuilds_nothing(tmp_path, cfg, monkeypatch):
+    repo = make_repo(tmp_path, {"a.py": b"A = 1\n"})
+    build(repo, cfg, download=False)
+    monkeypatch.setattr(pack, "ENGINE_VERSION", "99.0")
+    assert not build(repo, cfg, download=False).full
