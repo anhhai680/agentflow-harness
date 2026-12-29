@@ -12,7 +12,7 @@ from agentflow.flow import main
 from agentflow.hitl import approve
 from agentflow.module_queue import feature_runs
 from agentflow.pipeline import RunOptions, advance, start
-from agentflow.run_control import ControlError, archive, mark_done, pause, retry
+from agentflow.run_control import ControlError, archive, cancel, mark_done, pause, retry
 from agentflow.state import Run
 
 DONE = {"status": "done", "summary": "did it"}
@@ -310,6 +310,15 @@ def test_the_cli_archives_a_finished_run(pipe):
     assert main(["archive", run.id, "--by", "tester"]) == 0
     assert [e["by"] for e in pipe.events(Run.load(pipe.root, run.id), "run_archived")] == ["tester"]
     assert main(["archive", run.id]) == 1  # refused, and said so, rather than a traceback
+
+
+def test_the_cli_archives_the_cancelled_run_by_its_card_title_beside_a_rerun(pipe):
+    cancelled = begin(pipe)
+    cancel(cancelled, by="me")
+    rerun = begin(pipe)  # the same module, so both cards are titled `demo`
+    assert main(["archive", "demo", "--by", "tester"]) == 0
+    assert [e["by"] for e in pipe.events(Run.load(pipe.root, cancelled.id), "run_archived")] == ["tester"]
+    assert pipe.events(Run.load(pipe.root, rerun.id), "run_archived") == []
 
 
 def test_continuing_past_to_define_starts_the_module(pipe):

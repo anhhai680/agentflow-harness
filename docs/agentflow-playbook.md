@@ -529,7 +529,7 @@ Every run keeps a git worktree under the state dir's `worktrees/<run>`, with a f
 
 - **The run's own merge.** A run that merges its own PR (`ci.auto_merge`, above) is checked at the end of the same turn, from its own log, with no `gh` call.
 - **The sweep.** A PR you merge by hand is found by a sweep that the dashboard's refresh and each `agentflow queue` tick run. It looks at this repository's `done` runs that still have a tree, at most five GitHub reads per pass (`SWEEP_GH_MAX`), and it looks again at a kept tree no sooner than 10 minutes later. Two passes never overlap: the second returns at once (`runs/worktree_cleanup.lock`). It keeps reading a PR that was closed without merging, so one you reopen and merge is still cleaned up.
-- **`archive`.** `agentflow archive <run>` (or the dashboard's archive action) of a `done` run runs the check last, with no throttle.
+- **`archive`.** `agentflow archive <run>` of a `done` run runs the check last, with no throttle. (The Board's **Archive** button is on cancelled cards only.)
 
 **The checks.** In order, and the first one that fails keeps the tree: no runner is live on the run; the run's recorded worktree path is the one the engine would build now (the main checkout is never one); the PR is merged (an open or closed PR keeps it, as does a `gh` failure); the tree has no uncommitted or untracked file (ignored files don't count); and its `HEAD` is the PR's head or an ancestor of it, so nothing is unpushed. A tree that passes is removed with `git worktree remove` and checked to be gone. A directory that is already gone is just pruned and recorded.
 
@@ -655,6 +655,10 @@ agentflow reject <run> <phase|step-key> --note "…"     # a stop inside a plan 
 agentflow retry <run> <step-key> [--reason "…"]     # a fresh session; --reason is recorded on the `step_retry` event for the run's lessons
                                                     #   on a step of a phase that is already approved, the phase is walked again once
 agentflow pause | resume | cancel <run>
+agentflow archive <run>                             # file a finished run away (it can't be undone): its card moves to Done.
+                                                    #   Here <run> may also be the card's title; when several runs share
+                                                    #   it, the only one that can still be archived is taken, else they are
+                                                    #   listed and none is. The Board has Archive on a cancelled card
 agentflow resume <run> --mark-done                  # a ready run: skip to ship, open the draft PR
 agentflow dashboard                                 # token is in the URL fragment; keep it private. With a workspace set it
                                                     #   runs from any directory and serves every repository (section 17)

@@ -199,7 +199,7 @@ from agentflow.inbox_view import inbox_view
 from agentflow.plan_view import run_plan
 from agentflow.repo_context import CountCache, RepoContext, usable
 from agentflow.repo_set import Skipped
-from agentflow.run_control import ControlError, cancel, mark_done, pause, resume, retry, spawn_resume
+from agentflow.run_control import ControlError, archive, cancel, mark_done, pause, resume, retry, spawn_resume
 from agentflow.run_files import list_files, read_file
 from agentflow.scorecard import scorecard_view
 from agentflow.sessions import run_sessions
@@ -451,7 +451,7 @@ def _retry(run: Run, body: dict) -> tuple[dict, bool]:
 
 ACTIONS: dict[str, Callable[[Run, dict], tuple[dict, bool]]] = {
     "reject": _reject, "answer": _answer, "pause": _pause,
-    "resume": _resume, "done": _done, "cancel": _cancel, "retry": _retry,
+    "resume": _resume, "done": _done, "cancel": _cancel, "retry": _retry, "archive": lambda run, body: (archive(run, BY) or {}, False),
 }
 CONFLICTS = (hitl.NotWaiting, ControlError, EventError)
 

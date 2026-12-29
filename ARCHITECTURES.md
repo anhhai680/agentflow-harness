@@ -371,6 +371,7 @@ A command's argparse declaration lives in the module that holds its handler, as 
 | | `state.py` | `Run`: the only writer, which reduces events into `state.json`. |
 | | `hitl.py` | `result.json` schema, inbox items, notifications, `answer` / `approve` / `reject`. |
 | | `run_control.py` | `pause`, `resume`, `cancel`, `retry`, `archive`, `attach`. `archive` of a `done` run runs the worktree cleanup check last; `attach` refuses a run whose worktree was removed. |
+| | `archive_lookup.py` | Which run `agentflow archive <text>` means: an exact id, else a card's title, else a part of one id. It never guesses between two runs. |
 | | `worktree_cleanup.py` | Pure rules of the worktree cleanup: `verdict` (the first keeping check wins), `due` (a kept tree is looked at again after 10 minutes), `known_merge` and the reason names. Reads no file, clock or `gh`. |
 | | `worktree_cleanup_run.py` | The actor: `clean` is the one check (lock, recorded path, merge state, clean tree, everything pushed), then `gitops.remove_worktree`; one `worktree_removed` or `worktree_kept` event each time, never an exception. Its three triggers are `after_turn` (the run's own merge), `sweep` (dashboard refresh and each queue tick, under `runs/worktree_cleanup.lock`, at most `SWEEP_GH_MAX` `gh` reads a pass) and `archive`. |
 | | `issue_status.py` | Marks the source issue and links the PR, through the tracker (`tracker.for_repo`). A tracker error never fails a run. |

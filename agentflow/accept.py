@@ -155,8 +155,8 @@ def offer(run: Run, cfg: Config) -> Found | None:
 
 def refuse_unaccepted(run: Run, cfg: Config, action: str) -> None:
     """Raise `Refused` with the command to run when `run` holds commits no one has accepted, for a surface that cannot
-    ask (the dashboard). `action` is the dashboard's name for it; `pause` and `cancel` continue nothing."""
-    if action in ("pause", "cancel") or not holds_any(run) or lock_state(run.dir) != "idle":
+    ask (the dashboard). `action` is the dashboard's name for it; `pause`, `cancel` and `archive` continue nothing."""
+    if action in ("pause", "cancel", "archive") or not holds_any(run) or lock_state(run.dir) != "idle":
         return
     found = find(run, cfg)
     if found is None:

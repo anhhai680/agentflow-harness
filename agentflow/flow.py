@@ -441,11 +441,11 @@ def _cancel_skipped(run) -> list[dict]:
 
 
 def cmd_archive(args: argparse.Namespace) -> int:
+    from agentflow import archive_lookup
     from agentflow.run_control import archive
-    from agentflow.state import find_run
 
     try:
-        run = find_run(_find_repo(), args.run)
+        run = archive_lookup.find(_find_repo(), args.run)
         archive(run, _by(args))
     except _human_errors() as exc:
         print(f"error: {exc}")
@@ -651,7 +651,7 @@ def build_parser() -> argparse.ArgumentParser:
     can.set_defaults(func=cmd_cancel)
 
     arc = sub.add_parser("archive", help="file a finished run away as old data: its card moves to Done")
-    arc.add_argument("run")
+    arc.add_argument("run", help="its id, its Board card's title or a part of one run's id")
     arc.add_argument("--by", help="who is archiving (default: the current user)")
     arc.set_defaults(func=cmd_archive)
 
