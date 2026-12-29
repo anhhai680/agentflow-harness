@@ -5,7 +5,7 @@ Blocks (exit 2, stderr goes to Claude):
 - `git commit` whose message lacks a `Co-Authored-By:` trailer or carries `Constraints-Approved-By`
   (only a human adds that one), or when `ruff` fails; `git push` when `ruff` fails.
 - A force push (`-f`, `--force*`, a `+refspec`) and `git reset --hard`, in any form the deny rules miss.
-- `gh pr create` before the version bump is committed (HEAD's version must be above the base's).
+- `gh pr create` when HEAD edits the version or `CHANGELOG.md`, or changes `agentflow/` with no `changelog.d/` file.
 - `gitleaks` without `--redact`.
 - `git worktree add` into a folder of this repository that git doesn't ignore.
 - `agentflow run feature --issue N` with no `--module` (it can't find its plan or write backlog.yml).
@@ -90,33 +90,30 @@ def is_force_push(args):
     return False
 
 
-def version_tuple(text):
-    m = re.search(r'^version\s*=\s*"([0-9.]+)"', text or "", re.M)
-    return tuple(int(p) for p in m.group(1).split(".")) if m else None
-
-
-def check_pr_version(args, repo):
-    """`gh pr create` only after the bump: HEAD's version is above the base branch's, and both files agree."""
+def check_pr_changelog(args, cwd):
+    """`gh pr create` only when HEAD passes CI's `changelog.d/` checks against its base (changelog.d/README.md).
+    It runs `policy_checks.py` itself, so the two can't disagree, on the Python the `changelog` gate uses (the hook's
+    own may be too old for `tomllib`). Fails open when the script can't run."""
     base = "main"
     for i, a in enumerate(args):
         if a in ("--base", "-B") and i + 1 < len(args):
             base = args[i + 1]
         elif a.startswith("--base="):
             base = a.split("=", 1)[1]
-    head = version_tuple(hooklib.git(["show", "HEAD:pyproject.toml"], repo))
-    base_v = version_tuple(hooklib.git(["show", f"origin/{base}:pyproject.toml"], repo))
-    pack = hooklib.git(["show", "HEAD:agentflow/pack.py"], repo) or ""
-    if head is None or base_v is None:
+    top = hooklib.git(["rev-parse", "--show-toplevel"], cwd)
+    if not top:
         return None
-    shown = ".".join(map(str, head))
-    if head <= base_v:
-        return (f"Bump the version before creating the PR: HEAD has {shown}, origin/{base} has "
-                f"{'.'.join(map(str, base_v))}. Raise it in pyproject.toml and agentflow/pack.py, rename "
-                "## [Unreleased] in CHANGELOG.md, and commit (CLAUDE.md, Changelog and versions).")
-    m = re.search(r'^ENGINE_VERSION\s*=\s*"([0-9.]+)"', pack, re.M)
-    if m and m.group(1) != shown:
-        return f"pyproject.toml says {shown} but agentflow/pack.py's ENGINE_VERSION says {m.group(1)}: make them equal."
-    return None
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".github", "scripts",
+                          "policy_checks.py")
+    try:
+        out = subprocess.run(["uv", "run", "--no-project", "--python", "3.12", "python", script,
+                              "--base", f"origin/{base}", "--versions"], cwd=top.strip(),
+                             capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 1 or "FAIL:" not in out.stdout:
+        return None
+    return f"Fix this before creating the PR, CI will refuse it (changelog.d/README.md):\n{out.stdout.strip()}"
 
 
 def worktree_target(args):
@@ -259,7 +256,7 @@ def check_command(tokens, cwd, terms):
         if (tokens[1], tokens[2]) in PUBLISHING_GH and hooklib.find_private_term(" ".join(tokens), terms):
             return "This text names a private term from your private-names file: use a placeholder (contoso, Fabrikam)."
         if (tokens[1], tokens[2]) == ("pr", "create"):
-            return check_pr_version(tokens[3:], cwd)
+            return check_pr_changelog(tokens[3:], cwd)
     elif prog.startswith("gitleaks") and len(tokens) > 1 and tokens[1] not in ("version", "help", "--help", "-h"):
         if not any(a.startswith("--redact") for a in tokens):
             return "Run gitleaks with --redact, so a matched secret never lands in the transcript; report the location, never the value."

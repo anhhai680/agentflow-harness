@@ -427,6 +427,7 @@ A command's argparse declaration lives in the module that holds its handler, as 
 | | `graph_store.py` | The SQLite store (`<state dir>/graph/graph.sqlite`), built as a copy and swapped in by rename: tables, FTS5 search, `neighbours`, and for the links the bounded `offer`, `ask`, `link_digest` and `importers` reads. Every value is a bound parameter. |
 | | `graph_git.py` | The reads from git: a commit's tree, the difference of two commits and blobs by id, hardened and never touching a remote or a working tree. |
 | | `graph_build.py` | `build`: the delta over the last snapshot (change list, `.gitignore`, facts, resolution), parsing only changed blobs, under `build.lock`. |
+| | `graph_index_version.py` | The index's own version: a hash of the modules that build it. A store under another hash is judged again. A module a hashed one imports directly is listed as hashed or unrelated, and a test checks it. |
 | | `graph_report.py` | Pure: the text and JSON views of `agentflow graph build`, `status`, `query`, `show`, `why`, `impact`, `flow` (the ASCII outline) and `card`, and the relink and links lines of `build --all` and `status --all`. Answer and `model`-trust text is printed only inside a marked data block, and a model-written id or option outside it through a safe-label rule. |
 | | `graph_backlog.py` | Pure: `backlog.yml` and `.agentflow/lessons.md` (blobs at the indexed commit) into `item` and `lesson` nodes, `depends_on`, `specifies` and `implements` edges. `human` trust; parsed in the engine process. |
 | | `graph_runs.py` | Pure: one terminal run's events into `run`, `answer` (`human` or `model`) and `pr` nodes and their edges, plus the size-capped, no-symlink readers of a run's `state.json` and log. |
@@ -863,10 +864,10 @@ uvx ruff@0.17.4 check .
 | touch any engine file | keep project names out (`test_portability.py`) |
 | add or change a config key | add a Settings field or a `Locked` entry (`config_keys.py`; a `git` one is also in `_PROTECTED_KEYS`), the `validate` checks, a `test_config_edit.py` case and a playbook §14 line, all in the same change; the spec's "Settings page" section decides the field first (CLAUDE.md, "Invariants") |
 | drop or reword text in `agentflow/prompts/*.md` | add a `Retired` entry to `pack_fix.py` |
-| change user-visible behaviour | add a line under `## [Unreleased]` in `CHANGELOG.md` |
+| change `agentflow/` outside its tests, or user-visible behaviour | add a `changelog.d/<name>.md` file (`changelog.d/README.md`); never edit the version or `CHANGELOG.md` |
 | change guards, agents, config_trust, safeio, workspace, pack, layers, detect, init, pack_fix or brief | plan and review it with the `security-and-hardening` skill and the `security-auditor` agent |
 | refactor anything `explain` touches | leave `tests/fixtures/explain/*.txt` byte-identical |
-| release | bump `pyproject.toml` and `pack.ENGINE_VERSION` together, and rename `[Unreleased]` |
+| release | run `.github/scripts/release.py`, merge its PR with a merge commit and tag its first commit |
 
 ### Where to start reading the code
 

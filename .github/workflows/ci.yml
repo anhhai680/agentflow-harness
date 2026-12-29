@@ -24,7 +24,7 @@ jobs:
       - name: ruff check
         run: uvx ruff@0.17.4 check .
 
-  # CLAUDE.md's hard rules that compare the PR with its base branch: the version bump, the golden files,
+  # CLAUDE.md's hard rules that compare the PR with its base branch: the changelog.d rules, the golden files,
   # feature ids, the file-size limit for edits that skip the check-loc hook, and more (see the script).
   policy:
     if: github.event_name == 'pull_request'
@@ -105,4 +105,6 @@ jobs:
           agentflow/tests/test_windows_e2e.py
           agentflow/tests/test_output_encoding.py
           agentflow/tests/test_policy_checks.py
+          agentflow/tests/test_changelog_files.py agentflow/tests/test_release.py
+          agentflow/tests/test_graph_index_version.py
           --import-mode=prepend -q -rs

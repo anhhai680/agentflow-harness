@@ -33,9 +33,10 @@ uv run --no-project --with pyyaml --with pytest pytest agentflow/tests --import-
 uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_pack.py --import-mode=prepend -q         # one file
 uv run --no-project --with pyyaml --with pytest pytest "agentflow/tests/test_pack.py::test_name" --import-mode=prepend -q
 
-# The pack's gates: `portability`, `policy` and `lint` gate build and verify; `verify` also runs the affected tests and takes CI's `test` job as the full suite (`verify.evidence: ci`)
+# The pack's gates: `portability`, `policy` and `lint` gate build and verify; `verify` also checks the changelog file (`changelog`), runs the affected tests and takes CI's `test` job as the full suite (`verify.evidence: ci`)
 uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q
 python3 .github/scripts/policy_checks.py --base origin/main --worktree   # the `policy` gate (Python 3.12+)
+python3 .github/scripts/policy_checks.py --base origin/main --worktree --changelog   # the `changelog` gate
 
 uvx ruff@0.17.4 check .                        # lint; CI runs this exact command (rules in pyproject.toml); keep the pin equal to .github/workflows/ci.yml and the pack's `lint` gate
 uv tool install --reinstall --from . agentflow # install or refresh the packaged tool from this checkout
@@ -62,14 +63,11 @@ The full suite takes 25–60 minutes, so it runs in CI only: never run it locall
 
 ## Changelog and versions
 
-`CHANGELOG.md` ([Keep a Changelog](https://keepachangelog.com)) records every user-visible change: one line under `## [Unreleased]` (`Added`, `Changed`, `Fixed` or `Removed`).
+`CHANGELOG.md` ([Keep a Changelog](https://keepachangelog.com)) records every user-visible change. A release writes it; a PR never edits it. `changelog.d/README.md` holds the file format and the release steps.
 
-**Every new PR bumps the version**, whatever it changes (docs and tests too). Before the PR's last commit, commit this on the PR's branch:
-1. Raise the version in both `pyproject.toml` (`[project] version`) and `agentflow/pack.py` (`ENGINE_VERSION`) to the same number. Default: the next minor (`3.1` → `3.2`). Bump the major only for a change that breaks existing packs, and then widen `engine: ">=3,<4"` in `.agentflow/config.yaml` and the fixture packs in the same change.
-2. Rename `## [Unreleased]` to `## [<new version>] - YYYY-MM-DD` and add a fresh, empty `## [Unreleased]` above it.
-3. Run `test_packaging.py` (it checks both versions match and the changelog has the entry).
+**A PR that changes `agentflow/` outside its tests adds `changelog.d/<name>.md`** (lowercase letters, digits and hyphens), with bullets under `### Added`, `### Changed`, `### Fixed` or `### Removed`. Any other PR with a user-visible change adds one too.
 
-Don't create a PR until the bump is committed. Never reuse a version already on `main`: if `main` moved on after you bumped, bump again past it. The pack's `version:` key in `.agentflow/config.yaml` is the pack schema version, so leave it alone.
+**Never edit the version** (`[project] version` in `pyproject.toml`, `ENGINE_VERSION` in `agentflow/pack.py`). `main` carries the next, unreleased number, and the maintainer moves it with `.github/scripts/release.py`. The one exception is a change that breaks existing packs: set both to the next major `.0`, unless `main` already carries an unreleased one, and widen `engine: ">=3,<4"` in `.agentflow/config.yaml` and the fixture packs in the same change. The pack's `version:` key in `.agentflow/config.yaml` is the pack schema version, so leave it alone.
 
 A change that drops or rewords text in an engine prompt (`agentflow/prompts/*.md`) also adds a `Retired` entry to `agentflow/pack_fix.py`, so `validate --fix` can repair packs whose overrides carry the old text (`docs/specs/agentflow-validate-fix-proposal.md`).
 

@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from conftest import PYTHON_CONFIG, run_git
 
-from agentflow import graph_git, graph_parse, graph_select, graph_store, pack
+from agentflow import graph_git, graph_index_version, graph_parse, graph_select, graph_store, pack
 from agentflow.config import GraphPolicy, load_config
 from agentflow.graph_build import TIMED_OUT, BuildError, build, doc_roots
 from agentflow.graph_ignore import MAX_FILE_BYTES as IGNORE_MAX_BYTES
@@ -448,13 +448,13 @@ def test_a_failed_blob_read_is_a_build_error_never_a_verdict(repo_a, cfg, tmp_pa
     assert full_graph_of(repo_a, cfg, monkeypatch, tmp_path / "elsewhere") == delta
 
 
-def test_a_new_engine_judges_every_path_again(repo_a, cfg, monkeypatch):
+def test_a_new_index_version_judges_every_path_again(repo_a, cfg, monkeypatch):
     first = build(repo_a, cfg, download=False)
-    monkeypatch.setattr(pack, "ENGINE_VERSION", "99.0")
+    monkeypatch.setattr(graph_index_version, "index_version", lambda: "99.0")
     seen = spy_on_parser(monkeypatch)
     upgraded = build(repo_a, cfg, download=False)
     assert upgraded.full and upgraded.previous == first.commit and seen == [] and upgraded.cached == 6
-    assert json.loads(read(repo_a, graph_store.meta)["settings"])["engine"] == "99.0"
+    assert json.loads(read(repo_a, graph_store.meta)["settings"])["index"] == "99.0"
 
 
 def test_an_engine_upgrade_resolves_again_and_parses_nothing(tmp_path, cfg, monkeypatch):
@@ -466,7 +466,7 @@ def test_an_engine_upgrade_resolves_again_and_parses_nothing(tmp_path, cfg, monk
     conn.commit()
     conn.close()
     assert not [r for r in read(repo, graph_store.dump)["wants"] if r[0].startswith("pkg:npm/")]
-    monkeypatch.setattr(pack, "ENGINE_VERSION", "9.9")
+    monkeypatch.setattr(graph_index_version, "index_version", lambda: "9.9")
     seen = spy_on_parser(monkeypatch)
     upgraded = build(repo, cfg, download=False)
     assert upgraded.full and seen == []
@@ -949,7 +949,7 @@ def test_the_upgrade_parses_only_the_contract_files(tmp_path, cfg, monkeypatch):
     monkeypatch.setattr(graph_select, "language", lambda p: None if p.endswith((".proto", ".yaml")) else real(p))
     build(repo, cfg, download=False)  # as an engine before K3b saw them: no language
     monkeypatch.setattr(graph_select, "language", real)
-    monkeypatch.setattr(pack, "ENGINE_VERSION", "99.0")
+    monkeypatch.setattr(graph_index_version, "index_version", lambda: "99.0")
     seen = spy_on_parser(monkeypatch)
     upgraded = build(repo, cfg, download=False)
     assert sorted(seen) == [("openapi.yaml", "openapi"), ("proto/x/v1/x.proto", "proto")] and upgraded.cached == 1
@@ -1145,16 +1145,16 @@ def test_the_upgrade_reparses_the_seven_languages_only(tmp_path, cfg, monkeypatc
     route = f"{rid}:route:openapi.yaml#http:GET:/v1/a/:"
     callers = {(f"{rid}:file:{p}#", route, "references") for p in ("a.py", "web/a.ts")}
     assert callers <= {tuple(e[:3]) for e in read(repo, graph_store.dump)["edges"]}  # what a full build gives
-    # as the engine before K3c left it: its extractor versions, its engine (in `meta.engine` and in `meta.settings`),
+    # as the engine before K3c left it: its extractor versions, its index version (in `meta.index` and in `meta.settings`),
     # no HTTP key of K3c's and no call edge
     conn = sqlite3.connect(store_of(repo))
     for lang, old in BEFORE_K3C.items():
         for table in ("files", "facts"):
             conn.execute(f"UPDATE {table} SET version = ? || substr(version, instr(version || '+', '+')) WHERE lang = ?",
                          (old, lang))
-    conn.execute("UPDATE meta SET value = '0.0' WHERE key = 'engine'")
+    conn.execute("UPDATE meta SET value = '0.0' WHERE key = 'index'")
     settings = json.loads(conn.execute("SELECT value FROM meta WHERE key = 'settings'").fetchone()[0])
-    conn.execute("UPDATE meta SET value = ? WHERE key = 'settings'", (json.dumps({**settings, "engine": "0.0"}, sort_keys=True),))
+    conn.execute("UPDATE meta SET value = ? WHERE key = 'settings'", (json.dumps({**settings, "index": "0.0"}, sort_keys=True),))
     for table in ("provides", "wants"):
         conn.execute(f"DELETE FROM {table} WHERE key LIKE 'httpseg:%' OR key LIKE 'call:%'")
     conn.execute("DELETE FROM edges WHERE dst LIKE ? AND kind = 'references'", (f"{rid}:route:%",))

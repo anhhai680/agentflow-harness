@@ -91,13 +91,15 @@ gates:                          # names to commands
     timeout_min: 90
   portability:  {run: "uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py agentflow/tests/test_feature_map.py --import-mode=prepend -q", agent_check: true}
   # CI's `policy` job and ruff, before the push: the runner's commits don't go through the Bash hook. `--worktree` sees
-  # uncommitted files and leaves out the version check, which only the branch's last commit can pass.
+  # uncommitted files and leaves out the changelog-file check, which only the branch's last commit must pass.
   policy:       {run: "uv run --no-project --python 3.12 python .github/scripts/policy_checks.py --base origin/main --worktree"}
   lint:         {run: "uvx ruff@0.17.4 check .", agent_check: true}   # CI's command; keep the pin equal to ci.yml
+  # a change to `agentflow/` needs its `changelog.d/` file (changelog.d/README.md); in `verify` only
+  changelog:    {run: "uv run --no-project --python 3.12 python .github/scripts/policy_checks.py --base origin/main --worktree --changelog"}
 gate_sets:
   setup:  [portability]         # the environment, before an agent needs it
   build:  [portability, policy, lint]
-  verify: [portability, policy, lint, engine_tests]   # every `build` gate, so bug fixes and late fixes meet them too
+  verify: [portability, policy, lint, changelog, engine_tests]   # every `build` gate, so late fixes meet them too
 
 preflight:
   enabled: true                 # the `setup` gates, before the first agent call
