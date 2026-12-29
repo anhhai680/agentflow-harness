@@ -329,8 +329,8 @@ The session rules above apply: one question per message, one plan, no commits, n
 | What | How | Note |
 |---|---|---|
 | How it's installed | `ls -l "$(command -v agentflow)"` and `uv tool list` | a link into `.../uv/tools/agentflow/` is the `uv` tool; a link to `<harness>/bin/agentflow` is the symlink install |
-| Installed version | `uv tool list` (`agentflow vX.Y`) | compare with `version` in `<harness>/pyproject.toml` |
-| Is the installed copy stale? | see the `diff` below | no output means it matches the checkout |
+| Installed version | `uv tool list` (`agentflow vX.Y`) | for the report only: two installs between releases can show the same version, so it never proves one is current |
+| Is the installed copy stale? | see the `diff` below | the only test: no output means it matches the checkout |
 | The checkout's state | `git -C <harness> status --short`, `git -C <harness> branch --show-current` | |
 | Is the checkout behind? | `git -C <harness> fetch origin`, then `git -C <harness> rev-list --count HEAD..origin/main` and `git -C <harness> log --oneline HEAD..origin/main` | `fetch` only reads. The log is the release notes: show it to the user |
 | Runs in flight | `agentflow status` from each repository you'll check | a live run sees engine changes between its phases (playbook §14, "Pack reference"), so prefer to update when nothing is running |

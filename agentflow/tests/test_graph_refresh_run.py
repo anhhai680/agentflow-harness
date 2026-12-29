@@ -14,6 +14,7 @@ import yaml
 from conftest import run_git, user_config_file
 from test_graph_workspace import WORKSPACE, git_repo, pack_text
 
+from agentflow import graph_index_version
 from agentflow import graph_build, graph_git, graph_refresh, graph_store, graph_workspace, pack
 from agentflow import graph_refresh_run as refresh
 from agentflow.graph_refresh import BUSY_NOTE
@@ -101,7 +102,7 @@ def test_a_store_from_an_older_engine_is_rebuilt_at_an_unmoved_commit(repos):
     refresh.run_pass()
     store = graph_store.path_for(pack.state_dir(repos.lib))
     with sqlite3.connect(store) as conn:
-        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('engine', '0.0.1')")
+        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('index', '0.0.1')")
     conn.close()
 
     result = refresh.run_pass()
@@ -110,7 +111,7 @@ def test_a_store_from_an_older_engine_is_rebuilt_at_an_unmoved_commit(repos):
     assert result.built == tuple(repos.ids(repos.lib))
     assert rows()[member_id(repos.lib)].state == "built"
     with sqlite3.connect(store) as conn:
-        assert dict(conn.execute("SELECT key, value FROM meta"))["engine"] == pack.ENGINE_VERSION
+        assert dict(conn.execute("SELECT key, value FROM meta"))["index"] == graph_index_version.index_version()
     conn.close()
 
 

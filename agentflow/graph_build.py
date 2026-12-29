@@ -11,7 +11,7 @@ The steps, in order:
 1. **The change list.** `git diff-tree` between the stored commit and the new one. When git cannot diff them (the old
    commit was rewritten and pruned), the new tree is compared with the stored rows by blob id and mode. A first
    build, a `full` one (a repair from a new schema, keeping nothing) and one whose settings (`graph.exclude`,
-   `graph.max_file_kb`, the doc roots, the repository id, the engine version, whose selection and resolution rules
+   `graph.max_file_kb`, the doc roots, the repository id, the index version (`graph_index_version`), whose selection and resolution rules
    may differ) differ from the last build's take every listed path.
 2. **`.gitignore`.** When a commit changes any ignore file, the tree's ignore files are taken shallowest first, and
    one in a folder the shallower files ignore (`generated/.gitignore` under a `generated/` pattern) is never read, as
@@ -44,7 +44,7 @@ does not change. A full disk or a failed `COMMIT` (`sqlite3.OperationalError`, `
 
 **When the parser starts, and what is extracted again.** Each `files` row records the extractor version its facts
 came from (`""` when no extractor gave a verdict: `no_grammar`, `parser_unavailable`), and `meta.languages` records
-the versions the last build's parser offered (trusted only for the same engine version and where its extractor part
+the versions the last build's parser offered (trusted only for the same index version and where its extractor part
 equals `EXTRACTOR_VERSIONS`, or where it is `COARSE_VERSION`). Every worker offers each source language either exactly
 (`<extractor>+<grammar>`) or coarsely (`COARSE_VERSION`, read by line pattern). The parser starts when a changed blob
 has no cached facts under those versions, or when a *parse candidate* (an indexed row, or an unparsed one the parser
@@ -85,8 +85,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agentflow import (detect, graph_backlog, graph_git, graph_parse, graph_runs, graph_store, layers, lessons, pack,
-                       platform_compat, safeio)
+from agentflow import (detect, graph_backlog, graph_git, graph_index_version, graph_parse, graph_runs, graph_store,
+                       layers, lessons, pack, platform_compat, safeio)
 from agentflow.graph_git import Entry
 from agentflow.graph_ignore import MAX_FILE_BYTES as IGNORE_MAX_BYTES
 from agentflow.graph_ignore import OVER_CAP, Ignore
@@ -354,7 +354,8 @@ class _Build:
         self.exclude = Ignore({"": "\n".join(given.exclude)})
         self.settings = json.dumps({"exclude": list(given.exclude), "max_file_kb": given.max_file_kb,
                                     "doc_roots": list(self.doc_roots), "repo_id": self.repo_id,
-                                    "backlog": self.backlog_path, "engine": pack.ENGINE_VERSION}, sort_keys=True)
+                                    "backlog": self.backlog_path,
+                                    "index": graph_index_version.index_version()}, sort_keys=True)
         self.meta = graph_store.meta(conn)
         self.rows = graph_store.files(conn)  # as the last snapshot left them
         self.changed: dict[str, Entry | None] = {}  # None: deleted
@@ -386,6 +387,7 @@ class _Build:
         self._context_files()
         self._runs()
         graph_store.set_meta(self.conn, commit=self.commit, built_at=f"{time.time():.0f}", engine=pack.ENGINE_VERSION,
+                             index=graph_index_version.index_version(),
                              languages=json.dumps(offered, sort_keys=True), settings=self.settings,
                              link_digest=graph_store.link_digest(self.conn))
         graph_store.prune_facts(self.conn)
@@ -520,7 +522,7 @@ class _Build:
     def _known(self) -> dict[str, str]:
         """The versions the last build's parser offered, where this engine can trust them; {} otherwise. A version is
         trusted when its extractor part equals `EXTRACTOR_VERSIONS`, or when it is `COARSE_VERSION`."""
-        if self.meta.get("engine") != pack.ENGINE_VERSION:
+        if self.meta.get("index") != graph_index_version.index_version():
             return {}
         try:
             raw = json.loads(self.meta.get("languages", "{}"))

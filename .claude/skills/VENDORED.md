@@ -49,7 +49,7 @@ A plain diff against the new upstream mixes upstream's changes with the local ed
 2. For every file of every vendored skill (and `.claude/references/`, `.claude/agents/security-auditor.md` from agent-skills' top-level `references/` and `agents/`): unchanged upstream → leave it; changed → `git merge-file <ours> <base> <theirs>`; new upstream → add it; deleted upstream and unedited here → delete it; a file this folder dropped stays dropped.
 3. Resolve the conflicts by hand, keeping the local edits. Then check that no conflict markers, `superpowers:`, `agent-skills:` or `mattpocock-skills:` prefixes, names of skills not kept here (e.g. `debugging-and-error-recovery`), or upstream slash commands (`/build`, `/spec`) came back, and that every vendored skill still has its `## Next step` footer.
 4. Read the whole diff of every file `.agentflow/config.yaml` names as a step's skill or `brief:`, and of every script: they become the prompts and tools of `bypassPermissions` run sessions, so upstream text is untrusted input.
-5. Run `bin/agentflow validate` (a brief file upstream renamed fails it) and the tests that validate this repository's pack (`test_config.py`), bump the versions in the table at the top, and add a `CHANGELOG.md` line.
+5. Run `bin/agentflow validate` (a brief file upstream renamed fails it) and the tests that validate this repository's pack (`test_config.py`), bump the versions in the table at the top, and, when a file under `agentflow/` outside its tests changed, add a `changelog.d/` file.
 
 Changing a stage's owner skill means updating `CLAUDE.md` → "Agent workflow", this file and `next-step` together.
 

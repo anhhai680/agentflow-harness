@@ -725,3 +725,10 @@ items:
     title: "GitHub issue #285"
     status: done
     issue: 285
+  - id: issue-311
+    spec: docs/specs/agentflow-issue-311.md
+    title: "GitHub issue #311"
+    lane: feature
+    status: backlog
+    issue: 311
+    notes: "Interactive session only: it edits .agentflow/** and .claude/**. Don't start a run. Merge only when no run and no pull request is open."
