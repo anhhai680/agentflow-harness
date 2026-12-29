@@ -33,6 +33,7 @@ The config reader already lets errors through that its callers don't catch. Meas
 | `a: !!bool x` | `KeyError` | no |
 | `a: !!timestamp foo` | `AttributeError` | no |
 | `a: !!int ''` | `IndexError` | no |
+| `a: "\UFFFFFFFF"` | `OverflowError`, already from `yaml.compose` and `yaml.parse` | no |
 | 5,000 nested `[` | `RecursionError` | yes |
 
 So a pack with one bad date ends in a traceback, although `config._read_yaml` promises never to show one.
@@ -57,32 +58,101 @@ def compose_yaml(text: str, max_bytes: int) -> yaml.Node | None: ...
 def yaml_events(text: str, max_bytes: int) -> Iterator[yaml.Event]: ...
 def iso_date(text: object, max_chars: int = MAX_TIME_CHARS) -> date: ...
 def iso_datetime(text: object, max_chars: int = MAX_TIME_CHARS) -> datetime: ...
+
+def expanded_size(node: Any) -> int: ...              # these two move here from layers.py, unchanged
+def expansion_problem(node: Any) -> str | None: ...
 ```
 
-**The YAML functions**
+**C1. The YAML functions**
 
 - They raise only `Refused` and `yaml.YAMLError`, whatever the text holds. `yaml_events` keeps that promise while it is
   being iterated.
-- `Refused` covers text over `max_bytes`, text nested too deeply for PyYAML to read (`RecursionError` today), and the
-  expansion limits.
-- `max_bytes` has no default, so each caller states its limit. It counts UTF-8 bytes and is checked before parsing.
-- `merge_limit` refuses merge keys (`<<`) that would build more than `MAX_EXPANDED_NODES` entries, before anything is
-  built. `value_limits` refuses a value that contains itself, nests past `MAX_DEPTH` or expands past
-  `MAX_EXPANDED_NODES`. Both are on by default, and a caller turns one off by name **(q1)**.
-- `tags` maps a custom tag to a function that builds its placeholder. The tag's content isn't read. Any other unknown tag
-  is a `yaml.YAMLError`, as today.
+- `parse_yaml` and `compose_yaml` read one document. An empty text, or one with only comments, is `None`; a second
+  document is a `yaml.YAMLError`. `yaml_events` gives the events of every document, and its caller judges them.
+- The order is fixed: the byte limit, composing, `merge_limit`, building, `value_limits`. The first one that fails is
+  the one reported.
+- `max_bytes` has no default, so each caller states its limit. It counts UTF-8 bytes, a text of exactly `max_bytes` is
+  read, and a lone surrogate counts as three bytes, so counting never raises (PyYAML then refuses the character).
+- `merge_limit` refuses merge keys (`<<`) that would build more than `MAX_EXPANDED_NODES` entries, or that merge
+  themselves, before anything is built. `value_limits` refuses a value that contains itself, nests past `MAX_DEPTH` or
+  expands past `MAX_EXPANDED_NODES`. Both are on by default, and a caller turns one off by name **(q1)**.
+- `compose_yaml` and `yaml_events` build no value, so they have the byte limit and the "nested too deeply" refusal and no
+  expansion limit.
+- `yaml_events` is a generator. Nothing is checked, the byte limit included, until the first event is asked for, so the
+  caller's `try` goes around the loop. An exception the caller raises in its own loop passes unchanged.
+- `tags` maps a local tag, as the file writes it (`!reference`), to a function that builds its placeholder. The tag's
+  content isn't built, but the merge limit still counts it. Any other unknown tag is a `yaml.YAMLError`, as today. `tags`
+  holds for that call only: nothing is registered on `yaml.SafeLoader`.
 
-**The date functions**
+**C2. The exceptions**
+
+`Refused` never quotes the file, so its text is safe to show. These are all of its texts. The five about
+expansion are today's words, and the other two are what `config.py` says for the same cases:
+
+| Cause | Text |
+|---|---|
+| over `max_bytes` | `is larger than <max_bytes> bytes` |
+| `merge_limit` | `expands to more than 100000 values (merge keys)`, or `holds a YAML merge key (<<) that merges itself` |
+| `value_limits` | `holds a YAML anchor that refers to itself`, `is nested more than 64 levels deep`, or `expands to more than 100000 values (nested aliases)` |
+| PyYAML's `RecursionError` | `is nested too deeply to read` |
+
+`Unreadable` replaces a `ValueError`, `LookupError`, `TypeError`, `AttributeError` or `OverflowError` from PyYAML (the types
+`detect.UNPARSABLE` lists today). Its text is `str()` of the original, which is its `__cause__`. Like any `yaml.YAMLError`,
+its text can quote the file, so a caller that hides PyYAML's texts today still hides them. A `Refused` is never turned
+into an `Unreadable`, although it is a `ValueError`. An error that isn't about the text, such as `MemoryError`, passes.
+
+**C3. The date functions**
 
 - They raise only `ValueError`: for a value that isn't text, is longer than `max_chars`, isn't an ISO date or time, or is
-  out of range. The message never holds more than `max_chars` characters of the value.
-- They accept what `fromisoformat` accepts. Rules about the zone, the characters or the pattern stay in the caller.
+  out of range. A value of exactly `max_chars` characters is read.
+- Unlike `Refused`, their texts stand alone, because the command line and the dashboard print them after `error:` and
+  `bad date range:`. They are `a date must be text`, `a date is at most <max_chars> characters` (neither quotes the
+  value), and otherwise the text of `fromisoformat`, as today.
+- They accept what `fromisoformat` accepts. `iso_datetime` returns a time without a zone as it is. Rules about the zone,
+  the characters or the pattern stay in the caller.
 
 ### Names that stay in `layers.py`
 
-`parse_config`, `ConfigRefused` (the same class as `Refused`), `expanded_size`, `expansion_problem`, `MAX_DEPTH`,
-`MAX_EXPANDED_NODES`, `MAX_CONFIG_BYTES` and `read_config_text`. Their callers don't change. `_measure` and
-`_merged_entries` move, and `test_layers_bombs.py` patches them in the new place.
+`parse_config`, `ConfigRefused`, `expanded_size`, `expansion_problem`, `MAX_DEPTH`, `MAX_EXPANDED_NODES`,
+`MAX_CONFIG_BYTES` and `read_config_text`. Their callers don't change.
+
+- `ConfigRefused` is `untrusted.Refused` itself, not a subclass, so an `except` of either catches both. `expanded_size`,
+  `expansion_problem`, `MAX_DEPTH` and `MAX_EXPANDED_NODES` are the same objects as in `untrusted.py`.
+- `parse_config(text)` is `parse_yaml(text, MAX_CONFIG_BYTES)`. It now raises only `ConfigRefused` and `yaml.YAMLError`.
+  An `except RecursionError` around it no longer fires: `layers._read` and `config_edit._parse_user` drop theirs, and
+  the one in `config.py` stays, because that file needs no edit.
+- `_measure` and `_merged_entries` move, and `test_layers_bombs.py` patches `untrusted._measure`.
+- `detect.UNPARSABLE` stays in `detect.py`: the JSON and TOML readers and `doctor_ci.py` still catch it.
+
+### The test helpers' interfaces
+
+```python
+# agentflow/tests/parse_scan.py: reads no file; `trees` is what test_invariants.engine_trees() returns
+def parse_hits(trees: Mapping[str, ast.AST]) -> list[str]: ...   # one line per use that is refused; empty when none
+
+# agentflow/tests/network_block.py
+class Blocked(OSError): ...          # what a refused connection, send or lookup raises; its text names the host
+def install() -> None: ...           # adds the audit hook; a second call does nothing
+def take_attempts() -> list[str]: ... # the hosts refused since the last call, oldest first, and forgets them
+```
+
+### Routes and messages
+
+No route, message, model or stored file is added, and no reply changes its shape.
+
+- `GET /api/metrics` and `GET /api/scorecard`: a `from` or `to` over 64 characters stays a 400 with
+  `{"error": "bad date range: ..."}`. Only the words after the colon change.
+- `GET /api/config`: a pack with a value from "Current behaviour" is answered with `load_error`, as any pack that isn't
+  valid. `POST /api/config/preview` and `/api/config/save` report such a value in the `text` they are sent as an error of
+  the file (`not valid YAML: ...`).
+
+### Contracts this module needs
+
+- PyYAML 6: `SafeLoader`, `compose`, `parse`, `YAMLError` and the node and event classes. No engine module.
+- Python 3.12: `date.fromisoformat` and `datetime.fromisoformat` raise `ValueError` for any text they refuse.
+
+No other spec names `issue-312` or `untrusted.py` (checked 2026-12-29). `agentflow-issue-248.md` relies on
+`layers.parse_config` raising `yaml.YAMLError` and `ConfigRefused`, a `ValueError`, which still holds.
 
 ## Design
 
@@ -93,7 +163,8 @@ YAML. "Both" means `merge_limit` and `value_limits`.
 | Caller | Byte limit, as today | Expansion limits |
 |---|---|---|
 | `layers.parse_config` | 128 KiB (`MAX_CONFIG_BYTES`) | both, as today |
-| `config_edit.py`: 3 `safe_load`, 2 `compose` | 128 KiB (`MAX_TEXT`) | both **(here)**: this text has already passed `parse_config` |
+| `config_edit.py`, 3 `safe_load` | 128 KiB (`MAX_TEXT`) | both **(here)**: this text has already passed `parse_config` |
+| `config_edit.py`, 2 `compose` | 128 KiB (`MAX_TEXT`) | none to apply: `compose_yaml` builds nothing |
 | `hitl.py`, another repository's config for the digest | 128 KiB | none **(q1)** |
 | `backlog_file.py`, 2 calls | 1,000,000 bytes (`FILE_MAX`) | none **(q1)** |
 | `detect.py`, GitHub workflows and Azure pipelines | 1 MiB (`detect.MAX_BYTES`) | none **(q1)** |
@@ -116,7 +187,10 @@ command-line error.
 **What a person sees change:** a config file with a value like those under "Current behaviour" now gives the normal
 "cannot read" message instead of a traceback, on the command line and in the Settings page's YAML tab. Text that is
 nested too deeply is worded by `Refused` everywhere. An edit in `config_edit.py` whose text passes a limit part-way is an
-`EditError`.
+`EditError`; `_comments` gives no comments for a refused text, as for one that isn't YAML.
+
+`backlog_file.py` reports a refusal as `is larger than 1000000 bytes` on the file, not as "is not valid YAML". Its `parse`
+had no byte limit of its own, but every reader of the file has this one, so no file that loads today is refused.
 
 ### 2. The rule in `test_invariants.py` **(q2)**
 
@@ -124,14 +198,15 @@ Its code goes in a helper, `agentflow/tests/parse_scan.py`, as for the other sca
 except `untrusted.py`:
 
 - **YAML is an allow list (here)**, so a parsing function nobody thought of is refused too. Other modules may use only
-  `YAMLError`, the dump functions and `SafeDumper`, and the node and event classes. Refused: any other name, a loader
-  class, `from yaml import *`, a `yaml` submodule other than `yaml.nodes`, and the module used as a plain value (for
-  example `getattr(yaml, name)`). An alias (`import yaml as y`) is followed.
+  `YAMLError`, `dump`, `safe_dump`, `SafeDumper`, and PyYAML's classes whose names end in `Node` or `Event`. Refused: any
+  other name, a loader class, `from yaml import *`, a `yaml` submodule other than `yaml.nodes`, and the module used as a
+  plain value (for example `getattr(yaml, name)`). An alias (`import yaml as y`) is followed.
 - **Dates:** any use of the attribute `fromisoformat`.
 - **Exceptions:** one `yaml.safe_load` each in `config.py` (the shipped defaults) and `user_seed.py` (text it has just
   rendered). A second call in either file fails.
-- **Limits turned off:** `merge_limit=False` and `value_limits=False` are allowed only in the callers the table lists. A
-  value that isn't a literal is refused.
+- **Limits turned off:** both `merge_limit=False` and `value_limits=False` are allowed in `hitl.py`, `backlog_file.py`,
+  `detect.py` and `ci_tools.py`, and only `value_limits=False` in `detect_gitlab.py`. A value that isn't a literal, or
+  arguments passed with `**`, are refused.
 
 A failure names the file, the line and the function to use instead.
 
@@ -237,7 +312,8 @@ def parse_iso(text: Any) -> datetime | None:
 **`test_untrusted.py`**
 
 - **Malformed:** each row of "Current behaviour", an unknown tag, an undefined alias, several documents, a NUL and a lone
-  surrogate raise only the two documented exceptions, from each of the three YAML functions where it applies.
+  surrogate raise only the two documented exceptions, from each of the three YAML functions where it applies. An
+  `Unreadable` has the original's text, and a `Refused` stays one. Each text of C2 is checked word for word.
 - **Oversized:** exactly at the byte limit loads and one byte over is refused, with multi-byte text. The same for dates.
 - **Expansion:** an alias bomb, a merge-key chain, a merge and an anchor that refer to themselves, and 65 levels. The
   bombs count work, as `test_layers_bombs.py` does, and read no clock.
@@ -306,3 +382,11 @@ a Unix socket (skipped on Windows) pass. git refuses an `https` remote. The file
 ## Open Questions
 
 None.
+
+**Resolved (2026-12-29, API review)**
+
+- The contracts were checked against every caller's code and against PyYAML 6.0.5 on Python 3.12. No decision changed and
+  no question is left. Made exact in place: the order of the checks, the texts of `Refused` and of the date errors, what
+  `Unreadable` replaces, that `yaml_events` checks nothing before its first event, that `compose_yaml` has no expansion
+  limit, the names `layers.py` shares with `untrusted.py`, the test helpers' interfaces, and the routes. One more error
+  that escapes today was found: `OverflowError` for `"\UFFFFFFFF"`.
