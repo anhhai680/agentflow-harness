@@ -154,7 +154,7 @@ Expected: PASS (the engine and the parser worker still reach only what they may)
 
 **Failure modes, each with a test below:** a bad value in the page's text, a limit passed part-way through an edit, a refused backlog reported as broken YAML, and a limit added by accident where there is none today.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 `test_config_edit.py`:
 
@@ -178,19 +178,19 @@ Expected: PASS (the engine and the parser worker still reach only what they may)
 - `test_the_backlog_has_no_expansion_limit`: `version: 1` and one item, followed by the extra text, gives that item and no problem.
 - `test_the_digest_has_no_expansion_limit`: `hitl._uses_default_state(repo)` is True for a `.agentflow/config.yaml` that holds the extra text and no `paths`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_untrusted.py agentflow/tests/test_config_edit.py agentflow/tests/test_config_edit_user.py agentflow/tests/test_backlog_file.py --import-mode=prepend -q`
 Expected: FAIL in the new tests for bad values, byte limits and refusal texts. The "still loads" tests pass already: they guard Step 3.
 
-- [ ] **Step 3: Move the callers**
+- [x] **Step 3: Move the callers**
 
 - `config_edit.py`: the three `yaml.safe_load(text)` become `_limited(text)`, and `_edit` uses `_limited(text, untrusted.compose_yaml)`. `_layers` uses `_limited(text, what=path.name, fix="fix it in git")` and `_parse_user` uses `_limited(text, what=str(path), fix="fix it by hand")`, so today's messages stay. `_comments` calls `compose_yaml` itself and returns `{}` for `(untrusted.Refused, yaml.YAMLError)`. `_check` and `_written_changes` keep `layers.parse_config`.
 - Line budget for `config_edit.py`: `_limited` costs about 8 lines and the import 1. `_layers` gives back 3 and `_parse_user` 4. The size check in `_propose_user` gives back 2, because `_apply_changes` has by then read the finished text through `_limited`.
 - `hitl.py`: `untrusted.parse_yaml(data.decode("utf-8"), layers.MAX_CONFIG_BYTES, merge_limit=False, value_limits=False)`. Remove `import yaml`, which nothing else there uses.
 - `backlog_file.py`: both calls pass `FILE_MAX, merge_limit=False, value_limits=False`, on the text without its BOM. `parse_indexed` reports `str(refused)` for a `Refused` and keeps `is not valid YAML: ...` for a `yaml.YAMLError`. `_reads_back` is False for either.
 
-- [ ] **Step 4: Run the tests**
+- [x] **Step 4: Run the tests**
 
 Run: the command of Step 2. Expected: PASS.
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_config_edit_boards.py agentflow/tests/test_config_edit_codex.py agentflow/tests/test_hitl.py agentflow/tests/test_graph_index_version.py --import-mode=prepend -q`
@@ -198,7 +198,7 @@ Expected: PASS.
 Run: `wc -l agentflow/config_edit.py agentflow/hitl.py`
 Expected: at most 1540 and 1363.
 
-- [ ] **Step 5: Finish.** Message: `Read the settings, digest and backlog files through untrusted.py`
+- [x] **Step 5: Finish.** Message: `Read the settings, digest and backlog files through untrusted.py`
 
 ### Task 3: The files of a repository: CI workflows, pipelines and pnpm
 

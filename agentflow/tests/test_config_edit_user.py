@@ -198,6 +198,16 @@ class TestGitlabFields:
         assert token not in str(caught.value)
 
 
+def test_a_bad_value_in_the_user_file_is_shown_not_raised():
+    path = layers.user_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("a: !!bool x", encoding="utf-8")
+    shown = config_edit.user_form_fields(path)
+    assert shown["editable"] is False and str(path) in shown["error"]
+    path.write_text("[" * 5000, encoding="utf-8")
+    assert config_edit.user_form_fields(path)["error"].endswith("is nested too deeply to read; fix it by hand")
+
+
 def test_the_last_of_five_switches_stays_on():
     off = {"enabled": False}
     _write_user({"github": off, "azure_devops": off, "github_enterprise": off, "gitlab": {"enabled": True},

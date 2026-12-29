@@ -6,7 +6,7 @@ import pytest
 import yaml
 from test_layers import merge_chain, nested_alias_bomb
 
-from agentflow import config, detect, detect_gitlab, layers, untrusted
+from agentflow import backlog_file, config, detect, detect_gitlab, hitl, layers, untrusted
 
 BAD_VALUES = [("a: 2001-99-99", ValueError), ("a: !!int zz", ValueError), ("a: !!bool x", KeyError),
               ("a: !!timestamp foo", AttributeError), ("a: !!int ''", IndexError)]
@@ -274,6 +274,23 @@ def test_gitlab_ci_keeps_its_limits(beside):
                          ids=["merge", "date", "int", "bool", "timestamp", "empty-int"])
 def test_gitlab_ci_that_cannot_be_read_is_one_note(beside):
     assert _gitlab(beside + GOOD_JOB) == ({}, [UNREADABLE_NOTE])
+
+
+EXTRA = [merge_chain(16_000), nested_alias_bomb(6), "deep: " + "[" * 70 + "]" * 70 + "\n"]
+EXTRA_IDS = ["merge", "aliases", "deep"]
+
+
+@pytest.mark.parametrize("extra", EXTRA, ids=EXTRA_IDS)
+def test_the_backlog_has_no_expansion_limit(extra):
+    items, problems = backlog_file.parse("version: 1\nitems:\n  - id: a\n    title: A\n" + extra)
+    assert ([item.id for item in items], problems) == (["a"], [])
+
+
+@pytest.mark.parametrize("extra", EXTRA, ids=EXTRA_IDS)
+def test_the_digest_has_no_expansion_limit(tmp_path, extra):
+    (tmp_path / ".agentflow").mkdir()
+    (tmp_path / ".agentflow" / "config.yaml").write_text(extra, encoding="utf-8")
+    assert hitl._uses_default_state(tmp_path) is True
 
 
 def test_gitlab_ci_reads_anchors_merges_and_references():

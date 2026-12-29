@@ -42,6 +42,29 @@ def test_a_broken_file_has_no_items_and_one_error(text, where):
 
 
 @pytest.mark.parametrize(
+    "text,message",
+    [("#" * (backlog_file.FILE_MAX + 1), "is larger than 1000000 bytes"), ("[" * 5000, "is nested too deeply to read")],
+    ids=["large", "deep"],
+)
+def test_a_backlog_over_the_limit_says_so(text, message):
+    assert backlog_file.parse(text) == ([], [Problem("error", backlog_file.FILE, message)])
+
+
+@pytest.mark.parametrize("text", ["a: !!bool x", "a: !!timestamp foo", "a: !!int ''"])
+def test_a_bad_value_is_a_problem_not_a_crash(text):
+    items, problems = backlog_file.parse(text)
+    assert items == [] and len(problems) == 1
+    assert problems[0].message.startswith("is not valid YAML: ")
+
+
+def test_a_windows_backlog_loads():
+    plain = backlog_file.parse(GOOD)
+    assert backlog_file.parse("\ufeff" + GOOD.replace("\n", "\r\n")) == plain
+    at_the_limit = GOOD + "#" * (backlog_file.FILE_MAX - len(GOOD))
+    assert backlog_file.parse("\ufeff" + at_the_limit) == plain
+
+
+@pytest.mark.parametrize(
     "item,where",
     [
         ({"id": "Bad Id", "title": "t"}, "items[0].id"),
