@@ -310,7 +310,7 @@ Expected: at most 1886 and 1423.
 
 **Failure modes, each with a test below:** a way in that the scan misses, recorded as a pass, and an exception that covers more than its one call.
 
-- [ ] **Step 1: Write the failing tests in `test_invariants.py`**
+- [x] **Step 1: Write the failing tests in `test_invariants.py`**
 
 Parse small sources with `ast.parse`, and keep the file at 1,000 lines or fewer.
 
@@ -350,12 +350,12 @@ Parse small sources with `ast.parse`, and keep the file at 1,000 lines or fewer.
 - `test_the_parse_rule_limits_off_by_file`: both limits off pass in `hitl.py`, `backlog_file.py`, `detect.py` and `ci_tools.py`. `detect_gitlab.py` passes with `value_limits=False` and fails with `merge_limit=False`.
 - `test_the_parse_rule_skips_only_untrusted`: the same `yaml.safe_load` source passes as `untrusted.py` and fails as `layers.py`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_invariants.py --import-mode=prepend -q`
 Expected: FAIL, `No module named 'parse_scan'`.
 
-- [ ] **Step 3: Write `parse_scan.py`**
+- [x] **Step 3: Write `parse_scan.py`**
 
 Follow `host_seam_scan.py`: pure functions over trees, with the allowed names and the per-file exceptions as constants at the top.
 
@@ -364,13 +364,13 @@ Follow `host_seam_scan.py`: pure functions over trees, with the allowed names an
 - An attribute called `yaml` on anything is a hit, which covers `layers.yaml`.
 - Check the keywords `merge_limit` and `value_limits` on every call, whatever it calls. That covers `partial` and wrappers. Check `**` only on a call to `parse_yaml` or an alias of it.
 
-- [ ] **Step 4: Run the tests**
+- [x] **Step 4: Run the tests**
 
 Run: the command of Step 2, with `agentflow/tests/test_portability.py` added. Expected: PASS. A hit in the engine means that Task 1 to 4 missed a caller: fix the caller, never the rule.
 Run: `wc -l agentflow/tests/test_invariants.py`
 Expected: at most 1000.
 
-- [ ] **Step 5: Write the documents and the Windows list**
+- [x] **Step 5: Write the documents and the Windows list**
 
 - `ARCHITECTURES.md` §5.1: a row for `untrusted.py`: parses YAML and dates from outside the engine, with a byte or character limit and limits on expansion; `Refused` is safe to show, a `yaml.YAMLError` may quote the file. §14 "Portability": add YAML and dates parsed outside `untrusted.py` to what `test_invariants.py` scans for, and `parse_scan.py` to the rule files.
 - `CLAUDE.md`, a bullet in the seam rules: "YAML and dates from outside the engine are parsed only through `untrusted.py` (`parse_yaml`, `compose_yaml`, `yaml_events`, `iso_date`, `iso_datetime`), each caller with its own byte limit. The two exceptions and the files that turn a limit off are in `agentflow/tests/parse_scan.py`." Leave the list of security paths alone: see "For a person, after the merge".
@@ -388,7 +388,7 @@ Expected: at most 1000.
 
 - `.github/workflows/ci.yml`, `windows` job: add `agentflow/tests/test_untrusted.py` and each new `test_invariants.py` test as `agentflow/tests/test_invariants.py::<name>`.
 
-- [ ] **Step 6: Check the whole change so far**
+- [x] **Step 6: Check the whole change so far**
 
 Run each; expected: PASS or exit 0.
 - `python3 .github/scripts/policy_checks.py --base origin/main --worktree`
@@ -396,7 +396,7 @@ Run each; expected: PASS or exit 0.
 - `bin/agentflow validate` (it must print `0 warnings`)
 - `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_changelog_files.py agentflow/tests/test_feature_map.py --import-mode=prepend -q`
 
-- [ ] **Step 7: Finish.** Message: `Refuse YAML and date parsing outside untrusted.py`
+- [x] **Step 7: Finish.** Message: `Refuse YAML and date parsing outside untrusted.py`
 
 ### Task 6: No network in tests
 

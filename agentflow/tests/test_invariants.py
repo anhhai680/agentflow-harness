@@ -28,6 +28,7 @@ from host_seam_scan import (
     violations,
 )
 from merge_word_scan import flag_hits, merge_hits
+from parse_scan import parse_hits
 
 from agentflow import config_edit, config_keys, layers
 from agentflow.config import load_config
@@ -654,6 +655,73 @@ def test_only_the_token_modules_name_the_linux_keychain_tool(engine_modules):
 def test_only_the_text_module_creates_safe_text(engine_trees):
     hits = safe_text_hits(engine_trees) + send_hits(engine_trees)
     assert not hits, "\n\n".join(hits)
+
+
+def _parsed(src: str, name: str = "x.py") -> list[str]:
+    return parse_hits({name: ast.parse(src)})
+
+
+def test_yaml_and_dates_are_parsed_only_in_untrusted(engine_trees):
+    assert "lanes.py" in engine_trees and "untrusted.py" in engine_trees
+    hits = parse_hits(engine_trees)
+    assert not hits, "\n".join(hits)
+
+
+@pytest.mark.parametrize("src", [
+    "import yaml\nyaml.safe_load(t)", "import yaml as y\ny.load(t)", "import yaml\nyaml.compose(t)",
+    "import yaml\nyaml.parse(t)", "import yaml\nyaml.scan(t)", "import yaml\nclass L(yaml.SafeLoader): pass",
+    "import yaml\ngetattr(yaml, name)", "import yaml\nload = yaml", "import yaml\nyaml.constructor.ConstructorError",
+    "from yaml import safe_load", "from yaml import *", "from yaml.constructor import SafeConstructor",
+    "import yaml.reader", "def f():\n    import yaml\n    yaml.safe_load(t)",
+    "import importlib\nimportlib.import_module('yaml')", "from agentflow import layers\nlayers.yaml.safe_load(t)",
+    "from agentflow.layers import yaml", "from datetime import date\ndate.fromisoformat(t)",
+    "import datetime as d\nd.datetime.fromisoformat(t)", "from datetime import date\nf = date.fromisoformat",
+    "untrusted.parse_yaml(t, 9, merge_limit=False)", "untrusted.parse_yaml(t, 9, value_limits=off)",
+    "untrusted.parse_yaml(t, 9, **options)", "from agentflow.untrusted import parse_yaml as p\np(t, 9, **options)",
+    "functools.partial(untrusted.parse_yaml, merge_limit=False)", "partial(untrusted.parse_yaml, **options)",
+])
+def test_the_parse_rule_fires_on(src):
+    assert any(hit.startswith("agentflow/x.py:") for hit in _parsed(src))
+
+
+@pytest.mark.parametrize(("src", "use"), [
+    ("yaml.safe_load(t)", "untrusted.parse_yaml"), ("yaml.compose(t)", "untrusted.compose_yaml"),
+    ("yaml.parse(t)", "untrusted.yaml_events"), ("d.fromisoformat(t)", "untrusted.iso_date or untrusted.iso_datetime"),
+])
+def test_the_parse_rule_names_the_replacement(src, use):
+    [hit] = _parsed("import yaml\n" + src)
+    assert hit.startswith("agentflow/x.py:2: ") and hit.endswith(f": use {use}")
+
+
+@pytest.mark.parametrize("src", [
+    "yaml.YAMLError", "yaml.dump(v)", "yaml.safe_dump(v)", "class D(yaml.SafeDumper): pass", "yaml.MappingNode",
+    "yaml.AliasEvent", "from yaml.nodes import MappingNode, Node", "untrusted.parse_yaml(t, 9)",
+    "untrusted.parse_yaml(t, 9, merge_limit=True)", "json.loads(t)",
+])
+def test_the_parse_rule_allows(src):
+    assert _parsed("import yaml\n" + src) == []
+
+
+def test_the_parse_rule_exceptions_are_one_call_each():
+    one = "import yaml\nyaml.safe_load(t)"
+    for name in ("config.py", "user_seed.py"):
+        assert _parsed(one, name) == []
+        assert len(_parsed(one + "\nyaml.safe_load(u)", name)) == 1
+        assert _parsed("import yaml\nload = yaml.safe_load", name)
+    assert len(_parsed("import yaml\nyaml.load(t)", "config.py")) == 1
+
+
+def test_the_parse_rule_limits_off_by_file():
+    for name in ("hitl.py", "backlog_file.py", "detect.py", "ci_tools.py"):
+        assert _parsed("untrusted.parse_yaml(t, 9, merge_limit=False, value_limits=False)", name) == []
+        assert _parsed("untrusted.parse_yaml(t, 9, merge_limit=off)", name)
+    assert _parsed("untrusted.parse_yaml(t, 9, value_limits=False)", "detect_gitlab.py") == []
+    assert _parsed("untrusted.parse_yaml(t, 9, merge_limit=False)", "detect_gitlab.py")
+
+
+def test_the_parse_rule_skips_only_untrusted():
+    assert _parsed("import yaml\nyaml.safe_load(t)", "untrusted.py") == []
+    assert _parsed("import yaml\nyaml.safe_load(t)", "layers.py")
 
 
 # --------------------------------------------------------------------------- check B: config keys
