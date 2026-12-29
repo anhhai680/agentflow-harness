@@ -1290,9 +1290,8 @@ def _positive(value: str) -> int:
 
 
 def set_item(cfg: Config, repo: Path, item_id: str, pairs: list[str]) -> list[str]:
-    """`set <id> key=value...`: edit the item in the backlog file, in the working tree (nothing is committed).
-    Every pair is read before the file is touched. `Invalid` for a pair that cannot be read or a file that is not
-    a backlog; `backlog_file.EditRefused` when the file cannot take the edit."""
+    """`set <id> key=value...`: edit the item in the backlog file in the working tree (not committed). All pairs are
+    read before the file is touched. Raises `Invalid`, `Refused` (closing a live run's item) or `EditRefused`."""
     path = _backlog_path(cfg, repo)
     fields: dict[str, object] = {}
     for pair in pairs:
@@ -1313,6 +1312,7 @@ def set_item(cfg: Config, repo: Path, item_id: str, pairs: list[str]) -> list[st
             fields[key] = value
     if not fields:
         raise Invalid("nothing to set: give key=value pairs")
+    _refuse_closing_live(cfg, repo, item_id, fields)
     was = _status_of(cfg, repo, item_id)
     backlog_file.set_fields(path, item_id, fields)
     lines = [f"{item_id}: set {', '.join(fields)} in {path.name} (not committed)"]
@@ -1509,9 +1509,8 @@ def _spec_title(repo: Path, spec: str) -> str:
 def add_item(cfg: Config, repo: Path, item_id: str | None, *, spec: str | None = None, title: str | None = None,
              lane: str = "", status: str = "backlog", depends_on: str = "", issue: str | None = None,
              notes: str = "") -> list[str]:
-    """`add [<id>] [--spec PATH] ...`: append an item to the backlog file, in the working tree (nothing is committed).
-    With `--spec` the id and the title come from the spec file unless given. `Invalid` for a bad argument;
-    `backlog_file.EditRefused` when the file cannot take the item."""
+    """`add [<id>] [--spec PATH] ...`: append an item to the backlog file in the working tree (not committed). With
+    `--spec` the id and title come from the spec unless given. Raises `Invalid`, `Refused` or `EditRefused`."""
     repo = Path(repo)
     path = _backlog_path(cfg, repo)
     if spec is not None:
@@ -1524,6 +1523,7 @@ def add_item(cfg: Config, repo: Path, item_id: str | None, *, spec: str | None =
         raise Invalid("give --title (the spec has no '# ' heading)" if spec else "give --title")
     item = BacklogItem(id=item_id, deps=_comma_list(depends_on), title=title, lane=lane, status=status,
                        spec=spec or "", issue=_positive(issue) if issue else None, notes=notes)
+    _refuse_closing_live(cfg, repo, item_id, {"status": status})
     backlog_file.append_item(path, item)
     return [f"{item_id}: added to {path.name} as {status} (not committed)"]
 

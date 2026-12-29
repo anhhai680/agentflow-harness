@@ -1337,6 +1337,8 @@ agentflow backlog release <id>                # free the claim on origin (see ab
 agentflow backlog release --work-item N       # free an Azure Boards work item's claim: removes the in-progress tag and ends the progress comment, whoever holds it
 ```
 
+`done`, `set` and `add` refuse to close an item (`done` or `dropped`) while it has a live run in the module lane. They name the run and write nothing, so cancel the run or let it finish first.
+
 On the Board, the Backlog column's **New task** form adds an item (its "Add" writes the file; press Start when it is ready), every open card has **Edit** (`title`, `lane`, `status`, `depends_on`, `issue`, `spec`, `notes`), **Move up** and **Move down**, and "Not on the backlog" and a synced issue each have an add button (below). Reopening a `done` item (`set <id> status=ready`, or Edit) also frees its leftover claim when that claim is a finished one (the last phase, with the item `done` on `origin`); any other claim stays, and the command or the page says whose it is.
 
 - **Every page edit goes to your working tree and is never committed.** A card whose item differs from the file on `fork_from` carries a **local: commit to share** badge. Teammates see it after you commit and push the file.
