@@ -8,6 +8,16 @@ A release writes its section here from the files in `changelog.d/`, so a pull re
 
 ## [Unreleased]
 
+## [3.124] - 2026-12-28
+
+### Added
+
+- `agentflow init` on a GitLab repository reads gates from `.gitlab-ci.yml` and writes the claim and lane settings GitLab needs; `doctor` compares the gates with the GitLab jobs; playbook §21 is the GitLab guide. Not yet tried against a real GitLab.
+
+### Changed
+
+- `validate` no longer reports "lane … is not in `lanes`" for the engine's own default steps when a pack leaves out one of the engine's lanes. A pack's own steps are still checked.
+
 ## [3.123] - 2026-12-28
 
 ### Added

@@ -17,6 +17,7 @@ from agentflow.ci_tools import differs, manager_pin, stated
 from agentflow.config import Config
 from agentflow.detect_folders import kinds, lockfiles
 from agentflow.gate_select import LOCKFILES, matching
+from agentflow.integrations import GITLAB_KINDS
 from agentflow.state import runs_root
 
 MAX_ROWS = 10  # steps named in the CI row, and lockfile rows
@@ -175,7 +176,7 @@ def checks(cfg: Config, repo: Path) -> list[doctor.Check]:
     """The tool versions CI states that differ here, the CI checks with no gate, and the lockfiles with no frozen
     install. A repository that can't be read gives no row."""
     try:
-        steps, src = detect.ci_steps(repo)
+        steps, src = detect.ci_steps(repo, gitlab=cfg.hosts.forge in GITLAB_KINDS)
     except (OSError, *detect.UNPARSABLE):  # the files are untrusted
         return []
     return [*_version_rows(cfg, src), *_gap_rows(cfg, steps), *_lockfile_rows(cfg, src)]

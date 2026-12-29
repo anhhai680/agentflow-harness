@@ -515,7 +515,7 @@ FAILURES = [
      "credential manager sign in, under Advanced.", None),
     # a server too old to describe a token can't show the scope
     (self_answers(404), "gitlab token valid",
-     "Upgrade GitLab to 15.6 or newer, or write the connection by hand (playbook §14).", None),
+     "Upgrade GitLab to 15.6 or newer, or write the connection by hand (playbook §21).", None),
     # a failure outside the table keeps doctor's fix
     (self_answers(200, {key: value for key, value in DESCRIPTION.items() if key != "scopes"}), "gitlab scopes",
      "give the token of HOST/fabrikam the `api` scope", None),

@@ -1,12 +1,13 @@
-"""Part of `config_validate`: the helpers the checks share. Imports only `config`, `token_store` and the stdlib, so every check may import it."""
+"""Part of `config_validate`: the helpers the checks share. Imports only `config`, `layers`, `token_store` and the stdlib, so every check may import it."""
 from __future__ import annotations
 
+import functools
 import posixpath
 import shutil
 import unicodedata
 from typing import Any
 
-from agentflow import token_store
+from agentflow import layers, token_store
 from agentflow.config import Config, GRAPH_PATTERN_MAX, Step, _join, for_lane
 
 
@@ -50,6 +51,21 @@ def _same_label(a: str, b: str) -> bool:
 def _bad_source_path(path: str) -> bool:
     """A `work_source.path` that is empty, absolute or has a `..` segment (the lexical check; symlinks are another)."""
     return not path or posixpath.isabs(path) or ".." in posixpath.normpath(path).split("/")
+
+
+@functools.cache
+def _engine_lanes() -> frozenset[str]:
+    """The lanes the engine's defaults name (parsed once)."""
+    return frozenset(layers.base_layers(None)[0].data["lanes"])
+
+
+def _inherited_lane(cfg: Config, path: str, lane: str) -> bool:
+    """True when the step at `path` is one of the engine's default steps and `lane` is one of the engine's lanes: a pack
+    that leaves the lane out never runs it, and has not written the step, so there is nothing for it to fix."""
+    parts = path.split(".")
+    if len(parts) < 3 or parts[0] != "phases" or not parts[2].startswith("steps"):
+        return False
+    return layers.origin_of(cfg.layer_origins, f"phases.{parts[1]}.steps") == "engine" and lane in _engine_lanes()
 
 
 def _lane_step_ids(steps: list[Step], lane: str) -> set[str]:

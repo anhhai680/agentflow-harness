@@ -1,0 +1,4 @@
+included:
+  script:
+    - touch ran-included
+    - python3 -m unittest -q included
