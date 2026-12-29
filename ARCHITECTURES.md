@@ -844,6 +844,7 @@ On a GitLab repository `detect_gitlab.py` reads `.gitlab-ci.yml` first: it opens
 ## 14. Testing architecture
 
 - **No real model or GitHub.** `tests/fake_agent.py` is a scripted stand-in for `claude -p` (`AGENTFLOW_FAKE_SCRIPT`), and `tests/bin/gh` is a fake `gh`.
+- **No network.** `tests/network_block.py`, which `conftest.py` turns on, refuses every connection, send and name lookup that isn't local, and the test that tried fails in teardown with the host's name, also when the code handled the error. git may use only `file` and `http` (`GIT_ALLOW_PROTOCOL`), unless a test or the engine sets its own value for a call. Child processes other than git aren't covered.
 - **Isolation.** `conftest.py` points `XDG_STATE_HOME` at a tmp dir. Each fixture pack is copied into its own temp git repo.
 - **Fixture packs.** `fixtures/packs/python` (the main one, with `feature`, `bug`, `eval` and `design` lanes) and `fixtures/packs/node`.
 - **Plug and play.** `test_plug_and_play.py` runs `init`, `doctor`, `validate`, `explain` and `run --dry-run` on three toy repos with no pack (`python`, `node`, `docs`).

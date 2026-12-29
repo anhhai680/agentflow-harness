@@ -424,16 +424,20 @@ def ssh_command(tmp_path: Path, repo: Path) -> Path:
 def test_an_ssh_origin_puts_no_token_in_the_environment(monkeypatch, tmp_path):
     monkeypatch.delenv("GIT_SSH_COMMAND", raising=False)
     monkeypatch.setenv("ADO_PAT", "")
+    # git may start ssh here: `ssh_command`'s script stands in for it, so nothing leaves the machine
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "ssh")
     repo = clone(tmp_path, "work", "git@ssh.dev.azure.com:v3/contoso/Alpha/one")
     marker = ssh_command(tmp_path, repo)
     integrations_run._ORIGINS.clear()
     assert doctor_azure.ado_git_row(connection(), SENTINEL, repo).status == "fail"
-    seen = marker.read_text(encoding="utf-8")
+    seen = marker.read_text(encoding="utf-8")  # the stand-in was reached
     assert base64.b64encode(f":{SENTINEL}".encode()).decode("ascii") not in seen
 
 
 def test_with_the_token_in_the_environment_only_http_runs(monkeypatch, tmp_path):
     monkeypatch.delenv("GIT_SSH_COMMAND", raising=False)
+    # ssh is allowed here, so only the row's own `GIT_ALLOW_PROTOCOL` can keep the stand-in from running
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "ssh")
     repo = clone(tmp_path, "work", ORIGIN)
     integrations_run._ORIGINS.clear()
     integrations_run._origin_url(repo)  # remembered for the process, then `origin` changes under it

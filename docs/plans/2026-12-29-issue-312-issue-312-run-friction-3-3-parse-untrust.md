@@ -413,7 +413,7 @@ Run each; expected: PASS or exit 0.
 
 **Failure modes, each with a test below:** an attempt that the engine swallows, recorded as a pass; an attempt outside any test; a local address refused by mistake.
 
-- [ ] **Step 1: Write the failing tests in `test_network_block.py`**
+- [x] **Step 1: Write the failing tests in `test_network_block.py`**
 
 A helper writes a small test file to `tmp_path` and runs it with the real `conftest.py` as a plugin (checked on 2026-12-29: this loads its hooks and fixtures):
 
@@ -432,12 +432,12 @@ Put many small tests in each child file, so that few child runs are needed. Use 
 - `test_take_attempts_forgets`, in this process: after `install()` is called again, one lookup of `host.invalid` raises `Blocked`; `take_attempts() == ["host.invalid"]`, then `[]`.
 - `test_git_refuses_https_and_ssh`: `git ls-remote https://host.invalid/x.git` and `ssh://host.invalid/x.git`, with `LC_ALL=C`, exit non-zero, and stderr holds `not allowed`.
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_network_block.py --import-mode=prepend -q`
 Expected: FAIL, `No module named 'network_block'`.
 
-- [ ] **Step 3: Write `network_block.py`**
+- [x] **Step 3: Write `network_block.py`**
 
 - The hook returns at once for any event that isn't in a frozen set, because it sees every audit event of the process: `socket.connect`, `socket.sendto`, `socket.sendmsg`, `socket.getaddrinfo`, `socket.gethostbyname`, `socket.gethostbyaddr`.
 - For the first three, a socket whose family isn't `AF_INET` or `AF_INET6` is local, and so is a `sendmsg` with no address, because its `connect` was already checked.
@@ -445,17 +445,17 @@ Expected: FAIL, `No module named 'network_block'`.
 - Record the host in a `collections.deque` before raising. `take_attempts` empties it with `popleft`, so a thread can add to it at the same time.
 - The docstring states what isn't covered, from the spec's §3.
 
-- [ ] **Step 4: Turn it on in `conftest.py`**
+- [x] **Step 4: Turn it on in `conftest.py`**
 
 Right after the isolation block, before any fixture: `network_block.install()` and `os.environ["GIT_ALLOW_PROTOCOL"] = "file:http"`.
 
 Report through a hook, not a fixture, so that it runs after every fixture of the test is torn down: `@pytest.hookimpl(wrapper=True) def pytest_runtest_teardown(item)`. It yields, and then, also when the teardown itself failed, calls `take_attempts()`. When there are any, it calls `pytest.fail` with `pytrace=False` and a text that names each host and says to use a local stand-in.
 
-- [ ] **Step 5: Give `test_both_on_boards_tracker` the fake server**
+- [x] **Step 5: Give `test_both_on_boards_tracker` the fake server**
 
 Run its body inside `with FakeAdo() as azure:`, after `scripted_ado(azure)` and `seam(azure, monkeypatch)`, as `test_switches.py:262` does. Keep every present assertion. Add that at least one of `azure.requests` has `/_apis/wit/` in its `path`, and that every request has `auth`. Correct the comment that says no server answers.
 
-- [ ] **Step 6: Run the tests, and look for other tests the block catches**
+- [x] **Step 6: Run the tests, and look for other tests the block catches**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_network_block.py agentflow/tests/test_switches.py --import-mode=prepend -q`
 Expected: PASS.
@@ -468,7 +468,7 @@ Then run these three groups at the same time, as separate calls. They are the fi
 
 Expected: PASS. A test that the block catches here, or later in CI, gets a local stand-in in this change, with an assertion that the stand-in was reached.
 
-- [ ] **Step 7: Write the documents and the Windows list**
+- [x] **Step 7: Write the documents and the Windows list**
 
 - `ARCHITECTURES.md` §14, a bullet "No network": `network_block.py` refuses every connection, send and lookup that isn't local, and the test that tried fails in teardown with the host's name; git may use only `file` and `http`; child processes other than git aren't covered.
 - `CLAUDE.md` "Tests": after "no test calls a real model or GitHub", add that no test reaches a real host: `network_block.py` fails a test that tries, so use a stand-in on `127.0.0.1`.
@@ -477,7 +477,7 @@ Expected: PASS. A test that the block catches here, or later in CI, gets a local
 Run: `python3 .github/scripts/policy_checks.py --base origin/main --worktree`
 Expected: exit 0.
 
-- [ ] **Step 8: Finish.** Message: `Fail a test that reaches for a real host`
+- [x] **Step 8: Finish.** Message: `Fail a test that reaches for a real host`
 
 ---
 

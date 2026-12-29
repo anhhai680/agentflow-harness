@@ -114,7 +114,7 @@ A change that drops or rewords text in an engine prompt (`agentflow/prompts/*.md
 
 ## Tests
 
-`agentflow/tests/`: `fake_agent.py` stands in for `claude -p` (`AGENTFLOW_FAKE_SCRIPT`) and `tests/bin/gh` for `gh`; no test calls a real model or GitHub. `conftest.py` sets `XDG_STATE_HOME` to a tmp dir. The suite runs on two toy fixture packs (`fixtures/packs/python`, the main one, and `node`), each copied into its own temp git repo. `test_plug_and_play.py` runs `init`, `doctor`, `validate`, `explain` and `run --dry-run` on three pack-less toy repos under `fixtures/repos/`.
+`agentflow/tests/`: `fake_agent.py` stands in for `claude -p` (`AGENTFLOW_FAKE_SCRIPT`) and `tests/bin/gh` for `gh`; no test calls a real model or GitHub. No test reaches a real host: `network_block.py` fails a test that tries, so use a stand-in on `127.0.0.1`. `conftest.py` sets `XDG_STATE_HOME` to a tmp dir. The suite runs on two toy fixture packs (`fixtures/packs/python`, the main one, and `node`), each copied into its own temp git repo. `test_plug_and_play.py` runs `init`, `doctor`, `validate`, `explain` and `run --dry-run` on three pack-less toy repos under `fixtures/repos/`.
 
 ## Agent workflow
 

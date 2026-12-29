@@ -15,6 +15,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+import network_block
 import pytest
 import yaml
 
@@ -43,6 +44,27 @@ for _var, _sub in (("XDG_CONFIG_HOME", "xdg-config"), ("XDG_STATE_HOME", "xdg"),
     if not _in_temp_dir(os.environ.get(_var, "")):
         (_SESSION_HOME / _sub).mkdir()
         os.environ[_var] = str(_SESSION_HOME / _sub)
+
+# No test reaches a real host, from here on: this holds for imports and fixtures too (`network_block.py`).
+network_block.install()
+os.environ["GIT_ALLOW_PROTOCOL"] = "file:http"
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown(item: pytest.Item) -> Iterator[None]:
+    """Fail a test that reached for a real host, after all of its fixtures are torn down (a hook, not a fixture),
+    also when the code under test handled the refusal."""
+    broke = ""
+    try:
+        return (yield)
+    except Exception as exc:
+        broke = f"\nThe teardown also failed: {exc!r}"
+        raise
+    finally:
+        hosts = network_block.take_attempts()
+        if hosts:
+            pytest.fail(f"reached for a real host: {', '.join(hosts)}. Use a local stand-in (a server on 127.0.0.1, "
+                        f"such as `FakeAdo`, or `tests/bin/gh`).{broke}", pytrace=False)
 
 
 def user_config_file() -> Path:

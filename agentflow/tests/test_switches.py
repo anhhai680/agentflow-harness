@@ -308,24 +308,29 @@ def boards_lane(flow_repo, patch: dict | None = None):
 def test_both_on_boards_tracker(flow_repo, issue_gh, monkeypatch):
     monkeypatch.setenv(TOKEN_VAR, SENTINEL)
     monkeypatch.setenv("FAKE_GH_URL", URL)
-    run, cfg = boards_lane(flow_repo)
-    log = Path(os.environ["FAKE_GH_LOG"])
-    checks = log.parent / "checks.json"
-    checks.write_text(json.dumps([PASS]), encoding="utf-8")
-    monkeypatch.setenv("FAKE_GH_CHECKS", str(checks))
-    assert integrations_run.parked(cfg, flow_repo.root) is None  # the connection matches `azure_boards.project`
-    assert start_refusal(cfg, flow_repo.root, {"module": "other", "issue": "7"}) is None  # an `--issue` is a work item now
-    before = len(gh_calls(log))
-    assert finish_lane(run, cfg) == ("done", ["define", "plan"])
-    assert not flow_repo.events(run, "tracker_unsupported")  # Boards writes are built (issue-160)
-    assert run.state["params"]["issue"] == "7"
-    body = (run.dir / "pr.md").read_text(encoding="utf-8")
-    assert "Closes" not in body and "Refs" not in body
-    after = gh_calls(log)[before:]
-    assert any(call[:2] == ["pr", "create"] for call in after)
-    assert not [call for call in after if "--remove-label" in call or call[:2] == ["issue", "comment"]]
-    # no Azure server answers here, so the Boards writes are recorded failures, and the run went on to `done`
-    assert {e["action"] for e in flow_repo.events(run, "issue_status_failed")} <= {"mark", "move", "link", "release"}
+    with FakeAdo() as azure:
+        scripted_ado(azure)
+        seam(azure, monkeypatch)
+        run, cfg = boards_lane(flow_repo)
+        log = Path(os.environ["FAKE_GH_LOG"])
+        checks = log.parent / "checks.json"
+        checks.write_text(json.dumps([PASS]), encoding="utf-8")
+        monkeypatch.setenv("FAKE_GH_CHECKS", str(checks))
+        assert integrations_run.parked(cfg, flow_repo.root) is None  # the connection matches `azure_boards.project`
+        assert start_refusal(cfg, flow_repo.root, {"module": "other", "issue": "7"}) is None  # an `--issue` is a work item
+        before = len(gh_calls(log))
+        assert finish_lane(run, cfg) == ("done", ["define", "plan"])
+        assert not flow_repo.events(run, "tracker_unsupported")  # Boards writes are built (issue-160)
+        assert run.state["params"]["issue"] == "7"
+        body = (run.dir / "pr.md").read_text(encoding="utf-8")
+        assert "Closes" not in body and "Refs" not in body
+        after = gh_calls(log)[before:]
+        assert any(call[:2] == ["pr", "create"] for call in after)
+        assert not [call for call in after if "--remove-label" in call or call[:2] == ["issue", "comment"]]
+        # the fake server has no work item 7, so the Boards writes are recorded failures, and the run went on to `done`
+        assert {e["action"] for e in flow_repo.events(run, "issue_status_failed")} <= {"mark", "move", "link", "release"}
+        assert any("/_apis/wit/" in request["path"] for request in azure.requests)  # the Boards calls reached it
+        assert all(request["auth"] for request in azure.requests)
     assert flow_repo.cfg.autonomy["residual_findings"] == "carry"
 
 
