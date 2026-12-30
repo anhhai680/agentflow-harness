@@ -273,6 +273,15 @@ def test_done_refuses_an_item_with_a_live_run(bf, capsys):
     assert items(bf)["b"].status == "ready"
 
 
+def test_set_and_add_refuse_to_close_an_item_with_a_live_run(bf, capsys):
+    live = {name: Run.create(bf.cfg, bf.root, "feature", {"module": name}).id for name in ("b", "n")}
+    for name, argv in (("b", ["set", "b", "status=done", "notes=x"]), ("b", ["set", "b", "status=dropped"]),
+                       ("n", ["add", "n", "--title", "N", "--status", "done"]),
+                       ("n", ["add", "n", "--title", "N", "--status", "dropped"])):
+        code, out = main(["backlog", *argv]), capsys.readouterr().out
+        assert (code, live[name] in out, text(bf)) == (1, True, YML), argv
+
+
 def test_done_names_an_item_that_is_not_in_the_file(bf, capsys):
     assert main(["backlog", "done", "ghost"]) == 1
     assert capsys.readouterr().out.startswith("error: ")
