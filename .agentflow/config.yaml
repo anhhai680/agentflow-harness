@@ -86,7 +86,7 @@ gates:                          # names to commands
     # -n auto (pytest-xdist): about 13 min instead of 60-70 under load (measured in issue #84)
     run: "uv run --no-project --with pyyaml --with pytest --with pytest-xdist pytest agentflow/tests --import-mode=prepend -q -n auto --junitxml=.pytest_cache/agentflow-junit.xml"
     # a fix round first runs only the failed test files plus the tests it changed; the full run follows only when they pass
-    affected: {run: "uv run --no-project --with pyyaml --with pytest pytest {paths} --import-mode=prepend -q", paths: ["agentflow/tests/**/test_*.py"]}
+    affected: {run: "uv run --no-project --with pyyaml --with pytest --with pytest-xdist pytest {paths} --import-mode=prepend -q -n auto", paths: ["agentflow/tests/**/test_*.py"]}
     report: .pytest_cache/agentflow-junit.xml   # gitignored, so it never shows up in a run's tree
     timeout_min: 90
   portability:  {run: "uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_portability.py agentflow/tests/test_invariants.py agentflow/tests/test_feature_map.py --import-mode=prepend -q", agent_check: true}
