@@ -543,7 +543,7 @@ class _StepChecks:
                 if item.id in done:
                     self.add("warning", at(f"{where}.status"),
                              f"{item.id} is done by its runs ({done[item.id]}) but the file says {item.status}: "
-                             f"agentflow backlog set {item.id} status=done", fixable=True)  # backlog.fix_done
+                             f"agentflow backlog set {item.id} status=done", fixable=True)  # backlog_edits.fix_done
         for rel in work_source.skipped(self.cfg, repo):
             self.add("warning", name, f"{rel} is not on the backlog: agentflow backlog add --spec {rel}, "
                      "or list it in backlog.ignore_specs")

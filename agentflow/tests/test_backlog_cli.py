@@ -12,7 +12,7 @@ import pytest
 from conftest import land_on_origin, run_git
 from test_claims import run_git_input
 
-from agentflow import backlog, backlog_cards, claims, finished
+from agentflow import backlog, backlog_cards, backlog_edits, claims, finished
 from agentflow.flow import main
 from agentflow.pipeline import RunOptions, start
 from agentflow.state import Run, runs_root
@@ -323,7 +323,7 @@ def test_validate_fix_sets_done_on_items_their_runs_finished(bf, capsys):
 
 
 def test_fix_done_is_nothing_outside_a_backlog_pack(flow_repo):
-    assert backlog.fix_done(flow_repo.cfg, flow_repo.root, dry_run=False) == []
+    assert backlog_edits.fix_done(flow_repo.cfg, flow_repo.root, dry_run=False) == []
 
 
 # --------------------------------------------------------------------------- release and reopen (claims)
@@ -371,7 +371,7 @@ def test_release_prints_every_claim_field_on_one_line(bf, monkeypatch):
     odd = claims.Claim(item="b", run="r\x1b[2J", lane="feature", phase="plan\n", status="running\r", by="Test",
                        started="x", updated="2026-01-01\n00:00:00+00:00", sha="a" * 40)
     monkeypatch.setattr(claims, "release_item", lambda cfg, repo, item_id: odd)
-    lines = backlog.release_item(bf.cfg, bf.root, "b")
+    lines = backlog_edits.release_item(bf.cfg, bf.root, "b")
     assert lines and all(line.isprintable() for line in lines), lines
 
 
@@ -468,12 +468,12 @@ def test_reopen_releases_only_a_finished_claim(bf, tmp_path, capsys, monkeypatch
     calls: list[tuple] = []
     real = claims._run
     monkeypatch.setattr(claims, "_run", lambda *a, **k: calls.append(a) or real(*a, **k))
-    monkeypatch.setattr(backlog, "fetch_remote_branch", lambda *a, **k: calls.append(a) or True)
+    monkeypatch.setattr(backlog_edits, "fetch_remote_branch", lambda *a, **k: calls.append(a) or True)
     assert main(["backlog", "set", "b", "status=backlog"]) == 0
     assert main(["backlog", "undone", "b"]) == 0
     assert calls == []
     capsys.readouterr()
-    assert backlog.release_on_reopen(bf.cfg, bf.root, "b", "ready") == [] and calls == []
+    assert backlog_edits.release_on_reopen(bf.cfg, bf.root, "b", "ready") == [] and calls == []
 
 
 def test_reopen_with_origin_down_still_edits_the_file(bf, tmp_path, capsys):
@@ -492,7 +492,7 @@ def test_reopen_with_origin_down_still_edits_the_file(bf, tmp_path, capsys):
 
 def test_a_remote_text_in_a_reopen_line_is_one_short_line(bf, tmp_path, monkeypatch):
     monkeypatch.setattr(claims, "read", lambda *a, **k: (_ for _ in ()).throw(claims.Unreachable("x\ny" + "z" * 900)))
-    [line] = backlog.release_on_reopen(bf.cfg, bf.root, "a", "done")
+    [line] = backlog_edits.release_on_reopen(bf.cfg, bf.root, "a", "done")
     assert "\n" not in line and len(line) <= 420 and "could not read the claim" in line
 
 
@@ -501,7 +501,7 @@ def test_a_remote_text_in_a_reopen_line_is_one_short_line(bf, tmp_path, monkeypa
 
 def test_release_work_item_needs_boards(bf, capsys):
     with pytest.raises(backlog_cards.Refused, match="--work-item needs an azure_boards tracker"):
-        backlog.release_item(bf.cfg, bf.root, None, work_item="42")
+        backlog_edits.release_item(bf.cfg, bf.root, None, work_item="42")
     assert main(["backlog", "release", "--work-item", "42"]) == 1
     assert capsys.readouterr().out.startswith("error: --work-item needs an azure_boards tracker")
 

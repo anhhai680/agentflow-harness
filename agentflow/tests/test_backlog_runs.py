@@ -11,7 +11,7 @@ import test_conformance
 from conftest import land_on_origin, run_git
 from test_conformance import fully_met
 
-from agentflow import activity, backlog, backlog_file, backlog_writes, conditions, gitops, work_source
+from agentflow import activity, backlog, backlog_edits, backlog_file, backlog_writes, conditions, gitops, work_source
 from agentflow.commit_checks import foreign_commits, runner_head
 from agentflow.config import load_config
 from agentflow.gitops import CommitRejected, NothingToCommit
@@ -776,7 +776,7 @@ def test_a_run_from_a_new_card_ends_with_a_pr_whose_diff_sets_done(bflow, ci_gh)
     repo, started = bflow.repo.root, []
     path = repo / "backlog.yml"
     sha = hashlib.sha256(path.read_bytes()).hexdigest()
-    backlog.add_file_item(bflow.cfg, repo, {"id": "n", "title": "The new thing", "status": "ready"}, sha)
+    backlog_edits.add_file_item(bflow.cfg, repo, {"id": "n", "title": "The new thing", "status": "ready"}, sha)
     assert "  - id: n\n" in path.read_text(encoding="utf-8")
     assert "  - id: n\n" not in run_git(repo, "show", "HEAD:backlog.yml")  # the Board's write is never committed
 

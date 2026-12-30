@@ -72,7 +72,7 @@ The seam is the edit of the file. A caller gives an item, fields or a direction 
   - `edit_item(cfg, repo, item_id: str, fields: dict, sha: str) -> tuple[str, list[str]]`
   - `move(cfg, repo, item_id: str, direction: Literal["up", "down"], sha: str) -> str`
 
-- [ ] **Step 1: Write the failing tests** in `agentflow/tests/test_backlog_edits.py`, three test functions.
+- [x] **Step 1: Write the failing tests** in `agentflow/tests/test_backlog_edits.py`, three test functions.
 
 The import rule, after the pattern of `test_backlog_cards.py:10`: `test_the_module_loads_neither_the_backlog_nor_the_pipeline`, with `agentflow.backlog_edits` as the module the probe imports.
 
@@ -138,11 +138,11 @@ CALLS = {
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_backlog_edits.py --import-mode=prepend -q`
 Expected: a collection error, `cannot import name 'backlog_edits' from 'agentflow'`
 
-- [ ] **Step 2: Create `agentflow/backlog_edits.py`** with these 30 definitions, in their order in `backlog.py`: `FILE_LOCK` (`:74`), `NEEDS_BACKLOG` and `SET_KEYS` (`:542-543`), then everything from `file_path` (`:592`) to `move` (`:1046`) except `add_issue_item`. Their comments come along, and so do the three banners "the backlog file from the command line", "claims: a person frees one" and "the backlog file from the page".
+- [x] **Step 2: Create `agentflow/backlog_edits.py`** with these 30 definitions, in their order in `backlog.py`: `FILE_LOCK` (`:74`), `NEEDS_BACKLOG` and `SET_KEYS` (`:542-543`), then everything from `file_path` (`:592`) to `move` (`:1046`) except `add_issue_item`. Their comments come along, and so do the three banners "the backlog file from the command line", "claims: a person frees one" and "the backlog file from the page".
   - The module docstring says, in a few lines, what §Design 1 asks: a person's edits of `backlog.yml` in the working tree, from the command line and from the page, and freeing a claim by hand; nothing here commits; it never imports `backlog`, which takes `FILE_LOCK` from here.
   - Top-level imports: `re`, `threading`, `Path`, `PurePosixPath`, `TYPE_CHECKING`, `Any`, `Literal`; `backlog_file`, `claim_sync`, `claims`, `claims_boards`, `finished`, `intake`, `module_queue`, `sources`, `work_source`; `Invalid`, `Refused` from `backlog_cards`; `BacklogItem` from `backlog_file`; `check_lane` from `config`; `HostError` from `forge`; `fetch_remote_branch` from `gitops`; `TERMINAL`, `list_runs` from `state`; `Config` under `TYPE_CHECKING`.
 
-- [ ] **Step 3: Edit `agentflow/backlog.py`**, deletions first.
+- [x] **Step 3: Edit `agentflow/backlog.py`**, deletions first.
   - Delete the 30 definitions and the banner "claims: a person frees one". The other two banners stay: `backlog_view` is under the first and `add_issue_item` under the second. `QUEUE_RUNNING`, `_known_module`, `_reassess`, `mark_done`, `mark_not_done`, `_SPAWN_LOCK` and `_STATE_LOCK` stay too.
   - Delete the imports `re`, `PurePosixPath`, `Literal`, `check_lane` and `HostError`. `fetch_remote_branch` stays, for `refresh`.
   - Add `backlog_edits` to the `from agentflow import (...)` block.
@@ -150,14 +150,14 @@ Expected: a collection error, `cannot import name 'backlog_edits' from 'agentflo
   - The docstrings of `_item_fields` and `snapshot` name `backlog_edits.EDIT_KEYS`.
   - The module docstring's first paragraph gets one sentence: a person's edits of `backlog.yml` are in `backlog_edits`.
 
-- [ ] **Step 4: Edit the other callers** (§Design 3). `dashboard.py` keeps its 1,837 lines.
+- [x] **Step 4: Edit the other callers** (§Design 3). `dashboard.py` keeps its 1,837 lines.
   - `dashboard.py`: line `:165` becomes `backlog, backlog_cards, backlog_edits,`. In `_file_edit`, `add_file_item`, `edit_item` and `move` come from `backlog_edits`; `backlog.add_issue_item` stays. In its docstring, "the rest is `backlog`'s to check" becomes "`backlog_edits` and `backlog` check the rest".
   - `flow.py`, `_fix_pack`: the import becomes `from agentflow import backlog_edits, pack_fix`, and `fix_done` comes from `backlog_edits`, in the docstring too.
   - `flow.py`, `cmd_backlog`: add `backlog_edits` to the import at `:349`. `set_status`, `NEEDS_BACKLOG`, `release_item`, `add_item` and `set_item` come from it. `mark_done`, `mark_not_done` and `backlog_view` stay on `backlog`.
   - `backlog_import.py`: `backlog_edits` replaces `backlog` in the import block (after `backlog_cards`), and `:430` uses `backlog_edits.NEEDS_BACKLOG`.
   - `config_validate_steps.py:546`: the comment becomes `# backlog_edits.fix_done`.
 
-- [ ] **Step 5: Switch the tests, then run them.** Add `backlog_edits` to each file's existing import line, drop a `backlog` import that `ruff` calls unused, and indent the continuation lines of a changed call to match.
+- [x] **Step 5: Switch the tests, then run them.** Add `backlog_edits` to each file's existing import line, drop a `backlog` import that `ruff` calls unused, and indent the continuation lines of a changed call to match.
 
 | File | Names now read from `backlog_edits` |
 |---|---|
@@ -178,7 +178,7 @@ uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_port
 
 Expected: all pass. The filter for `test_dashboard.py` is not the spec's `-k "backlog or board"`: `board` also matches the file's own name, so that one selects all 535 tests.
 
-- [ ] **Step 6: Check the move**
+- [x] **Step 6: Check the move**
 
 The word-for-word check compares every definition with `dc8b5403`, after the three renames:
 
@@ -216,7 +216,7 @@ wc -l agentflow/backlog.py agentflow/backlog_edits.py agentflow/dashboard.py age
 
 Expected: `All checks passed!`; `backlog.py` about 920 lines (an estimate, D7), `backlog_edits.py` under 500, and the other two no longer than in Global Constraints.
 
-- [ ] **Step 7: Commit** (`Move the hand edits of backlog.yml into backlog_edits.py`)
+- [x] **Step 7: Commit** (`Move the hand edits of backlog.yml into backlog_edits.py`)
 
 **Security checks** (the page's input and the `--spec` path are untrusted; the checks move unchanged, and Step 6 shows it): the keys, types, lane, spec path and sha-256 of a page edit are still checked before the file is touched, and a `--spec` path still may not leave the repository or pass through a symlink.
 
