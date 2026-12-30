@@ -22,7 +22,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal, Sequence
 
-from agentflow import claims, forge, ghe_checks, integrations, integrations_run, keepawake, layers, pack, platform_compat, platform_report, repo_set, run_env, safeio
+from agentflow import agent_program, claims, forge, ghe_checks, integrations, integrations_run, keepawake, layers, pack, platform_compat, platform_report, repo_set, run_env, safeio
 from agentflow.config import AzureBoardsPolicy, Config, ConfigError, load_config
 from agentflow.integrations import Connection, Hosts
 from agentflow.vuln import REVIEW_API
@@ -89,7 +89,7 @@ def run_bounded(argv: list[str], cwd: Path, env: dict[str, str] | None = None) -
     `env` is the process environment of the command; None keeps this process's."""
     try:
         proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, text=True, errors="replace", **platform_compat.spawn_options())
+                                stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", **platform_compat.spawn_options())
     except OSError as exc:
         return None, str(exc)
     platform_compat.track(proc)
@@ -120,13 +120,13 @@ def agent_check(cfg: Config, repo: Path, name: str) -> Check:
     spec = cfg.agents[name]
     label = f"agent:{name}"
     program = spec.command[0] if spec.command else ""
-    install = f"install `{program}`, or set `agents.{name}.enabled: false`"
     if not program or "/" in program or os.sep in program:
         return Check(label, "fail", f"{program or 'no command'!r} is not a bare command name",
                      f"set `agents.{name}.command` to a program on PATH, or set `agents.{name}.enabled: false`")
     found = shutil.which(program)
-    if not found:
-        return Check(label, "fail", f"`{program}` is not on PATH", install)
+    refused = agent_program.unstartable(name, program)
+    if not found or refused:
+        return Check(label, "fail", *(refused or (f"`{program}` is not on PATH", f"install `{program}`, or set `agents.{name}.enabled: false`")))
     login = LOGIN_CHECKS.get(program)
     if login is None:
         return Check(label, "warn", f"{found} found; login not checked")

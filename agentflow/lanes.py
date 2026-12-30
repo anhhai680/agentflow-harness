@@ -250,7 +250,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
 
         if self.dry_run:
             call = self._agent_call(sr, turn, attempt=rec.get("attempts", 0) + 1)
-            print(shlex.join(agent.argv(call)), file=self.out)
+            print(f"{shlex.join(agent.argv(call))} <<< {shlex.quote(call.prompt)}", file=self.out)
             return "skipped"
 
         # A reconcile step starts only on a tree that holds nothing but its artifact: a stray file left from an earlier
@@ -325,7 +325,8 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
 
     def dry_agent_argv(self, phase: Phase, step: Step, key: str, extra: dict | None = None,
                        role: str | None = None) -> list[str]:
-        """The command line a fresh first call of `step` would get, built without touching the run."""
+        """The command line a fresh first call of `step` would get, followed by the prompt it would get on stdin, built
+        without touching the run."""
         agent_name = self.pick_agent(phase, step, key, None, False)  # no event in a dry run
         agent = self.agents.get(agent_name)
         if agent is None:
@@ -340,7 +341,8 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         )
         self._set_caps(sr, None)
         turn = Turn(self._prompt(sr), None)
-        return agent.argv(self._agent_call(sr, turn, attempt=1))
+        call = self._agent_call(sr, turn, attempt=1)
+        return [*agent.argv(call), call.prompt]
 
     def _set_caps(self, sr: StepRun, turn_cap: int | None) -> None:
         """The step's per-call caps: `turn_cap` (a later doubt round's review) or the resolved turn cap, and the role's

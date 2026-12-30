@@ -104,6 +104,11 @@ jobs:
           agentflow/tests/test_hardening.py::test_gate_times_out_and_its_group_is_killed
           agentflow/tests/test_keepawake.py::test_set_thread_execution_state_really_works
           agentflow/tests/test_windows_e2e.py
+          agentflow/tests/test_agent_prompt_stdin.py agentflow/tests/test_agent_program.py
+          agentflow/tests/test_subprocess_encoding.py
+          agentflow/tests/test_dashboard.py::test_the_page_loads_each_ui_script_once_in_order
+          agentflow/tests/test_dashboard.py::test_sse_streams_new_events
+          agentflow/tests/test_dashboard.py::test_approve_records_what_the_page_showed
           agentflow/tests/test_claims.py agentflow/tests/test_stdin_bytes.py
           agentflow/tests/test_claim_runs.py::test_a_run_stopped_by_an_unreadable_claim_goes_on_after_a_release
           agentflow/tests/test_invariants.py::test_no_engine_module_feeds_a_childs_stdin_in_text_mode

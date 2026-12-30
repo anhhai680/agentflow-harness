@@ -107,7 +107,7 @@ def process_info(pid: int) -> tuple[float, str] | None:
     env = {key: value for key, value in os.environ.items() if key != "COLUMNS"}
     try:
         done = subprocess.run(["ps", "-ww", "-p", str(pid), "-o", "lstart=", "-o", "command="], capture_output=True,
-                              text=True, env={**env, "LC_ALL": "C"}, timeout=5, check=False)
+                              text=True, encoding="utf-8", errors="replace", env={**env, "LC_ALL": "C"}, timeout=5, check=False)
     except (OSError, subprocess.SubprocessError):
         return None
     parts = done.stdout.strip().split(None, 5)
@@ -124,7 +124,7 @@ def rss_mb(pid: int, group: int, *, env: dict[str, str], timeout_s: float) -> fl
     """The resident size of `pid` in MiB, or None when `ps` gives no number or `pid` is not in process group `group`."""
     try:
         out = subprocess.run(["ps", "-o", "rss=,pgid=", "-p", str(pid)], stdin=subprocess.DEVNULL,
-                             capture_output=True, text=True, errors="replace", timeout=timeout_s, env=env)
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout_s, env=env)
     except (OSError, subprocess.SubprocessError):
         return None
     fields = out.stdout.split()

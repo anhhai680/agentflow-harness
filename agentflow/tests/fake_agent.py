@@ -3,8 +3,9 @@
 
 `AGENTFLOW_FAKE_SCRIPT` names a JSON file `{step_key: [act, ...]}`; each run consumes the next
 act for its `AGENTFLOW_STEP` (the cursor is kept in `<script>.cursor`). A step key with no acts
-left writes `{"status": "done", "summary": "ok"}`. Every run appends `{argv, env, stdin_devnull,
-step, system_prompt}` to the file named by `AGENTFLOW_FAKE_CALLS`; `system_prompt` is the text of the file
+left writes `{"status": "done", "summary": "ok"}`. Every run appends `{argv, stdin, env,
+step, system_prompt}` to the file named by `AGENTFLOW_FAKE_CALLS`; `stdin` is the prompt the run read there, and
+`argv` is the command line with that prompt added last; `system_prompt` is the text of the file
 `--append-system-prompt-file` names (the run brief), or None when there is no such flag (or no such file).
 
 Act keys: write {relpath: text}, result {...}, result_raw str, usage_pct [..], tool_calls
@@ -60,7 +61,6 @@ import fnmatch
 import json
 import os
 import re
-import stat
 import subprocess
 import sys
 import time
@@ -90,13 +90,9 @@ def system_prompt(argv: list[str]) -> str | None:
         return None
 
 
-def stdin_is_devnull() -> bool:
-    info = os.fstat(0)
-    if not stat.S_ISCHR(info.st_mode):
-        return False
-    if sys.platform == "win32":  # `os.stat_result` has no `st_rdev` there; the runner gives `NUL` as the character device
-        return True
-    return info.st_rdev == os.stat(os.devnull).st_rdev
+def read_prompt() -> str:
+    """Everything on stdin, where the runner puts the prompt. Bytes, so no code page or newline translation applies."""
+    return sys.stdin.buffer.read().decode("utf-8")
 
 
 def next_act(step: str) -> dict:
@@ -263,8 +259,10 @@ def main() -> int:
     step = os.environ.get("AGENTFLOW_STEP", "")
     calls_path = os.environ.get("AGENTFLOW_FAKE_CALLS")
     if calls_path:
+        prompt = read_prompt()
         record = {
-            "argv": argv,
+            "argv": [*argv, prompt],  # the prompt last, so a test reads what the agent was told as `argv[-1]`
+            "stdin": prompt,
             "env": {
                 k: v
                 for k, v in os.environ.items()
@@ -272,7 +270,6 @@ def main() -> int:
                 or k == "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"
                 or k in os.environ.get("AGENTFLOW_FAKE_ENV", "").split(",")  # names a test asks to see
             },
-            "stdin_devnull": stdin_is_devnull(),
             "step": step,
             "system_prompt": system_prompt(argv),
         }

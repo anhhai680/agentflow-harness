@@ -140,7 +140,7 @@ def test_claude_argv_fresh(claude, call, runs):
         ("--add-dir", str(runs)),
     }
     assert "--resume" not in a and "--allowedTools" not in a and "--disallowedTools" not in a
-    assert a[-1] == call.prompt
+    assert call.prompt not in a
 
 
 def test_claude_argv_denies_runner_only_commands(claude, call):
@@ -221,11 +221,10 @@ def test_runner_skips_the_user_config_dir_rule_without_a_home(claude, call, monk
     assert set(RUNNER_ONLY_DENY) <= set(deny) and not [rule for rule in deny if rule.startswith("Edit(//")]
 
 
-def test_claude_argv_add_dir_never_directly_before_prompt(claude, call, runs):
-    # `--add-dir` is variadic in the claude CLI: a directory list ending at the prompt would swallow it.
+def test_claude_argv_add_dir_is_ended_by_an_option(claude, call, runs):
+    # `--add-dir` is variadic in the claude CLI.
     a = claude.argv(call)
     assert a[a.index("--add-dir") + 2].startswith("--")
-    assert a[-2] != str(runs)
 
 
 def test_claude_argv_resume_keeps_effort(claude, call):
@@ -233,7 +232,7 @@ def test_claude_argv_resume_keeps_effort(claude, call):
     a = claude.argv(resumed)
     assert ("--resume", "abc") in pairs(a)
     assert ("--effort", "high") in pairs(a)
-    assert a[-1] == resumed.prompt
+    assert resumed.prompt not in a
 
 
 def test_claude_argv_agent_profile(claude, call):
@@ -252,12 +251,12 @@ def test_a_read_only_claude_call_allows_only_read_tools_and_no_mcp(claude, cfg, 
     at = argv.index("--tools")
     assert argv[at + 1] == "Read,Grep,Glob" and argv[at + 2].startswith("--")
     assert argv.index("--strict-mcp-config") < argv.index("--model")
-    assert at < argv.index("--model") and argv[-1] == call.prompt
+    assert at < argv.index("--model") and call.prompt not in argv
     assert "--tools" not in claude.argv(call)
     assert "--strict-mcp-config" not in claude_with(cfg, lean=False).argv(call)
     assert claude_with(cfg, lean=False).argv(dataclasses.replace(call, read_only=True)).count("--strict-mcp-config") == 1
     resumed = claude.argv(dataclasses.replace(call, read_only=True, resume_session="abc"))
-    assert resumed[-1] == call.prompt and "--tools" in resumed
+    assert call.prompt not in resumed and "--tools" in resumed
 
 
 @pytest.mark.parametrize("mcp", [["--mcp-config", "servers.json"], ["--mcp-config=servers.json"],
@@ -290,7 +289,7 @@ def test_a_read_only_role_call_cannot_edit_or_test(cfg, call, tmp_path):
         assert permissions["allow"] == read_only_allow([ws])
         assert permissions["deny"][-1] == "Bash(git *--output*)" and tuple(permissions["deny"][-len(READ_ONLY_DENY):]) == READ_ONLY_DENY
         assert set(RUNNER_ONLY_DENY) <= set(permissions["deny"])
-        assert argv.index("--tools") < argv.index("--model") and argv[-1] == call.prompt
+        assert argv.index("--tools") < argv.index("--model") and call.prompt not in argv
     # without `self_contained` the argv gets no skills flag of its own
     assert "--disable-slash-commands" not in claude.argv(dataclasses.replace(call, read_only_role=True))
     resumed = claude.argv(dataclasses.replace(call, read_only_role=True, resume_session="abc"))
@@ -364,20 +363,20 @@ def test_other_calls_keep_their_argv(cfg, call, runs):
     expected = [*spec.command, *spec.base_args, "--add-dir", str(runs),
                 "--exclude-dynamic-system-prompt-sections", "--strict-mcp-config", "--setting-sources", "project,local",
                 "--model", "sonnet", "--effort", "medium", "--permission-mode", "bypassPermissions",
-                "--permission-prompts", "none", "--settings", deny, "--max-turns", "80", call.prompt]
+                "--permission-prompts", "none", "--settings", deny, "--max-turns", "80"]
     assert claude.argv(call) == expected
     sizer = dataclasses.replace(call, read_only=True)
     assert claude.argv(sizer) == [
         *spec.command, *spec.base_args, "--add-dir", str(runs), "--tools", "Read,Grep,Glob",
         "--exclude-dynamic-system-prompt-sections", "--strict-mcp-config", "--setting-sources", "project,local",
         "--model", "sonnet", "--effort", "medium", "--permission-mode", "bypassPermissions",
-        "--permission-prompts", "none", "--settings", deny, "--max-turns", "80", call.prompt]
+        "--permission-prompts", "none", "--settings", deny, "--max-turns", "80"]
     assert claude.argv(dataclasses.replace(call, read_only_role=False)) == expected
 
 
 def test_a_read_only_codex_call_uses_the_read_only_sandbox(codex, call):
     argv = codex.argv(dataclasses.replace(call, read_only=True))
-    assert ("-s", "read-only") in pairs(argv) and argv[-1] == call.prompt
+    assert ("-s", "read-only") in pairs(argv) and argv[-1] == "-"
     assert "-s" not in codex.argv(call)
     resumed = codex.argv(dataclasses.replace(call, read_only=True, resume_session="abc"))
     assert "-s" not in resumed and resumed == codex.argv(dataclasses.replace(call, resume_session="abc"))
@@ -393,10 +392,10 @@ def test_codex_argv(codex, call, wt):
         ("-p", "agentflow"),
         ("--cd", str(wt)),
     }
-    assert a[-1] == call.prompt
+    assert a[-1] == "-" and call.prompt not in a
     resumed = codex.argv(dataclasses.replace(call, resume_session="abc"))
     assert resumed[1:4] == ["exec", "resume", "abc"]
-    assert ("model_reasoning_effort=high" in resumed) and resumed[-1] == call.prompt
+    assert ("model_reasoning_effort=high" in resumed) and resumed[-1] == "-"
     assert "--cd" not in a[1:4] and ("--add-dir", str(call.add_dirs[0])) in pairs(a)
 
 
@@ -432,7 +431,7 @@ def test_env(claude, codex, call):
 def test_a_lean_claude_call_has_a_stable_prefix_and_no_user_settings(claude, call):
     a = claude.argv(call)
     assert "--exclude-dynamic-system-prompt-sections" in a and a.count("--strict-mcp-config") == 1
-    assert ("--setting-sources", "project,local") in pairs(a) and a[-1] == call.prompt
+    assert ("--setting-sources", "project,local") in pairs(a) and call.prompt not in a
     assert "--disable-slash-commands" not in a
     assert claude.argv(dataclasses.replace(call, read_only=True)).count("--strict-mcp-config") == 1
     # placed after the variadic `--add-dir` / `--tools` values and before `--model`: no flag swallows the prompt
@@ -756,10 +755,10 @@ def test_parse_codex_fixture():
 # ----------------------------------------------------------------------------- running the fake
 
 
-def test_run_closes_stdin(fake, fake_claude, call):
+def test_run_feeds_the_prompt_on_stdin_and_closes_it(fake, fake_claude, call):
     events, on_event = collect()
-    fake_claude.run(call, on_event)
-    assert fake.calls()[0]["stdin_devnull"] is True
+    fake_claude.run(dataclasses.replace(call, prompt="one\ntwo \ud800"), on_event)  # a lone surrogate, as JSON can give
+    assert fake.calls()[0]["stdin"] == "one\ntwo ?"
 
 
 def test_run_fresh_session_and_outcome(fake, fake_claude, call, wt):

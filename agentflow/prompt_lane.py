@@ -165,7 +165,7 @@ class StepPrompts:
         """A hardened, read-only git call in the work tree; `None` when it fails (the check then stays quiet)."""
         try:
             proc = subprocess.run(["git", *HARDENED, *args], cwd=self.worktree, capture_output=True, text=True,
-                                  timeout=60, check=False)
+                                  encoding="utf-8", errors="replace", timeout=60, check=False)
         except (OSError, subprocess.SubprocessError):
             return None
         return proc.stdout if proc.returncode == 0 else None

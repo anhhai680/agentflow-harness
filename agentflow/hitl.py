@@ -400,7 +400,7 @@ def _send(entry: dict, title: str, message: str) -> None:
         sys.stderr.flush()
     elif kind == "macos":
         script = f"display notification {_applescript_quote(message)} with title {_applescript_quote(title)}"
-        done = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=NOTIFY_TIMEOUT_S, check=False)
+        done = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=NOTIFY_TIMEOUT_S, check=False)
         if done.returncode != 0:
             raise NotifyError((done.stderr or "").strip() or f"osascript exited {done.returncode}")
     elif kind == "webhook":

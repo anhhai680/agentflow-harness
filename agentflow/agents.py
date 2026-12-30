@@ -1,6 +1,6 @@
 """Agent adapters: build the argv/env for `claude -p` and `codex exec`, run them, parse their streams.
 
-`run` starts the process with stdin closed, tees stdout to the transcript, turns stream lines into runner events, and enforces three limits: the step timeout, the no-progress watchdog (`idle_limit`), and the context rollover (D9). Parsing is pure (`parse_claude_line`, `parse_codex_line`) so tests can feed recorded streams. The price arithmetic is `agent_pricing.py`.
+`run` starts the process with the prompt on stdin, tees stdout to the transcript, turns stream lines into runner events, and enforces three limits: the step timeout, the no-progress watchdog (`idle_limit`), and the context rollover (D9). Parsing is pure (`parse_claude_line`, `parse_codex_line`) so tests can feed recorded streams. The price arithmetic is `agent_pricing.py`.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import layers, pack, platform_compat, safeio, winpaths
+from . import layers, pack, platform_compat, safeio, stdin_bytes, winpaths
 from .agent_pricing import camel as _camel, codex_usage, count as _count, entry_split as _entry_split, number as _number, price_row as _price_row, usd as _usd
 from .codex_argv import CODEX_READ_ONLY_NOTE, codex_argv
 from .config import AgentSpec, Config, ContextPolicy
@@ -856,7 +856,7 @@ class _CliAgent(abc.ABC):
 
         rolled_over = False
         # The stderr file appends across a step's calls: `stderr_start` is where this call's output begins.
-        with open(call.transcript_path, "a", encoding="utf-8") as transcript, open(stderr_path, "a+b") as stderr:
+        with open(call.transcript_path, "a", encoding="utf-8") as transcript, open(stderr_path, "a+b") as stderr, stdin_bytes.fed_file(call.prompt) as prompt:
             stderr_start = stderr.seek(0, os.SEEK_END)
             inherited = dict(os.environ if call.env_base is None else call.env_base)
             for name in self.env_drop(call):
@@ -867,7 +867,7 @@ class _CliAgent(abc.ABC):
                 argv,
                 cwd=call.cwd,
                 env=env,
-                stdin=subprocess.DEVNULL,
+                stdin=prompt,  # on stdin, never on the command line: Windows refuses one over 32,767 characters
                 stdout=subprocess.PIPE,
                 stderr=stderr,
                 text=True, encoding="utf-8",
@@ -1051,13 +1051,12 @@ class ClaudeAgent(_CliAgent):
         spec = self.spec
         locked = call.read_only or call.read_only_role  # no MCP server in either
         argv = [*spec.command, *(_without_mcp_config(spec.base_args) if locked else spec.base_args)]
-        # `--add-dir` takes a list of values, so it goes before other options: right before the
-        # prompt it would swallow the prompt as a directory.
+        # No prompt here (`run` gives it on stdin). `--add-dir` takes a list, which the next option ends.
         for directory in call.add_dirs:
             argv += ["--add-dir", str(directory)]
         if locked:
             # `--tools` is an allowlist that holds in every permission mode, `bypassPermissions` included.
-            # It is variadic like `--add-dir`, so it goes before the next option and never reaches the prompt.
+            # It is variadic like `--add-dir`, so it goes before the next option.
             argv += ["--tools", ",".join(_role_tools(call) if call.read_only_role else READ_ONLY_TOOLS)]
         # `--strict-mcp-config` once: lean keeps only the servers `base_args` names, a read-only call none at all
         if spec.lean:
@@ -1110,7 +1109,6 @@ class ClaudeAgent(_CliAgent):
             argv += ["--agent", call.agent_profile]
         if call.resume_session:
             argv += ["--resume", call.resume_session]
-        argv.append(call.prompt)
         return argv
 
     def env(self, call: AgentCall) -> dict[str, str]:

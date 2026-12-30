@@ -44,7 +44,7 @@ def main_checkout(start: Path) -> Path:
         ["git", "rev-parse", "--git-common-dir"],
         cwd=start,
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8", errors="surrogateescape",  # git prints UTF-8, whatever the code page is
         check=True,
     ).stdout.strip()
     return (start / out).resolve().parent

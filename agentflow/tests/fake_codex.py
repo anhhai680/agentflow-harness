@@ -23,7 +23,7 @@ import time
 import uuid
 from pathlib import Path
 
-from fake_agent import DEFAULT_ACT, emit, flag_value, next_act, stdin_is_devnull
+from fake_agent import DEFAULT_ACT, emit, flag_value, next_act, read_prompt
 
 USAGE = {"input_tokens": 100, "cached_input_tokens": 0, "cache_write_input_tokens": 0, "output_tokens": 20,
          "reasoning_output_tokens": 0}
@@ -41,7 +41,8 @@ def main() -> int:
     step = os.environ.get("AGENTFLOW_STEP", "")
     calls_path = os.environ.get("AGENTFLOW_FAKE_CALLS")
     if calls_path:
-        record = {"agent": "codex", "argv": argv, "stdin_devnull": stdin_is_devnull(), "step": step,
+        prompt = read_prompt()  # `argv` is recorded with it added last, as `fake_agent` does
+        record = {"agent": "codex", "argv": [*argv, prompt], "stdin": prompt, "step": step,
                   "env": {k: v for k, v in os.environ.items() if k.startswith("AGENTFLOW_") and not k.startswith("AGENTFLOW_FAKE_")}}
         with open(calls_path, "a", encoding="utf-8") as handle:
             handle.write(json.dumps(record) + "\n")

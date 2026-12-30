@@ -161,7 +161,7 @@ def cmd_init(args: argparse.Namespace) -> int:
 
     try:
         repo = _find_repo()
-        here = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=Path.cwd(), capture_output=True, text=True)
+        here = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=Path.cwd(), capture_output=True, text=True, encoding="utf-8", errors="surrogateescape")
         if here.returncode == 0 and here.stdout.strip() and Path(here.stdout.strip()).resolve() != repo:
             print(f"init: this is a linked worktree; the pack goes into the main checkout, {repo}")
         return init.init(repo, starter=args.starter, run_baseline=args.baseline, out=sys.stdout)

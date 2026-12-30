@@ -29,7 +29,7 @@ def _redirects(repo: Path, env: dict[str, str]) -> list[str] | None:
     settings are not looked at, so a company proxy or CA set there works. A name holds no URL and no value."""
     try:
         done = subprocess.run(["git", "config", "--show-scope", "--includes", "-z", "--name-only", "--list"], cwd=repo,
-                              env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+                              env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace",
                               timeout=doctor.TIMEOUT_S)
     except (OSError, subprocess.SubprocessError):
         return None

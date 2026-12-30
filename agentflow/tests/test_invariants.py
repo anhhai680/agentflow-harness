@@ -29,7 +29,7 @@ from host_seam_scan import (
 )
 from merge_word_scan import flag_hits, merge_hits
 from parse_scan import parse_hits
-from stdin_scan import stdin_hits
+from stdin_scan import encoding_hits, stdin_hits
 
 from agentflow import config_edit, config_keys, layers
 from agentflow.config import load_config
@@ -659,7 +659,7 @@ def test_only_the_text_module_creates_safe_text(engine_trees):
 
 
 def test_no_engine_module_feeds_a_childs_stdin_in_text_mode(engine_trees):
-    assert not (hits := stdin_hits(engine_trees)), "\n".join(hits)
+    assert not (hits := stdin_hits(engine_trees) + encoding_hits(engine_trees)), "\n".join(hits)  # or decodes unnamed
 
 
 def _parsed(src: str, name: str = "x.py") -> list[str]:

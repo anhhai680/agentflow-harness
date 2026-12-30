@@ -287,7 +287,7 @@ def _git(repo: Path, *args: str) -> tuple[int, str]:
     env = {**{k: v for k, v in os.environ.items() if k not in GIT_ENV}, "GIT_TERMINAL_PROMPT": "0"}
     try:
         proc = subprocess.run(["git", "-C", str(repo), *args], stdin=subprocess.DEVNULL, capture_output=True,
-                              text=True, errors="replace", timeout=GIT_TIMEOUT_S, env=env)
+                              text=True, encoding="utf-8", errors="replace", timeout=GIT_TIMEOUT_S, env=env)
     except subprocess.TimeoutExpired:
         return 1, f"git {' '.join(args[:2])} timed out"
     except OSError as exc:
