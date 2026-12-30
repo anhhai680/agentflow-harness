@@ -746,6 +746,12 @@ items:
     title: "GitHub issue #324"
     status: done
     issue: 324
+  - id: issue-327
+    plan: docs/plans/2026-12-30-issue-327-issue-327-backlog-py-move-the-display-of.md
+    spec: docs/specs/agentflow-issue-327.md
+    title: "GitHub issue #327"
+    status: done
+    issue: 327
   - id: issue-325
     plan: docs/plans/2026-12-30-issue-325-issue-325-backlog-py-move-the-card-log-a.md
     spec: docs/specs/agentflow-issue-325.md
