@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import sys
 import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -54,7 +55,7 @@ def test_create_makes_the_ref_and_a_second_create_is_claimed(flow_repo, tmp_path
     held = claims.create(cfg, flow_repo.root, "b", run=RUN, lane="feature", phase="define")
     name = claims.ref(cfg, "b")
     assert remote_refs(flow_repo)[name] == held.sha
-    assert run_git(flow_repo.origin, "ls-tree", "--name-only", held.sha).split() == ["claim.json"]
+    assert run_git(flow_repo.origin, "ls-tree", "-z", "--name-only", held.sha) == "claim.json\0"
     text = run_git(flow_repo.origin, "show", f"{held.sha}:claim.json")
     parsed = claims.parse_claim(cfg, "b", text, held.sha)
     assert parsed == held
@@ -68,6 +69,55 @@ def test_create_makes_the_ref_and_a_second_create_is_claimed(flow_repo, tmp_path
     assert caught.value.claim.by == "Test" and caught.value.claim.phase == "define"
     assert caught.value.claim.sha == held.sha
     assert remote_refs(flow_repo)[name] == held.sha
+
+
+def windows_text_stdin(monkeypatch) -> None:
+    """Make a text-mode stdin write `\\n` as `\\r\\n`, as on Windows. There Python does this itself; on POSIX,
+    `communicate` encodes the text without the pipe's wrapper, so the bytes are replaced where it keeps them."""
+    real = getattr(subprocess.Popen, "_save_input", None)
+
+    def save(proc, text):
+        real(proc, text)
+        if proc.stdin and proc.text_mode and text is not None:
+            proc._input = text.replace("\n", "\r\n").encode(proc.stdin.encoding, proc.stdin.errors)
+
+    if real is not None:
+        monkeypatch.setattr(subprocess.Popen, "_save_input", save)
+    echo = "import sys; print(sys.stdin.buffer.read())"
+    probe = subprocess.run([sys.executable, "-c", echo], input="a\n", capture_output=True, text=True, check=True)
+    assert probe.stdout.strip() == repr(b"a\r\n")  # the simulation took effect
+
+
+def test_create_names_the_claim_file_exactly_when_text_stdin_writes_crlf(flow_repo, monkeypatch):
+    cfg = pack(flow_repo)
+    windows_text_stdin(monkeypatch)
+    held = claims.create(cfg, flow_repo.root, "b", run=RUN, lane="feature", phase="define")
+    assert run_git(flow_repo.origin, "ls-tree", "-z", "--name-only", held.sha) == "claim.json\0"
+    assert claims.read(cfg, flow_repo.root, "b") == held
+
+
+def test_a_claim_moves_and_is_released_when_text_stdin_writes_crlf(flow_repo, cfg, monkeypatch):
+    windows_text_stdin(monkeypatch)
+    held = claims.create(cfg, flow_repo.root, "b", run=RUN, lane="feature", phase="define")
+    moved = claims.advance(cfg, flow_repo.root, held, phase="plan", status="waiting")
+    assert claims.read(cfg, flow_repo.root, "b") == moved
+    claims.release(cfg, flow_repo.root, moved)
+    assert claims.read(cfg, flow_repo.root, "b") is None
+
+
+@pytest.mark.parametrize("verb", ["hash-object", "mktree"])
+def test_a_claim_git_did_not_store_as_written_is_never_pushed(flow_repo, cfg, monkeypatch, verb):
+    real = claims._run
+
+    def rewrite(repo, *args, **kwargs):
+        if args[0] == verb:  # as Windows' text mode did: a `\r` before every newline git is fed
+            kwargs["input"] = kwargs["input"].replace("\n", "\r\n")
+        return real(repo, *args, **kwargs)
+
+    monkeypatch.setattr(claims, "_run", rewrite)
+    with pytest.raises(claims.ClaimError, match="did not store claim.json as it was written"):
+        claims.create(cfg, flow_repo.root, "b", run=RUN, lane="feature", phase="define")
+    assert claims.ref(cfg, "b") not in remote_refs(flow_repo)
 
 
 def test_thirty_simultaneous_races_have_one_winner(flow_repo, tmp_path, cfg):
@@ -389,7 +439,8 @@ def test_parse_claim_never_trusts_the_text(flow_repo, tmp_path, name, data):
 def run_git_input(cwd: Path, text: str, *args: str) -> str:
     import subprocess
 
-    return subprocess.run(["git", *args], cwd=cwd, input=text, capture_output=True, text=True, check=True).stdout
+    # bytes: a text-mode stdin would write `\r\n` on Windows, and the forged file would get another name
+    return subprocess.run(["git", *args], cwd=cwd, input=text.encode(), capture_output=True, check=True).stdout.decode()
 
 
 @pytest.mark.parametrize("text", ["", "null", "1e999", "[" * 5000, '"' + "\\u0000" * 100 + '"', "{}" * 3000,

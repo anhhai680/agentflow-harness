@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from agentflow import git_network, platform_compat
+from agentflow import git_network, platform_compat, stdin_bytes
 from agentflow.config import backlog_path
 from agentflow.guards import HARDENED, Violation, check_message, path_matches
 from agentflow.pack import LESSONS_FILE
@@ -63,10 +63,8 @@ _HEAD_SHA = re.compile(r"[0-9a-fA-F]{40}")  # `base_contained` checks the sha it
 
 
 def _git(repo: Path, *args: str, env: Mapping[str, str] | None = None) -> str:
-    extra = {} if env is None else {"env": dict(env)}
-    return subprocess.run(
-        ["git", *args], cwd=repo, capture_output=True, text=True, encoding="utf-8", check=True, **extra
-    ).stdout
+    return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, encoding="utf-8", check=True,
+                          env=None if env is None else dict(env)).stdout
 
 
 def _git_or_raise(repo: Path, *args: str, env: Mapping[str, str] | None = None) -> str:
@@ -170,10 +168,7 @@ def commit(worktree: Path, message: str, cfg: Config, paths: list[str] | None = 
         raise CommitRejected("commit would include forbidden path(s): " + ", ".join(forbidden), kind="forbidden_path")
     if not staged:
         raise NothingToCommit(f"nothing to commit in {worktree}")
-    proc = subprocess.run(
-        ["git", *git, "commit", "--no-verify", "-q", "-F", "-", *only],
-        cwd=worktree, input=text + "\n", capture_output=True, text=True, encoding="utf-8", check=False,
-    )
+    proc = stdin_bytes.run_fed(["git", *git, "commit", "--no-verify", "-q", "-F", "-", *only], text + "\n", cwd=worktree)
     if proc.returncode != 0:
         raise GitError(proc.stderr.strip() or f"git commit exited {proc.returncode}")
     sha = head(worktree)
@@ -204,8 +199,7 @@ def commit_constraint(worktree: Path, message: str, expected_head: str) -> str:
         raise GitError(f"HEAD is {before[:12]}, not the {expected_head[:12] or 'none'} the runner last recorded; the "
                        "runner writes a constraint override only on top of its own commits")
     tree = _git_or_raise(root, *HARDENED, "rev-parse", "--verify", f"{before}^{{tree}}").strip()
-    proc = subprocess.run(["git", *HARDENED, "commit-tree", tree, "-p", before, "-F", "-"], cwd=root,
-                          input=message.strip() + "\n", capture_output=True, text=True, encoding="utf-8", check=False)
+    proc = stdin_bytes.run_fed(["git", *HARDENED, "commit-tree", tree, "-p", before, "-F", "-"], message.strip() + "\n", cwd=root)
     if proc.returncode != 0:
         raise GitError(f"git commit-tree failed: {proc.stderr.strip() or f'exit {proc.returncode}'}")
     sha = proc.stdout.strip()
@@ -461,10 +455,7 @@ def _commit_one(worktree: Path, message: str, cfg: Config, path: str, expected_h
     if blob != wanted:
         raise _artifact_refused(worktree, f"the staged {shown(path)} (blob {blob[:12]}) is not the file the runner "
                                 f"checked (blob {wanted[:12]}): it changed, or a filter rewrote it", what)
-    proc = subprocess.run(
-        ["git", *git, "commit", "--no-verify", "-q", "-F", "-"],
-        cwd=worktree, input=text + "\n", capture_output=True, text=True, encoding="utf-8", check=False,
-    )
+    proc = stdin_bytes.run_fed(["git", *git, "commit", "--no-verify", "-q", "-F", "-"], text + "\n", cwd=worktree)
     if proc.returncode != 0:
         raise GitError(proc.stderr.strip() or f"git commit exited {proc.returncode}")
 
@@ -570,10 +561,8 @@ def commit_lessons(worktree: Path, message: str, cfg: Config, expected_text: str
             raise _lessons_refused(worktree, f"the staged {LESSONS_FILE} (blob {blob[:12]}) is not the text the runner "
                                    f"wrote (blob {wanted[:12]}): something changed the file after it was written")
 
-    proc = subprocess.run(
-        ["git", *HARDENED, "commit", "--no-verify", "-q", "-F", "-", "--", LESSONS_FILE],
-        cwd=worktree, input=text + "\n", capture_output=True, text=True, encoding="utf-8", check=False,
-    )
+    proc = stdin_bytes.run_fed(["git", *HARDENED, "commit", "--no-verify", "-q", "-F", "-", "--", LESSONS_FILE],
+                               text + "\n", cwd=worktree)
     if proc.returncode != 0:
         raise GitError(proc.stderr.strip() or f"git commit exited {proc.returncode}")
 
@@ -765,10 +754,8 @@ def commit_sync(worktree: Path, message: str, cfg: Config, target_sha: str, expe
     if forbidden:
         raise CommitRejected("the merge resolution would change forbidden path(s): " + ", ".join(forbidden),
                              kind="forbidden_path")
-    proc = subprocess.run(
-        ["git", "-c", f"core.hooksPath={os.devnull}", "commit", "--no-verify", "-q", "-F", "-"],
-        cwd=worktree, input=text + "\n", capture_output=True, text=True, encoding="utf-8", check=False,
-    )
+    proc = stdin_bytes.run_fed(["git", "-c", f"core.hooksPath={os.devnull}", "commit", "--no-verify", "-q", "-F", "-"],
+                               text + "\n", cwd=worktree)
     if proc.returncode != 0:
         raise GitError(proc.stderr.strip() or f"git commit exited {proc.returncode}")
     sha = head(worktree)
