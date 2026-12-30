@@ -43,7 +43,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal
 
 from agentflow import (
-    alert_cards, backlog_file, boards_sync, claim_sync, claims, claims_boards, finished, intake,
+    alert_cards, backlog_file, boards_sync, claim_cards, claim_sync, claims, claims_boards, finished, intake,
     module_queue, sources, synced_issues, vuln, work_source,
 )
 from agentflow.alert_cards import alerts_on as _alerts_on, reason_of as _reason, synced as _synced_alerts
@@ -55,7 +55,7 @@ from agentflow.forge import HostError
 from agentflow.gitops import commit_at, fetch_remote_branch, sync_branch
 from agentflow.issue_cards import (  # `X as X`: moved there, and only tests still reach it through `backlog`
     ISSUE_REF_URL as ISSUE_REF_URL, ISSUE_URL as ISSUE_URL, LABEL_MAX as LABEL_MAX,
-    REF_URL_MAX as REF_URL_MAX, REFS_MAX as REFS_MAX, REPO_MAX as REPO_MAX, REPO_NAME as REPO_NAME, TITLE_MAX,
+    REF_URL_MAX as REF_URL_MAX, REFS_MAX as REFS_MAX, REPO_MAX as REPO_MAX, REPO_NAME as REPO_NAME,
     UNKNOWN_BAD as UNKNOWN_BAD, UNKNOWN_CACHE, UNKNOWN_TRUNCATED as UNKNOWN_TRUNCATED,
     _clean_title, _one_line, host_for, host_name,
 )
@@ -536,119 +536,16 @@ def _refuse_taken(number: str, pic: dict) -> None:
         raise Refused(f"AB#{number} {synced_issues.TAKEN_BOARDS}")
 
 
-NOTE_MAX = 300
-
-
 def _file_note(problems: list[backlog_file.Problem]) -> str:
     """The Board's note for a backlog file that cannot be read: its first file-level error (an item's own error
     keeps the item on the Board and is `validate`'s to report), or `""`."""
     for problem in problems:
         if problem.level == "error" and not problem.where.startswith("items["):
-            return _one_line(f"backlog file {problem.where} {problem.message}", NOTE_MAX)
+            return _one_line(f"backlog file {problem.where} {problem.message}", claim_cards.NOTE_MAX)
     return ""
 
 
 NOT_STARTABLE = "runs in {lane}: only dashboard.backlog.module_lane items start from the Board"
-
-
-# --------------------------------------------------------------------------- other machines' claims (D5)
-
-
-def _cached_claims(cfg: Config, state: dict) -> dict[str, claims.Claim]:
-    """The claims the last `refresh` read from `origin` (`state["claims"]`), each checked again (`claims.restore`):
-    the state file is on disk, so an entry that is not a claim this pack can read is left out. `{}` outside a
-    `backlog` pack or with `backlog.claims` off. Reads no git."""
-    if work_source.kind(cfg) != "backlog" or not cfg.backlog.claims:
-        return {}
-    cached = state.get("claims")
-    if not isinstance(cached, dict):
-        return {}
-    found: dict[str, claims.Claim] = {}
-    for item_id, record in list(cached.items())[:claims.LIST_MAX]:
-        held = claims.restore(cfg, item_id, record)
-        if held is not None:
-            found[item_id] = held
-    return found
-
-
-def _claims_note(cfg: Config, state: dict) -> str:
-    """The Board's claims note: the last `refresh`'s, as one capped line; `claims are off` at once when
-    `backlog.claims` is false; `""` outside a `backlog` pack."""
-    if work_source.kind(cfg) != "backlog":
-        return ""
-    if not cfg.backlog.claims:
-        return claims.OFF.format(why="backlog.claims is false")
-    note = state.get("claims_note")
-    return claims.one_line(note, NOTE_MAX) if isinstance(note, str) else ""
-
-
-def _own_claim(item_id: str, held: claims.Claim, runs: list[Run]) -> bool:
-    """`held` is the claim of a run here: a run of `item_id` whose id is the claim's."""
-    return bool(held.run) and any(
-        r.id == held.run and str((r.state.get("params") or {}).get("module")) == item_id for r in runs)
-
-
-def _origin_done(state: dict) -> set[str]:
-    """The items `done` in the file at `origin/<fork_from>` as the last `refresh` recorded them (`origin_done`), each
-    a module id. The state file is on disk: anything else in it is ignored."""
-    found = state.get("origin_done")
-    if not isinstance(found, list):
-        return set()
-    return {i for i in found[:claims.LIST_MAX] if isinstance(i, str) and sources.MODULE_ID.fullmatch(i)}
-
-
-def _shown_claims(pic: dict, held: dict[str, claims.Claim]) -> dict[str, claims.Claim]:
-    """The claims of `held` that decide their item's state (D5), for the Board and `backlog list` alike: not on a
-    `dropped` item, not on a `done` one (the file here says so, the file at `origin/<fork_from>` does as the last
-    `refresh` read it, or the done evidence does), not on an item whose run here still holds it
-    (`module_queue.issue_run_holds`: the run's own phase wins), and not the claim of a run here. A failed, cancelled
-    or archived run here gave the item up, so another machine's claim on it is shown."""
-    by_entry = {e["id"]: e for e in pic["entries"]}
-    runs = {r.id: r for r in pic["runs"]}
-    done_on_origin = _origin_done(pic["state"])
-    shown: dict[str, claims.Claim] = {}
-    for item_id, claim in held.items():
-        file_item = pic["file_items"].get(item_id)
-        entry = by_entry.get(item_id)
-        if file_item is not None and file_item.status in ("dropped", "done"):
-            continue
-        if item_id in done_on_origin or (entry is not None and entry["status"] == "done"):
-            continue
-        local = runs.get(entry.get("run_id")) if entry is not None else None
-        if local is not None and module_queue.issue_run_holds(local):
-            continue
-        if _own_claim(item_id, claim, pic["runs"]):
-            continue
-        shown[item_id] = claim
-    order = {item_id: i for i, item_id in enumerate(pic["file_items"])}
-    return {i: shown[i] for i in sorted(shown, key=lambda i: (order.get(i, len(order)), i))}
-
-
-def _claim_fields(cfg: Config, held: claims.Claim, now: datetime) -> dict:
-    """What a person sees of a claim: validated fields only, its age in seconds (None when unreadable) and
-    whether it is stale (`backlog.claim_stale_h`)."""
-    age = claims.age_s(held, now)
-    return {"phase": held.phase, "status": held.status, "by": held.by, "run": held.run, "updated": held.updated,
-            "age_s": None if age is None else round(age), "stale": claims.is_stale(held, cfg.backlog.claim_stale_h, now),
-            "unreadable": claims.one_line(held.unreadable)}
-
-
-def _remote_card(cfg: Config, item_id: str, held: claims.Claim, pic: dict, lane: str | None, now: datetime) -> dict:
-    """The Board's read-only card of another machine's claim: in the claim's phase column, or `Backlog` when the
-    claim is unreadable."""
-    file_item = pic["file_items"].get(item_id)
-    title = (file_item.title if file_item is not None else "") or item_id
-    item_lane = held.lane or (file_item.lane if file_item is not None else "") or lane or ""
-    return {"key": f"claim:{item_id}", "id": item_id, "title": _one_line(title, TITLE_MAX), "lane": item_lane,
-            "column": "Backlog" if held.unreadable else held.phase, **_claim_fields(cfg, held, now)}
-
-
-def _claim_detail(fields: dict) -> str:
-    """`backlog list`'s words for a claim on `origin`."""
-    if fields["unreadable"]:
-        return f"unreadable claim on origin: {fields['unreadable']}"
-    stale = ", stale" if fields["stale"] else ""
-    return f"claimed by {fields['by']} ({fields['status']}, run {fields['run']}{stale})"
 
 
 def _startable(item: BacklogItem | None, lane: str | None) -> bool:
@@ -684,7 +581,7 @@ def _picture(cfg: Config, repo: Path) -> dict:
         if host_name(cfg) == "GitLab" else (synced_issues.TAKEN, synced_issues.ISSUE_RESPONSIBILITY_BOARDS
         if synced_issues.boards(cfg) else synced_issues.ISSUE_RESPONSIBILITY))
     pic = {"runs": runs, "nodes": nodes, "entries": entries, "book": book, "state": state, "taken": taken,
-           "claims": _cached_claims(cfg, state), "boards": synced_issues.boards(cfg), "claims_on": bool(cfg.backlog.claims),
+           "claims": claim_cards.cached_claims(cfg, state), "boards": synced_issues.boards(cfg), "claims_on": bool(cfg.backlog.claims),
            "issues": synced_issues.synced(cfg, state, host_for(cfg, repo)), "file_items": {i.id: i for i in file_items},
            "dropped": [{"id": i.id, "title": i.title} for i in file_items if i.status == "dropped"],
            "file_note": _file_note(problems), "backlog_sha256": digest, "responsibility": responsibility}
@@ -785,15 +682,15 @@ def snapshot(cfg: Config, repo: Path, now: datetime | None = None) -> dict:
     `after_choices`) and the last base-branch sync note. In a `backlog` pack, `backlog_sha256` is the sha-256 of the
     file's bytes the cards were read from (`""` when it was not read), and each file card carries `item` (its
     `EDIT_KEYS` fields) and `local` (`_is_local`). `remote_claims` are the other machines' claims the last `refresh`
-    cached that decide their item's state (`_shown_claims`), one read-only card each (`_remote_card`); such an item
-    has no card in `cards`. `claims_note` says why there are none to show, or that `origin` could not be read. It
-    runs no git and no `gh`."""
+    cached that decide their item's state (`claim_cards.shown_claims`), one read-only card each
+    (`claim_cards.remote_card`); such an item has no card in `cards`. `claims_note` says why there are none to show,
+    or that `origin` could not be read. It runs no git and no `gh`."""
     repo = Path(repo)
     now = now or datetime.now(UTC)
     pic = _picture(cfg, repo)
     view, book, lane = pic["view"], pic["book"], module_queue.module_lane(cfg)
     cards: list[dict] = []
-    remote = _shown_claims(pic, pic["claims"])
+    remote = claim_cards.shown_claims(pic, pic["claims"])
 
     def make(key: str, kind: str, ident: str, label: str, item_lane: str, item: Item | None,
              module: str | None = None, **extra: Any) -> dict:
@@ -902,8 +799,8 @@ def snapshot(cfg: Config, repo: Path, now: datetime | None = None) -> dict:
         "sync_note": pic["state"].get("sync_note") or "",
         "issues_note": synced_issues.issues_note(cfg, pic["state"]),
         "alerts_note": pic["state"].get("alerts_note") or "" if _alerts_on(cfg) else "",
-        "remote_claims": [_remote_card(cfg, i, c, pic, lane, now) for i, c in remote.items()],
-        "claims_note": _claims_note(cfg, pic["state"]),
+        "remote_claims": [claim_cards.remote_card(cfg, i, c, pic, lane, now) for i, c in remote.items()],
+        "claims_note": claim_cards.claims_note(cfg, pic["state"]),
     }
 
 
@@ -981,7 +878,7 @@ def backlog_view(cfg: Config, repo: Path, held: dict[str, claims.Claim] | None =
         held = claims.survey(cfg, repo)[0] or {}
     now = datetime.now(UTC)
     pic = _picture(cfg, repo)
-    remote = _shown_claims(pic, held)
+    remote = claim_cards.shown_claims(pic, held)
     by_entry = {e["id"]: e for e in pic["entries"]}
     runs = {r.id: r for r in pic["runs"]}
     out = []
@@ -994,9 +891,9 @@ def backlog_view(cfg: Config, repo: Path, held: dict[str, claims.Claim] | None =
             state, detail = "done", entry.get("done_reason") or finished.MERGED
         elif item.status == "done":
             state, detail = "done", finished.FILE_SAYS
-        elif item.id in remote:  # `_shown_claims` left out a claim a run here still holds the item against
-            claim = _claim_fields(cfg, remote[item.id], now)
-            state, detail = claim["phase"] or "claimed", _claim_detail(claim)
+        elif item.id in remote:  # `shown_claims` left out a claim a run here still holds the item against
+            claim = claim_cards.claim_fields(cfg, remote[item.id], now)
+            state, detail = claim["phase"] or "claimed", claim_cards.claim_detail(claim)
         elif entry is not None and entry.get("run_id") in runs:
             state, detail = str(runs[entry["run_id"]].state.get("phase") or "running"), entry["run_id"]
         else:
@@ -1007,9 +904,9 @@ def backlog_view(cfg: Config, repo: Path, held: dict[str, claims.Claim] | None =
                     "state": state, "detail": detail, "claim": claim})
     for item_id, found in remote.items():
         if item_id not in pic["file_items"]:
-            claim = _claim_fields(cfg, found, now)
-            out.append({"id": item_id, "title": item_id, "lane": found.lane, "status": "",
-                        "state": claim["phase"] or "claimed", "detail": _claim_detail(claim), "claim": claim})
+            claim = claim_cards.claim_fields(cfg, found, now)
+            out.append({"id": item_id, "title": item_id, "lane": found.lane, "status": "", "claim": claim,
+                        "state": claim["phase"] or "claimed", "detail": claim_cards.claim_detail(claim)})
     return out
 
 
@@ -1437,7 +1334,7 @@ def add_issue_item(cfg: Config, repo: Path, number: str, sha: str) -> str:
             raise Refused(blocker)
         _refuse_starting_issue(number, synced_issues.ref(number, pic), pic["book"])
         _refuse_taken(number, pic)
-        claim = _shown_claims(pic, pic["claims"]).get(item_id)
+        claim = claim_cards.shown_claims(pic, pic["claims"]).get(item_id)
         if claim is not None:
             raise Refused(f"{item_id} is claimed by {claim.by or 'another machine'}: its run appends the item")
         title = _clean_title(entry.get("title"))[: backlog_file.TITLE_MAX].strip()
@@ -1602,8 +1499,8 @@ def begin_start(cfg: Config, repo: Path, key: str, confirm: bool = False) -> Sta
                 params.update(extra)
         module = params.get("module")
         held = pic["claims"].get(module) if isinstance(module, str) else None
-        if held is not None and not _own_claim(module, held, pic["runs"]):  # the fast path: the start's claim decides
-            raise Refused(claims.one_line(claims.describe(held), NOTE_MAX))
+        if held is not None and not claim_cards.own_claim(module, held, pic["runs"]):  # fast path: the start's claim decides
+            raise Refused(claims.one_line(claims.describe(held), claim_cards.NOTE_MAX))
         info = pic["view"].get(key)
         if info and info["blocked_by"]:
             raise Refused(f"{_label_of(key, pic)} is blocked: runs after "
@@ -1701,7 +1598,7 @@ def refresh(cfg: Config, repo: Path) -> dict:
     fetch_remote_branch(repo, cfg.project.fork_from)
     claim_sync.release_merged(cfg, repo)  # this clone's own merged runs only; it pushes nothing for any other
     # then every claim on origin, for the Board to show (it reads and fetches; it never pushes)
-    held, claims_note = claims.survey(cfg, repo, _cached_claims(cfg, _load_state(repo)))
+    held, claims_note = claims.survey(cfg, repo, claim_cards.cached_claims(cfg, _load_state(repo)))
     skipped = False
     try:
         with module_queue.queue_lock(repo):

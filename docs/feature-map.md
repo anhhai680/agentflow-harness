@@ -233,7 +233,7 @@ The runner holds a sleep inhibitor while it works. On battery it lets go unless 
 A run claims its backlog card with a ref on `origin`, so a second start on the same card is refused before any run exists, and a lost claim stops the run as `claim_lost`.
 - **GitHub:** the claim ref `refs/agentflow/claims/<id>` on `origin`, holding one `claim.json` per card
 - **See it work:** `bin/agentflow backlog list --json` shows a held card's `claim`, and `bin/agentflow doctor` has a claims row that counts the claims on `origin`.
-- **Code:** [claims.py](../agentflow/claims.py), [claim_sync.py](../agentflow/claim_sync.py)
+- **Code:** [claims.py](../agentflow/claims.py), [claim_sync.py](../agentflow/claim_sync.py), [claim_cards.py](../agentflow/claim_cards.py)
 
 ## Hosts and lanes
 
