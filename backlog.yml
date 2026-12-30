@@ -764,3 +764,7 @@ items:
     title: "GitHub issue #326"
     status: done
     issue: 326
+  - id: ship-fail-fast
+    title: "Spec: Ship reacts to the first failure — V1"
+    status: backlog
+    spec: docs/specs/agentflow-ship-fail-fast.md
