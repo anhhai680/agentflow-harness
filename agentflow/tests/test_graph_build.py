@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import dataclasses
 import errno
-import fcntl
 import json
 import os
 import sqlite3
@@ -563,6 +562,7 @@ def test_a_blobless_partial_clone_is_a_build_error_and_fetches_nothing(repo_a, c
 
 
 def test_a_second_build_is_refused_while_one_holds_the_lock(repo_a, cfg):
+    import fcntl  # not at the top: Windows has none, and its CI job imports this module through `test_claim_runs`
     build(repo_a, cfg, download=False)
     stale = store_of(repo_a).with_name("graph.sqlite.tmp-1-live")
     stale.write_bytes(b"a live builder's temp file")
@@ -617,7 +617,7 @@ def test_a_filesystem_that_cannot_lock_is_a_build_error(repo_a, cfg):
         raise OSError(errno.ENOLCK, "No locks available")
 
     with pytest.MonkeyPatch.context() as patch, pytest.raises(BuildError, match="No locks available"):
-        patch.setattr(fcntl, "flock", no_locks)
+        patch.setattr("fcntl.flock", no_locks)
         build(repo_a, cfg, download=False)
     assert not store_of(repo_a).exists()
     assert build(repo_a, cfg, download=False).full
