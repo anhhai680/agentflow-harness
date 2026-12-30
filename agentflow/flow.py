@@ -51,8 +51,8 @@ def _print_validation(cfg, repo: Path, config_path: Path) -> int:
 
 def _fix_pack(cfg, repo: Path, config_path: Path, dry_run: bool) -> int:
     """`validate --fix`: print each fix, apply them (unless `dry_run`), then validate again. The pack's prompts are
-    `pack_fix`'s; the backlog file's done items are `backlog.fix_done`'s."""
-    from agentflow import backlog, pack_fix
+    `pack_fix`'s; the backlog file's done items are `backlog_edits.fix_done`'s."""
+    from agentflow import backlog_edits, pack_fix
 
     try:
         pack_fix.check_pack(repo)
@@ -64,7 +64,7 @@ def _fix_pack(cfg, repo: Path, config_path: Path, dry_run: bool) -> int:
         print(pack_fix.render(fix, repo), end="")
     for skip in found.skipped:
         print(f"skipped {pack_fix.shown(os.path.relpath(skip.path, repo))}: {skip.reason}")
-    done = backlog.fix_done(cfg, repo, dry_run)  # the backlog file's items that their runs finished
+    done = backlog_edits.fix_done(cfg, repo, dry_run)  # the backlog file's items that their runs finished
     for line in done:
         print(pack_fix.shown(line))
     backlog_files = 1 if any(not line.startswith("skipped ") for line in done) else 0
@@ -346,7 +346,7 @@ def cmd_backlog(args: argparse.Namespace) -> int:
     """`backlog done <module>` marks a module finished by hand; `backlog undone <module>` takes that mark off, or
     (with none) vetoes the origin evidence or closed issue that says it is done. With a `backlog` work source those
     two edit the file instead, and `list`, `add` and `set` read and edit it. Nothing here commits."""
-    from agentflow import backlog, backlog_cards, claims, work_source
+    from agentflow import backlog, backlog_cards, backlog_edits, claims, work_source
     from agentflow.backlog_file import EditRefused
 
     verb = args.backlog_command
@@ -354,14 +354,14 @@ def cmd_backlog(args: argparse.Namespace) -> int:
     try:
         cfg, repo = _load_cfg(args), _find_repo()
         if verb in ("done", "undone") and work_source.kind(cfg) == "backlog":
-            lines = backlog.set_status(cfg, repo, args.module, "done" if verb == "done" else "ready")
+            lines = backlog_edits.set_status(cfg, repo, args.module, "done" if verb == "done" else "ready")
         elif verb == "done":
             lines = backlog.mark_done(cfg, repo, args.module, _by(args))
         elif verb == "undone":
             lines = backlog.mark_not_done(cfg, repo, args.module, _by(args))
         elif verb == "list":
             if work_source.kind(cfg) != "backlog":
-                raise backlog_cards.Invalid(backlog.NEEDS_BACKLOG.format(noun=work_source.noun(cfg)))
+                raise backlog_cards.Invalid(backlog_edits.NEEDS_BACKLOG.format(noun=work_source.noun(cfg)))
             held, note = claims.survey(cfg, repo)  # origin, live: a list must not show a stale claim
             if held is None:
                 print(f"warning: {note}", file=sys.stderr)
@@ -378,13 +378,13 @@ def cmd_backlog(args: argparse.Namespace) -> int:
             for note in notes:
                 print(note, file=sys.stderr)
         elif verb == "release":
-            lines = backlog.release_item(cfg, repo, args.id, work_item=args.work_item)
+            lines = backlog_edits.release_item(cfg, repo, args.id, work_item=args.work_item)
         elif verb == "add":
-            lines = backlog.add_item(
+            lines = backlog_edits.add_item(
                 cfg, repo, args.id, spec=args.spec, title=args.title, lane=args.lane or "", status=args.status,
                 depends_on=args.depends_on or "", issue=args.issue, notes=args.notes or "")
         else:
-            lines = backlog.set_item(cfg, repo, args.id, args.pairs)
+            lines = backlog_edits.set_item(cfg, repo, args.id, args.pairs)
         for line in lines:
             print(line)
         return code

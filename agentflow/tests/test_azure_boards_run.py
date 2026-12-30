@@ -574,18 +574,18 @@ def held_item(flow_repo, ado, monkeypatch, patch=None):
 
 
 def test_release_work_item_lines(flow_repo, ado, monkeypatch):
-    from agentflow import backlog
+    from agentflow import backlog_edits
 
     boards, run = held_item(flow_repo, ado, monkeypatch)
-    [first, *rest] = backlog.release_item(flow_repo.cfg, flow_repo.root, None, work_item="42")
+    [first, *rest] = backlog_edits.release_item(flow_repo.cfg, flow_repo.root, None, work_item="42")
     assert first.startswith("AB#42: released the claim of ") and f"run {run.id}" in first
     assert any(f"run {run.id} holds this claim here: its next change stops it with claim_lost" == line for line in rest)
     assert tags_of(boards) == ""
-    assert backlog.release_item(flow_repo.cfg, flow_repo.root, None, work_item="AB#42")[0] == "no claim on AB#42"
+    assert backlog_edits.release_item(flow_repo.cfg, flow_repo.root, None, work_item="AB#42")[0] == "no claim on AB#42"
 
 
 def test_release_work_item_failure_is_refused_with_the_kind(flow_repo, ado, monkeypatch):
-    from agentflow import backlog, backlog_cards, claims_boards
+    from agentflow import backlog_cards, backlog_edits, claims_boards
     from agentflow.ado_http import AdoError
 
     boards_repo(flow_repo, ado, monkeypatch)
@@ -595,14 +595,14 @@ def test_release_work_item_failure_is_refused_with_the_kind(flow_repo, ado, monk
 
     monkeypatch.setattr(claims_boards, "release_item", boom)
     with pytest.raises(backlog_cards.Refused) as caught:
-        backlog.release_item(flow_repo.cfg, flow_repo.root, None, work_item="42")
+        backlog_edits.release_item(flow_repo.cfg, flow_repo.root, None, work_item="42")
     assert str(caught.value) == "could not free the claim on AB#42: server"
     with pytest.raises(backlog_cards.Refused, match="could not free the claim on AB#0"):
-        backlog.release_item(flow_repo.cfg, flow_repo.root, None, work_item="0")
+        backlog_edits.release_item(flow_repo.cfg, flow_repo.root, None, work_item="0")
 
 
 def test_release_backlog_item_with_issue_on_boards(flow_repo, ado, monkeypatch):
-    from agentflow import backlog, claims
+    from agentflow import backlog_edits, claims
 
     boards, run = held_item(flow_repo, ado, monkeypatch, BACKLOG_PACK)
     (flow_repo.root / "backlog.yml").write_text(DEMO_BACKLOG, encoding="utf-8")
@@ -611,17 +611,17 @@ def test_release_backlog_item_with_issue_on_boards(flow_repo, ado, monkeypatch):
         raise AssertionError("a git claim ref was asked for")
 
     monkeypatch.setattr(claims, "release_item", no_git)
-    lines = backlog.release_item(flow_repo.cfg, flow_repo.root, "demo")
+    lines = backlog_edits.release_item(flow_repo.cfg, flow_repo.root, "demo")
     assert lines[0].startswith("AB#42: released the claim of ") and tags_of(boards) == ""
 
 
 def test_release_work_item_frees_held_item_and_run_stops(flow_repo, ado, monkeypatch):
-    from agentflow import backlog
+    from agentflow import backlog_edits
 
     seen = []
 
     def release(run, boards):
-        seen.extend(backlog.release_item(flow_repo.cfg, flow_repo.root, None, work_item="42"))
+        seen.extend(backlog_edits.release_item(flow_repo.cfg, flow_repo.root, None, work_item="42"))
 
     boards, repos, run, status = shipped(flow_repo, ado, monkeypatch, on_start=release)
     assert f"run {run.id} holds this claim here: its next change stops it with claim_lost" in seen
@@ -630,8 +630,8 @@ def test_release_work_item_frees_held_item_and_run_stops(flow_repo, ado, monkeyp
 
 
 def test_release_work_item_without_backlog_pack(flow_repo, ado, monkeypatch):
-    from agentflow import backlog
+    from agentflow import backlog_edits
 
     boards, run = held_item(flow_repo, ado, monkeypatch)  # the fixture pack's work source is not a backlog
-    assert backlog.release_item(flow_repo.cfg, flow_repo.root, None, work_item="42")[0].startswith("AB#42: released")
+    assert backlog_edits.release_item(flow_repo.cfg, flow_repo.root, None, work_item="42")[0].startswith("AB#42: released")
     assert tags_of(boards) == ""

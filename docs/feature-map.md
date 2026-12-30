@@ -76,7 +76,7 @@ Open the local dashboard and see every card, from an idea to a merged PR, in its
 - **Commands:** `agentflow dashboard`
 - **Dashboard:** the Board tab (`tab:board`), with the Backlog column, one column per phase and Done
 - **See it work:** start the dashboard (it keeps running, so it isn't a command to run unattended); it prints a local URL with a token, and the Board tab shows the backlog items and the runs as cards that move across the phases as a run advances. On battery the dashboard polls its event stream and refreshes the Board half as often (it checks the power source every minute; there is no setting).
-- **Code:** [dashboard.py](../agentflow/dashboard.py), [dashboard_power.py](../agentflow/dashboard_power.py), [backlog.py](../agentflow/backlog.py), [backlog_cards.py](../agentflow/backlog_cards.py), [board.js](../agentflow/dashboard_ui/board.js)
+- **Code:** [dashboard.py](../agentflow/dashboard.py), [dashboard_power.py](../agentflow/dashboard_power.py), [backlog.py](../agentflow/backlog.py), [backlog_cards.py](../agentflow/backlog_cards.py), [backlog_edits.py](../agentflow/backlog_edits.py), [board.js](../agentflow/dashboard_ui/board.js)
 
 ### `dashboard-profile`: Profile the dashboard's CPU
 Find what the dashboard spends its CPU on while it idles: one `cProfile` over every server thread, written when it stops.
@@ -102,14 +102,14 @@ List, add, change and import the items of `backlog.yml`, the one file that holds
 - **Commands:** `agentflow backlog list`, `agentflow backlog add`, `agentflow backlog set`, `agentflow backlog import`
 - **Files:** `backlog.yml`
 - **See it work:** `bin/agentflow backlog list` prints `<id>  <state>  <title>` for each item, and `bin/agentflow backlog list --json` prints the same rows with their lane, status and claim. `agentflow backlog import` writes `backlog.yml` from a deprecated `capability_map` or `specs` pack, so this line describes that result: it refuses with `there is nothing to import` in a pack that already uses the file.
-- **Code:** [backlog_file.py](../agentflow/backlog_file.py), [backlog_import.py](../agentflow/backlog_import.py)
+- **Code:** [backlog_file.py](../agentflow/backlog_file.py), [backlog_edits.py](../agentflow/backlog_edits.py), [backlog_import.py](../agentflow/backlog_import.py)
 
 ### `backlog-marks`: Mark and release backlog cards
 Mark an item finished by hand, take the mark off, or free a claim that a dead run left behind.
 - **Commands:** `agentflow backlog done`, `agentflow backlog undone`, `agentflow backlog release`
 - **Files:** `backlog.yml`
 - **See it work:** `bin/agentflow backlog list --json` shows the effect of each mark: a done item reads `"status": "done"` with `"detail": "backlog says done"`, and an item someone holds shows its holder under `claim`.
-- **Code:** [finished.py](../agentflow/finished.py), [claims.py](../agentflow/claims.py)
+- **Code:** [finished.py](../agentflow/finished.py), [backlog_edits.py](../agentflow/backlog_edits.py), [claims.py](../agentflow/claims.py)
 
 ### `pr-sync`: Keep ready PRs mergeable
 Merge the target branch into a finished run's ready PR when GitHub reports a conflict, and push the result.

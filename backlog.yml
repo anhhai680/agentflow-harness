@@ -758,3 +758,9 @@ items:
     title: "GitHub issue #325"
     status: done
     issue: 325
+  - id: issue-326
+    plan: docs/plans/2026-12-30-issue-326-issue-326-backlog-py-move-hand-edits-of.md
+    spec: docs/specs/agentflow-issue-326.md
+    title: "GitHub issue #326"
+    status: done
+    issue: 326

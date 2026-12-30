@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from agentflow import backlog, backlog_cards, claims, finished, issue_cards, module_queue, run_control, synced_issues, tracker_github, vuln
+from agentflow import backlog, backlog_cards, backlog_edits, claims, finished, issue_cards, module_queue, run_control, synced_issues, tracker_github, vuln
 from agentflow.flow import main
 from agentflow.backlog_cards import Invalid, Refused
 from agentflow.state import Run, runs_root
@@ -2242,7 +2242,7 @@ def test_add_issue_item_refusals(bbk, monkeypatch):
     assert path.read_bytes() == before
     add("7")
     for status in ("backlog", "dropped"):  # an item (any status) names it now
-        backlog.edit_item(bbk.cfg, bbk.root, "issue-7", {"status": status}, _file_sha(bbk))
+        backlog_edits.edit_item(bbk.cfg, bbk.root, "issue-7", {"status": status}, _file_sha(bbk))
         with pytest.raises(Refused, match="issue-7"):
             add("7")
 
@@ -2333,8 +2333,8 @@ def test_the_snapshot_has_no_sha_and_no_item_in_other_packs(bk):
 
 
 def test_a_card_is_local_until_its_item_is_committed(bbk):
-    new_sha = backlog.add_file_item(bbk.cfg, bbk.root, {"id": "n", "title": "New one", "status": "ready"},
-                                    _file_sha(bbk))
+    new_sha = backlog_edits.add_file_item(bbk.cfg, bbk.root, {"id": "n", "title": "New one", "status": "ready"},
+                                          _file_sha(bbk))
     assert new_sha == _file_sha(bbk)
     bbk.refresh()
     snap = backlog.snapshot(bbk.cfg, bbk.root)
@@ -2346,17 +2346,17 @@ def test_a_card_is_local_until_its_item_is_committed(bbk):
     assert bbk.cards()["module:n"]["local"] is True  # the snapshot runs no git: the Board knows on its next refresh
     bbk.refresh()
     assert bbk.cards()["module:n"]["local"] is False
-    backlog.edit_item(bbk.cfg, bbk.root, "n", {"notes": "changed here"}, _file_sha(bbk))
+    backlog_edits.edit_item(bbk.cfg, bbk.root, "n", {"notes": "changed here"}, _file_sha(bbk))
     bbk.refresh()
     assert bbk.cards()["module:n"]["local"] is True  # different from the file on fork_from
 
 
 def test_edit_and_move_change_the_file_in_the_work_tree(bbk):
-    backlog.add_file_item(bbk.cfg, bbk.root, {"id": "m", "title": "Em", "status": "backlog", "depends_on": ["a"],
-                                              "lane": "bug", "issue": 9, "notes": "n"}, _file_sha(bbk))
-    backlog.add_file_item(bbk.cfg, bbk.root, {"id": "n", "title": "En", "status": "ready"}, _file_sha(bbk))
-    backlog.edit_item(bbk.cfg, bbk.root, "n", {"title": "Renamed", "lane": "", "issue": None}, _file_sha(bbk))
-    backlog.move(bbk.cfg, bbk.root, "n", "up", _file_sha(bbk))
+    backlog_edits.add_file_item(bbk.cfg, bbk.root, {"id": "m", "title": "Em", "status": "backlog", "depends_on": ["a"],
+                                                    "lane": "bug", "issue": 9, "notes": "n"}, _file_sha(bbk))
+    backlog_edits.add_file_item(bbk.cfg, bbk.root, {"id": "n", "title": "En", "status": "ready"}, _file_sha(bbk))
+    backlog_edits.edit_item(bbk.cfg, bbk.root, "n", {"title": "Renamed", "lane": "", "issue": None}, _file_sha(bbk))
+    backlog_edits.move(bbk.cfg, bbk.root, "n", "up", _file_sha(bbk))
     found, _ = backlog.backlog_file.read(bbk.root / "backlog.yml")
     assert [i.id for i in found][-2:] == ["n", "m"]
     by_id = {i.id: i for i in found}
@@ -2378,29 +2378,29 @@ def test_edit_and_move_change_the_file_in_the_work_tree(bbk):
     ({}, "nothing to set"),
 ])
 def test_an_edit_with_a_bad_key_or_value_is_invalid(bbk, fields, match):
-    backlog.add_file_item(bbk.cfg, bbk.root, {"id": "n", "title": "En", "status": "ready"}, _file_sha(bbk))
+    backlog_edits.add_file_item(bbk.cfg, bbk.root, {"id": "n", "title": "En", "status": "ready"}, _file_sha(bbk))
     before = (bbk.root / "backlog.yml").read_bytes()
     with pytest.raises(Invalid, match=match):
-        backlog.edit_item(bbk.cfg, bbk.root, "n", fields, _file_sha(bbk))
+        backlog_edits.edit_item(bbk.cfg, bbk.root, "n", fields, _file_sha(bbk))
     assert (bbk.root / "backlog.yml").read_bytes() == before
 
 
 def test_done_or_dropped_is_refused_on_an_item_with_a_live_run(bbk):
-    backlog.add_file_item(bbk.cfg, bbk.root, {"id": "n", "title": "En", "status": "ready"}, _file_sha(bbk))
+    backlog_edits.add_file_item(bbk.cfg, bbk.root, {"id": "n", "title": "En", "status": "ready"}, _file_sha(bbk))
     Run.create(bbk.cfg, bbk.root, "feature", {"module": "n"})
     for status in ("done", "dropped"):
         with pytest.raises(Refused, match="n has a live run"):
-            backlog.edit_item(bbk.cfg, bbk.root, "n", {"status": status}, _file_sha(bbk))
-    backlog.edit_item(bbk.cfg, bbk.root, "n", {"status": "backlog"}, _file_sha(bbk))  # any other change goes through
+            backlog_edits.edit_item(bbk.cfg, bbk.root, "n", {"status": status}, _file_sha(bbk))
+    backlog_edits.edit_item(bbk.cfg, bbk.root, "n", {"status": "backlog"}, _file_sha(bbk))  # any other change goes through
 
 
 def test_a_stale_sha_is_refused_by_each_page_edit(bbk):
-    backlog.add_file_item(bbk.cfg, bbk.root, {"id": "n", "title": "En", "status": "ready"}, _file_sha(bbk))
+    backlog_edits.add_file_item(bbk.cfg, bbk.root, {"id": "n", "title": "En", "status": "ready"}, _file_sha(bbk))
     before = (bbk.root / "backlog.yml").read_bytes()
     stale = "0" * 64
-    for call in (lambda: backlog.add_file_item(bbk.cfg, bbk.root, {"id": "q", "title": "Q"}, stale),
-                 lambda: backlog.edit_item(bbk.cfg, bbk.root, "n", {"title": "T"}, stale),
-                 lambda: backlog.move(bbk.cfg, bbk.root, "n", "up", stale)):
+    for call in (lambda: backlog_edits.add_file_item(bbk.cfg, bbk.root, {"id": "q", "title": "Q"}, stale),
+                 lambda: backlog_edits.edit_item(bbk.cfg, bbk.root, "n", {"title": "T"}, stale),
+                 lambda: backlog_edits.move(bbk.cfg, bbk.root, "n", "up", stale)):
         with pytest.raises(backlog.backlog_file.Stale):
             call()
     assert (bbk.root / "backlog.yml").read_bytes() == before
@@ -2408,29 +2408,29 @@ def test_a_stale_sha_is_refused_by_each_page_edit(bbk):
 
 def test_add_file_item_derives_id_and_title_from_a_spec(bbk):
     write(bbk.root, "docs/specs/y.md", "# The Y module\n\nStatus: proposed\n")
-    backlog.add_file_item(bbk.cfg, bbk.root, {"spec": "docs/specs/y.md", "status": "backlog"}, _file_sha(bbk))
+    backlog_edits.add_file_item(bbk.cfg, bbk.root, {"spec": "docs/specs/y.md", "status": "backlog"}, _file_sha(bbk))
     item = {i.id: i for i in backlog.backlog_file.read(bbk.root / "backlog.yml")[0]}["y"]
     assert (item.title, item.spec, item.status) == ("The Y module", "docs/specs/y.md", "backlog")
     write(bbk.root, "docs/specs/w.md", "# The W module\n")
-    backlog.add_file_item(bbk.cfg, bbk.root, {"id": "", "title": "", "status": "", "lane": None, "issue": None,
-                                              "spec": "docs/specs/w.md"}, _file_sha(bbk))
+    backlog_edits.add_file_item(bbk.cfg, bbk.root, {"id": "", "title": "", "status": "", "lane": None, "issue": None,
+                                                    "spec": "docs/specs/w.md"}, _file_sha(bbk))
     item = {i.id: i for i in backlog.backlog_file.read(bbk.root / "backlog.yml")[0]}["w"]
     assert (item.title, item.status, item.lane, item.issue) == ("The W module", "backlog", "", None)
     with pytest.raises(Invalid, match="give an id"):
-        backlog.add_file_item(bbk.cfg, bbk.root, {"title": "No id"}, _file_sha(bbk))
+        backlog_edits.add_file_item(bbk.cfg, bbk.root, {"title": "No id"}, _file_sha(bbk))
     for bad in (0, False, [], {}, 7):
         with pytest.raises(Invalid, match="id must be text"):
-            backlog.add_file_item(bbk.cfg, bbk.root, {"id": bad, "title": "T"}, _file_sha(bbk))
+            backlog_edits.add_file_item(bbk.cfg, bbk.root, {"id": bad, "title": "T"}, _file_sha(bbk))
 
 
 def test_a_move_direction_is_up_or_down(bbk):
     with pytest.raises(Invalid, match="direction must be up or down"):
-        backlog.move(bbk.cfg, bbk.root, "b", "left", _file_sha(bbk))
+        backlog_edits.move(bbk.cfg, bbk.root, "b", "left", _file_sha(bbk))
 
 
 def test_the_page_edits_need_a_backlog_pack(bk):
     with pytest.raises(Invalid, match="work_source kind backlog"):
-        backlog.add_file_item(bk.cfg, bk.root, {"id": "n", "title": "En"}, "")
+        backlog_edits.add_file_item(bk.cfg, bk.root, {"id": "n", "title": "En"}, "")
 
 
 def test_a_new_module_card_is_refused_in_a_backlog_pack(bbk):

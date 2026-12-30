@@ -19,8 +19,8 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 from agentflow import (
-    backlog,
     backlog_cards,
+    backlog_edits,
     backlog_file,
     boards_sync,
     finished,
@@ -427,7 +427,7 @@ def _boards_file(cfg: Config, repo: Path) -> tuple[Path, list[BacklogItem], str 
     """`(the backlog file, its items, the sha-256 of the bytes read)`; the sha is None when the file does not exist yet.
     `ValueError` when the work source is not a backlog file or the file cannot be read (a symlink, say)."""
     if work_source.kind(cfg) != "backlog":
-        raise ValueError(backlog.NEEDS_BACKLOG.format(noun=work_source.noun(cfg)))
+        raise ValueError(backlog_edits.NEEDS_BACKLOG.format(noun=work_source.noun(cfg)))
     path = work_source.file(cfg, repo)
     if path is None:
         raise ValueError("work_source.path must name a file inside the repository")

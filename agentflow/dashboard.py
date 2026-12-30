@@ -162,7 +162,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from agentflow import (
     accept, activity,
-    backlog, backlog_cards,
+    backlog, backlog_cards, backlog_edits,
     backlog_file,
     config_edit,
     dashboard_power, dashboard_profile, doctor,
@@ -293,7 +293,7 @@ def _text(body: dict, name: str, required: bool = False) -> str | None:
 def _file_edit(cfg: Config, repo: Path, body: dict) -> tuple[str, list[str]]:
     """`POST /api/backlog/file`: one page edit of the backlog file in the working tree; the file's new sha-256 and the
     lines to show (`notes`: what happened to the claim of a `done` item that was reopened).
-    `BadRequest` for a body that is not one op with exactly its keys; the rest is `backlog`'s to check."""
+    `BadRequest` for a body that is not one op with exactly its keys; `backlog_edits` and `backlog` check the rest."""
     op = body.get("op")
     if not isinstance(op, str) or op not in FILE_OPS:
         raise BadRequest(f"op must be one of {', '.join(FILE_OPS)}")
@@ -306,16 +306,16 @@ def _file_edit(cfg: Config, repo: Path, body: dict) -> tuple[str, list[str]]:
     if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{64}", sha):
         raise BadRequest("sha256 must be the backlog_sha256 the board sent")
     if op == "add":
-        return backlog.add_file_item(cfg, repo, body["item"], sha), []
+        return backlog_edits.add_file_item(cfg, repo, body["item"], sha), []
     if op == "add_issue":
         return backlog.add_issue_item(cfg, repo, _text(body, "number", required=True) or "", sha), []
     item_id = _text(body, "id", required=True) or ""
     if op == "edit":
-        return backlog.edit_item(cfg, repo, item_id, body["fields"], sha)
+        return backlog_edits.edit_item(cfg, repo, item_id, body["fields"], sha)
     direction = body["direction"]
     if direction not in ("up", "down"):
         raise BadRequest("direction must be up or down")
-    return backlog.move(cfg, repo, item_id, direction, sha), []
+    return backlog_edits.move(cfg, repo, item_id, direction, sha), []
 
 
 # --------------------------------------------------------------------------- actions
