@@ -13,7 +13,7 @@ import test_ci
 import test_conformance
 from conftest import run_git
 from test_backlog_runs import DONE_ACT, PLAN_TEXT, SPEC, SPEC_TEXT, BacklogFlow
-from test_claims import OTHER, remote_refs, run_git_input, second_clone
+from test_claims import OTHER, remote_refs, run_git_input, second_clone, windows_text_stdin
 
 from agentflow import (
     backlog,
@@ -526,6 +526,26 @@ def test_a_deleted_claim_stops_the_run(cflow, tmp_path, monkeypatch):
     assert _types(run).count("item_claimed") == 2 and state["claim"]["lost"] is False
     assert state["steps"][waiting["key"]]["status"] == "done"
     assert state["waiting"]["kind"] == "phase_approval" and state["waiting"]["phase"] == "plan"
+    assert _on_origin(cflow) == (run.id, "plan", "waiting")
+
+
+def test_a_run_stopped_by_an_unreadable_claim_goes_on_after_a_release(cflow, tmp_path, monkeypatch):
+    cfg, root = cflow.cfg, cflow.repo.root
+    run = _defined(cflow)
+    other = cflow.clone(tmp_path)  # replace the run's claim by one as an old Windows engine wrote it: `claim.json\r`
+    blob = run_git_input(other, "{}\n", "hash-object", "-w", "--stdin").strip()
+    tree = run_git_input(other, f"100644 blob {blob}\tclaim.json\r\n", "mktree").strip()
+    bad = run_git(other, "commit-tree", tree, "-m", "claim b").strip()
+    run_git(other, "push", "-q", "--force", "origin", f"{bad}:{claims.ref(cfg, 'b')}")
+    windows_text_stdin(monkeypatch)
+    approve(run, "define", by="me")
+    assert advance(run, cfg, RunOptions(to_phase="plan")) == "waiting_human"
+    waiting = run.refresh()["waiting"]
+    assert waiting["kind"] == "claim_lost"
+
+    assert claims.release_item(cfg, root, "b").unreadable  # what `agentflow backlog release b` does
+    approve(run, waiting["key"], by="me")
+    assert advance(run, cfg, RunOptions(to_phase="plan")) == "awaiting_approval"
     assert _on_origin(cflow) == (run.id, "plan", "waiting")
 
 

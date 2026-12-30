@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING
 
 from agentflow import git_network, gitops, untrusted
 from agentflow.sources import MODULE_ID
+from agentflow.stdin_bytes import run_fed
 
 if TYPE_CHECKING:
     from agentflow.config import Config
@@ -123,10 +124,12 @@ def _run(repo: Path, *args: str, input: str | None = None, env: Mapping[str, str
     that can't start comes back as a failed process (exit 124 or 127), never as an exception."""
     full = {**{k: v for k, v in os.environ.items() if k not in _GIT_ENV}, "GIT_TERMINAL_PROMPT": "0", **(env or {})}
     argv = ["git", *gitops.HARDENED, *args]
-    extra = {"input": input} if input is not None else {"stdin": subprocess.DEVNULL}
     try:
-        proc = subprocess.run(argv, cwd=Path(repo), capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=GIT_TIMEOUT_S, env=full, check=False, **extra)
+        if input is None:
+            proc = subprocess.run(argv, cwd=Path(repo), stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", timeout=GIT_TIMEOUT_S, env=full, check=False)
+        else:  # as bytes: a text-mode stdin turns `\n` into `\r\n` on Windows
+            proc = run_fed(argv, input, cwd=Path(repo), timeout=GIT_TIMEOUT_S, env=full)
         if env is not None:  # a call to origin (`_origin_env`) or one of the claim commit's identity variables
             from agentflow import git_auth
 
@@ -286,8 +289,10 @@ def _ident(by: str) -> str:
 
 def _commit(repo: Path, claim: Claim, parent: str | None) -> str:
     """The commit of `claim` (one file, `claim.json`), on `parent` when given, written without a work tree. Its
-    message carries a random nonce, so two commits are never equal: an equal sha on `origin` proves authorship."""
-    blob = _ok(_run(repo, "hash-object", "-w", "--no-filters", "--stdin", input=_text(claim)), "write the claim")
+    message carries a random nonce, so two commits are never equal: an equal sha on `origin` proves authorship.
+    The claim is read back from the commit, so one git did not store as written is never pushed (`ClaimError`)."""
+    text = _text(claim)
+    blob = _ok(_run(repo, "hash-object", "-w", "--no-filters", "--stdin", input=text), "write the claim")
     if not _FULL_SHA.fullmatch(blob):
         raise ClaimError(f"could not write the claim: git returned {blob[:80]!r}")
     tree = _ok(_run(repo, "mktree", input=f"100644 blob {blob}\t{CLAIM_FILE}\n"), "write the claim's tree")
@@ -301,6 +306,8 @@ def _commit(repo: Path, claim: Claim, parent: str | None) -> str:
                    env=env), "commit the claim")
     if not _FULL_SHA.fullmatch(sha):
         raise ClaimError(f"could not commit the claim: git returned {sha[:80]!r}")
+    if gitops.read_blob(repo, sha, CLAIM_FILE, CLAIM_MAX_BYTES) != text.encode("utf-8"):
+        raise ClaimError(f"could not write the claim: git did not store {CLAIM_FILE} as it was written")
     return sha
 
 

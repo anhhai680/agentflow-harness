@@ -62,13 +62,14 @@ def _regular(fd: int, path: Path) -> None:
 
 
 def write_text(path: Path, text: str) -> Path:
-    """Write `text` to `path` from scratch (truncating), refusing a symlink at `path` or its folder, and anything at
-    `path` that is not a regular file (`ValueError`; a FIFO with no reader is an `OSError`, never a hang)."""
+    """Write `text`'s own UTF-8 bytes to `path` from scratch (truncating), refusing a symlink at `path` or its folder,
+    and anything at `path` that is not a regular file (`ValueError`; a FIFO with no reader is an `OSError`, never a
+    hang)."""
     path = Path(path)
     ensure_dir(path.parent)
     fd = _open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
     _regular(fd, path)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+    with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:  # callers compare the bytes: no `\r\n` on Windows
         handle.write(text)
     return path
 
