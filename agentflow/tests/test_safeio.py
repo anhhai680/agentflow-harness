@@ -101,3 +101,17 @@ def test_writing_a_fifo_never_blocks_and_never_writes_into_it(tmp_path: Path):
         assert os.read(reader, 100) == b""
     finally:
         os.close(reader)
+
+
+def test_write_text_writes_the_texts_own_bytes_where_text_mode_writes_crlf(tmp_path: Path, monkeypatch):
+    """On Windows a text-mode file turns `\\n` into `\\r\\n`; the backlog commit compares the bytes with the text."""
+    real = os.fdopen
+
+    def windows_fdopen(fd, mode="r", buffering=-1, encoding=None, errors=None, newline=None, **rest):
+        if newline is None and "b" not in mode:
+            newline = "\r\n"
+        return real(fd, mode, buffering, encoding, errors, newline, **rest)
+
+    monkeypatch.setattr(os, "fdopen", windows_fdopen)
+    for text in ("a: 1\nb: é\n", "a: 1\r\nb: 2\r\n"):
+        assert safeio.write_text(tmp_path / "backlog.yml", text).read_bytes() == text.encode("utf-8")

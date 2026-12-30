@@ -367,7 +367,8 @@ def test_list_remote_fetches_only_what_changed(flow_repo, cfg, monkeypatch):
     assert second == {"a": a, "b": moved}
     fetches = [call for call in calls if "fetch" in call]
     assert len(fetches) == 1
-    refspecs = [arg for arg in fetches[0] if ":" in arg]
+    after_fetch = fetches[0][fetches[0].index("fetch"):]  # the `-c` flags before it may carry a credential URL
+    refspecs = [arg for arg in after_fetch if ":" in arg]
     assert refspecs == [f"+{claims.ref(cfg, 'b')}:refs/agentflow/remote-claims/b"]
     assert len([call for call in calls if "ls-remote" in call]) == 1
 
