@@ -245,9 +245,9 @@ Expected: `All checks passed!`; `backlog.py` about 920 lines (an estimate, D7), 
 - Consumes: the final `wc -l agentflow/backlog.py` from Task 1.
 - Produces: nothing for later tasks.
 
-- [ ] **Step 1: `docs/large-files.md`.** Delete the `backlog.py` row (12) and renumber the rows below it from 12. Append to the header paragraph, with the real count and the date of the change: `` `backlog.py` recounted again on <date>, after issue 326 moved the hand edits of `backlog.yml` into `backlog_edits.py` (`backlog.py` <count> lines, under 1,000, so it has no row). `` Change no other count. If the count is still over 1,000, keep the row in its place by size with that count, and leave out the words after it.
+- [x] **Step 1: `docs/large-files.md`.** Delete the `backlog.py` row (12) and renumber the rows below it from 12. Append to the header paragraph, with the real count and the date of the change: `` `backlog.py` recounted again on <date>, after issue 326 moved the hand edits of `backlog.yml` into `backlog_edits.py` (`backlog.py` <count> lines, under 1,000, so it has no row). `` Change no other count. If the count is still over 1,000, keep the row in its place by size with that count, and leave out the words after it.
 
-- [ ] **Step 2: `ARCHITECTURES.md`.** Three edits:
+- [x] **Step 2: `ARCHITECTURES.md`.** Three edits:
   - after the `backlog_cards.py` row (`:351`), add:
 
 ```markdown
@@ -257,9 +257,9 @@ Expected: `All checks passed!`; `backlog.py` about 920 lines (an estimate, D7), 
   - in the **Work intake** row, name `backlog_edits.py` after `backlog_cards.py`;
   - in the `work[...]` diagram node, add `backlog_edits.py` after `backlog_cards.py`.
 
-- [ ] **Step 3: `docs/feature-map.md`.** Add `[backlog_edits.py](../agentflow/backlog_edits.py)` to three **Code** lines: `board` (after `backlog_cards.py`), `backlog` (after `backlog_file.py`) and `backlog-marks` (after `finished.py`).
+- [x] **Step 3: `docs/feature-map.md`.** Add `[backlog_edits.py](../agentflow/backlog_edits.py)` to three **Code** lines: `board` (after `backlog_cards.py`), `backlog` (after `backlog_file.py`) and `backlog-marks` (after `finished.py`).
 
-- [ ] **Step 4: Create `changelog.d/issue-326.md`:**
+- [x] **Step 4: Create `changelog.d/issue-326.md`:**
 
 ```markdown
 ### Changed
@@ -267,7 +267,7 @@ Expected: `All checks passed!`; `backlog.py` about 920 lines (an estimate, D7), 
   not change.
 ```
 
-- [ ] **Step 5: Run the checks**
+- [x] **Step 5: Run the checks**
 
 ```bash
 uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_feature_map.py agentflow/tests/test_portability.py agentflow/tests/test_invariants.py --import-mode=prepend -q
@@ -279,6 +279,6 @@ git diff --stat origin/main -- agentflow/tests/fixtures CHANGELOG.md pyproject.t
 
 Expected: the tests pass, the policy check reports no failure, `All checks passed!`, the count equals the one in `docs/large-files.md`, and the last command prints nothing.
 
-- [ ] **Step 6: Commit** (`Document backlog_edits.py`)
+- [x] **Step 6: Commit** (`Document backlog_edits.py`)
 
 **Failure modes:** none in code. A wrong link in the feature map fails `test_feature_map.py`, and a malformed changelog file fails the policy check.
