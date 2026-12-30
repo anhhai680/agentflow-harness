@@ -23,7 +23,7 @@ import pytest
 import yaml
 
 from agentflow import (
-    backlog,
+    backlog, backlog_cards,
     claims,
     config_edit,
     dashboard,
@@ -3839,7 +3839,7 @@ def live_lock(run: Run) -> Path:
 
 def interrupted(repo: Path, item_id: str) -> None:
     """A card start a dead dashboard left half-done: `item_starting` with no outcome."""
-    log = backlog._log(repo)
+    log = backlog_cards.card_log(repo)
     log.path.parent.mkdir(parents=True, exist_ok=True)
     log.append("item_added", by="dashboard", id=item_id, lane="feature", label=item_id)
     log.append("item_starting", by="dashboard", id=item_id)
@@ -3847,7 +3847,7 @@ def interrupted(repo: Path, item_id: str) -> None:
 
 def item_status(repo: Path, item_id: str) -> str:
     """`starting` while the start is half-done; `interrupted` once a dashboard has marked it failed."""
-    item = backlog.Backlog.load(repo).items[item_id]
+    item = backlog_cards.Backlog.load(repo).items[item_id]
     return "interrupted" if item.failure and "interrupted" in item.failure else item.status
 
 
@@ -4229,14 +4229,14 @@ def test_prepare_settles_every_repository_that_is_live_at_start(ws_root, monkeyp
         interrupted(repo, "card:x")
     contexts, settings, skipped = scanned()
     broken = {"on": True}
-    real_load = backlog.Backlog.load.__func__
+    real_load = backlog_cards.Backlog.load.__func__
 
     def load(cls, repo):
         if broken["on"] and Path(repo).resolve() == a.resolve():
             raise OSError("unreadable")
         return real_load(cls, repo)
 
-    monkeypatch.setattr(backlog.Backlog, "load", classmethod(load))
+    monkeypatch.setattr(backlog_cards.Backlog, "load", classmethod(load))
     started = quiet_loops(monkeypatch)
     late: dict[str, Path] = {}
 
@@ -4254,7 +4254,7 @@ def test_prepare_settles_every_repository_that_is_live_at_start(ws_root, monkeyp
     assert "dashboard: a: prepare failed: unreadable\n" in err
     assert item_status(a, "card:x") == "starting"  # A's prepare failed; it is left as it was
     assert item_status(b, "card:x") == "interrupted"
-    failures = [e for e in backlog._log(b).read() if e["type"] == "item_failed"]
+    failures = [e for e in backlog_cards.card_log(b).read() if e["type"] == "item_failed"]
     assert len(failures) == 1
     assert "dashboard: b: card card:x was starting when the last dashboard stopped" in err
     assert item_status(late["c"], "card:y") == "starting"

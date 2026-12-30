@@ -346,7 +346,7 @@ def cmd_backlog(args: argparse.Namespace) -> int:
     """`backlog done <module>` marks a module finished by hand; `backlog undone <module>` takes that mark off, or
     (with none) vetoes the origin evidence or closed issue that says it is done. With a `backlog` work source those
     two edit the file instead, and `list`, `add` and `set` read and edit it. Nothing here commits."""
-    from agentflow import backlog, claims, work_source
+    from agentflow import backlog, backlog_cards, claims, work_source
     from agentflow.backlog_file import EditRefused
 
     verb = args.backlog_command
@@ -361,7 +361,7 @@ def cmd_backlog(args: argparse.Namespace) -> int:
             lines = backlog.mark_not_done(cfg, repo, args.module, _by(args))
         elif verb == "list":
             if work_source.kind(cfg) != "backlog":
-                raise backlog.Invalid(backlog.NEEDS_BACKLOG.format(noun=work_source.noun(cfg)))
+                raise backlog_cards.Invalid(backlog.NEEDS_BACKLOG.format(noun=work_source.noun(cfg)))
             held, note = claims.survey(cfg, repo)  # origin, live: a list must not show a stale claim
             if held is None:
                 print(f"warning: {note}", file=sys.stderr)
@@ -388,7 +388,7 @@ def cmd_backlog(args: argparse.Namespace) -> int:
         for line in lines:
             print(line)
         return code
-    except (backlog.Refused, EditRefused, OSError, *_human_errors()) as exc:
+    except (backlog_cards.Refused, EditRefused, OSError, *_human_errors()) as exc:
         print(f"error: {exc}")
         return 1
 

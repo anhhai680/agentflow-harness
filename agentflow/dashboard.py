@@ -162,7 +162,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from agentflow import (
     accept, activity,
-    backlog,
+    backlog, backlog_cards,
     backlog_file,
     config_edit,
     dashboard_power, dashboard_profile, doctor,
@@ -231,7 +231,7 @@ EVENTS_LIMIT_MAX = 500
 ACTION_ROUTE = re.compile(r"^/api/runs/([^/]+)/([a-z]+)$")
 REPOS_ROUTE = re.compile(r"^/api/repos/([^/]*)/(.+)$")  # one repository's copy of a legacy route: `/api/<rest>`
 REPO_ID_MAX = 512  # a decoded repository id: a 255-byte folder name, `-` and 8 hex digits, with room to spare
-TEXT_MAX = backlog.TEXT_MAX
+TEXT_MAX = backlog_cards.TEXT_MAX
 GRAPH_ROUTES = {"/api/graph/node": graph_view.node, "/api/graph/card": graph_view.card,
                 "/api/graph/choices": graph_view.choices}  # each answers `(repo, cfg, query) -> (status, body)`
 BACKLOG_ROUTES = ("/api/backlog","/api/backlog/start", "/api/backlog/remove", "/api/backlog/file")
@@ -1382,9 +1382,9 @@ class _Handler(BaseHTTPRequestHandler):
         ctx = self._ctx
         try:
             if path == "/api/backlog":
-                item = backlog.add(ctx.cfg, ctx.repo, _text(body, "lane", required=True) or "",
-                                   body.get("fields") if "fields" in body else {}, body.get("after") or [],
-                                   _text(body, "to_phase"))
+                item = backlog_cards.add(ctx.cfg, ctx.repo, _text(body, "lane", required=True) or "",
+                                         body.get("fields") if "fields" in body else {}, body.get("after") or [],
+                                         _text(body, "to_phase"))
                 self._json(200, {"ok": True, "key": f"card:{item.id}", "id": item.id})
             elif path == "/api/backlog/file":
                 if body.get("op") == "add_issue" and not integrations.issue_cards_on(ctx.cfg.hosts, live_switches()):
@@ -1400,7 +1400,7 @@ class _Handler(BaseHTTPRequestHandler):
                 number = key.partition(":")[2] if key.startswith("issue:") else ""
                 refusal_line = pipeline.start_refusal(ctx.cfg, ctx.repo, {"issue": number} if number else {})
                 if refusal_line is not None:  # a parked repository, or a pair this release does not run yet
-                    raise backlog.Refused(refusal_line)
+                    raise backlog_cards.Refused(refusal_line)
                 job = backlog.begin_start(ctx.cfg, ctx.repo, key, confirm=confirm)
                 thread = threading.Thread(target=self._start_worker, args=(job, ctx), daemon=True)
                 self.server.starts.append(thread)
@@ -1409,17 +1409,17 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 kind, name = backlog.parse_key(_text(body, "item", required=True))
                 if kind == "issue":
-                    raise backlog.Refused(synced_issues.leaves_text(ctx.cfg, name))
+                    raise backlog_cards.Refused(synced_issues.leaves_text(ctx.cfg, name))
                 if kind == "alert":
-                    raise backlog.Refused("the alert card leaves Backlog when Dependabot closes the alerts, or when "
-                                          "vuln.sync is turned off")
+                    raise backlog_cards.Refused("the alert card leaves Backlog when Dependabot closes the alerts, or when "
+                                                "vuln.sync is turned off")
                 if kind != "card":
-                    raise backlog.Refused(backlog.unremovable(ctx.cfg))
-                backlog.remove(ctx.cfg, ctx.repo, name)
+                    raise backlog_cards.Refused(backlog_cards.unremovable(ctx.cfg))
+                backlog_cards.remove(ctx.cfg, ctx.repo, name)
                 self._json(200, {"ok": True})
-        except (backlog.Refused, backlog_file.Stale) as exc:
+        except (backlog_cards.Refused, backlog_file.Stale) as exc:
             self._error(409, str(exc))
-        except (BadRequest, backlog.Invalid, backlog_file.EditRefused) as exc:
+        except (BadRequest, backlog_cards.Invalid, backlog_file.EditRefused) as exc:
             self._error(400, str(exc))
 
     def _config_post(self, path: str) -> None:

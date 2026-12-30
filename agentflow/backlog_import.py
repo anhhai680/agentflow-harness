@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 
 from agentflow import (
     backlog,
+    backlog_cards,
     backlog_file,
     boards_sync,
     finished,
@@ -184,7 +185,7 @@ def _done_evidence(cfg: Config, repo: Path, notes: list[str]) -> dict[str, str]:
     return finished.recorded(repo, hand_marks=True)
 
 
-def _cards(book: backlog.Backlog, taken: set[str], notes: list[str]) -> list[BacklogItem]:
+def _cards(book: backlog_cards.Backlog, taken: set[str], notes: list[str]) -> list[BacklogItem]:
     """The form cards that carry a new module become `backlog` items; every other card is left out and named."""
     found: list[BacklogItem] = []
     for card in book.cards():
@@ -288,7 +289,7 @@ def build(cfg: Config, repo: Path) -> tuple[list[BacklogItem], list[str]]:
     if orphans:
         notes.append(f"note: {len(orphans)} spec file(s) that no module of the {work_source.noun(cfg)} covers became items "
                      "(status ready, or done when the spec or its plans say so); drop the ones that are not work")
-    cards = _cards(backlog.Backlog.load(repo), taken, notes)
+    cards = _cards(backlog_cards.Backlog.load(repo), taken, notes)
     open_nodes = [m for m in modules if m.status != "done"]
     ordered, cycle = _order(open_nodes, {m.id for m in modules if m.status == "done"}, kind == "specs")
     if cycle:

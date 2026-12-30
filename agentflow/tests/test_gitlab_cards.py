@@ -14,7 +14,7 @@ import test_dashboard
 from conftest import run_git, user_config_file
 from test_dashboard import payload, settle
 
-from agentflow import backlog, dashboard, integrations, module_queue, synced_issues, tracker
+from agentflow import backlog, backlog_cards, dashboard, integrations, module_queue, synced_issues, tracker
 from agentflow.forge import HostError
 from agentflow.integrations import GITLAB_CONFIDENTIAL, Hosts, Switches
 from agentflow.issue_cards import UNKNOWN_BAD, UNKNOWN_CACHE, UNKNOWN_GITLAB, host_for
@@ -176,7 +176,7 @@ def test_a_429_in_the_middle(repo):
         assert (card["blocked_by"], card["blocks"], card["deps_complete"], card["deps_note"]) == (
             [], [], False, UNKNOWN_GITLAB)
         assert "deps_at" not in card
-        with pytest.raises(backlog.Refused, match=UNKNOWN_GITLAB):
+        with pytest.raises(backlog_cards.Refused, match=UNKNOWN_GITLAB):
             backlog.begin_start(repo.cfg, repo.root, f"issue:{number}")
     assert repo.links_read() == ["1", "2"]
 
@@ -298,7 +298,7 @@ def test_the_words_say_gitlab(repo, monkeypatch):
                                           "someone else may be. Remove the label on GitLab to free it")
     (taken,) = [c for c in backlog.snapshot(repo.cfg, repo.root)["cards"] if c["key"] == "issue:14"]
     assert taken["status"] == "taken" and taken["note"] == synced_issues.TAKEN_GITLAB
-    with pytest.raises(backlog.Refused) as refused:
+    with pytest.raises(backlog_cards.Refused) as refused:
         backlog.begin_start(repo.cfg, repo.root, "issue:14")
     assert str(refused.value) == f"issue #14 {synced_issues.TAKEN_GITLAB}"
 

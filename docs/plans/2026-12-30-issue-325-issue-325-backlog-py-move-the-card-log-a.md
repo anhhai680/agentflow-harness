@@ -69,7 +69,7 @@ The seam is the card log. A caller adds, removes or reads cards and gets `Invali
   - `remove(cfg: Config, repo: Path, item_id: str) -> None`
   - `refuse_starting_issue(number: str, ref: str, book: Backlog) -> None`
 
-- [ ] **Step 1: Write the failing test** in `agentflow/tests/test_backlog_cards.py`, after the pattern of `test_synced_issues.py:46`. It is the file's only test:
+- [x] **Step 1: Write the failing test** in `agentflow/tests/test_backlog_cards.py`, after the pattern of `test_synced_issues.py:46`. It is the file's only test:
 
 ```python
 def test_the_module_loads_neither_the_backlog_nor_the_pipeline():
@@ -86,11 +86,11 @@ def test_the_module_loads_neither_the_backlog_nor_the_pipeline():
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_backlog_cards.py --import-mode=prepend -q`
 Expected: FAIL with `No module named 'agentflow.backlog_cards'`
 
-- [ ] **Step 2: Create `agentflow/backlog_cards.py`** with the names above and the five private helpers, in their order in `backlog.py` (`refuse_starting_issue` goes before `_refuse_duplicate_issue`, which calls it). The banners "the card log", "settings" and "validation" come along.
+- [x] **Step 2: Create `agentflow/backlog_cards.py`** with the names above and the five private helpers, in their order in `backlog.py` (`refuse_starting_issue` goes before `_refuse_duplicate_issue`, which calls it). The banners "the card log", "settings" and "validation" come along.
   - The module docstring says what §Design 1 asks: the module owns `backlog.jsonl`, the rules for adding and removing a form card, and the errors the dashboard answers with 400 and 409; it never imports `backlog`, which records the starts in the same log.
   - Top-level imports: `uuid`, `dataclass`, `Path`, `TYPE_CHECKING`, `Any`; `finished`, `intake`, `module_queue`, `sources`, `synced_issues`, `work_source`; `check_lane` from `config`; `EventLog`, `nfc` from `events`; `_one_line` from `issue_cards`; `TERMINAL`, `Run`, `list_runs`, `runs_root` from `state`; `Config` under `TYPE_CHECKING`.
 
-- [ ] **Step 3: Edit `agentflow/backlog.py`**, deletions first.
+- [x] **Step 3: Edit `agentflow/backlog.py`**, deletions first.
   - Delete the moved constants, classes and functions, and the "the card log" banner. Keep `STATE_NAME`, `INTERRUPTED`, the three locks, `lane_labels` (under "settings") and `_label_of_run` (under "validation").
   - Replace the line `from agentflow.events import EventLog, nfc` with `from agentflow.backlog_cards import Backlog, Invalid, Item, Refused`, placed after the `alert_cards` import, and add `backlog_cards` to an existing line of the `from agentflow import (...)` block.
   - Switch the callers that stay:
@@ -107,12 +107,12 @@ Expected: FAIL with `No module named 'agentflow.backlog_cards'`
 
   - In the module docstring's first paragraph, say that `backlog_cards` keeps the cards added on the page, in `runs/backlog.jsonl`. The rest of the docstring stays.
 
-- [ ] **Step 4: Edit the other callers** (§Design 3), keeping the line count of `dashboard.py`.
+- [x] **Step 4: Edit the other callers** (§Design 3), keeping the line count of `dashboard.py`.
   - `dashboard.py`: line `:165` becomes `backlog, backlog_cards,`. `TEXT_MAX` (`:234`), `add` (`:1385`), `Refused` (`:1403`, `:1412`, `:1414`, `:1417`, `:1420`), `unremovable` (`:1417`), `remove` (`:1418`) and `Invalid` (`:1422`) come from `backlog_cards`. Indent the second line of the call at `:1414` to match. `backlog.begin_start` and `backlog.parse_key` stay.
   - `flow.py`: `backlog_cards` joins the import inside `cmd_backlog` (`:349`). `:364` becomes `raise backlog_cards.Invalid(backlog.NEEDS_BACKLOG.format(...))`, and `:391` catches `backlog_cards.Refused`.
   - `backlog_import.py`: import `backlog_cards`, and use `backlog_cards.Backlog` at `:187` and `:291`. The `backlog` import stays for `backlog.NEEDS_BACKLOG`.
 
-- [ ] **Step 5: Switch the tests, then run them.** Only these names change. Add `backlog_cards` to each file's existing import line, and drop a `backlog` import that `ruff` calls unused.
+- [x] **Step 5: Switch the tests, then run them.** Only these names change. Add `backlog_cards` to each file's existing import line, and drop a `backlog` import that `ruff` calls unused.
 
 | File | Names now read from `backlog_cards` |
 |---|---|
@@ -138,7 +138,7 @@ uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_port
 
 Expected: all pass.
 
-- [ ] **Step 6: Check the move**
+- [x] **Step 6: Check the move**
 
 The word-for-word check compares each moved definition with `d959e9a3`, after the four renames:
 
@@ -176,7 +176,7 @@ wc -l agentflow/backlog.py agentflow/backlog_cards.py agentflow/dashboard.py age
 
 Expected: `All checks passed!`; `backlog.py` about 1,445 lines (an estimate, D7), `backlog_cards.py` under 500, and the other three no longer than in Global Constraints.
 
-- [ ] **Step 7: Commit** (`Move the card log and the form-card rules into backlog_cards.py`)
+- [x] **Step 7: Commit** (`Move the card log and the form-card rules into backlog_cards.py`)
 
 **Failure modes** (each check moves unchanged, and its existing test runs in Step 5):
 - Bad fields from a browser (empty, NUL bytes, over `TEXT_MAX`, wrong lane, bad phase): `test_the_form_fields_decide_what_a_lane_accepts`.

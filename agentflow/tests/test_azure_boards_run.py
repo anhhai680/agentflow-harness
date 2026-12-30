@@ -585,7 +585,7 @@ def test_release_work_item_lines(flow_repo, ado, monkeypatch):
 
 
 def test_release_work_item_failure_is_refused_with_the_kind(flow_repo, ado, monkeypatch):
-    from agentflow import backlog, claims_boards
+    from agentflow import backlog, backlog_cards, claims_boards
     from agentflow.ado_http import AdoError
 
     boards_repo(flow_repo, ado, monkeypatch)
@@ -594,10 +594,10 @@ def test_release_work_item_failure_is_refused_with_the_kind(flow_repo, ado, monk
         raise AdoError("server", 500)
 
     monkeypatch.setattr(claims_boards, "release_item", boom)
-    with pytest.raises(backlog.Refused) as caught:
+    with pytest.raises(backlog_cards.Refused) as caught:
         backlog.release_item(flow_repo.cfg, flow_repo.root, None, work_item="42")
     assert str(caught.value) == "could not free the claim on AB#42: server"
-    with pytest.raises(backlog.Refused, match="could not free the claim on AB#0"):
+    with pytest.raises(backlog_cards.Refused, match="could not free the claim on AB#0"):
         backlog.release_item(flow_repo.cfg, flow_repo.root, None, work_item="0")
 
 

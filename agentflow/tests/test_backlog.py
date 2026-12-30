@@ -10,9 +10,9 @@ import sys
 from pathlib import Path
 
 import pytest
-from agentflow import backlog, claims, finished, issue_cards, module_queue, run_control, synced_issues, tracker_github, vuln
+from agentflow import backlog, backlog_cards, claims, finished, issue_cards, module_queue, run_control, synced_issues, tracker_github, vuln
 from agentflow.flow import main
-from agentflow.backlog import Invalid, Refused
+from agentflow.backlog_cards import Invalid, Refused
 from agentflow.state import Run, runs_root
 
 from conftest import ENGINE, add_vuln_lane, prime, release, run_git
@@ -212,16 +212,16 @@ def test_nothing_depends_on_this_repositorys_lane_branch_or_map_names(flow_repo,
     assert by_key["module:x"]["lane"] == "build"
     assert by_key["module:x"]["first_phase"] == next(iter(cfg.phases))
     assert snap["new_task"] == {"build": ["new_module"], "fix": ["issue", "after"]}
-    item = backlog.add(cfg, flow_repo.root, "fix", {"issue": "9"})
+    item = backlog_cards.add(cfg, flow_repo.root, "fix", {"issue": "9"})
     assert item.lane == "fix"
     with pytest.raises(Invalid):
-        backlog.add(cfg, flow_repo.root, "bug", {"issue": "9"})  # not one of this repository's lanes
+        backlog_cards.add(cfg, flow_repo.root, "bug", {"issue": "9"})  # not one of this repository's lanes
 
 
 def test_a_repository_with_no_map_shows_only_added_cards(bk):
     (bk.root / "docs/specs/CAPABILITY-MAP.md").unlink()
     assert bk.cards() == {}
-    item = backlog.add(bk.cfg, bk.root, "bug", {"issue": "12"})
+    item = backlog_cards.add(bk.cfg, bk.root, "bug", {"issue": "12"})
     cards = bk.cards()
     assert list(cards) == [f"card:{item.id}"]
     assert cards[f"card:{item.id}"]["status"] in ("ready", "parallel")
@@ -269,7 +269,7 @@ def test_a_card_stopping_at_define_keeps_define_even_with_a_finished_spec(bk):
     """Its run ends at `define`, so offering Plan would promise a phase it never reaches."""
     write(bk.root, "docs/specs/SPEC-e.md", SPEC_DONE)
     fields = {"new_module": {"module": "e", "responsibility": "eee", "deps": ["a"]}}
-    item = backlog.add(bk.cfg, bk.root, "feature", fields, to_phase="define")
+    item = backlog_cards.add(bk.cfg, bk.root, "feature", fields, to_phase="define")
     assert bk.cards()[f"card:{item.id}"]["first_phase"] == "define"
 
 
@@ -384,7 +384,7 @@ def test_a_merge_unblocks_dependents_with_sync_base_off(bk, tmp_path, tmp_cfg):
 
 
 def _started_task(bk, issue: str = "7") -> tuple[str, str]:
-    item = backlog.add(bk.cfg, bk.root, "bug", {"issue": issue})
+    item = backlog_cards.add(bk.cfg, bk.root, "bug", {"issue": issue})
     run_id = bk.start(f"card:{item.id}")
     return item.id, run_id
 
@@ -393,7 +393,7 @@ def test_runs_after_is_met_by_a_merged_pull_request_not_by_a_done_card(bk):
     first, run_id = _started_task(bk)
     run = Run.load(bk.root, run_id)
     run.emit("run_finished")  # the card is Done: its pull request is open
-    follower = backlog.add(bk.cfg, bk.root, "bug", {"issue": "8"}, after=[f"card:{first}"])
+    follower = backlog_cards.add(bk.cfg, bk.root, "bug", {"issue": "8"}, after=[f"card:{first}"])
     bk.refresh()
     card = bk.cards()[f"card:{follower.id}"]
     assert card["status"] == "blocked" and card["blocked_by"][0]["text"].endswith("(PR open)")
@@ -410,7 +410,7 @@ def test_a_failed_or_cancelled_dependency_keeps_its_dependents_blocked(bk, event
     first, run_id = _started_task(bk)
     fields = {"reason": "boom"} if event == "run_failed" else {}
     Run.load(bk.root, run_id).emit(event, **fields)
-    follower = backlog.add(bk.cfg, bk.root, "bug", {"issue": "8"}, after=[f"card:{first}"])
+    follower = backlog_cards.add(bk.cfg, bk.root, "bug", {"issue": "8"}, after=[f"card:{first}"])
     bk.refresh()
     card = bk.cards()[f"card:{follower.id}"]
     assert card["status"] == "blocked" and word in card["blocked_by"][0]["text"]
@@ -419,7 +419,7 @@ def test_a_failed_or_cancelled_dependency_keeps_its_dependents_blocked(bk, event
 def test_runs_after_can_name_a_live_run_and_an_unmerged_module(bk):
     bk.refresh()
     run_id = bk.start("module:b")
-    item = backlog.add(bk.cfg, bk.root, "bug", {"issue": "5"}, after=[f"run:{run_id}", "module:c"])
+    item = backlog_cards.add(bk.cfg, bk.root, "bug", {"issue": "5"}, after=[f"run:{run_id}", "module:c"])
     texts = [b["text"] for b in bk.cards()[f"card:{item.id}"]["blocked_by"]]
     assert len(texts) == 2 and any("running" in t for t in texts) and any(t.startswith("c") for t in texts)
 
@@ -427,23 +427,23 @@ def test_runs_after_can_name_a_live_run_and_an_unmerged_module(bk):
 def test_after_must_name_an_existing_item(bk):
     for bad in ("card:nope", "module:zzz", "run:20990101-0000-nothing", "plain", "card:"):
         with pytest.raises(Invalid):
-            backlog.add(bk.cfg, bk.root, "bug", {"issue": "5"}, after=[bad])
+            backlog_cards.add(bk.cfg, bk.root, "bug", {"issue": "5"}, after=[bad])
 
 
 def test_removing_a_card_others_run_after_is_refused_until_they_are_gone(bk):
-    first = backlog.add(bk.cfg, bk.root, "bug", {"issue": "1"})
-    second = backlog.add(bk.cfg, bk.root, "bug", {"issue": "2"}, after=[f"card:{first.id}"])
+    first = backlog_cards.add(bk.cfg, bk.root, "bug", {"issue": "1"})
+    second = backlog_cards.add(bk.cfg, bk.root, "bug", {"issue": "2"}, after=[f"card:{first.id}"])
     with pytest.raises(Refused, match=second.id):
-        backlog.remove(bk.cfg, bk.root, first.id)
-    backlog.remove(bk.cfg, bk.root, second.id)
-    backlog.remove(bk.cfg, bk.root, first.id)
+        backlog_cards.remove(bk.cfg, bk.root, first.id)
+    backlog_cards.remove(bk.cfg, bk.root, second.id)
+    backlog_cards.remove(bk.cfg, bk.root, first.id)
     assert not [k for k in bk.cards() if k.startswith("card:")]
 
 
 def test_a_started_card_cannot_be_removed(bk):
     item_id, _ = _started_task(bk)
     with pytest.raises(Refused):
-        backlog.remove(bk.cfg, bk.root, item_id)
+        backlog_cards.remove(bk.cfg, bk.root, item_id)
 
 
 # --------------------------------------------------------------------------- adding cards
@@ -451,39 +451,39 @@ def test_a_started_card_cannot_be_removed(bk):
 
 def test_the_form_fields_decide_what_a_lane_accepts(bk):
     with pytest.raises(Invalid):
-        backlog.add(bk.cfg, bk.root, "bug", {})  # one of issue / task is needed
+        backlog_cards.add(bk.cfg, bk.root, "bug", {})  # one of issue / task is needed
     with pytest.raises(Invalid):
-        backlog.add(bk.cfg, bk.root, "bug", {"topic": "x"})  # not a bug field
+        backlog_cards.add(bk.cfg, bk.root, "bug", {"topic": "x"})  # not a bug field
     with pytest.raises(Invalid):
-        backlog.add(bk.cfg, bk.root, "bug", {"issue": "x; rm -rf"})
+        backlog_cards.add(bk.cfg, bk.root, "bug", {"issue": "x; rm -rf"})
     with pytest.raises(Invalid):
-        backlog.add(bk.cfg, bk.root, "bug", {"task": "a\0b"})
+        backlog_cards.add(bk.cfg, bk.root, "bug", {"task": "a\0b"})
     with pytest.raises(Invalid):
-        backlog.add(bk.cfg, bk.root, "bug", {"task": "x" * (backlog.TEXT_MAX + 1)})
+        backlog_cards.add(bk.cfg, bk.root, "bug", {"task": "x" * (backlog_cards.TEXT_MAX + 1)})
     with pytest.raises(Invalid):
-        backlog.add(bk.cfg, bk.root, "nonsense", {"task": "x"})
+        backlog_cards.add(bk.cfg, bk.root, "nonsense", {"task": "x"})
     with pytest.raises(Invalid):
-        backlog.add(bk.cfg, bk.root, "bug", {"task": "x"}, to_phase="not-a-phase")
-    ok = backlog.add(bk.cfg, bk.root, "design", {"topic": "Khác biệt"}, to_phase=next(iter(bk.cfg.phases)))
+        backlog_cards.add(bk.cfg, bk.root, "bug", {"task": "x"}, to_phase="not-a-phase")
+    ok = backlog_cards.add(bk.cfg, bk.root, "design", {"topic": "Khác biệt"}, to_phase=next(iter(bk.cfg.phases)))
     assert ok.to_phase == next(iter(bk.cfg.phases)) and ok.params == {"topic": "Khác biệt"}
 
 
 def test_a_log_pasted_into_a_task_travels_as_text(bk):
-    item = backlog.add(bk.cfg, bk.root, "bug", {"task": "Traceback:\n  File x\nValueError: --evil"})
+    item = backlog_cards.add(bk.cfg, bk.root, "bug", {"task": "Traceback:\n  File x\nValueError: --evil"})
     bk.start(f"card:{item.id}")
     assert bk.spawn.calls[0]["params"] == {"task": "Traceback:\n  File x\nValueError: --evil"}
 
 
 def test_the_same_issue_cannot_be_added_twice(bk):
-    backlog.add(bk.cfg, bk.root, "bug", {"issue": "#12"})
+    backlog_cards.add(bk.cfg, bk.root, "bug", {"issue": "#12"})
     with pytest.raises(Refused, match="12"):
-        backlog.add(bk.cfg, bk.root, "bug", {"issue": "12"})
+        backlog_cards.add(bk.cfg, bk.root, "bug", {"issue": "12"})
 
 
 def test_an_issue_with_a_live_run_cannot_be_added_again(bk):
     _started_task(bk, "30")
     with pytest.raises(Refused, match="30"):
-        backlog.add(bk.cfg, bk.root, "bug", {"issue": "30"})
+        backlog_cards.add(bk.cfg, bk.root, "bug", {"issue": "30"})
 
 
 @pytest.mark.parametrize("reason, says", [
@@ -496,7 +496,7 @@ def test_an_issue_with_a_live_run_cannot_be_added_again(bk):
 def test_a_new_task_named_after_a_done_module_says_it_is_done_and_how_to_add_work(sbk, monkeypatch, reason, says):
     monkeypatch.setattr(backlog.finished, "recorded", lambda repo, **kw: {"a": reason})
     with pytest.raises(Invalid) as caught:
-        backlog.add(sbk.cfg, sbk.root, "feature", {"new_module": {"module": "a", "responsibility": "more", "deps": []}})
+        backlog_cards.add(sbk.cfg, sbk.root, "feature", {"new_module": {"module": "a", "responsibility": "more", "deps": []}})
     message = str(caught.value)
     assert message.startswith(f"a is already done ({reason}). Give the new work its own module id")
     assert "start module:a" not in message  # a done module has no Start button
@@ -506,17 +506,17 @@ def test_a_new_task_named_after_a_done_module_says_it_is_done_and_how_to_add_wor
 def test_a_new_module_needs_a_fresh_id_and_dependencies_already_in_the_map(bk):
     fields = {"new_module": {"module": "e", "responsibility": "eee", "deps": ["a"]}}
     bk.refresh()
-    ok = backlog.add(bk.cfg, bk.root, "feature", fields)
+    ok = backlog_cards.add(bk.cfg, bk.root, "feature", fields)
     assert ok.kind == "module" and ok.params == {"module": "e"}
     with pytest.raises(Refused):  # an id already in Backlog
-        backlog.add(bk.cfg, bk.root, "feature", fields)
+        backlog_cards.add(bk.cfg, bk.root, "feature", fields)
     for bad in ({"module": "b", "responsibility": "x", "deps": []},  # already in the map
                 {"module": "f", "responsibility": "x", "deps": ["ghost"]},  # not in the map
                 {"module": "f", "responsibility": "x", "deps": ["e"]},  # another unmerged new module
                 {"module": "Bad Id", "responsibility": "x", "deps": []},
                 {"module": "g", "responsibility": "", "deps": []}):
         with pytest.raises((Invalid, Refused)):
-            backlog.add(bk.cfg, bk.root, "feature", {"new_module": bad})
+            backlog_cards.add(bk.cfg, bk.root, "feature", {"new_module": bad})
     cards = bk.cards()
     assert f"card:{ok.id}" in cards and cards[f"card:{ok.id}"]["label"].startswith("e")
     assert cards[f"card:{ok.id}"]["status"] in ("ready", "parallel")  # its dependency a is merged
@@ -525,7 +525,7 @@ def test_a_new_module_needs_a_fresh_id_and_dependencies_already_in_the_map(bk):
 def test_a_new_module_card_starts_with_its_row_and_the_stop_phase(bk):
     fields = {"new_module": {"module": "e", "responsibility": "eee", "deps": ["a"]}}
     bk.refresh()
-    item = backlog.add(bk.cfg, bk.root, "feature", fields, to_phase=next(iter(bk.cfg.phases)))
+    item = backlog_cards.add(bk.cfg, bk.root, "feature", fields, to_phase=next(iter(bk.cfg.phases)))
     bk.start(f"card:{item.id}")
     call = bk.spawn.calls[0]
     assert call["params"] == {"module": "e"} and call["to_phase"] == next(iter(bk.cfg.phases))
@@ -533,11 +533,11 @@ def test_a_new_module_card_starts_with_its_row_and_the_stop_phase(bk):
 
 
 def test_cards_survive_a_restart_of_the_dashboard(bk):
-    item = backlog.add(bk.cfg, bk.root, "bug", {"issue": "3"}, to_phase=None)
+    item = backlog_cards.add(bk.cfg, bk.root, "bug", {"issue": "3"}, to_phase=None)
     assert f"card:{item.id}" in bk.cards()
     log = runs_root(bk.root) / "backlog.jsonl"
     assert log.is_file() and json.loads(log.read_text().splitlines()[0])["type"] == "item_added"
-    reloaded = backlog.Backlog.load(bk.root)
+    reloaded = backlog_cards.Backlog.load(bk.root)
     assert reloaded.items[item.id].params == {"issue": "3"}
 
 
@@ -738,8 +738,8 @@ def test_a_spec_module_card_starts_a_feature_run_for_that_module(sbk):
 
 
 def test_a_new_feature_card_carries_its_text_and_dependencies_as_the_task(sbk):
-    item = backlog.add(sbk.cfg, sbk.root, "feature",
-                       {"new_module": {"module": "e", "responsibility": "Export  reports", "deps": ["a"]}})
+    item = backlog_cards.add(sbk.cfg, sbk.root, "feature",
+                             {"new_module": {"module": "e", "responsibility": "Export  reports", "deps": ["a"]}})
     sbk.start(f"card:{item.id}")
     call = sbk.spawn.calls[-1]
     assert call["params"] == {"module": "e", "task": "Export reports\n\nDepends on: a"} and call["new_module"] is None
@@ -747,8 +747,8 @@ def test_a_new_feature_card_carries_its_text_and_dependencies_as_the_task(sbk):
 
 
 def test_a_new_feature_card_with_no_dependencies_says_none(sbk):
-    item = backlog.add(sbk.cfg, sbk.root, "feature",
-                       {"new_module": {"module": "e", "responsibility": "Export reports", "deps": []}})
+    item = backlog_cards.add(sbk.cfg, sbk.root, "feature",
+                             {"new_module": {"module": "e", "responsibility": "Export reports", "deps": []}})
     sbk.start(f"card:{item.id}")
     assert sbk.spawn.calls[-1]["params"]["task"] == "Export reports\n\nDepends on: none"
 
@@ -757,14 +757,14 @@ def test_a_new_feature_card_cannot_reuse_an_existing_spec_module_id(sbk):
     write(sbk.root, "docs/specs/SPEC-b.md", "# B\n\n**Depends on:** none\n")  # `a` is merged (done); `b` is not
     run_git(sbk.root, "add", "-A")
     run_git(sbk.root, "commit", "-q", "-m", "spec b")
-    with pytest.raises(backlog.Invalid, match="already a module in the spec files: start module:b instead"):
-        backlog.add(sbk.cfg, sbk.root, "feature",
-                    {"new_module": {"module": "b", "responsibility": "Again", "deps": []}})
+    with pytest.raises(backlog_cards.Invalid, match="already a module in the spec files: start module:b instead"):
+        backlog_cards.add(sbk.cfg, sbk.root, "feature",
+                          {"new_module": {"module": "b", "responsibility": "Again", "deps": []}})
 
 
 def test_a_new_feature_card_whose_spec_appeared_since_is_refused_at_start(sbk):
-    item = backlog.add(sbk.cfg, sbk.root, "feature",
-                       {"new_module": {"module": "e", "responsibility": "Export reports", "deps": []}})
+    item = backlog_cards.add(sbk.cfg, sbk.root, "feature",
+                             {"new_module": {"module": "e", "responsibility": "Export reports", "deps": []}})
     write(sbk.root, "docs/specs/SPEC-e.md", "# E\n\n**Depends on:** none\n")
     with pytest.raises(Refused, match="a spec for e now exists; start module:e instead"):
         backlog.begin_start(sbk.cfg, sbk.root, f"card:{item.id}")
@@ -1200,7 +1200,7 @@ def test_an_issue_whose_run_opened_its_pull_request_stays_off_backlog(ibk, monke
 def test_an_issue_that_already_has_a_form_card_shows_once(ibk, monkeypatch):
     _list_issues(monkeypatch, _issue(13, labels=("agentflow", "bug")))
     ibk.refresh()
-    item = backlog.add(ibk.cfg, ibk.root, "bug", {"issue": "13"})
+    item = backlog_cards.add(ibk.cfg, ibk.root, "bug", {"issue": "13"})
     assert "issue:13" not in ibk.cards() and f"card:{item.id}" in ibk.cards()
     with pytest.raises(Refused, match=f"already card:{item.id}"):
         backlog.begin_start(ibk.cfg, ibk.root, "issue:13")
@@ -1213,7 +1213,7 @@ def test_an_issue_taken_elsewhere_shows_but_cannot_start(ibk, monkeypatch):
     assert card["status"] == "taken" and "someone else" in card["note"]
     with pytest.raises(Refused, match="#14 carries the in-progress label"):
         backlog.begin_start(ibk.cfg, ibk.root, "issue:14")
-    item = backlog.add(ibk.cfg, ibk.root, "bug", {"issue": "14"})  # a typed card for it is refused at Start too
+    item = backlog_cards.add(ibk.cfg, ibk.root, "bug", {"issue": "14"})  # a typed card for it is refused at Start too
     assert ibk.cards()[f"card:{item.id}"]["status"] == "taken"
     with pytest.raises(Refused, match="#14 carries the in-progress label"):
         backlog.begin_start(ibk.cfg, ibk.root, f"card:{item.id}")
@@ -1286,22 +1286,22 @@ def test_a_spec_named_after_an_issue_with_unknown_dependencies_shows_and_refuses
 
 
 def test_a_feature_card_with_only_an_issue_works_on_the_derived_module(isbk, monkeypatch):
-    item = backlog.add(isbk.cfg, isbk.root, "feature", {"issue": "#65"})
+    item = backlog_cards.add(isbk.cfg, isbk.root, "feature", {"issue": "#65"})
     assert item.label == "issue #65"
     isbk.start(f"card:{item.id}")
     assert isbk.spawn.calls[-1]["params"] == {"issue": "65", "module": "issue-65"}
 
 
 def test_a_feature_card_with_an_issue_and_a_new_module_keeps_both(isbk):
-    item = backlog.add(isbk.cfg, isbk.root, "feature",
-                       {"issue": "65", "new_module": {"module": "e", "responsibility": "Hide it", "deps": []}})
+    item = backlog_cards.add(isbk.cfg, isbk.root, "feature",
+                             {"issue": "65", "new_module": {"module": "e", "responsibility": "Hide it", "deps": []}})
     assert item.label == "e — Hide it · issue #65"
     isbk.start(f"card:{item.id}")
     assert isbk.spawn.calls[-1]["params"] == {"issue": "65", "module": "e", "task": "Hide it\n\nDepends on: none"}
 
 
 def test_a_capability_map_feature_card_with_only_an_issue_adds_its_row(ibk):
-    item = backlog.add(ibk.cfg, ibk.root, "feature", {"issue": "65"})
+    item = backlog_cards.add(ibk.cfg, ibk.root, "feature", {"issue": "65"})
     ibk.start(f"card:{item.id}")
     call = ibk.spawn.calls[-1]
     assert call["params"] == {"issue": "65", "module": "issue-65"}
@@ -1340,7 +1340,7 @@ def test_a_form_card_for_an_issue_whose_synced_start_is_in_flight_is_refused(ibk
     ibk.refresh()
     backlog.begin_start(ibk.cfg, ibk.root, "issue:13")  # recorded `starting`; no run exists yet
     with pytest.raises(Refused, match="#13 is starting"):
-        backlog.add(ibk.cfg, ibk.root, "bug", {"issue": "13"})
+        backlog_cards.add(ibk.cfg, ibk.root, "bug", {"issue": "13"})
 
 
 NO_BLOCKERS = {"nodes": [], "totalCount": 0}
@@ -1426,7 +1426,7 @@ def test_an_old_gh_at_start_still_stops_a_closed_issue(ibk, monkeypatch):
 
 def _finished_issue_run(ibk, issue: str) -> Run:
     """A run here for issue `issue` whose pull request is open (not known to be merged)."""
-    item = backlog.add(ibk.cfg, ibk.root, "bug", {"issue": issue})
+    item = backlog_cards.add(ibk.cfg, ibk.root, "bug", {"issue": issue})
     run = Run.load(ibk.root, ibk.start(f"card:{item.id}"))
     run.emit("run_finished")
     return run
@@ -1444,7 +1444,7 @@ def test_a_same_repo_live_blocker_is_local_when_the_issue_has_no_cached_url(ibk,
         next(i for i in state["issues"] if i["number"] == "20")["url"] = "javascript:alert(1)"
         backlog._save_state(ibk.root, **state)
     _finished_issue_run(ibk, "5")
-    key = "issue:20" if synced else f"card:{backlog.add(ibk.cfg, ibk.root, 'bug', {'issue': '20'}).id}"
+    key = "issue:20" if synced else f"card:{backlog_cards.add(ibk.cfg, ibk.root, 'bug', {'issue': '20'}).id}"
     monkeypatch.setenv("FAKE_GH_ISSUE", _live_reply(_node(5, "CLOSED", title="SECRET")))
     calls = len(ibk.spawn.calls)
     assert ibk.start(key) is None and len(ibk.spawn.calls) == calls
@@ -1564,7 +1564,7 @@ def test_an_issue_cycle_shows_its_note_and_refuses(ibk, monkeypatch):
 def test_a_form_card_for_a_blocked_issue_is_refused(ibk, monkeypatch):
     _list_issues(monkeypatch, _issue(1), _issue(2, blocked_by=[_node(1)]))
     ibk.refresh()
-    item = backlog.add(ibk.cfg, ibk.root, "bug", {"issue": "2"})
+    item = backlog_cards.add(ibk.cfg, ibk.root, "bug", {"issue": "2"})
     card = ibk.cards()[f"card:{item.id}"]
     assert card["status"] == "blocked"
     assert [b["text"] for b in card["blocked_by"]] == ["issue #1 (in Backlog)"]
@@ -1576,7 +1576,7 @@ def test_a_form_card_for_an_issue_with_unknown_dependencies_is_refused(ibk, monk
     monkeypatch.setenv("FAKE_GH_OLD", "1")
     _list_issues(monkeypatch, _issue(2))
     ibk.refresh()
-    item = backlog.add(ibk.cfg, ibk.root, "bug", {"issue": "2"})
+    item = backlog_cards.add(ibk.cfg, ibk.root, "bug", {"issue": "2"})
     card = ibk.cards()[f"card:{item.id}"]
     assert card["status"] == "blocked" and card["note"] == "Dependencies unknown: update gh"
     with pytest.raises(Refused, match="issue #2: its dependencies could not be read: update gh"):
@@ -1614,7 +1614,7 @@ def test_the_backlog_refuses_a_start_above_the_soft_mark(bk):
     prime(0.8)
     with pytest.raises(Refused, match=r"the usage window holds new runs: the 5h usage window is at 80%"):
         bk.start("module:b")
-    assert not [e for e in backlog._log(bk.root).read() if e.get("type") == "item_starting"]
+    assert not [e for e in backlog_cards.card_log(bk.root).read() if e.get("type") == "item_starting"]
     assert bk.spawn.calls == []
     release()
     assert bk.start("module:b")  # the window cleared: the same card starts
@@ -1772,7 +1772,7 @@ def test_start_passes_the_lowest_fixable_alert(abk, monkeypatch):
     assert abk.cards()["alert:40"]["status"] == "starting"
     with pytest.raises(Refused, match="alert:40 is already starting"):
         backlog.begin_start(abk.cfg, abk.root, "alert:40")
-    item = backlog.Backlog.load(abk.root).alert_overlay("40")
+    item = backlog_cards.Backlog.load(abk.root).alert_overlay("40")
     assert (item.source, item.kind, item.params, item.label) == ("alert", "alert", {"alert": "40"}, "alert #40")
     assert item.key == "alert:40"
 
@@ -2055,7 +2055,7 @@ def test_an_item_problem_does_not_become_the_note(bbk):
 
 
 def test_the_reopen_hint_for_a_done_item_names_the_file():
-    hint = backlog._reopen_hint("a", finished.FILE_SAYS)
+    hint = backlog_cards._reopen_hint("a", finished.FILE_SAYS)
     assert hint is not None and "backlog set a status=ready" in hint
 
 
@@ -2074,7 +2074,7 @@ def test_a_new_module_card_in_a_backlog_pack_keeps_new_module_and_task(bbk):
     from agentflow.events import EventLog
 
     new = {"module": "n", "responsibility": "Do the new thing", "deps": ["a"]}
-    EventLog(runs_root(bbk.root) / backlog.LOG_NAME).append(
+    EventLog(runs_root(bbk.root) / backlog_cards.LOG_NAME).append(
         "item_added", id="card-1", lane="feature", kind="module", label="n — Do the new thing", source="form",
         params={"module": "n"}, new_module=new, after=[], to_phase=None)
     job = backlog.begin_start(bbk.cfg, bbk.root, "card:card-1")
@@ -2437,8 +2437,8 @@ def test_a_new_module_card_is_refused_in_a_backlog_pack(bbk):
     fields = {"new_module": {"module": "e", "responsibility": "eee", "deps": []}}
     with pytest.raises(Invalid, match=r"^in a backlog pack a new module is an item of backlog\.yml: "
                                       r"POST /api/backlog/file$"):
-        backlog.add(bbk.cfg, bbk.root, "feature", fields)
-    assert backlog.Backlog.load(bbk.root).items == {}
+        backlog_cards.add(bbk.cfg, bbk.root, "feature", fields)
+    assert backlog_cards.Backlog.load(bbk.root).items == {}
 
 
 # --------------------------------------------------------------------------- other machines' claims (B3, D5, D9)
@@ -2649,7 +2649,7 @@ def test_begin_start_refuses_a_cached_claim(cb):
     backlog.refresh(cb.cfg, cb.root)
     with pytest.raises(Refused, match=rf"b is claimed by Other \(run {CLAIM_RUN}, plan, waiting"):
         backlog.begin_start(cb.cfg, cb.root, "module:b")
-    log = runs_root(cb.root) / backlog.LOG_NAME
+    log = runs_root(cb.root) / backlog_cards.LOG_NAME
     assert not log.is_file() or "item_starting" not in log.read_text(encoding="utf-8")
     assert backlog.begin_start(cb.cfg, cb.root, "module:a").params == {"module": "a"}  # a claim on b holds only b
 
