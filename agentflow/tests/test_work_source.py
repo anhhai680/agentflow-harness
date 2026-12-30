@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from agentflow import backlog, module_queue, sources, work_source
+from agentflow import backlog, backlog_cards, module_queue, sources, work_source
 from agentflow.conditions import evaluate, make_ctx
 from agentflow.config import WorkSource, load_config
 from agentflow.config_validate import validate
@@ -227,7 +227,7 @@ def test_no_work_source_backlog_has_only_added_cards(bare):
     write(bare.root, "docs/specs/CAPABILITY-MAP.md", MAP)  # a map file the pack does not name
     commit_all(bare.root)
     assert backlog.snapshot(bare.cfg, bare.root)["cards"] == []
-    item = backlog.add(bare.cfg, bare.root, "bug", {"issue": "12"})
+    item = backlog_cards.add(bare.cfg, bare.root, "bug", {"issue": "12"})
     assert [c["key"] for c in backlog.snapshot(bare.cfg, bare.root)["cards"]] == [f"card:{item.id}"]
 
 

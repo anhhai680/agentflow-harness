@@ -9,8 +9,8 @@ import pytest
 
 import test_backlog
 import test_dashboard
-from agentflow import alert_cards, backlog, vuln, vuln_batch, vuln_holds
-from agentflow.backlog import Refused
+from agentflow import alert_cards, backlog, backlog_cards, vuln, vuln_batch, vuln_holds
+from agentflow.backlog_cards import Refused
 from agentflow.dashboard import refresh_once
 from conftest import add_vuln_lane, js
 from test_backlog import _gh_calls
@@ -155,7 +155,7 @@ def test_start_runs_all_alerts(abk_batch):
     abk_batch.refresh()
     job = backlog.begin_start(abk_batch.cfg, abk_batch.root, "alert:all")
     assert (job.params, job.lane, job.label) == ({"all_alerts": True}, "vuln", "all open alerts")
-    item = backlog.Backlog.load(abk_batch.root).alert_overlay("all")
+    item = backlog_cards.Backlog.load(abk_batch.root).alert_overlay("all")
     assert (item.params, item.key, item.label) == ({"alert": "all"}, "alert:all", "all open alerts")
     assert _card(abk_batch)["status"] == "starting"
     with pytest.raises(Refused, match="alert:all is already starting"):
@@ -165,7 +165,7 @@ def test_start_runs_all_alerts(abk_batch):
 
 @pytest.mark.parametrize("key", ["alert:ALL", "alert:all ", "alert:all;rm", "issue:all"])
 def test_only_the_literal_all_is_a_new_key(key):
-    with pytest.raises(backlog.Invalid):
+    with pytest.raises(backlog_cards.Invalid):
         backlog.parse_key(key)
 
 

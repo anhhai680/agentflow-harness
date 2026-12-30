@@ -15,7 +15,7 @@ from fake_ado import AZ_SENTINEL, FakeAdo, leaks, relation
 from test_azure_boards_run import boards_repo
 from test_tracker_azure import RUN_ID, WHEN, note_progress
 
-from agentflow import backlog, boards_sync, dashboard, synced_issues
+from agentflow import backlog, backlog_cards, boards_sync, dashboard, synced_issues
 from agentflow.integrations import Hosts, Switches
 
 PRED = "System.LinkTypes.Dependency-Reverse"
@@ -376,7 +376,7 @@ def test_taken_card_start_refused_with_a6_text(flow_repo, ado, monkeypatch):
     state.items[7]["fields"]["System.Tags"] = tag_of(flow_repo)
     note_progress(state, 7)
     backlog.sync_issues(flow_repo.cfg, flow_repo.root)
-    with pytest.raises(backlog.Refused) as refused:
+    with pytest.raises(backlog_cards.Refused) as refused:
         backlog.begin_start(flow_repo.cfg, flow_repo.root, "issue:7")
     assert str(refused.value) == (f"AB#7 is taken by Lee Dana: run {RUN_ID}, phase build, updated 2026-12-11 14:20 UTC "
                                   "(agentflow backlog release --work-item 7 frees it)")
@@ -387,7 +387,7 @@ def test_unknown_owner_start_refused(flow_repo, ado, monkeypatch):
     state = fresh(flow_repo, ado, monkeypatch, n7={})
     state.items[7]["fields"]["System.Tags"] = tag_of(flow_repo)
     backlog.sync_issues(flow_repo.cfg, flow_repo.root)
-    with pytest.raises(backlog.Refused) as refused:
+    with pytest.raises(backlog_cards.Refused) as refused:
         backlog.begin_start(flow_repo.cfg, flow_repo.root, "issue:7")
     assert str(refused.value) == ("AB#7 is taken by unknown owner (no agentflow progress comment); "
                                   "agentflow backlog release --work-item 7 frees it")
@@ -397,7 +397,7 @@ def test_claims_off_taken_start_refused_with_the_tag_text(flow_repo, ado, monkey
     state = fresh(flow_repo, ado, monkeypatch, CLAIMS_OFF, n7={})
     state.items[7]["fields"]["System.Tags"] = tag_of(flow_repo)
     backlog.sync_issues(flow_repo.cfg, flow_repo.root)
-    with pytest.raises(backlog.Refused) as refused:
+    with pytest.raises(backlog_cards.Refused) as refused:
         backlog.begin_start(flow_repo.cfg, flow_repo.root, "issue:7")
     assert str(refused.value) == f"AB#7 {synced_issues.TAKEN_BOARDS}"
 
@@ -463,6 +463,6 @@ def test_issue_blocker_texts_say_ab(flow_repo, ado, monkeypatch):
                                                     issue=7, notes="")
     assert backlog._issue_blocker("7", pic) == "AB#7 is item ab-7: start module:ab-7 instead"
     assert synced_issues.ref_text(flow_repo.cfg, "7") == "AB#7"
-    with pytest.raises(backlog.Refused) as refused:
+    with pytest.raises(backlog_cards.Refused) as refused:
         backlog.begin_start(flow_repo.cfg, flow_repo.root, "issue:99")
     assert str(refused.value).startswith("AB#99 is not open")

@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 
 import pytest
-from agentflow import backlog, backlog_file, backlog_import, finished, module_queue, platform_compat, work_source
+from agentflow import backlog_cards, backlog_file, backlog_import, finished, module_queue, platform_compat, work_source
 from agentflow.flow import main
 from agentflow.state import runs_root
 
@@ -233,7 +233,7 @@ def test_a_problem_the_rendered_file_would_carry_is_a_note(sp, monkeypatch):
 def add_card(repo: Path, card_id: str, label: str, new_module: dict | None = None, then: tuple[str, ...] = ()) -> None:
     from agentflow.events import EventLog
 
-    log = EventLog(runs_root(repo) / backlog.LOG_NAME)
+    log = EventLog(runs_root(repo) / backlog_cards.LOG_NAME)
     log.append("item_added", id=card_id, lane="feature", kind="module", label=label, source="form",
                params={"module": (new_module or {}).get("module", "x")}, new_module=new_module)
     for kind in then:

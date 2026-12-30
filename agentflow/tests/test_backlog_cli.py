@@ -12,7 +12,7 @@ import pytest
 from conftest import land_on_origin, run_git
 from test_claims import run_git_input
 
-from agentflow import backlog, claims, finished
+from agentflow import backlog, backlog_cards, claims, finished
 from agentflow.flow import main
 from agentflow.pipeline import RunOptions, start
 from agentflow.state import Run, runs_root
@@ -500,7 +500,7 @@ def test_a_remote_text_in_a_reopen_line_is_one_short_line(bf, tmp_path, monkeypa
 
 
 def test_release_work_item_needs_boards(bf, capsys):
-    with pytest.raises(backlog.Refused, match="--work-item needs an azure_boards tracker"):
+    with pytest.raises(backlog_cards.Refused, match="--work-item needs an azure_boards tracker"):
         backlog.release_item(bf.cfg, bf.root, None, work_item="42")
     assert main(["backlog", "release", "--work-item", "42"]) == 1
     assert capsys.readouterr().out.startswith("error: --work-item needs an azure_boards tracker")
