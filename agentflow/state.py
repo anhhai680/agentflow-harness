@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import pack, platform_run
+from . import pack, platform_run, winpaths
 from .config import ASK_PIPELINE, KNOWN_EFFORT_LEVELS, PR_SYNC_PIPELINE, RETRO_PIPELINE, Config, check_lane
 from .events import EventError, EventLog, RunLock, lock_state, nfc, now_iso
 
@@ -1410,13 +1410,10 @@ class Run:
             last = self.events.last_seq()
             if self.state["last_seq"] == 0 or last < self.state["last_seq"]:
                 self.state = replay(self.events.read())
-                behind = True
-            else:
-                missed = self.events.read(after_seq=self.state["last_seq"]) if last > self.state["last_seq"] else []
-                for event in missed:
+            elif last > self.state["last_seq"]:
+                for event in self.events.read(after_seq=self.state["last_seq"]):
                     _apply(self.state, event)
-                behind = bool(missed)
-            if behind or not self._state_file_matches():
+            if not self._state_file_matches():  # an unchanged run is never written: on Windows a write can be refused
                 self._write_state()
             # a new object each time, as when it was read from disk: callers hold rows from before a refresh
             self.state = copy.deepcopy(self.state)
@@ -1433,10 +1430,11 @@ class Run:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 json.dump(self.state, handle, ensure_ascii=False, indent=2)
-            os.replace(tmp, self.state_path)
-        except BaseException:
+            winpaths.replace(tmp, self.state_path)
+        except BaseException as exc:
             Path(tmp).unlink(missing_ok=True)
-            raise
+            if not (isinstance(exc, PermissionError) and winpaths.is_windows()):
+                raise  # else another program holds the view open: the log has it all, and the next load writes it
 
     @contextmanager
     def locked(self) -> Iterator[None]:
