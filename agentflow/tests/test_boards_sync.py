@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-from agentflow import backlog, boards_sync, claims_boards, config
+from agentflow import backlog, boards_sync, claims_boards, config, issue_cards
 from agentflow.backlog_file import BacklogItem
 from agentflow.config import AzureBoardsPolicy, IssuePolicy
 from agentflow.boards_sync import (
@@ -451,7 +451,7 @@ def test_claim_run_grammar_is_claims_boards():
 
 def test_mirrored_constants_match_backlog():
     assert (ISSUES_MAX, REFS_MAX, TITLE_MAX, UNKNOWN_TRUNCATED, UNKNOWN_BAD) == (
-        backlog.ISSUES_MAX, backlog.REFS_MAX, backlog.TITLE_MAX, backlog.UNKNOWN_TRUNCATED, backlog.UNKNOWN_BAD)
+        issue_cards.ISSUES_MAX, backlog.REFS_MAX, backlog.TITLE_MAX, backlog.UNKNOWN_TRUNCATED, backlog.UNKNOWN_BAD)
     assert CLOSED_CATEGORIES == ("Completed", "Removed")
 
 

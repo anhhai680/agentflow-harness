@@ -124,7 +124,7 @@ A run started from an issue marks that issue in progress, links its PR into the 
 - **GitHub:** the in-progress label (`issues.in_progress_label`, `agentflow:in-progress` by default) and a comment on the issue, the PR in the issue's Development section, and the label removed when the run ends
 - **Azure Boards:** a Boards repository syncs the current iteration's work items by default (`azure_boards.sync_tag: "*"`, `iteration: "@CurrentIteration"`). The Board says "sync is off" when `sync_tag` is `""`, and says so when the iteration holds no work items.
 - **See it work:** `bin/agentflow config show --effective issues` prints the labels and the lane mapping the pack uses, and the run's events hold `issue_status_failed` for a tracker call that failed, which never stops a run (`issue_status.py` records it and goes on).
-- **Code:** [issue_status.py](../agentflow/issue_status.py), [intake.py](../agentflow/intake.py), [backlog.py](../agentflow/backlog.py)
+- **Code:** [issue_status.py](../agentflow/issue_status.py), [intake.py](../agentflow/intake.py), [backlog.py](../agentflow/backlog.py), [synced_issues.py](../agentflow/synced_issues.py)
 
 ## Shipping
 

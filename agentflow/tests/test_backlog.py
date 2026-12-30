@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from agentflow import backlog, claims, finished, module_queue, run_control, tracker_github, vuln
+from agentflow import backlog, claims, finished, issue_cards, module_queue, run_control, synced_issues, tracker_github, vuln
 from agentflow.flow import main
 from agentflow.backlog import Invalid, Refused
 from agentflow.state import Run, runs_root
@@ -982,8 +982,8 @@ def test_a_star_sync_label_lists_every_open_issue_whatever_its_labels(ibk, monke
 
 def test_a_star_sync_label_names_no_label_when_the_list_is_cut(ibk, monkeypatch):
     ibk.fr.configure({"issues": {"sync_label": "*"}, **ISSUE_FORM})
-    _list_issues(monkeypatch, *(_issue(n) for n in range(1, backlog.ISSUES_MAX + 1)))
-    assert ibk.refresh()["issues_note"] == f"only the first {backlog.ISSUES_MAX} open issues are shown"
+    _list_issues(monkeypatch, *(_issue(n) for n in range(1, issue_cards.ISSUES_MAX + 1)))
+    assert ibk.refresh()["issues_note"] == f"only the first {issue_cards.ISSUES_MAX} open issues are shown"
 
 
 def test_the_sync_asks_for_blocked_by_and_keeps_bare_refs(ibk, monkeypatch):
@@ -991,7 +991,7 @@ def test_the_sync_asks_for_blocked_by_and_keeps_bare_refs(ibk, monkeypatch):
                                      blocking=[_node(3)]))
     ibk.refresh()
     assert "number,title,labels,url,blockedBy,blocking" in _gh_calls(ibk)[-1]
-    entry = backlog._synced(ibk.cfg, backlog._load_state(ibk.root))[0]
+    entry = synced_issues.synced(ibk.cfg, backlog._load_state(ibk.root))[0]
     assert entry["blocked_by"] == [{"number": "1", "state": "open", "repo": None},
                                    {"number": "9", "state": "closed", "repo": None},
                                    {"number": "1", "state": "open", "repo": "other/lib"}]
@@ -1002,7 +1002,7 @@ def test_the_sync_asks_for_blocked_by_and_keeps_bare_refs(ibk, monkeypatch):
 def test_a_repo_is_compared_without_case(ibk, monkeypatch):
     _list_issues(monkeypatch, _issue(2, blocked_by=[_node(1, repo="Example/Repo")]))
     ibk.refresh()
-    entry = backlog._synced(ibk.cfg, backlog._load_state(ibk.root))[0]
+    entry = synced_issues.synced(ibk.cfg, backlog._load_state(ibk.root))[0]
     assert entry["blocked_by"] == [{"number": "1", "state": "open", "repo": None}]
 
 
@@ -1017,7 +1017,7 @@ def test_a_repo_is_compared_without_case(ibk, monkeypatch):
 def test_an_unreadable_blocker_node_makes_the_list_unknown(ibk, monkeypatch, node):
     _list_issues(monkeypatch, {**_issue(2), "blockedBy": {"nodes": [node], "totalCount": 1}})
     ibk.refresh()
-    entry = backlog._synced(ibk.cfg, backlog._load_state(ibk.root))[0]
+    entry = synced_issues.synced(ibk.cfg, backlog._load_state(ibk.root))[0]
     assert entry["deps_complete"] is False and entry["deps_note"] == backlog.UNKNOWN_BAD
 
 
@@ -1026,7 +1026,7 @@ def test_an_unreadable_blocker_node_makes_the_list_unknown(ibk, monkeypatch, nod
 def test_a_relationship_field_of_the_wrong_shape_is_unknown(ibk, monkeypatch, field):
     _list_issues(monkeypatch, {**_issue(2), "blockedBy": field})
     ibk.refresh()
-    entry = backlog._synced(ibk.cfg, backlog._load_state(ibk.root))[0]
+    entry = synced_issues.synced(ibk.cfg, backlog._load_state(ibk.root))[0]
     assert entry["blocked_by"] == [] and entry["deps_complete"] is False and entry["deps_note"] == backlog.UNKNOWN_BAD
 
 
@@ -1034,14 +1034,14 @@ def test_a_missing_state_reads_open(ibk, monkeypatch):
     node = {"number": 1, "url": "https://github.com/example/repo/issues/1"}
     _list_issues(monkeypatch, {**_issue(2), "blockedBy": {"nodes": [node], "totalCount": 1}})
     ibk.refresh()
-    entry = backlog._synced(ibk.cfg, backlog._load_state(ibk.root))[0]
+    entry = synced_issues.synced(ibk.cfg, backlog._load_state(ibk.root))[0]
     assert entry["blocked_by"] == [{"number": "1", "state": "open", "repo": None}] and entry["deps_complete"] is True
 
 
 def test_a_truncated_list_is_unknown(ibk, monkeypatch):
     _list_issues(monkeypatch, _issue(2, blocked_by=[_node(1)], total=5))
     ibk.refresh()
-    entry = backlog._synced(ibk.cfg, backlog._load_state(ibk.root))[0]
+    entry = synced_issues.synced(ibk.cfg, backlog._load_state(ibk.root))[0]
     assert entry["blocked_by"] == [{"number": "1", "state": "open", "repo": None}]
     assert entry["deps_complete"] is False and entry["deps_note"] == backlog.UNKNOWN_TRUNCATED
 
@@ -1050,7 +1050,7 @@ def test_more_nodes_than_the_bound_are_unknown_and_cut(ibk, monkeypatch):
     nodes = [_node(n) for n in range(1, backlog.REFS_MAX + 4)]
     _list_issues(monkeypatch, _issue(2, blocked_by=nodes))
     ibk.refresh()
-    entry = backlog._synced(ibk.cfg, backlog._load_state(ibk.root))[0]
+    entry = synced_issues.synced(ibk.cfg, backlog._load_state(ibk.root))[0]
     assert len(entry["blocked_by"]) == backlog.REFS_MAX
     assert entry["deps_complete"] is False and entry["deps_note"] == backlog.UNKNOWN_TRUNCATED
 
@@ -1058,12 +1058,12 @@ def test_more_nodes_than_the_bound_are_unknown_and_cut(ibk, monkeypatch):
 def test_relationships_that_do_not_order_work_change_nothing(ibk, monkeypatch):
     _list_issues(monkeypatch, _issue(2, blocked_by=[_node(1)]))
     ibk.refresh()
-    plain = backlog._synced(ibk.cfg, backlog._load_state(ibk.root))[0]
+    plain = synced_issues.synced(ibk.cfg, backlog._load_state(ibk.root))[0]
     extra = {**_issue(2, blocked_by=[_node(1)]), "parent": {"number": 7}, "subIssues": {"nodes": [_node(8)], "totalCount": 1},
              "relatesTo": {"nodes": [_node(9)], "totalCount": 1}}
     _list_issues(monkeypatch, extra)
     ibk.refresh()
-    assert backlog._synced(ibk.cfg, backlog._load_state(ibk.root))[0] == plain
+    assert synced_issues.synced(ibk.cfg, backlog._load_state(ibk.root))[0] == plain
 
 
 def test_an_old_gh_is_asked_again_without_the_dependency_fields(ibk, monkeypatch):
@@ -1074,7 +1074,7 @@ def test_an_old_gh_is_asked_again_without_the_dependency_fields(ibk, monkeypatch
     assert [c[c.index("--json") + 1] for c in lists] == [tracker_github.ISSUE_LIST_FIELDS,
                                                          tracker_github.ISSUE_LIST_FIELDS_OLD]
     assert "update gh" in note
-    entry = backlog._synced(ibk.cfg, backlog._load_state(ibk.root))[0]
+    entry = synced_issues.synced(ibk.cfg, backlog._load_state(ibk.root))[0]
     assert entry["deps_complete"] is False and entry["deps_note"] == "update gh"
     assert entry["blocked_by"] == [] and entry["blocks"] == []
 
@@ -1085,10 +1085,10 @@ def test_a_cache_from_before_the_change_reads_as_unknown_until_refreshed(ibk, mo
     state = backlog._load_state(ibk.root)
     backlog._save_state(ibk.root, issues=[{k: v for k, v in e.items() if k not in ("blocked_by", "blocks", "deps_complete", "deps_note")}
                                          for e in state["issues"]])
-    entry = backlog._synced(ibk.cfg, backlog._load_state(ibk.root))[0]
+    entry = synced_issues.synced(ibk.cfg, backlog._load_state(ibk.root))[0]
     assert entry["deps_complete"] is False and entry["deps_note"] == backlog.UNKNOWN_CACHE
     ibk.refresh()
-    assert backlog._synced(ibk.cfg, backlog._load_state(ibk.root))[0]["deps_complete"] is True
+    assert synced_issues.synced(ibk.cfg, backlog._load_state(ibk.root))[0]["deps_complete"] is True
 
 
 @pytest.mark.parametrize("bad", [[{"number": "x", "state": "open", "repo": None}], [{"number": "1", "state": "OPEN", "repo": None}],
@@ -1101,7 +1101,7 @@ def test_a_tampered_cached_ref_reads_as_unknown(ibk, monkeypatch, bad):
     ibk.refresh()
     state = backlog._load_state(ibk.root)
     backlog._save_state(ibk.root, issues=[{**e, "blocked_by": bad} for e in state["issues"]])
-    entry = backlog._synced(ibk.cfg, backlog._load_state(ibk.root))[0]
+    entry = synced_issues.synced(ibk.cfg, backlog._load_state(ibk.root))[0]
     assert entry["deps_complete"] is False and entry["deps_note"] == backlog.UNKNOWN_CACHE
     assert entry["blocked_by"] == []
 
@@ -1110,10 +1110,10 @@ def test_a_cached_unknown_reason_is_kept_only_when_it_is_one_of_ours(ibk, monkey
     _list_issues(monkeypatch, _issue(2, blocked_by=[_node(1)], total=5))
     ibk.refresh()
     state = backlog._load_state(ibk.root)
-    entry = backlog._synced(ibk.cfg, state)[0]
+    entry = synced_issues.synced(ibk.cfg, state)[0]
     assert entry["deps_note"] == backlog.UNKNOWN_TRUNCATED
     backlog._save_state(ibk.root, issues=[{**e, "deps_note": "<script>"} for e in state["issues"]])
-    entry = backlog._synced(ibk.cfg, backlog._load_state(ibk.root))[0]
+    entry = synced_issues.synced(ibk.cfg, backlog._load_state(ibk.root))[0]
     assert entry["deps_complete"] is False and entry["deps_note"] == backlog.UNKNOWN_CACHE
 
 
@@ -1140,7 +1140,7 @@ def test_a_gh_failure_keeps_the_last_list_and_says_so(ibk, monkeypatch):
 @pytest.mark.parametrize("reply", [{"number": 1}, "[]", None])
 def test_a_reply_that_is_not_a_list_is_refused(bk, reply):
     with pytest.raises(ValueError):
-        backlog._parse_issues(bk.cfg, reply)
+        issue_cards._parse_issues(bk.cfg, reply)
 
 
 def test_odd_entries_are_dropped_and_titles_come_back_bounded_and_on_one_line(bk):
@@ -1151,7 +1151,7 @@ def test_odd_entries_are_dropped_and_titles_come_back_bounded_and_on_one_line(bk
         _issue(6, url="https://github.com/example/repo/issues/7"),  # the url names another issue
         {"number": 8, "title": 42, "labels": "bug"},
     ]
-    out = backlog._parse_issues(bk.cfg, reply)
+    out = issue_cards._parse_issues(bk.cfg, reply)
     assert [e["number"] for e in out] == ["5", "6", "8"]
     five = out[0]
     assert five["title"].startswith("a b c") and len(five["title"]) == backlog.TITLE_MAX and "\n" not in five["title"]
@@ -1161,9 +1161,9 @@ def test_odd_entries_are_dropped_and_titles_come_back_bounded_and_on_one_line(bk
 
 
 def test_at_most_issues_max_are_kept_and_the_note_says_so(ibk, monkeypatch):
-    _list_issues(monkeypatch, *[_issue(n) for n in range(1, backlog.ISSUES_MAX + 6)])
+    _list_issues(monkeypatch, *[_issue(n) for n in range(1, issue_cards.ISSUES_MAX + 6)])
     assert "only the first 100" in ibk.refresh()["issues_note"]
-    assert len([k for k in ibk.cards() if k.startswith("issue:")]) == backlog.ISSUES_MAX
+    assert len([k for k in ibk.cards() if k.startswith("issue:")]) == issue_cards.ISSUES_MAX
 
 
 def test_a_changed_sync_label_ignores_the_list_read_for_the_old_one(ibk, monkeypatch):
@@ -2121,7 +2121,7 @@ def test_a_dropped_or_done_item_still_absorbs_its_issue(bbk, monkeypatch, status
 def test_the_item_is_taken_when_its_issue_carries_the_in_progress_label(bbk, monkeypatch):
     _absorbing(bbk, monkeypatch, _issue(7, labels=("agentflow", "agentflow:in-progress")))
     card = bbk.cards()["module:crm"]
-    assert card["status"] == "taken" and card["note"] == backlog.TAKEN
+    assert card["status"] == "taken" and card["note"] == synced_issues.TAKEN
     with pytest.raises(Refused, match="#7 carries the in-progress label"):
         backlog.begin_start(bbk.cfg, bbk.root, "module:crm")
     assert bbk.spawn.calls == []

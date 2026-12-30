@@ -88,7 +88,7 @@ def state(reply: object, number: int) -> Literal["OPEN", "CLOSED"] | None:
 
 
 def _fold(name: str) -> str:
-    """A label name as `backlog._fold` compares it: without case, NFC first."""
+    """A label name as `issue_cards._fold` compares it: without case, NFC first."""
     return unicodedata.normalize("NFC", name).casefold()
 
 

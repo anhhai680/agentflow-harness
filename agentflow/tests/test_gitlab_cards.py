@@ -14,7 +14,7 @@ import test_dashboard
 from conftest import run_git, user_config_file
 from test_dashboard import payload, settle
 
-from agentflow import backlog, dashboard, integrations, module_queue, tracker
+from agentflow import backlog, dashboard, integrations, module_queue, synced_issues, tracker
 from agentflow.forge import HostError
 from agentflow.integrations import GITLAB_CONFIDENTIAL, Hosts, Switches
 from agentflow.issue_cards import UNKNOWN_BAD, UNKNOWN_CACHE, UNKNOWN_GITLAB, host_for
@@ -64,7 +64,7 @@ class Repo:
     def cards(self) -> dict[str, dict]:
         """The cached cards by number, checked as every reader of the cache checks them."""
         host = host_for(self.cfg, self.root)
-        found = backlog._synced(self.cfg, backlog._load_state(self.root), host)
+        found = synced_issues.synced(self.cfg, backlog._load_state(self.root), host)
         return {card["number"]: card for card in found}
 
     def links_read(self) -> list[str]:
@@ -92,13 +92,13 @@ def board(request, bdash, served, monkeypatch):
 
 
 def later(monkeypatch, seconds: int) -> None:
-    """`backlog`'s clock reads `seconds` from now."""
+    """`synced_issues`' clock reads `seconds` from now."""
     class Later(datetime):
         @classmethod
         def now(cls, tz=None):
             return datetime.now(tz) + timedelta(seconds=seconds)
 
-    monkeypatch.setattr(backlog, "datetime", Later)
+    monkeypatch.setattr(synced_issues, "datetime", Later)
 
 
 # --------------------------------------------------------------------------- the switch
@@ -271,14 +271,14 @@ def test_a_start_asks_gitlab_now(repo):
     repo.refresh()
 
     def asked() -> str | None:
-        return backlog._taken_now(repo.cfg, repo.root, "12")
+        return synced_issues.taken_now(repo.cfg, repo.root, "12", backlog._load_state(repo.root))
 
     assert asked() is None
     issue["state"] = "closed"
     assert asked() == "issue #12 was closed on GitLab"
     issue["state"] = "opened"
     issue["labels"] = [LABEL, repo.cfg.issues.in_progress_label]
-    assert asked() == f"issue #12 {backlog.TAKEN_GITLAB}"
+    assert asked() == f"issue #12 {synced_issues.TAKEN_GITLAB}"
     issue["labels"] = [LABEL]
     repo.fake.links[12] = [repo.link(11)]
     assert asked() == "issue #12 is blocked: runs after issue #11 (open)"
@@ -292,15 +292,15 @@ def test_the_words_say_gitlab(repo, monkeypatch):
     repo.add(14, labels=[LABEL, repo.cfg.issues.in_progress_label])
     repo.refresh()
 
-    assert backlog.leaves_text(repo.cfg, "7") == (
+    assert synced_issues.leaves_text(repo.cfg, "7") == (
         "issue #7 leaves Backlog when it is closed or loses the 'agentflow' label on GitLab")
-    assert backlog.TAKEN_GITLAB == ("carries the in-progress label, but no run on this machine is working on it: "
-                                    "someone else may be. Remove the label on GitLab to free it")
+    assert synced_issues.TAKEN_GITLAB == ("carries the in-progress label, but no run on this machine is working on it: "
+                                          "someone else may be. Remove the label on GitLab to free it")
     (taken,) = [c for c in backlog.snapshot(repo.cfg, repo.root)["cards"] if c["key"] == "issue:14"]
-    assert taken["status"] == "taken" and taken["note"] == backlog.TAKEN_GITLAB
+    assert taken["status"] == "taken" and taken["note"] == synced_issues.TAKEN_GITLAB
     with pytest.raises(backlog.Refused) as refused:
         backlog.begin_start(repo.cfg, repo.root, "issue:14")
-    assert str(refused.value) == f"issue #14 {backlog.TAKEN_GITLAB}"
+    assert str(refused.value) == f"issue #14 {synced_issues.TAKEN_GITLAB}"
 
     monkeypatch.setattr(module_queue, "module_lane", lambda cfg: "feature")
     job = backlog.begin_start(repo.cfg, repo.root, "issue:7")
@@ -314,7 +314,7 @@ def test_the_words_say_gitlab(repo, monkeypatch):
 def test_every_open_issue_leaves_when_closed_on_gitlab(flow_repo, served, monkeypatch):
     repo = make(flow_repo, served, monkeypatch, "gitlab", {"issues": {"sync_label": "*"}})
 
-    assert backlog.leaves_text(repo.cfg, "7") == "issue #7 leaves Backlog when it is closed on GitLab"
+    assert synced_issues.leaves_text(repo.cfg, "7") == "issue #7 leaves Backlog when it is closed on GitLab"
 
 
 # --------------------------------------------------------------------------- the page

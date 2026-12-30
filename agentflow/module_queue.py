@@ -149,7 +149,7 @@ def branch_is_merged(cfg: Config, repo: Path, branch: str) -> tuple[bool | None,
 
 
 _ISSUE_MODULE = re.compile(r"issue-([1-9][0-9]{0,9})", re.ASCII)  # the module an issue-backed run works on
-_BOARDS_MODULE = re.compile(r"ab-([1-9][0-9]{0,9})", re.ASCII)  # the same on Azure Boards (`backlog.ISSUE_MODULE_BOARDS`)
+_BOARDS_MODULE = re.compile(r"ab-([1-9][0-9]{0,9})", re.ASCII)  # the same on Azure Boards (`synced_issues.ISSUE_MODULE_BOARDS`)
 
 
 def issue_of_module(module: str, *, boards: bool = False) -> str | None:
