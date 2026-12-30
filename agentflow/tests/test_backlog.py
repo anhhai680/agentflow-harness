@@ -1154,7 +1154,7 @@ def test_odd_entries_are_dropped_and_titles_come_back_bounded_and_on_one_line(bk
     out = issue_cards._parse_issues(bk.cfg, reply)
     assert [e["number"] for e in out] == ["5", "6", "8"]
     five = out[0]
-    assert five["title"].startswith("a b c") and len(five["title"]) == backlog.TITLE_MAX and "\n" not in five["title"]
+    assert five["title"].startswith("a b c") and len(five["title"]) == issue_cards.TITLE_MAX and "\n" not in five["title"]
     assert five["url"] == "" and out[1]["url"] == "" and out[2]["title"] == "" and out[2]["lane"] == "feature"
     assert set(five) == {"number", "title", "lane", "in_progress", "url", "blocked_by", "blocks", "deps_complete",
                          "deps_note"}  # label names are never kept

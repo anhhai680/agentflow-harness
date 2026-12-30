@@ -451,7 +451,7 @@ def test_claim_run_grammar_is_claims_boards():
 
 def test_mirrored_constants_match_backlog():
     assert (ISSUES_MAX, REFS_MAX, TITLE_MAX, UNKNOWN_TRUNCATED, UNKNOWN_BAD) == (
-        issue_cards.ISSUES_MAX, backlog.REFS_MAX, backlog.TITLE_MAX, backlog.UNKNOWN_TRUNCATED, backlog.UNKNOWN_BAD)
+        issue_cards.ISSUES_MAX, backlog.REFS_MAX, issue_cards.TITLE_MAX, backlog.UNKNOWN_TRUNCATED, backlog.UNKNOWN_BAD)
     assert CLOSED_CATEGORIES == ("Completed", "Removed")
 
 

@@ -70,7 +70,7 @@ def remote_card(cfg: Config, item_id: str, held: claims.Claim, pic: dict, lane: 
 def claim_detail(fields: dict) -> str
 ```
 
-- [ ] **Step 1: Write `agentflow/tests/test_claim_cards.py`**
+- [x] **Step 1: Write `agentflow/tests/test_claim_cards.py`**
 
 ```python
 """`claim_cards`: which claims of other machines are shown, tested on the function itself."""
@@ -124,20 +124,20 @@ def test_the_module_does_not_load_the_backlog():
     assert done.returncode == 0, done.stdout + done.stderr
 ```
 
-- [ ] **Step 2: Point the two existing tests at `issue_cards`.** `backlog.TITLE_MAX` becomes `issue_cards.TITLE_MAX` at `test_backlog.py:1157` and `test_boards_sync.py:454`. Both files already import `issue_cards`. Leave `backlog_file.TITLE_MAX` and every other name alone.
+- [x] **Step 2: Point the two existing tests at `issue_cards`.** `backlog.TITLE_MAX` becomes `issue_cards.TITLE_MAX` at `test_backlog.py:1157` and `test_boards_sync.py:454`. Both files already import `issue_cards`. Leave `backlog_file.TITLE_MAX` and every other name alone.
 
-- [ ] **Step 3: Run the new tests and see them fail**
+- [x] **Step 3: Run the new tests and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_claim_cards.py --import-mode=prepend -q`
 Expected: a collection error, `ImportError: cannot import name 'claim_cards' from 'agentflow'`.
 
-- [ ] **Step 4: Create `agentflow/claim_cards.py`**
+- [x] **Step 4: Create `agentflow/claim_cards.py`**
   - Module docstring: what the module does; that it compares claims with the runs here, which `claims.py` knows nothing of; that `now` is an argument and nothing here runs git or reads a file; that it never imports `backlog`.
   - Imports: `from agentflow import claims, module_queue, sources, work_source` and `from agentflow.issue_cards import TITLE_MAX, _one_line`. `datetime`, `Config` and `Run` go under `if TYPE_CHECKING:`.
   - Move `NOTE_MAX` (`:539`) and the eight functions (`:557`–`:651`) in today's order, with the names under Produces. Calls between them use the new names.
   - The `shown_claims` docstring gains one sentence: `pic` is the dict `backlog._picture` builds, and the function reads its `entries`, `runs`, `state` and `file_items`.
 
-- [ ] **Step 5: Update `agentflow/backlog.py`**
+- [x] **Step 5: Update `agentflow/backlog.py`**
   - Delete the moved names and the heading "other machines' claims (D5)". `_file_note`, `NOT_STARTABLE` and `_startable` stay.
   - Add `claim_cards` to the existing `from agentflow import (...)`, before `claim_sync`. Remove `TITLE_MAX` from the `issue_cards` import.
   - Change the callers:
@@ -155,7 +155,7 @@ Expected: a collection error, `ImportError: cannot import name 'claim_cards' fro
   - The `snapshot` docstring (`:788`) says `claim_cards.shown_claims` and `claim_cards.remote_card`. The comment in `backlog_view` (`:997`) says `shown_claims`.
   - The local variable `claims_note` in `refresh` and the state key `claims_note` keep their names.
 
-- [ ] **Step 6: Run the behaviour tests**
+- [x] **Step 6: Run the behaviour tests**
 
 ```bash
 uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_claim_cards.py agentflow/tests/test_boards_sync.py agentflow/tests/test_backlog_cli.py --import-mode=prepend -q
@@ -164,7 +164,7 @@ uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_back
 
 Expected: all pass.
 
-- [ ] **Step 7: Check the move**
+- [x] **Step 7: Check the move**
 
 Run: `grep -nE "_cached_claims|_claims_note|_own_claim|_origin_done|_shown_claims|_claim_fields|_remote_card|_claim_detail|^NOTE_MAX" agentflow/backlog.py`
 Expected: no output.
@@ -175,7 +175,7 @@ Expected: only the import lines of Step 4 and docstring text.
 Run: `wc -l agentflow/backlog.py agentflow/claim_cards.py`
 Expected: `backlog.py` about 100 lines shorter than 1765 (an estimate, D7). Use its real count in Step 8.
 
-- [ ] **Step 8: Docs and changelog**
+- [x] **Step 8: Docs and changelog**
   - `docs/large-files.md`: put the real count in the `backlog.py` row. The row moves, with the `#` column renumbered, only if its place by size changes (`graph_store.py` is next, 1626). Append to the header paragraph: `` `backlog.py` recounted again on <today>, after issue 327 moved the display of other machines' claims into `claim_cards.py` (<count> lines). `` Change no other count.
   - `ARCHITECTURES.md`: name `claim_cards.py` after `synced_issues.py` in the `work[...]` diagram node (`:211`) and in the **Work intake** row (`:384`), and add this row after the `synced_issues.py` row (`:352`):
 
@@ -192,7 +192,7 @@ Expected: `backlog.py` about 100 lines shorter than 1765 (an estimate, D7). Use 
   not change.
 ```
 
-- [ ] **Step 9: Run the checks**
+- [x] **Step 9: Run the checks**
 
 `policy_checks.py` needs Python 3.12+. On a machine whose `python3` is older it fails with `No module named 'tomllib'`, so run it through `uv`:
 
@@ -207,7 +207,7 @@ Expected: the tests pass, the policy check reports no failure, `All checks passe
 
 If a file changes after its check ran, run that check again.
 
-- [ ] **Step 10: Commit** (`Move the display of other machines' claims into claim_cards.py`). In an agentflow run the runner commits: leave the changes in the work tree.
+- [x] **Step 10: Commit** (`Move the display of other machines' claims into claim_cards.py`). In an agentflow run the runner commits: leave the changes in the work tree.
 
 **Failure modes and their tests:**
 - the state file on disk holds malformed, oversized or forged claims: `test_a_hostile_cache_is_checked_again_and_never_raises`, `test_a_deeply_nested_state_file_never_raises` (`test_backlog.py`);
