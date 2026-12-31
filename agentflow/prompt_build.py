@@ -320,8 +320,9 @@ def build_prompt(cfg: Config, step: Step, ctx: Ctx, rec: dict, extra: dict, mode
     values["gate_evidence"] = ""
     values["features"] = ""
     values["read_only_note"] = ""
-    # The result file is read only when the template asks for it.
-    values["verification"] = (verification.render_prompt(*verification.read_story(ctx.run))
+    # The result file and the events are read only when the template asks for it.
+    values["verification"] = (verification.render_prompt(*verification.read_story(ctx.run),
+                                                         verification.stale_sha(ctx.run.events.read()))
                               if ctx.run is not None and "{verification}" in body else "")
     if ctx.run is not None and ctx.run.handoff_path().exists() and not doubter:
         body = f"{HANDOFF_LINE}\n\n{body}"

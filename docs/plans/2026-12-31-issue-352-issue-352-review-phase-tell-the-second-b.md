@@ -64,7 +64,7 @@ Each is pinned by a named test in Task 1.
 - Verify's result missing or malformed: `test_render_prompt_stale_without_a_story`, `test_a_fix_with_no_verify_result_is_empty`, `test_a_fix_with_a_malformed_story_says_no_evidence`.
 - A malformed event, or hostile verify text: the Review Focus tests.
 
-- [ ] **Step 1: Write the failing rendering tests**
+- [x] **Step 1: Write the failing rendering tests**
 
 Add to `agentflow/tests/test_verification.py`, after `test_render_prompt_lists_gates_criteria_and_gaps`. Edit no existing test.
 
@@ -117,7 +117,7 @@ def test_model_text_cannot_pass_for_the_runner_line():
     assert len(rest) == 3 and all(line.startswith("- ") for line in rest)
 ```
 
-- [ ] **Step 2: Write the failing prompt tests**
+- [x] **Step 2: Write the failing prompt tests**
 
 Create `agentflow/tests/test_verification_prompt.py`:
 
@@ -255,13 +255,13 @@ def test_the_engine_review_prompts_show_the_line_and_the_marks(flow_repo, name):
     assert prompt.count(f" (before review fix {'a' * 12})") == 2
 ```
 
-- [ ] **Step 3: Run both files and see the new tests fail**
+- [x] **Step 3: Run both files and see the new tests fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_verification.py agentflow/tests/test_verification_prompt.py --import-mode=prepend -q`
 
 Expected: the five new tests in `test_verification.py` fail with a `TypeError` about the third argument. In `test_verification_prompt.py` the tests that expect the line or the marks fail. The "unchanged", "empty", "no evidence", "without a sha" and "without the slot" tests already pass: they pin today's behaviour. If another test fails, fix its setup before going on.
 
-- [ ] **Step 4: Implement the rendering in `agentflow/verification.py`**
+- [x] **Step 4: Implement the rendering in `agentflow/verification.py`**
 
 - Add the constant `STALE_NOTE`, one line of text with no newline (the source may split the literal). The exact text:
 
@@ -273,11 +273,11 @@ Expected: the five new tests in `test_verification.py` fail with a `TypeError` a
 - Change to `render_prompt(found: bool, story: Story | None, stale: str | None = None) -> str`. The checks for `found` and `story` come first and return what they return today. With a story and a sha, return the filled `STALE_NOTE`, an empty line, then `_lines(story, True, _stale_suffix(stale))`. Fill only `STALE_NOTE`, never text that already holds verify's lines.
 - Say in the docstring what `stale` is and that no usable story means no line (D3).
 
-- [ ] **Step 5: Pass the sha in `agentflow/prompt_build.py`**
+- [x] **Step 5: Pass the sha in `agentflow/prompt_build.py`**
 
 Where `values["verification"]` is set, pass `verification.stale_sha(ctx.run.events.read())` as the third argument. Keep the existing condition (`ctx.run is not None and "{verification}" in body`) around the whole call, so the events are read for this only when the template has the slot. Update the comment above it: the result file and the events are read only then.
 
-- [ ] **Step 6: Run the tests and see them pass**
+- [x] **Step 6: Run the tests and see them pass**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_verification.py agentflow/tests/test_verification_prompt.py --import-mode=prepend -q`
 Expected: all pass.
@@ -288,7 +288,7 @@ Expected: all pass, with the file unedited.
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_feature_lane.py -k pr_body --import-mode=prepend -q`
 Expected: all pass. The PR body did not change.
 
-- [ ] **Step 7: Add `changelog.d/issue-352.md`**
+- [x] **Step 7: Add `changelog.d/issue-352.md`**
 
 ```markdown
 ### Changed
@@ -297,7 +297,7 @@ Expected: all pass. The PR body did not change.
   fix's commit and marks each criterion that ran, as the pull request already does.
 ```
 
-- [ ] **Step 8: Run the gates**
+- [x] **Step 8: Run the gates**
 
 Run each on its own:
 
@@ -312,7 +312,7 @@ The policy script needs Python 3.12 (`tomllib`), and a plain `python3` may be ol
 
 Expected: the tests pass, both policy checks exit 0, and ruff prints `All checks passed!`.
 
-- [ ] **Step 9: Commit** (in a run, the runner does this)
+- [x] **Step 9: Commit** (in a run, the runner does this)
 
 Message: `Tell the next branch review which verify evidence predates the review fix`
 
