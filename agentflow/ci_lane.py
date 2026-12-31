@@ -104,8 +104,8 @@ POLICIES_SAY = "Azure's policies say a check of"  # the start of the `blocked` s
 
 
 class CILane(CIEarlyLane, CIGitLabLane):
-    """`run_ci` for `lanes.Executor`; relies on its `cfg`, `run`, `worktree`, `run_agent_step` and
-    `runner_commits_only` and `write_pr_body`."""
+    """`run_ci` for `lanes.Executor`; relies on its `cfg`, `run`, `worktree`, `run_agent_step`, `sync_and_push`,
+    `late_review`, `unpushed_late_change`, `runner_commits_only` and `write_pr_body`."""
 
     cfg: Config
     run: Run
@@ -169,6 +169,11 @@ class CILane(CIEarlyLane, CIGitLabLane):
             fixes, reruns = self._rounds(key)
             if self._unpushed(key):  # an interrupted round's commit goes first: the old head's checks say nothing of it
                 if self._ci_fix_round(phase, step, key, url, fixes, []) == "stopped":
+                    return "stopped"
+                continue
+            if self.unpushed_late_change(key):  # likewise a merge, or a late fix, that a stop kept from its push
+                used = self._syncs_since_approval(key, "ci_synced")
+                if self._sync_for("ci_synced", phase, key, "unpushed", used, url=url) != "wait":
                     return "stopped"
                 continue
             self.run.emit("ci_watching", url=url, round=fixes + reruns)
@@ -489,10 +494,10 @@ class CILane(CIEarlyLane, CIGitLabLane):
         named = failed_paths(None, report, self._tracked_paths(), patterns) if patterns else []
         return list(dict.fromkeys([*changed, *named]))
 
-    def _push(self, key: str, round_: int, checks: list[Check]) -> bool:
-        """Push the fix commit; in a vuln run only once the probe on it passed (`probe_before_push`): the commit
-        probed is the commit pushed."""
-        if not self.runner_commits_only(key):
+    def _push(self, phase: Phase, step: Step, key: str, round_: int, checks: list[Check]) -> bool:
+        """Push the fix commit once the late review of the round's fix sessions is done; in a vuln run only once the
+        probe on it passed (`probe_before_push`): the commit probed is the commit pushed."""
+        if self.late_review(phase, step, key) != "done" or not self.runner_commits_only(key):
             return False
         branch = str(self.run.state.get("branch") or "")
         try:
@@ -811,9 +816,10 @@ class CILane(CIEarlyLane, CIGitLabLane):
                   url: str = "") -> Literal["wait", "moved", "stopped"]:
         """Bring the target in through the pipeline's `finish` sync and push it: "wait" once it is pushed and `event`
         is recorded (CI must pass on the new head), "moved" when `moved_ok` and the remote branch moved, "stopped"
-        when a stop is raised, or when the pipeline's `finish` step has no `sync:`."""
+        when a stop is raised, or when a merge is needed and the pipeline's `finish` step has no `sync:`. The
+        "unpushed" reason needs no merge, so without that step the branch is reviewed and pushed as it is."""
         step = _ci_finish_step(self.cfg, phase)
-        if step is None:
+        if step is None and reason != "unpushed":
             self._ci_raise("blocked", key, f"{url} needs origin/{self.cfg.project.fork_from} merged in ({reason}), but "
                                            "this pipeline's finish step has no `sync:` to do it.")
             return "stopped"

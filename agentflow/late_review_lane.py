@@ -26,6 +26,7 @@ from agentflow.gitops import CommitRejected, GitError, commit, dirty_paths, head
 from agentflow.guards import snapshot
 from agentflow.hitl import raise_hitl
 from agentflow.late_review import LateCommit, late_commits, leftover, next_pass, open_pass, rounds_used
+from agentflow.pushes import pushed_sha
 
 if TYPE_CHECKING:
     from agentflow.conditions import Ctx
@@ -42,11 +43,11 @@ PATHS_MAX = 200  # changed paths listed in the prompt
 
 
 class LateReviewLane:
-    """`late_review` and `resume_finish` for `lanes.Executor`; relies on its `cfg`, `run`, `ctx`, `worktree` and
-    `run_agent_step`, on `_review_round`, `_round_events`, `_unresolved_approver` and `_queue_unresolved` from
-    `feature_lane.FeatureLane`, on `_final_fix` and `_final_fix_open` from `final_check_lane.FinalCheckLane`, on
-    `_plain` from `sync_lane.SyncLane`, on `_evidence_fix` from `ci_lane.CILane` and on `_waiting_on` from
-    `flow_control.StepControl`."""
+    """`late_review`, `resume_finish` and `push_late_change` for `lanes.Executor`; relies on its `cfg`, `run`, `ctx`,
+    `worktree` and `run_agent_step`, on `_review_round`, `_round_events`, `_unresolved_approver` and
+    `_queue_unresolved` from `feature_lane.FeatureLane`, on `_final_fix` and `_final_fix_open` from
+    `final_check_lane.FinalCheckLane`, on `_plain` and `sync_and_push` from `sync_lane.SyncLane`, on `_evidence_fix`
+    from `ci_lane.CILane` and on `_waiting_on` from `flow_control.StepControl`."""
 
     cfg: Config
     run: Run
@@ -63,6 +64,23 @@ class LateReviewLane:
     _plain: Callable[[Phase], Phase]
     _evidence_fix: Callable[[Step, str], tuple[Step, list[str]]]
     _waiting_on: Callable[[str], bool]
+    sync_and_push: Callable[..., tuple[str, str]]
+
+    def push_late_change(self, phase: Phase, step: Step, key: str) -> bool:
+        """`finish` with its pull request open: a late change an earlier pass left unpushed goes out; False = stopped."""
+        return not self.unpushed_late_change(key) or self.sync_and_push(phase, step, key)[0] == "done"
+
+    def unpushed_late_change(self, key: str) -> bool:
+        """Whether a stop left a late change under `key` that was never pushed: an open review pass, or, after the
+        last proof of a push, a merge, a late fix or a finished review (a CI fix whose push was refused)."""
+        if self._late_open(key):
+            return True
+        events = self.run.events.read()
+        pushed = max((i for i, e in enumerate(events) if pushed_sha(e)), default=-1)
+        return any((e["type"] == "base_synced" and "agent_edited" in e and e.get("key") == key)
+                   or (e["type"] == "step_committed" and str(e.get("key") or "").startswith(f"{key}/{FIX}-"))
+                   or (e["type"] == "late_reviewed" and e.get("step") == key)
+                   for e in events[pushed + 1:])
 
     def resume_finish(self, phase: Phase, step: Step, key: str) -> bool:
         """What an earlier pass of `finish` left half done goes on before it needs a clean tree: a stopped final fix
@@ -78,7 +96,7 @@ class LateReviewLane:
         return (owner is not None and owner.review is not None
                 and open_pass(self.run.events.read(), key, owner.review.id) is not None)
 
-    def late_review(self, phase: Phase, step: Step, key: str) -> Outcome:
+    def late_review(self, phase: Phase, step: Step | None, key: str) -> Outcome:
         """Review the late commits under `key`, with the `review:` entry of the `finish` or `ci` step of `phase` that
         owns `key` (the caller's `step` may be another one). "done" when nothing is owed, "stopped" = a human."""
         owner = _owner(phase, key)

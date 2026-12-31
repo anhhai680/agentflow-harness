@@ -1363,7 +1363,7 @@ class FeatureLane:
         opened = [e for e in events if e["type"] in ("pr_opened", "pr_updated") and e.get("key") == key and e["seq"] > since]
         if opened:  # this step's own pull request, opened or updated; an early one (`<phase>/early_pr`) is not it
             self.link_issue()  # a runner stopped between `pr_opened` and its link links on resume; a no-op once linked
-            if self.file_findings(key) != "done":  # what an earlier pass left owed (a retry), filed once the PR exists
+            if not self.push_late_change(phase, step, key) or self.file_findings(key) != "done":  # both owed (a retry)
                 return "stopped"
             self.run.emit("step_finished", key=key, status="done", summary=f"draft pull request {opened[-1]['url']}")
             return "done"

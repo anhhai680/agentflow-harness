@@ -35,7 +35,7 @@ FINISHED = ("done", "unchanged")  # the statuses of a session that is not to be 
 
 class CIEarlyLane:
     """For `ci_lane.CILane`; relies on its `cfg`, `run`, `worktree`, `run_agent_step`, `_forge`, `_stale_head`,
-    `_pushed_sha`, `_wait`, `_push`, `_evidence_fix` and `_ci_stop`."""
+    `_pushed_sha`, `_wait`, `_push`, `_late_open`, `_evidence_fix` and `_ci_stop`."""
 
     cfg: Config
     run: Run
@@ -65,10 +65,11 @@ class CIEarlyLane:
                 reports.append(self._ci_report)
                 self._ci_report = "\n\n".join(reports)
             if head(self.worktree) != first:
-                todo = self._failed_meanwhile(key, url) if early else []  # else all had settled already
+                # else all had settled already; and no session starts while a late review of this round is open
+                todo = self._failed_meanwhile(key, url) if early and not self._late_open(key) else []
                 if todo:
                     continue
-                return "pushed" if self._push(key, fixes + 1, checks) else "stopped"
+                return "pushed" if self._push(phase, step, key, fixes + 1, checks) else "stopped"
             if not (early and ran):  # every check had settled, or there was nothing left to hand over
                 return "unchanged"
             self.run.emit("ci_watching", url=url, round=sum(self._rounds(key)))

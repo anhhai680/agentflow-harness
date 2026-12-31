@@ -383,7 +383,7 @@ Spec: Design §2 (rows 2 and 3), §8 (the two gaps), §9.
 
 **Failure modes, each with a test:** a push that fails after a finished review; a commit that looks pushed and isn't; a stop inside the review that must not end as a push.
 
-- [ ] **Step 1: Write the failing tests** (helpers from `test_ci.py`, `test_sync.py` and `test_pr_sync.py`)
+- [x] **Step 1: Write the failing tests** (helpers from `test_ci.py`, `test_sync.py` and `test_pr_sync.py`)
 
 `ci`:
 - `test_a_ci_fix_is_reviewed_before_its_push`: `late_reviewed` comes before `ci_round`, and origin's head is the reviewed `head`.
@@ -404,12 +404,12 @@ Spec: Design §2 (rows 2 and 3), §8 (the two gaps), §9.
 - `test_any_leftover_stops_there`: `medium` with `residual_findings: issue` still waits as `review_unresolved`; nothing is filed or pushed.
 - `test_after_approve_the_next_pass_goes_on_from_the_review`: no second merge, one push, no `conformance_checked`.
 
-- [ ] **Step 2: Run** `PYTEST agentflow/tests/test_late_review_push.py`. Expected: FAIL.
-- [ ] **Step 3: Implement `sync_and_push`**: finish an open pass first (its edits would stop the pull), then `run_sync`, `late_review`, `runner_commits_only`, the probe, the push, `sync_pushed`.
-- [ ] **Step 4: Implement the `ci` side.** `_push` calls `late_review` first. `_ci_fix_round` skips `_failed_meanwhile` while `_late_open(key)`. At the top of `watch_ci`, after the `_unpushed` case, an `unpushed_late_change` goes through `_sync_for("ci_synced", …, "unpushed", …)` before any check is read.
-- [ ] **Step 5: Implement the already-open path** of `run_finish`: with `unpushed_late_change(key)`, call `sync_and_push` before `file_findings`.
-- [ ] **Step 6: Run** `PYTEST agentflow/tests/test_late_review_push.py agentflow/tests/test_ci.py agentflow/tests/test_ci_early.py agentflow/tests/test_sync.py`, then `PYTEST agentflow/tests/test_pr_sync.py agentflow/tests/test_auto_merge.py`. Expected: PASS.
-- [ ] **Step 7: Commit.** `Review a CI fix and a later merge before their push`
+- [x] **Step 2: Run** `PYTEST agentflow/tests/test_late_review_push.py`. Expected: FAIL.
+- [x] **Step 3: Implement `sync_and_push`**: finish an open pass first (its edits would stop the pull), then `run_sync`, `late_review`, `runner_commits_only`, the probe, the push, `sync_pushed`.
+- [x] **Step 4: Implement the `ci` side.** `_push` calls `late_review` first. `_ci_fix_round` skips `_failed_meanwhile` while `_late_open(key)`. At the top of `watch_ci`, after the `_unpushed` case, an `unpushed_late_change` goes through `_sync_for("ci_synced", …, "unpushed", …)` before any check is read.
+- [x] **Step 5: Implement the already-open path** of `run_finish`: with `unpushed_late_change(key)`, call `sync_and_push` before `file_findings`.
+- [x] **Step 6: Run** `PYTEST agentflow/tests/test_late_review_push.py agentflow/tests/test_ci.py agentflow/tests/test_ci_early.py agentflow/tests/test_sync.py`, then `PYTEST agentflow/tests/test_pr_sync.py agentflow/tests/test_auto_merge.py`. Expected: PASS.
+- [x] **Step 7: Commit.** `Review a CI fix and a later merge before their push`
 
 ### Task 7: Before the PR is marked ready: file the findings and audit again
 
