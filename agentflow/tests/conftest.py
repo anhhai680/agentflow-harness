@@ -247,7 +247,7 @@ def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeAgent:
 
 def run_git(cwd: Path, *args: str) -> str:
     """Run `git <args>` in `cwd`, return stdout, raise on failure."""
-    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", check=True).stdout
 
 
 @pytest.fixture

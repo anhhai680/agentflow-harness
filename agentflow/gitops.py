@@ -623,7 +623,7 @@ def merge_in_progress(worktree: Path) -> bool:
 def merge_target(worktree: Path) -> str:
     """The tip of the branch being brought in by the merge in progress, or "" when there is none."""
     proc = subprocess.run(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"], cwd=worktree,
-                          capture_output=True, text=True, check=False)
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
     return proc.stdout.strip() if proc.returncode == 0 else ""
 
 
@@ -1568,7 +1568,7 @@ def drop_shelves(repo: Path, run_id: str) -> list[str]:
         if subprocess.run(["git", "check-ref-format", f"{prefix}x"], capture_output=True, timeout=30).returncode != 0:
             return []
         listed = subprocess.run(["git", *HARDENED, "for-each-ref", "--format=%(refname)", prefix], cwd=Path(repo),
-                                capture_output=True, text=True, check=False, timeout=30)
+                                capture_output=True, text=True, encoding="utf-8", errors="surrogateescape", check=False, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return []
     dropped = []
@@ -1703,8 +1703,8 @@ def git_state(worktree: Path, branch: str | None = None) -> dict[str, Any]:
         for rel in ("hooks", "commondir", "gitdir", *(f"info/{i}" for i in _INFO_FILES)):
             files[f"{name}/{rel}"] = base / rel
     url = subprocess.run(["git", *HARDENED, "remote", "get-url", "--push", "origin"], cwd=worktree,
-                         capture_output=True, text=True, check=False).stdout.strip()
-    marks = {name: _file_mark(path) for name, path in files.items() if name != "dot_git"}
+                         capture_output=True, text=True, encoding="utf-8", errors="surrogateescape", check=False).stdout.strip()
+    marks ={name: _file_mark(path) for name, path in files.items() if name != "dot_git"}
     dot_git = files["dot_git"]  # a linked worktree's `.git` file; a main checkout's folder is read file by file above
     marks["dot_git"] = ("dir",) if dot_git.is_dir() and not dot_git.is_symlink() else _file_mark(dot_git)
     replaced = _git_or_raise(worktree, *HARDENED, "for-each-ref", "--format=%(refname) %(objectname)", "refs/replace")
@@ -1733,7 +1733,7 @@ def tree_state(worktree: Path) -> dict[str, Any]:
             "worktree_differs": differs("HEAD"), "index_differs": differs("--cached", "HEAD"),
             "head": _git_or_raise(worktree, *strict, "rev-parse", "HEAD").strip(),
             "symbolic_head": subprocess.run(["git", *strict, "symbolic-ref", "-q", "HEAD"], cwd=worktree,
-                                            capture_output=True, text=True, check=False).stdout.strip()}
+                                            capture_output=True, text=True, encoding="utf-8", errors="surrogateescape", check=False).stdout.strip()}
 
 
 def blob_at(repo: Path, ref: str, path: str, limit: int) -> bytes | None:

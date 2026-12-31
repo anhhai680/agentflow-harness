@@ -12,7 +12,7 @@ import shutil
 import signal
 import sys
 
-from agentflow import accept_cli
+from agentflow import accept_cli, agent_program
 from agentflow.cli_context import _by, _find_repo, _human_errors, _load_cfg
 
 
@@ -263,11 +263,13 @@ def _run_cfg(run, args: argparse.Namespace):
 
 
 def _preflight(cfg) -> str | None:
-    """A message when an enabled agent's command cannot be found, before anything is created."""
+    """A message when an enabled agent's command cannot be found or started, before anything is created."""
     for name, spec in cfg.agents.items():
         if spec.enabled and shutil.which(spec.command[0]) is None:
             return (f"agent {name!r}: command {spec.command[0]!r} was not found on PATH "
                     f"(agents.{name}.command in {cfg.path})")
+        if spec.enabled and (refused := agent_program.unstartable(name, spec.command[0])):
+            return f"agent {name!r}: {refused[0]}; {refused[1]} (in {cfg.path})"
     return None
 
 

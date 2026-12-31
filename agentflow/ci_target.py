@@ -19,7 +19,7 @@ def _target_sha(worktree: Path, target: str) -> str:
     if not target or target.startswith("-"):
         return ""
     proc = subprocess.run(["git", *HARDENED, "rev-parse", "-q", "--verify", f"origin/{target}^{{commit}}"],
-                          cwd=worktree, capture_output=True, text=True, check=False)
+                          cwd=worktree, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
     return proc.stdout.strip() if proc.returncode == 0 else ""
 
 

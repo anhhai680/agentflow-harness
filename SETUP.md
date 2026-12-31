@@ -152,8 +152,8 @@ Run the steps in order. After each one, check that it worked before you move on.
 - **uv**: on macOS, `brew install uv`; on native Windows, the official installer at https://docs.astral.sh/uv/; otherwise `curl -LsSf https://astral.sh/uv/install.sh | sh`. Check with `uv --version`.
 - **Git for Windows** (native Windows only): from https://gitforwindows.org, with `git` on `PATH`. Its `sh` runs gate and condition commands, and a run is refused without it.
 - **gh** (GitHub repositories only; for GitLab see 4.3): on macOS, `brew install gh`; on Linux and native Windows, follow the instructions at https://cli.github.com. Then the user runs `! gh auth login`. Check with `gh auth status`.
-- **Claude Code**: `npm install -g @anthropic-ai/claude-code` (or the installer the user prefers). Then the user runs `! claude` once to sign in. Check with `claude auth status`.
-- **Codex** (only if Q5 = 2): `npm install -g @openai/codex`, then the user runs `! codex login`. Check with `codex login status`.
+- **Claude Code**: `npm install -g @anthropic-ai/claude-code` (or the installer the user prefers); on native Windows, only the native installer (in PowerShell: `irm https://claude.ai/install.ps1 | iex`), because npm installs a `claude.cmd` that a run refuses. Then the user runs `! claude` once to sign in. Check with `claude auth status`.
+- **Codex** (only if Q5 = 2): `npm install -g @openai/codex`; on native Windows, only the native installer (in PowerShell: `irm https://chatgpt.com/codex/install.ps1 | iex`), for the same reason. Then the user runs `! codex login`. Check with `codex login status`.
 - If `~/.local/bin` isn't on `PATH`, run `uv tool update-shell` and tell the user to open a new shell. For the rest of this session, call the command by its full path (`~/.local/bin/agentflow`).
 
 ### 4.2 Install the engine

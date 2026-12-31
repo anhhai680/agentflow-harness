@@ -93,7 +93,7 @@ def test_codex_read_only_role_argv(cfg, call):
         assert argv[argv.index("-s") + 1] == "read-only"
         assert argv[argv.index("--cd") + 1] == str(call.cwd)
         assert argv[argv.index("--output-last-message") + 1] == str(call.result_path)
-        assert argv[argv.index("-m") + 1] == call.model and argv[-1] == call.prompt
+        assert argv[argv.index("-m") + 1] == call.model and argv[-1] == "-"
         assert "--add-dir" not in argv and "resume" not in argv
         assert (profile is None) == ("-p" not in argv)
         assert profile is None or argv[argv.index("-p") + 1] == profile

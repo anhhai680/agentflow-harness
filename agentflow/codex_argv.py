@@ -27,7 +27,8 @@ def codex_argv(spec: AgentSpec, call: AgentCall, effort_args: list[str]) -> list
     """A `read_only_role` call holds the read-only sandbox for its whole session: it is always a fresh session (`codex exec
     resume` takes no `-s`, so a resumed one would keep a sandbox the runner did not set), it has no writable directory
     (no `--add-dir`), and the CLI itself writes its final message to the result file (`--output-last-message`).
-    Any other call is unchanged: a resumed one takes the profile and the writable directories through `-c`."""
+    Any other call is unchanged: a resumed one takes the profile and the writable directories through `-c`.
+    The line ends with `-`, not the prompt: Codex then reads it from stdin, where `_CliAgent.run` puts it."""
     resume = None if call.read_only_role else call.resume_session
     base = list(spec.base_args)
     if resume:
@@ -53,5 +54,5 @@ def codex_argv(spec: AgentSpec, call: AgentCall, effort_args: list[str]) -> list
         else:
             for directory in call.add_dirs:
                 argv += ["--add-dir", str(directory)]
-    argv.append(call.prompt)
+    argv.append("-")
     return argv

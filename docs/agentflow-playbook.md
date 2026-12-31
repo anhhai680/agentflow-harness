@@ -861,6 +861,7 @@ A run, `agentflow doctor`'s `github git auth` row or a claim stops with `could n
 
 - **Needs Git for Windows.** Its `sh` runs gate and condition commands. Without it a run is refused before any run, worktree, branch or claim exists, and `agentflow doctor` shows `gate shell` as a `fail` (exit 1). Install it from https://gitforwindows.org and keep `git` on `PATH`.
 - **Install as a `uv` tool only.** The entry point is the `agentflow` console script that `uv tool install --from . agentflow` creates; there is no `bin/agentflow` on Windows.
+- **Install the agents natively, not with npm.** npm installs `claude.cmd` and `codex.cmd`, which the runner can't start safely. When `PATH` holds an agent only as a `.cmd`, `agentflow doctor` shows that agent as a `fail`, and `run`, `resume`, `queue`, `retro` and a command that continues a run refuse before they start the agent, naming the native installer: in PowerShell, `irm https://claude.ai/install.ps1 | iex` for Claude Code and `irm https://chatgpt.com/codex/install.ps1 | iex` for Codex.
 - **What is weaker.** `agentflow doctor` prints a `platform` row (`Windows support: experimental`) and one row per guarantee. The ones that are `degraded` on native Windows:
   - `folder-relative files`: no `dir_fd`, so a parent folder swapped for a junction between the check and the write is not caught.
   - `directory fsync`: a no-op; NTFS journals metadata, but a crash may lose a name just created.

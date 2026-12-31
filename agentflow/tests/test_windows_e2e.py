@@ -1,21 +1,26 @@
 """Native Windows, end to end (issue #237): the `windows` CI job's own tests. Every test here runs only on Windows.
 
 `init` on a pack-less toy repository, `validate`, `explain` and a dry run on the fixture pack, one full run of the
-fake agent that finishes, one on a GitLab repository with a token file, and the `sh` that gates run under. The rest of
-the suite runs on POSIX only."""
+fake agent that finishes, one on a GitLab repository with a token file, the `sh` that gates run under, and an agent
+that `PATH` holds only as a `.cmd`. Every test works in a folder named `Đồ án` (issue 341). The rest of the suite runs
+on POSIX only."""
 
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
 from pathlib import Path
 
 import gitlab_fixture
 import pytest
 
-from agentflow import gates, lanes, platform_compat, platform_report, platform_run
+from agentflow import doctor, gates, lanes, platform_compat, platform_report, platform_run
+from agentflow.config import load_config
 from agentflow.flow import main
+from agentflow.run_cli import _preflight
 from agentflow.hitl import approve
-from conftest import run_git
+from conftest import PYTHON_CONFIG, run_git
 from fake_gitlab import FakeGitLab
 from test_pipeline import PIPE, PLAN, PLAN_PATH, begin, go
 from test_plug_and_play import toy
@@ -23,6 +28,14 @@ from test_plug_and_play import toy
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="the native Windows end-to-end run")
 
 DONE = {"status": "done", "summary": "did it"}
+
+
+@pytest.fixture
+def tmp_path(tmp_path):
+    """Every repository here is under a folder git prints in UTF-8 and a Windows code page can't decode."""
+    folder = tmp_path / "Đồ án"
+    folder.mkdir()
+    return folder
 
 
 @pytest.fixture
@@ -64,6 +77,23 @@ def test_init_writes_a_pack_on_a_packless_repo(tmp_path, monkeypatch):
     assert not (repo / ".agentflow").exists()
     assert main(["-C", str(repo), "init"]) == 0
     assert (repo / ".agentflow" / "config.yaml").is_file()
+    assert main(["-C", str(repo), "validate"]) == 0
+
+
+def test_an_agent_installed_only_as_a_cmd_is_refused(tmp_path, monkeypatch):
+    npm = tmp_path / "npm"
+    npm.mkdir()
+    (npm / "agentflow-npm-only.cmd").write_text("@echo off\n", encoding="utf-8")
+    monkeypatch.setenv("PATH", f"{npm}{os.pathsep}{os.environ['PATH']}")
+    with pytest.raises(FileNotFoundError):  # why it is refused: the bare name doesn't start a `.cmd`
+        subprocess.run(["agentflow-npm-only"], check=False)
+    cfg = load_config(PYTHON_CONFIG)
+    for name, spec in cfg.agents.items():
+        spec.enabled = name == "claude"
+    cfg.agents["claude"].command = ["agentflow-npm-only"]
+
+    assert "can't start" in (_preflight(cfg) or "")
+    assert doctor.agent_check(cfg, tmp_path, "claude").status == "fail"
 
 
 def test_validate_explain_and_dry_run_on_the_python_pack(pack_repo_python, monkeypatch, capsys):
