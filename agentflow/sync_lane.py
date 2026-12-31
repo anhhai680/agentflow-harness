@@ -44,6 +44,7 @@ from agentflow import backlog_writes, forge, vuln
 from agentflow.backlog_file import EditRefused
 from agentflow.ci_evidence import left_to_ci
 from agentflow.config import Config, Phase, Step, backlog_path, worktrees_root
+from agentflow.config_trust import take_gates
 from agentflow.conformance import probe_before_push
 from agentflow.forge import HostError
 from agentflow.gate_report import failed_paths
@@ -128,6 +129,7 @@ class SyncLane:
         extra = {"backlog_blob": blob} if blob else {}
         self.run.emit("sync_started", key=key, target=target, target_sha=pulled.target_sha, conflicts=pulled.conflicts,
                       **extra)
+        take_gates(self.run, self.cfg)  # the tree now holds the target: check it with the target's gates
         notes: list[str] = []  # what the resolver said, for the pull request
         # security-overlay paths a session resolved: each is recorded as it happens (so a stop and resume keeps it) and
         # audited by conformance; this list starts from what an earlier pass of the same merge recorded

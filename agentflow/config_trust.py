@@ -10,23 +10,32 @@ a message that says how to go on (`--config <path>`):
 
 The run's later `run_options` events cannot point it at another file: a different path there is refused.
 An explicit `--config` on the invocation always wins (the human named it), and is not checked here.
+
+A run on the repository's pack takes `gates` and `gate_sets` from the pack as committed at the last `main` commit
+it took in (`taken_sha`), so its gate commands match its work tree (`pin_gates`). That copy is read through git,
+never from a work tree. Every other setting is the main checkout's.
 """
 
 from __future__ import annotations
 
 import copy
 import hashlib
+import subprocess
 from pathlib import Path
 from typing import Any
 
-from agentflow import forge, pack
-from agentflow.config import Config, ConfigError, layer_files
+from agentflow import forge, pack, slots
+from agentflow.config import Config, ConfigError, layer_files, load_config
+from agentflow.gitops import merge_base, merge_in_progress, read_blob, verified_tree_paths
 from agentflow.integrations import FORGES, GITHUB_ONLY, GITLAB_HOST_MOVED, GITLAB_KINDS, TRACKERS, Hosts
-from agentflow.layers import LayerError
+from agentflow.layers import MAX_CONFIG_BYTES, LayerError
 from agentflow.state import Run
 
 __all__ = ["GHE_HOST_MOVED", "ConfigUntrusted", "changed_layers", "config_sha256", "ghe_host_moved", "gitlab_host_moved",
-           "layers_sha256", "pin_hosts", "run_config_path", "run_hosts", "start_options", "trusted_config_path"]
+           "layers_sha256", "pin_gates", "pin_hosts", "pin_or_whole", "run_config_path", "run_hosts", "start_options",
+           "take_gates", "taken_sha", "trusted_config_path"]
+
+PACK_FILE = f"{pack.PACK_DIR}/config.yaml"
 
 GHE_HOST_MOVED = ("{run} started on GitHub Enterprise host {host}, and origin is not on that host now; a run never "
                   "changes host. Put origin back, or cancel the run and start a new one.")
@@ -170,6 +179,92 @@ def pin_hosts(run: Run, cfg: Config) -> Config:
     pinned = copy.copy(cfg)
     pinned.hosts = run_hosts(run)
     return pinned
+
+
+def taken_sha(run: Run, fork_from: str) -> str:
+    """The last `main` commit `run` took in, from the runner's own events: the commit of a merge still in progress in
+    its work tree, else the target of its last finished merge, else its fork commit. "" for a run that records none.
+
+    A merge's target counts only when it is on `origin/<fork_from>`: the sync picks a half-done merge up from
+    `MERGE_HEAD`, which a session can write, and its commit must not choose what the runner runs."""
+
+    def on_target(sha: str) -> bool:
+        return merge_base(Path(run.repo), sha, f"refs/remotes/origin/{fork_from}") == sha
+
+    taken, merging = "", ""
+    for event in run.events.read():
+        if event["type"] == "sync_started":
+            merging = str(event.get("target_sha") or "")
+        elif event["type"] in ("base_synced", "auto_merge_synced") and event.get("target"):
+            target, merging = str(event["target"]), ""
+            taken = target if on_target(target) else taken
+    worktree = str(run.state.get("worktree") or "")
+    if merging and worktree and Path(worktree).is_dir() and merge_in_progress(Path(worktree)) and on_target(merging):
+        return merging
+    return taken or str(run.state.get("base_sha") or "")
+
+
+def _committed_pack(run: Run, cfg: Config, sha: str, *, user: bool) -> Config | None:
+    """The pack as committed at `sha`, loaded as `cfg.path` is; None when that commit holds no pack. `ConfigError`
+    when it holds one that cannot be read or loaded: the main checkout's file never stands in for it."""
+    where = f"{PACK_FILE} at {sha[:12]}, the last commit {run.id} took in"
+    data = read_blob(Path(run.repo), sha, PACK_FILE, MAX_CONFIG_BYTES)
+    if data is None:
+        paths = verified_tree_paths(Path(run.repo), sha)
+        if paths is not None and PACK_FILE not in paths:
+            return None
+        raise ConfigError("", f"cannot read {where}")
+    try:
+        return load_config(cfg.path, user=user, data=data)
+    except ConfigError as exc:
+        raise ConfigError(exc.path, f"{exc.message} (loading {where})") from exc
+
+
+def pin_gates(run: Run, cfg: Config) -> Config:
+    """`cfg` with `gates` and `gate_sets` of the pack committed at `taken_sha`, as a copy. `cfg` itself when they are
+    the same, when it is not the repository's pack (a `--config` run), or when that commit holds no pack."""
+    try:
+        if Path(cfg.path).resolve() != Path(pack.pack_config(run.repo)).resolve():
+            return cfg
+    except (pack.PackError, subprocess.CalledProcessError, OSError):
+        return cfg
+    sha = taken_sha(run, cfg.project.fork_from)
+    found = _committed_pack(run, cfg, sha, user=False) if sha else None
+    if found is None or (found.gates, found.gate_sets) == (cfg.gates, cfg.gate_sets):
+        return cfg
+    pinned = copy.copy(cfg)
+    pinned.gates, pinned.gate_sets = found.gates, found.gate_sets
+    return pinned
+
+
+def pin_or_whole(run: Run, cfg: Config) -> Config:
+    """`pin_gates` for a config the run cannot do without (a resume, a merge). When `cfg` names a gate that the
+    committed gates don't have, the run goes on with the whole pack committed at that commit, under the user file,
+    and records `config_reload_skipped`."""
+    pinned = pin_gates(run, cfg)
+    if pinned is cfg:
+        return cfg
+    from agentflow.config_validate import validate  # inline: config_validate -> retro -> pipeline -> this module
+
+    def errors(of: Config) -> list[str]:
+        return [f"{i.path}: {i.message}" for i in validate(of, run.repo) if i.level == "error"]
+
+    known = errors(cfg)
+    new = [line for line in errors(pinned) if line not in known]
+    if not new:
+        return pinned
+    whole = _committed_pack(run, cfg, taken_sha(run, cfg.project.fork_from), user=True)
+    whole.hosts = cfg.hosts
+    run.emit("config_reload_skipped", sha256=layers_sha256(layer_files(cfg)), reason="; ".join(new)[:2000])
+    return whole
+
+
+def take_gates(run: Run, cfg: Config) -> None:
+    """Move a live `cfg` to the gates of the commit just merged in. It is changed in place, so the loop, the executor
+    and the resolver, which all hold it, see the same gates."""
+    pinned = pin_or_whole(run, cfg)
+    if pinned is not cfg:
+        vars(cfg).update(vars(slots.render(pinned, slots.slot_of(run))))
 
 
 def run_config_path(run: Run, explicit: str | Path | None = None) -> Path:

@@ -130,6 +130,35 @@ def test_the_live_loop_reload_keeps_the_recorded_pair(pipe, monkeypatch):
     assert loop.cfg.hosts == GITHUB_ONLY
 
 
+def test_a_gate_changed_in_the_main_checkout_does_not_reach_a_live_run(pipe):
+    """Issue 345: the run's worktree is at its fork commit, so its gate commands come from that commit too. Every
+    other setting still reaches it at the next phase."""
+    from conftest import run_git
+
+    from agentflow import pipeline
+    from agentflow.config import load_config
+
+    pack_file = pipe.root / ".agentflow" / "config.yaml"
+    text = Path(pipe.cfg.path).read_text(encoding="utf-8")
+    commit_files(pipe, {".agentflow/config.yaml": text})
+    run_git(pipe.root, "push", "-q", "origin", "next")
+    pipe.cfg = load_config(pack_file)
+    run = begin(pipe)
+    assert run_git(pipe.root, "show", f"{run.state['base_sha']}:.agentflow/config.yaml") == text
+    loop = pipeline._Loop(run, pipe.cfg, RunOptions(), 0)
+
+    changed = text.replace("run: echo fine", "run: echo newer")  # uncommitted: the main checkout's file only
+    assert changed != text
+    pack_file.write_text(changed, encoding="utf-8")
+    _user_file("defaults:\n  run_budget_usd: 7\n")
+    loop.reload()
+
+    last = run.events.read()[-1]
+    assert last["type"] == "config_reloaded", last.get("reason")
+    assert loop.cfg.defaults.run_budget_usd == 7
+    assert loop.cfg.gates["ok"].run == "echo fine"
+
+
 # --------------------------------------------------------------------------- the config layers during and across a run
 
 

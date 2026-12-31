@@ -22,14 +22,14 @@ An approved phase can rest as ready (`hitl.approve(hold=True)`): nothing runs un
 also lifts `--to`, or marks the run done, which skips every phase but the last, so a run stopped early
 still ends with a pull request.
 A runner on the repository's pack re-reads it before each phase (`_Loop.reload`), so a change saved from the
-dashboard's Settings page, or by hand, reaches a live run at its next phase: `config_reloaded`. A config that
-does not load or validate, or that changes the phases' names or order, is not taken (`config_reload_skipped`,
+dashboard's Settings page, or by hand, reaches a live run at its next phase: `config_reloaded`. `gates` and
+`gate_sets` don't: they are those committed at the last `main` commit the run took in (`config_trust.pin_gates`).
+A config that does not load or validate, or changes the phases' names or order, is not taken (`config_reload_skipped`,
 with the reason); the run goes on with the one it has, and the next `resume` loads the file as it is then.
 A run on another config (`--config`) keeps it as it was loaded: `config_trust` decides when that file may change.
 With `slots.count` above 1 a run holds a slot for as long as it is live (`slots.starting` at `start`, `slots.acquire`
-at every `advance` and every reload, so a run that started with slots off takes one at its next phase), and the
-runner's config is a copy with `{slot}` filled in (`slots.render`, also after a reload; a reload that finds no free
-slot is skipped).
+at every `advance` and reload, so a run that started with slots off takes one at its next phase), and the runner's
+config is a copy with `{slot}` filled in (`slots.render`, also after a reload; with no free slot it is skipped).
 With `workspace.max_active_runs` in the user file, `advance` runs its loop in a `run_cap.turn`: each agent session
 and gate set of the turn takes one of that many machine-wide slots, and past the cap the run is held (`run cap`) until
 one frees. A wait on a person, an approval or CI holds none.
@@ -67,7 +67,7 @@ from agentflow import (
 )
 from agentflow.commit_checks import runner_head
 from agentflow.conditions import Ctx, evaluate, fmt, make_ctx
-from agentflow.config_trust import layers_sha256, pin_hosts, start_options
+from agentflow.config_trust import layers_sha256, pin_gates, pin_hosts, pin_or_whole, start_options
 from agentflow.config import (
     PR_SYNC_PIPELINE, Config, ConfigError, Phase, Step, check_lane, early_pr_phase, for_lane, layer_files, load_config,
     worktrees_root,
@@ -384,7 +384,7 @@ class _Loop:
     def __init__(self, run: Run, cfg: Config, opts: RunOptions, slot: int) -> None:
         self.run = run
         self.slot = slot
-        self.cfg = slots.render(cfg, slot)  # the run's own copy: `{slot}` is its number from here on
+        self.cfg = slots.render(pin_or_whole(run, cfg), slot)  # the run's own copy, `{slot}` filled in
         self.opts = opts
         self.agents = make_agents(self.cfg)
         self.config_sha = self._config_sha()
@@ -416,7 +416,7 @@ class _Loop:
         from agentflow.config_validate import validate  # inline: config_validate -> retro -> pipeline
 
         try:
-            cfg = pin_hosts(self.run, load_config(self.cfg.path))
+            cfg = pin_gates(self.run, pin_hosts(self.run, load_config(self.cfg.path)))
             errors = [f"{i.path}: {i.message}" for i in validate(cfg, self.run.repo) if i.level == "error"]
         except ConfigError as exc:
             errors = [f"{exc.path}: {exc.message}" if exc.path else exc.message]

@@ -1390,11 +1390,11 @@ def _skills_map(raw: dict) -> dict[str, str]:
     return {str(k): str(v) for k, v in _optional(block, "map", "skills", dict, {}).items()}
 
 
-def _read_yaml(path: Path) -> Any:
-    """`path` parsed. A file that can't be read, is longer than `layers.MAX_CONFIG_BYTES`, isn't UTF-8 or YAML or is
-    refused by `layers.parse_config` is a `ConfigError` naming it, never a traceback."""
+def _read_yaml(path: Path, data: bytes | None = None) -> Any:
+    """`path` (or `data`, in its place) parsed. A file that can't be read, is longer than `layers.MAX_CONFIG_BYTES`,
+    isn't UTF-8 or YAML or is refused by `layers.parse_config` is a `ConfigError` naming it, never a traceback."""
     try:
-        text = layers.read_config_text(path)
+        text = layers.read_config_text(path) if data is None else data.decode("utf-8")
         if text is None:
             raise ConfigError("", f"{path} is larger than {layers.MAX_CONFIG_BYTES} bytes")
         loaded = layers.parse_config(text)
@@ -1409,8 +1409,8 @@ def _read_yaml(path: Path) -> Any:
     return loaded
 
 
-def _read_mapping(path: Path) -> dict:
-    loaded = _read_yaml(path)
+def _read_mapping(path: Path, data: bytes | None = None) -> dict:
+    loaded = _read_yaml(path, data)
     if not isinstance(loaded, dict):
         raise ConfigError("", f"{path} must hold a mapping at the top level")
     return loaded
@@ -1447,17 +1447,17 @@ def _merge_layers(project: dict, path: Path, user: bool,
     return merged, origins, user_path
 
 
-def load_config(path: Path, *, layered: bool = True, user: bool = True, user_file: Path | None = None) -> Config:
+def load_config(path: Path, *, layered: bool = True, user: bool = True, user_file: Path | None = None,
+                data: bytes | None = None) -> Config:
     """Merge the layers, resolve `@` references and build the dataclasses.
 
-    The layers are the engine defaults (`agentflow/defaults/config.yaml`), the starter the pack names with `starter:`
-    (`agentflow/starters/<name>/config.yaml`), the pack at `path` and the user's own file
-    (`layers.user_config_path`), bottom-up. `version` and `engine` are checked on the pack file alone.
-    `layered=False` loads the pack file alone, as before the layers; `user=False` leaves the user file unread.
+    The layers, bottom-up: the engine defaults, the starter the pack names with `starter:`, the pack at `path` (its
+    text is `data` when given) and the user's own file (`layers.user_config_path`). `version` and `engine` are
+    checked on the pack alone. `layered=False` loads the pack alone; `user=False` leaves the user file unread.
     `user_file` reads that file as the user file instead (the Settings page checks a candidate text this way); it
     is ignored when `user` is false. An error at a key the user file set names that file."""
     path = Path(path)
-    project = _read_mapping(path)
+    project = _read_mapping(path, data)
     _check_format(project)
     user_path: Path | None = None
     if layered:

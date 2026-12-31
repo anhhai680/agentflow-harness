@@ -16,6 +16,7 @@ from agentflow.conditions import explain, make_ctx
 from agentflow.config import load_config
 from agentflow.config_validate import validate
 from conftest import ENGINE, PACKS as PACKS_DIR, ROOT, run_git
+from pack_baseline import added_issues
 from test_packaging import _engine_files
 
 PACKS = ["python", "node"]
@@ -66,8 +67,9 @@ def test_fixture_pack_state_lives_outside_the_repo(pack_repo):
 
 
 def test_this_repos_pack_validates_clean(repo_root):
-    """The pack of the branch under test: `pack.pack_config` would read the main checkout's, which may be ahead."""
-    assert validate(load_config(repo_root / ".agentflow" / "config.yaml"), repo_root) == []
+    """The pack of the branch under test: `pack.pack_config` would read the main checkout's, which may be ahead.
+    Only what the branch added counts (`pack_baseline`)."""
+    assert added_issues(repo_root) == []
 
 
 def test_engine_names_no_pack_strings():

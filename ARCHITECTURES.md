@@ -557,6 +557,7 @@ stateDiagram-v2
     HumanInbox --> [*]: run stops, resume later
 ```
 
+- **A run's gates match its work tree.** For a run on the repository's pack, `gates` and `gate_sets` come from the pack committed at the last `main` commit the run took in (`config_trust.taken_sha`: a merge in progress, else the last `base_synced` or `auto_merge_synced` target, else the fork commit), read through git. A merge target not on `origin/<fork_from>` doesn't count, because a half-done merge is read from `MERGE_HEAD`, which a session can write. `_Loop.__init__` and `reload` pin them, and `sync_lane.run_sync` moves to the merged commit's before it checks the merge (`config_trust.take_gates`). Every other setting is the main checkout's. A name the pinned gates lack skips a reload; a resume or a merge takes the whole committed pack instead. A commit with no pack, and a `--config` run, keep the file's gates.
 - `needs_approval: true` phases (`define`, `plan`) always stop for a human at `<phase>_approved`.
 - Auto phases are approved by the runner once their `blocks_on_findings` steps report nothing blocking. Blocking findings open refine rounds, up to `autonomy.finding_rounds`, after which the phase goes to a human.
 - A human `pause` or `cancel` is honoured **before every step**, so a live agent always finishes its current step first.
@@ -762,7 +763,7 @@ flowchart TB
 | **Filesystem** (`workspace.py`, `safeio.py`) | one writable dir outside the worktree; input copies replaced rather than written through; no symlink following |
 | **Platform calls** (`platform_compat.py`) | Platform calls (locks, process trees, safe opens, owner-only files) go through `platform_compat` only; `test_invariants.py` rule 5 enforces it. On Windows the safe opens refuse reparse points in every path component, devices and non-disk handles; each degraded guarantee is recorded in the run's `platform_degraded` event |
 | **Brief integrity** (`brief.py`) | repo rules and skills read at the fork commit through hardened, verified git reads, never from the worktree |
-| **Config trust** (`config_trust.py`) | decides which config a resumed run may use |
+| **Config trust** (`config_trust.py`) | decides which config a resumed run may use, and takes its gates from the pack committed at the last `main` commit it took in |
 | **Conformance** (`conformance.py`) | obligations audited at `finish` against the run's own events and the tree about to be pushed |
 | **Dashboard** | binds `127.0.0.1`, needs a token on every data route, token only in the URL fragment |
 | **Security overlay** | changes to guards, agents, config_trust, safeio, workspace, pack, layers, detect, init, pack_fix or brief add security skills and a security review agent |
