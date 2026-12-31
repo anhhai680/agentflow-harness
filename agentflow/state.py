@@ -1216,7 +1216,7 @@ REQUIRED: dict[str, tuple[Any, ...]] = {
     "ci_not_watched": ("key", "sha", "reason"),
     "ci_queued": ("key", "sha", "evaluation"),
     "ci_queue_refused": ("key", "sha", "status"),
-    "ci_wip_published": ("key", "url"),
+    "ci_wip_published": ("key", "url"), "ci_early_blocked": ("key", "sha", "names"),
     "ci_policies": ("key", "policies"),
     "ci_manual_seen": ("key", "pipeline", "jobs"), "ci_allowed_failures": ("key", "sha", "jobs"),
     "auto_merge_waiting": ("key", "sha", "reason"),

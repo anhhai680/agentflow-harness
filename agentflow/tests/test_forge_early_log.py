@@ -22,7 +22,8 @@ azure = azure_tests.azure  # one Azure Repos repository, with a served fake
 world = forge_tests.world  # a repository on each kind of GitLab, with a served fake
 
 JOB_URL = "https://github.com/acme/repo/actions/runs/111/job/222"
-REST_ARGV = ["api", "repos/{owner}/{repo}/actions/jobs/222/logs"]
+PLAIN_REST_ARGV = ["api", "repos/{owner}/{repo}/actions/jobs/222/logs"]
+REST_ARGV = [*PLAIN_REST_ARGV, "--allow-escape-sequences"]
 VIEW_ARGV = ["run", "view", "--job", "222", "--log-failed"]
 GHE = "github.contoso.com"
 
@@ -54,6 +55,38 @@ def test_github_reads_the_job_log_over_rest(tmp_path, gh, no_view, monkeypatch):
     monkeypatch.setenv("FAKE_GH_JOB_LOG", "step one\nboom\n")
     assert FORGE.early_log(tmp_path, _check()) == "step one\nboom\n"
     assert _ran(gh) == [REST_ARGV]
+
+
+def test_github_reads_a_log_with_colour_codes(tmp_path, gh, no_view, monkeypatch):
+    """The forge gives the codes as they are: the `ci` step removes them for every host."""
+    monkeypatch.setenv("FAKE_GH_JOB_LOG", "\x1b[31mboom\x1b[0m\n")
+    assert FORGE.early_log(tmp_path, _check()) == "\x1b[31mboom\x1b[0m\n"
+    assert _ran(gh) == [REST_ARGV]
+
+
+def test_github_an_older_gh_without_the_flag_reads_the_log_without_it(tmp_path, gh, no_view, monkeypatch):
+    monkeypatch.setenv("FAKE_GH_NO_ESCAPE_FLAG", "1")
+    monkeypatch.setenv("FAKE_GH_JOB_LOG", "\x1b[31mboom\x1b[0m\n")
+    assert FORGE.early_log(tmp_path, _check()) == "\x1b[31mboom\x1b[0m\n"
+    assert _ran(gh) == [REST_ARGV, PLAIN_REST_ARGV]
+
+
+def test_github_an_older_gh_still_falls_back(tmp_path, gh, no_view, monkeypatch):
+    monkeypatch.setenv("FAKE_GH_NO_ESCAPE_FLAG", "1")
+    assert FORGE.early_log(tmp_path, _check()) is None
+    assert _ran(gh) == [REST_ARGV, PLAIN_REST_ARGV, VIEW_ARGV]
+
+
+@pytest.mark.parametrize("log, kept", [
+    ("run\n##[error]boom\ncleanup\n", "run\n##[error]boom\n"),
+    ("##[error]one\nmore\n2026-12-30T10:00:00Z ##[error]two\npost 1\npost 2\n",
+     "##[error]one\nmore\n2026-12-30T10:00:00Z ##[error]two\n"),
+    ("run\n##[error]boom", "run\n##[error]boom"),
+    ("run\nboom\n", "run\nboom\n"),
+])
+def test_github_drops_what_follows_the_last_error_line(tmp_path, gh, no_view, monkeypatch, log, kept):
+    monkeypatch.setenv("FAKE_GH_JOB_LOG", log)
+    assert FORGE.early_log(tmp_path, _check()) == kept
 
 
 @pytest.mark.parametrize("rest", [None, "", " \n\t\n", "\ufeff\n"])

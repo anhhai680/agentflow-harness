@@ -58,8 +58,9 @@ Correct any of these now; the design depends on them.
    one trusts depends on the operating system (section 10). Relative URLs (`https://host/gitlab`, which GitLab marks
    Beta) and custom HTTPS ports are deferred.
 5. **The vuln lane stays on `github.com`**, as for the other hosts.
-6. **Platforms are the ones agentflow supports today:** macOS, Linux and WSL in full, and native Windows as experimental.
-   GitLab works on all of them and changes no platform guarantee (section 10).
+6. **Platforms are the ones agentflow supports today:** macOS, Linux and WSL in full, and native Windows with the
+   weaker guarantees that playbook §12 lists. GitLab works on all of them and changes no platform guarantee
+   (section 10).
 
 ## Design
 
@@ -312,8 +313,8 @@ No row writes anything to GitLab.
 
 ### 10. macOS and Windows
 
-agentflow supports macOS, Linux and WSL in full, and native Windows as experimental (playbook §12). Everything in this
-spec is plain Python, git and HTTPS, so it behaves the same on each, apart from two things.
+agentflow supports macOS, Linux and WSL in full, and native Windows with the weaker guarantees that playbook §12 lists.
+Everything in this spec is plain Python, git and HTTPS, so it behaves the same on each, apart from two things.
 
 **Where the token is kept.**
 

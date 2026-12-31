@@ -51,7 +51,7 @@ agentflow -C <path> <cmd>                      # like `git -C`; `status|inbox|ag
 
 Other commands (`sync-prs`, `retro`, `lessons`, `scorecard`, `graph …`, `ask`, `workspace list`, `init`) are listed in `docs/feature-map.md` and playbook §10. The `graph` subcommands that build or diagram the index refuse to run inside a run (`AGENTFLOW_GRAPH_SNAPSHOT` or `AGENTFLOW_RUN` set); only `graph build` may download the parser's packages.
 
-The full suite takes 25–60 minutes, so it runs in CI only: never run it locally, by hand or as a run's gate. While you work and before you finish, run the test files your change touches and the `portability` gate. CI's `test` job (`.github/workflows/ci.yml`) runs the full suite on every PR, on Python 3.12 with a git identity configured, because tests build throwaway repos and commit in them.
+The full suite takes 25–60 minutes, so it runs in CI only: never run it locally, by hand or as a run's gate. While you work and before you finish, run the test files your change touches and the `portability` gate. CI (`.github/workflows/ci.yml`) runs the full suite on every PR in 4 parallel `test-shard` jobs, and its `test` job passes only if all of them did. They run on Python 3.12 with a git identity configured, because tests build throwaway repos and commit in them. `.github/scripts/shard_tests.py` assigns new test files by itself; correct its `SLOW` table when the slowest shard takes more than 1.5 times as long as the fastest.
 
 **Change files with the file-editing tool, not `sed -i`:** its syntax differs between macOS and Linux.
 

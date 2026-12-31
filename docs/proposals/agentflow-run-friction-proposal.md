@@ -284,7 +284,7 @@ seconds (median of 550 runs of it).
 
 ## Compatibility
 
-No change may break an existing pack, or make native Windows, which is experimental, work less well than today.
+No change may break an existing pack, or make native Windows work less well than today.
 
 | Change | Other repositories | Windows |
 |---|---|---|

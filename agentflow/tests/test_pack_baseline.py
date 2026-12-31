@@ -129,7 +129,7 @@ def test_without_a_base_every_issue_counts(repo):
 
 def test_ci_checks_out_the_history_the_base_is_found_in():
     """A shallow checkout has no common commit with `origin/main`, so every inherited problem would fail a PR."""
-    steps = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))["jobs"]["test"]["steps"]
-    (checkout,) = [s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@")]
+    jobs = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))["jobs"]
+    (checkout,) = [s for s in jobs["test-shard"]["steps"] if str(s.get("uses", "")).startswith("actions/checkout@")]
 
     assert checkout.get("with", {}).get("fetch-depth") == 0
