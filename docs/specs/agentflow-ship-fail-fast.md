@@ -214,7 +214,9 @@ Not an engine change, and agents in a run can't make it: CI files are off limits
   hold, so a new file is assigned by itself. The first PR measures the shards, and they are rebalanced if the slowest takes more
   than 1.5 times as long as the fastest.
 
-The expected time is 20 to 30 minutes, an estimate to be measured on the first PR.
+Measured on the first PR (#350, 2026-12-31), where the single job had taken 71 minutes: shared out by test count alone, the shards
+took 45, 20, 29 and 17 minutes, 2.6 times from the fastest to the slowest. So the script holds measured weights for the 8 files
+whose time was furthest from their test count. With them, the same test times give shards of 24 to 27 minutes.
 
 ## What this saves, and what it doesn't
 
