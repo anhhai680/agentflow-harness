@@ -101,7 +101,8 @@ class StepPrompts:
         template = prompt_build.template(self.cfg, self.cfg.phase_approval.get("refine_prompt") or prompt_build.DEFAULT_REFINE).strip()
         values = {**self._values(sr), **prompt_build.refine_values(self.ctx, rec)}
         parts = [fmt(template, values)]
-        skills = overlays.skill_lines(self.cfg, self.ctx, sr.role, parts[0])
+        skills = overlays.skill_lines(self.cfg, self.ctx, sr.role, parts[0],
+                                      security=bool(sr.extra.get(overlays.SECURITY_EXTRA)))
         if skills and self._self_contained(sr):  # the call has no skills listing: the lines name the files
             skills = prompt_build.read_file_skills(skills, self.cfg.project.skills_dir,
                                        resolve=prompt_build.skill_path(self.ctx.repo, self.cfg.project.skills_dir))

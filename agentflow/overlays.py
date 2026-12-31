@@ -7,6 +7,9 @@ The overlay holds when the `security_path` condition does (changed paths or plan
   `overlays.security.add_skills` (plan and review), unless the prompt already names that skill;
 - runs the `security_review` step with `--agent <overlays.security.review_agent>`.
 
+A step whose `extra` holds `SECURITY_EXTRA` is a security review whatever the run's paths and its own id:
+its session gets both the skill line and `--agent`. `complete` says whether the pack names both.
+
 `touches_security` asks the same of one plan task's own files (`when_paths` only), so the plan sizer
 raises only that task, not the whole plan.
 
@@ -29,10 +32,22 @@ if TYPE_CHECKING:
 OVERLAY = "security"
 CONDITION = "security_path"
 REVIEW_STEP = "security_review"
+SECURITY_EXTRA = "security_session"  # a step's `extra` key: a non-empty value makes its session a security review
 
 def _overlay(cfg: Config) -> dict:
     found = cfg.overlays.get(OVERLAY)
     return found if isinstance(found, dict) else {}
+
+
+def _skills(cfg: Config, role: str) -> list[str]:
+    """The skills `add_skills` names for `role`: one name or a list of them."""
+    wanted = (_overlay(cfg).get("add_skills") or {}).get(role)
+    return [wanted] if isinstance(wanted, str) else list(wanted or [])
+
+
+def complete(cfg: Config) -> bool:
+    """Whether `overlays.security` names both a review skill and a `review_agent`: what a security review gets."""
+    return bool(_skills(cfg, "review") and _overlay(cfg).get("review_agent"))
 
 
 def security_path(cfg: Config, ctx: Ctx) -> bool:
@@ -50,20 +65,19 @@ def touches_security(cfg: Config, paths: Iterable[str]) -> bool:
     return any(path_matches(path, glob) for path in paths for glob in globs)
 
 
-def skill_lines(cfg: Config, ctx: Ctx, role: str, body: str) -> str:
-    """The `Also use ...` line(s) the overlay adds for `role`, or "" when it adds none."""
-    skills = _overlay(cfg).get("add_skills") or {}
-    wanted = skills.get(role)
-    names = [wanted] if isinstance(wanted, str) else list(wanted or [])
-    names = [name for name in names if f"`{name}` skill" not in body]
-    if not names or not security_path(cfg, ctx):
+def skill_lines(cfg: Config, ctx: Ctx, role: str, body: str, *, security: bool = False) -> str:
+    """The `Also use ...` line(s) the overlay adds for `role`, or "" when it adds none. `security` (the session
+    is a security review) adds them whatever the run's paths."""
+    names = [name for name in _skills(cfg, role) if f"`{name}` skill" not in body]
+    if not names or not (security or security_path(cfg, ctx)):
         return ""
     return "\n".join(f"Also use the `{name}` skill." for name in names)
 
 
-def agent_profile(cfg: Config, step: Step) -> str | None:
-    """`--agent <review_agent>` for the overlay's `security_review` step; None for every other step."""
-    if step.id != REVIEW_STEP:
+def agent_profile(cfg: Config, step: Step, *, security: bool = False) -> str | None:
+    """`--agent <review_agent>` for the overlay's `security_review` step and for a `security` session; None for
+    every other step."""
+    if not (security or step.id == REVIEW_STEP):
         return None
     profile = _overlay(cfg).get("review_agent")
     return str(profile) if profile else None

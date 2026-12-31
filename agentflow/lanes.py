@@ -188,7 +188,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         sr = StepRun(
             phase=phase, step=step, key=key, mode=mode, role=role, agent_name=agent_name, agent=agent,
             model=model, effort=rec.get("effort") or self.cfg.effort.default, extra=extra, session=session,
-            agent_profile=overlays.agent_profile(self.cfg, step),
+            agent_profile=overlays.agent_profile(self.cfg, step, security=bool(extra.get(overlays.SECURITY_EXTRA))),
         )
         self._set_caps(sr, turn_cap)
         judgement = sizing.is_judgement(phase.name, role)
@@ -337,7 +337,8 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         sr = StepRun(
             phase=phase, step=step, key=key, mode="first", role=role, agent_name=agent_name, agent=agent,
             model=model, effort=effort, extra=self._step_extra(key, extra), session=None,
-            agent_profile=overlays.agent_profile(self.cfg, step), dry=True,
+            agent_profile=overlays.agent_profile(self.cfg, step, security=bool((extra or {}).get(overlays.SECURITY_EXTRA))),
+            dry=True,
         )
         self._set_caps(sr, None)
         turn = Turn(self._prompt(sr), None)

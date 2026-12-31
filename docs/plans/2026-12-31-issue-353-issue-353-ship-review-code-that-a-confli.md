@@ -198,7 +198,7 @@ Spec: Design §3, "Security".
 
 **Failure modes, each with a test:** a pack with no overlay, or with only half of it: `complete` is false, so the session is never recorded as having had the overlay.
 
-- [ ] **Step 1: Write the failing tests** on the `python` fixture pack, in a run whose paths are not security paths
+- [x] **Step 1: Write the failing tests** on the `python` fixture pack, in a run whose paths are not security paths
 
 ```python
 def test_only_a_security_session_gets_the_agent(cfg):
@@ -213,10 +213,10 @@ def test_only_a_security_session_gets_the_skill_line(cfg, ctx):
 
 `step_of` is a small helper in this file. Take the expected agent name from the fixture pack's `overlays.security.review_agent`. Also write: `test_complete_needs_both_halves` (all four combinations), and `test_the_session_carries_both` (run `run_agent_step` with `extra={overlays.SECURITY_EXTRA: "1"}`: the recorded `argv` holds `--agent` and its name, and the prompt holds the skill line; without the extra, neither).
 
-- [ ] **Step 2: Run** `PYTEST agentflow/tests/test_overlay_session.py`. Expected: FAIL, unexpected keyword `security`.
-- [ ] **Step 3: Implement the interfaces above.** The step id `security_review` keeps its agent with no extra.
-- [ ] **Step 4: Run** `PYTEST agentflow/tests/test_overlay_session.py agentflow/tests/test_bug_eval_security.py agentflow/tests/test_agents.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** `Let one session run as a security review`
+- [x] **Step 2: Run** `PYTEST agentflow/tests/test_overlay_session.py`. Expected: FAIL, unexpected keyword `security`.
+- [x] **Step 3: Implement the interfaces above.** The step id `security_review` keeps its agent with no extra.
+- [x] **Step 4: Run** `PYTEST agentflow/tests/test_overlay_session.py agentflow/tests/test_bug_eval_security.py agentflow/tests/test_agents.py`. Expected: PASS.
+- [x] **Step 5: Commit.** `Let one session run as a security review`
 
 ### Task 4: What a late commit is, and `agent_edited`
 
