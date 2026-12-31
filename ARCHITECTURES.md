@@ -171,7 +171,7 @@ flowchart TB
         pipeline["pipeline.py<br/>phase loop (_Loop)"]
         flowctl["flow_control.py<br/>StepControl: next step, step kinds"]
         lanes["lanes.py<br/>Executor: agent step lifecycle"]
-        mixins["Executor mixins:<br/>feature_lane · wave_lane · bug_eval · sync_lane · ci_lane · ci_early_lane<br/>sizing_lane · route_lane · governor_lane · graph_lane · precedent_lane · pin_lane · prompt_lane · brief_lane · step_gates_lane · step_output_lane"]
+        mixins["Executor mixins:<br/>feature_lane · wave_lane · bug_eval · sync_lane · ci_lane · ci_early_lane<br/>sizing_lane · route_lane · governor_lane · graph_lane · precedent_lane · pin_lane · prompt_lane · brief_lane · step_gates_lane · step_output_lane<br/>final_check_lane · late_review_lane"]
         autonomy["autonomy.py<br/>Resolver, refine rounds"]
         doubt["doubt.py<br/>spec/plan doubt review"]
         overlays["overlays.py<br/>security overlay"]
@@ -300,6 +300,11 @@ A command's argparse declaration lives in the module that holds its handler, as 
 | | `intake.py` | What a bug or eval run starts from (`--issue`, `--log`, `--task`). |
 | | `sync_lane.py` | `finish` merges `origin/<fork_from>` and resolves conflicts in an agent session. |
 | | `sync_baseline.py` | Pure rules of the sync's merged-tree gates: `both_sides` (the paths both sides changed plus the conflicted ones) and `split` (which failed gates the target fails too). `sync_lane.py` runs the baseline on a throwaway work tree of the target. |
+| | `final_check_lane.py` | `FinalCheckLane`: `finish`'s full `verify` run on the final tree and the `final_fix` session of the `sync` step for what it finds. |
+| | `late_review.py` | Pure rules of the late review of what an agent changed in `ship`: which commits are owed a review, the pass keys and rounds, what becomes of open findings, which agent changes no late review covers (read by `conformance.py`) and whether the audit is due again. |
+| | `late_change.py` | Git reads: what one late commit changed, through `git show --remerge-diff` for a merge, or why that could not be used. |
+| | `late_review_lane.py` | `LateReviewLane`: one review pass with its fix rounds, a person's approval, and the resume of an open pass. It never pushes; its callers push only after it returns "done". |
+| | `pushes.py` | Pure: `pushed_sha`, the sha an event proves was pushed (`sync_pushed` counts; a `base_synced` with `agent_edited` only proves a commit). |
 | | `ci_target.py` | `target_red_note`: the sentence a `ci_failed` stop adds when `origin/<target>` fails the same checks. |
 | | `merge_stages.py` | Reads a merge's index stages: whether an unmerged path had a text conflict, so a settled, unstaged file is staged by the runner. |
 | | `ci_lane.py` | Waits for CI, fixes failures, marks the PR ready. It merges only for a lane `ci.auto_merge` lists, inside the `ci` step (rules in `auto_merge.py`). |
@@ -620,13 +625,17 @@ Everything needed to continue is in the event log, so a new `Executor` can **res
 ```mermaid
 flowchart LR
     F1["finish"] --> F2["merge origin/fork_from<br/>(sync session on conflict,<br/>affected verify gates)"]
-    F2 --> F3["conformance audit<br/>on the tree to be pushed"]
+    F2 --> LR["late review of what<br/>an agent changed"]
+    LR -->|open findings| LS["filed, carried or<br/>review_unresolved → human"]
+    LR --> F3["conformance audit<br/>on the tree to be pushed"]
     F3 -->|block mode, miss| Stop["conformance_failed → human"]
     F3 --> F4["push by sha (never --force)<br/>open draft PR"]
     F4 --> C1["ci: poll checks"]
     C1 -->|failure| C2["ci_fix session<br/>(.github/workflows/** forbidden)"]
-    C2 --> C1
-    C1 -->|green| C3["mark PR ready for review"]
+    C2 --> CR["late review,<br/>then push"]
+    CR --> C1
+    C1 -->|green| CA["audit again if an agent<br/>changed code (stops nothing),<br/>file queued findings"]
+    CA --> C3["mark PR ready for review"]
     C3 -->|lane not in ci.auto_merge| Done(["Human reviews and merges"])
     C3 -->|lane in ci.auto_merge| M1{"eligible and<br/>mergeable?"}
     M1 -->|conflicts or base moved| M2["sync_and_push, back to CI"]
@@ -638,6 +647,10 @@ flowchart LR
 ```
 
 The runner merges **only** for a lane that `ci.auto_merge` lists (default none), inside the `ci` step, after CI passed on the current base and the conformance audit passed (`auto_merge.py` holds the pure rules). Everything else is a skip with a reason (`auto_merge_skipped`): the PR stays ready for a human. The merge is pinned to the pushed sha, never uses `--admin`, `--auto` or `--delete-branch`, and a refusal stops the run as `merge_failed` (a human decides). Without the setting, merging is always a human decision. On GitLab the same doors apply: `_settled_state` waits through `ci_gitlab_lane._settled_on_gitlab`, and `forge_gitlab.merge` reads the project's settings (`gitlab_merge.py`) right before the call, so a misfit or a merge train is a skip (`project_settings`, `merge_train`).
+
+**The late review.** What an agent changes in `ship` (a merge it edited, a final fix, a CI fix, a late fix) is reviewed before the next push, in `run_finish`, in `sync_and_push` (`confirm_mergeable`, the `ci` step's merges, `sync-prs`) and before a CI fix is pushed, with the `review:` entry of the `finish` or `ci` step (`late_review_lane.py`; `confirm_mergeable` uses `finish`'s, the rest `ci`'s). Blocking findings get at most `autonomy.finding_rounds` fix rounds from the step's own fixer; a leftover is filed, carried or a `review_unresolved` stop for a person (always in `sync-prs`, a `vuln` run and on a security path). `conformance.py` counts a `role: review` step's evidence as stale after an agent change that no clean or approved late review covers.
+
+**The second audit.** Before the `ci` step marks the PR ready, if an agent changed code since the last `conformance_checked` (`late_review.audit_due`), the runner audits again (`conformance.recheck`). It runs no gate and stops nothing, whatever `policy.enforce` says.
 
 **The early CI fix.** The `C1 → C2` edge doesn't wait for every check: a fix session starts once a check has failed, fix rounds are left and that check's log can be read. One push is one round, with at most three sessions, and each failed check is handed over once. A log that can't be read at two polls in a row is recorded as `ci_early_blocked`, once per check and head. Passing, the CI evidence, the dependency review and the auto-merge still need every check to finish (`ci_early.py`, `ci_early_lane.py`).
 

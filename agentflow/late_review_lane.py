@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from agentflow import late_change, overlays, vuln
-from agentflow.autonomy import AUTO_BY, finding_line
+from agentflow.autonomy import AUTO_BY, finding_line, round_limit
 from agentflow.ci_evidence import left_to_ci
 from agentflow.commit_checks import runner_head
 from agentflow.config import PR_SYNC_PIPELINE, Config, Phase, Step
@@ -118,7 +118,7 @@ class LateReviewLane:
         results = [e for e in self._round_events(phase) if e["type"] == "review_result" and e.get("key") == pass_key]
         round_ = max(len(results), 1)  # the newest review recorded: what came before it is done
         blocking = self._late_round(phase, owner, key, pass_key, round_)
-        while blocking and fixer is not None and round_ - 1 < int(self.cfg.autonomy.get("finding_rounds") or 0):
+        while blocking and fixer is not None and round_ - 1 < round_limit(self.cfg):
             if not self._late_fix(phase, owner, fixer, key, pass_key, blocking):
                 return "stopped"
             round_ += 1

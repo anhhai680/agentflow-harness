@@ -18,7 +18,7 @@ from agentflow.hitl import approve
 from agentflow.pipeline import RunOptions, start
 from agentflow.sync_lane import SyncLane
 from conftest import land_on_origin
-from late_review_kit import CI_LATE, LATE, begin_late, finding, late_entries, verdict
+from late_review_kit import CI_LATE, LATE, begin_late, finding, late_entries, spent_rounds, verdict
 from test_ci import (
     FAIL,
     FIX,
@@ -48,6 +48,11 @@ CI_SYNC = "ship/ci/sync-1"
 @pytest.fixture(autouse=True)
 def job_log(monkeypatch):
     monkeypatch.setenv("FAKE_GH_JOB_LOG", "boom\n")
+
+
+@pytest.fixture(autouse=True)
+def zero_means_spent(monkeypatch):
+    spent_rounds(monkeypatch)
 
 
 def ship_late(flow, patch=PIPE, acts=None, edit=late_entries):
@@ -493,10 +498,14 @@ def test_after_approve_the_next_pass_goes_on_from_the_review(flow_repo, gh, git,
     (merge,) = flow_repo.events(record, "base_synced")
     pushes = count_pushes(flow_repo, record)
     hub(monkeypatch, flow_repo, run, CONFLICT, CLEAN)  # GitHub still sees the conflict: nothing was pushed
-    flow_repo.script({CI_LATE: [verdict()]})
+    flow_repo.script({CI_LATE: [BAD]})  # the last look still finds it
+    edits = sum(c[:2] == ["pr", "edit"] for c in gh.calls())
     assert main(["approve", record.id, CI_LATE, "--config", str(flow_repo.cfg.path)]) == 0
     record.refresh()
     assert record.state["status"] == "done", record.state["waiting"]
+    assert not [s for s in steps(flow_repo) if "late_fix" in s]
+    assert sum(c[:2] == ["pr", "edit"] for c in gh.calls()) == edits
+    assert flow_repo.events(record, "late_reviewed")[-1]["outcome"] == "approved"
     assert len(flow_repo.events(record, "base_synced")) == 1
     assert len(pushes.read_text().splitlines()) == 1
     assert origin_head(git, flow_repo, run) == merge["sha"]

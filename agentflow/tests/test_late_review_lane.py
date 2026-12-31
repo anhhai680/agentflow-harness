@@ -16,7 +16,7 @@ from agentflow.gitops import GitError
 from agentflow.hitl import approve
 from agentflow.late_change import Change
 from agentflow.views import workflow_view
-from late_review_kit import LATE, begin_late, finding, late_entries, verdict
+from late_review_kit import LATE, begin_late, finding, late_entries, spent_rounds, verdict
 from test_sync import (
     BASE,
     SECURITY_PATH,
@@ -39,6 +39,11 @@ FIXED = {"write": {"fixed.txt": "x\n"}, "result": {"status": "done", "summary": 
 NOTHING = {"result": {"status": "done", "summary": "nothing to do"}}
 HUMAN = {"autonomy": {"residual_findings": "human"}}
 MARKED = resolving("README.md", "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> next\n")
+
+
+@pytest.fixture(autouse=True)
+def zero_means_spent(monkeypatch):
+    spent_rounds(monkeypatch)
 
 
 def steps(flow_repo) -> list[str]:
@@ -306,6 +311,14 @@ def test_the_tier_a_late_fix_is_gated_at(flow_repo, gh, git, evidence, audited, 
     committed = next(e["seq"] for e in events if e["type"] == "step_committed" and e["key"] == FIX)
     assert gated["passed"] and gated["seq"] < committed
     assert Path(gated["log"]).read_text().startswith(f"$ {command}")
+
+
+def test_a_pack_with_no_autonomy_block_still_gets_one_fix_round(flow_repo, gh, git):
+    run = resolved(flow_repo, git, edit=lambda data: data.pop("autonomy", None),
+                   **{LATE: [verdict(finding("high")), verdict()], FIX: [FIXED]})
+    assert not flow_repo.cfg.autonomy  # as in a pack with its own `phases:` that writes none
+    assert go(flow_repo, run) == "done", run.state["waiting"]
+    assert steps(flow_repo) == [SYNC1, LATE, FIX, LATE]
 
 
 @pytest.mark.parametrize("changes", [True, False])

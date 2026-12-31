@@ -480,14 +480,14 @@ Spec: C1, Design §10.
 
 **Interfaces:** Consumes: everything above. Produces: nothing in code.
 
-- [ ] **Step 1: Playbook §8.** Say when a late review runs, its rounds, the leftovers and what `approve` does. Update auto-merge (`human_override`, `conformance`), `sync-prs` (a leftover always stops) and filed findings (`ci` files too).
-- [ ] **Step 2: Playbook §14.** `phases.<name>.steps[]`: `review:` under `finish` and `ci`, with the two entries to copy. `autonomy.finding_rounds` and `autonomy.residual_findings` also apply to a late review. Correct the `gate_tier` paragraph, which says that no audit follows a CI fix.
-- [ ] **Step 3: `ARCHITECTURES.md`.** The five new modules in §5, and the review before each push and the second audit in §6.5 (text and diagram).
-- [ ] **Step 4: `docs/feature-map.md`.** A new entry `late-review` under "Review and autonomy", in the shape of its neighbours. `ci-watch`, `auto-merge`, `finding-issues` and `pr-sync` mention it.
-- [ ] **Step 5: `changelog.d/issue-353.md`.** Under `### Added`: the late review, on in the default phases. Under `### Changed`: a pack with its own `phases:` gets none until it adds the entries, and there `reviewed` is `missing` after a CI fix or a final gate fix, so a `ci.auto_merge` lane leaves that PR to a person; the audit runs again after a CI fix; with `verify.evidence: local` and `gate_tier: affected` on `ci.fix`, the verify gates then show as `missing`. Under `### Fixed`: a merge that was committed but not pushed when a run stopped is now pushed on resume.
-- [ ] **Step 6: `docs/large-files.md`.** Recount the listed files this plan changed.
-- [ ] **Step 7: Run** `PYTEST agentflow/tests/test_feature_map.py` and `python3 .github/scripts/policy_checks.py --base origin/main --worktree --changelog`. Expected: PASS, and no policy error.
-- [ ] **Step 8: Commit.** `Document the late review`
+- [x] **Step 1: Playbook §8.** Say when a late review runs, its rounds, the leftovers and what `approve` does. Update auto-merge (`human_override`, `conformance`), `sync-prs` (a leftover always stops) and filed findings (`ci` files too).
+- [x] **Step 2: Playbook §14.** `phases.<name>.steps[]`: `review:` under `finish` and `ci`, with the two entries to copy. `autonomy.finding_rounds` and `autonomy.residual_findings` also apply to a late review. Correct the `gate_tier` paragraph, which says that no audit follows a CI fix.
+- [x] **Step 3: `ARCHITECTURES.md`.** The five new modules in §5, and the review before each push and the second audit in §6.5 (text and diagram).
+- [x] **Step 4: `docs/feature-map.md`.** A new entry `late-review` under "Review and autonomy", in the shape of its neighbours. `ci-watch`, `auto-merge`, `finding-issues` and `pr-sync` mention it.
+- [x] **Step 5: `changelog.d/issue-353.md`.** Under `### Added`: the late review, on in the default phases. Under `### Changed`: a pack with its own `phases:` gets none until it adds the entries, and there `reviewed` is `missing` after a CI fix or a final gate fix, so a `ci.auto_merge` lane leaves that PR to a person; the audit runs again after a CI fix; with `verify.evidence: local` and `gate_tier: affected` on `ci.fix`, the verify gates then show as `missing`. Under `### Fixed`: a merge that was committed but not pushed when a run stopped is now pushed on resume.
+- [x] **Step 6: `docs/large-files.md`.** Recount the listed files this plan changed.
+- [x] **Step 7: Run** `PYTEST agentflow/tests/test_feature_map.py` and `python3 .github/scripts/policy_checks.py --base origin/main --worktree --changelog`. Expected: PASS, and no policy error.
+- [x] **Step 8: Commit.** `Document the late review`
 
 ---
 

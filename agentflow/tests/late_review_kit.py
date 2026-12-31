@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from agentflow import late_review_lane
 from agentflow.pipeline import RunOptions, start
 from test_sync import BASE
 
-LATE = "ship/finish/late_review-1"
+ROUND_LIMIT = late_review_lane.round_limit
+LATE ="ship/finish/late_review-1"
 CI_LATE = "ship/ci/ci_late_review-1"
 REVIEW_SKILL = "requesting-code-review"  # the fixture pack's review skill
 ENTRIES = {"finish": "late_review", "ci": "ci_late_review"}
@@ -19,6 +21,13 @@ def late_entries(data: dict) -> None:
         if step.get("type") in ENTRIES:
             step["review"] = {"id": ENTRIES[step["type"]], "skill": REVIEW_SKILL, "role": "review",
                               "prompt": "late_review.md"}
+
+
+def spent_rounds(monkeypatch) -> None:
+    """Let a test config's `finding_rounds: 0` stand for fix rounds already used up, so its pass goes straight to the
+    leftovers with no fix session to script. The engine floors the value to 1; every other value keeps that rule."""
+    monkeypatch.setattr(late_review_lane, "round_limit",
+                        lambda cfg: 0 if cfg.autonomy.get("finding_rounds") == 0 else ROUND_LIMIT(cfg))
 
 
 def finding(severity: str, text: str = "one side's change was lost") -> dict:

@@ -114,6 +114,7 @@ Mark an item finished by hand, take the mark off, or free a claim that a dead ru
 ### `pr-sync`: Keep ready PRs mergeable
 Merge the target branch into a finished run's ready PR when GitHub reports a conflict, and push the result.
 It skips the PRs of `vuln` runs, whose fix it can't check, so a person resolves their conflicts.
+What an agent changes is reviewed before the push (`late-review`), and a finding left open stops for a person.
 - **Commands:** `agentflow sync-prs`
 - **GitHub:** a sync commit on the branch of a ready PR that had a conflict
 - **See it work:** `bin/agentflow sync-prs --dry-run` prints one line per ready PR with the verdict it would reach and why, or `ci.keep_mergeable lists no lane: nothing to keep mergeable` when the pack lists none, and it writes nothing.
@@ -142,14 +143,14 @@ Before the verify step finishes, the runner checks its account against the gate 
 - **Code:** [feature_map.py](../agentflow/feature_map.py), [verification.py](../agentflow/verification.py), [conformance.py](../agentflow/conformance.py), [verify_proof.py](../agentflow/verify_proof.py), [proof_lane.py](../agentflow/proof_lane.py)
 
 ### `ci-watch`: Wait for CI and fix it
-After the PR is open the `ci` step polls the PR's checks, gives failures to a fix session, syncs a PR GitHub calls conflicting, and marks the PR ready when the checks pass.
+After the PR is open the `ci` step polls the PR's checks, gives failures to a fix session, syncs a PR GitHub calls conflicting, and marks the PR ready when the checks pass. A fix or an agent-edited merge gets a late review before it is pushed (`late-review`).
 - **GitHub:** the checks on the PR, a fix commit per CI round, a sync commit for a conflict, and the PR marked ready for review. In `finish`'s sync a conflict in a security-overlay path goes to the `sync` session and is recorded (`security_path_resolved_by_agent`, a line in the merge message), and a `human_paths` or forbidden-path conflict stays a human's, even when the phase resolves its own stops.
 - **See it work:** `bin/agentflow config show --effective ci` prints the polling, timeout and round limits the step uses, and the PR's CI section lists one `round N` line per fix round.
 - **Early fix:** a fix can start when one check has failed while others still run; one push counts as one round, with at most three fix sessions in a round. A failed check whose log can't be read at two polls in a row is recorded as `ci_early_blocked`.
 - **Code:** [ci_lane.py](../agentflow/ci_lane.py), [ci_early.py](../agentflow/ci_early.py), [ci_early_lane.py](../agentflow/ci_early_lane.py), [ci_log.py](../agentflow/ci_log.py), [ci_evidence.py](../agentflow/ci_evidence.py)
 
 ### `auto-merge`: Merge a ready PR by itself
-For the lanes `ci.auto_merge` lists, the `ci` step merges the PR when every check passed and every obligation holds, pinned to the pushed commit; a refusal stops the run as `merge_failed`. A listed lane merges only after 20 settled merged PRs at a revert rate of at most `ci.max_revert_rate`, and never when the PR changes a CI path or a `ci.auto_merge_exclude` glob.
+For the lanes `ci.auto_merge` lists, the `ci` step merges the PR when every check passed and every obligation holds, pinned to the pushed commit; a refusal stops the run as `merge_failed`. A listed lane merges only after 20 settled merged PRs at a revert rate of at most `ci.max_revert_rate`, and never when the PR changes a CI path or a `ci.auto_merge_exclude` glob. A PR whose late review (`late-review`) left findings filed, carried or approved by a person is left to a person.
 - **GitHub:** the merge of the PR, never with `--admin` or `--auto`
 - **See it work:** `bin/agentflow config show --effective ci.auto_merge` prints the lanes allowed to merge (this repository's pack lists none), `bin/agentflow scorecard` prints the "Revert rate" section, and a run that did not merge records an `auto_merge_skipped` event with its reason (`excluded_path` or `revert_rate` for the two doors).
 - **Code:** [auto_merge.py](../agentflow/auto_merge.py), [ci_lane.py](../agentflow/ci_lane.py), [reverts.py](../agentflow/reverts.py), [reverts_run.py](../agentflow/reverts_run.py)
@@ -161,7 +162,7 @@ Once a done run's PR has merged, the runner removes the run's git worktree, keep
 - **Code:** [worktree_cleanup.py](../agentflow/worktree_cleanup.py), [worktree_cleanup_run.py](../agentflow/worktree_cleanup_run.py)
 
 ### `finding-issues`: File the findings a run leaves open
-With `autonomy.residual_findings: issue`, each medium or high review finding the run did not settle becomes one issue or work item once the PR is open, linked from the PR description.
+With `autonomy.residual_findings: issue`, each medium or high review finding the run did not settle becomes one issue or work item once the PR is open, linked from the PR description. That includes what a late review (`late-review`) leaves open in `finish` or `ci`.
 - **GitHub:** one issue per finding with the label `agentflow:review-finding`, and a link to it on the PR's Findings left open line
 - **Azure Boards:** one work item per finding, of the type `azure_boards.finding_type` (default `Task`), tagged `agentflow:review-finding` and `severity:<level>`, with the PR as a hyperlink and a link to the run's work item (its parent, or "Related" for an epic); the PR's Findings left open line shows it as `AB#N`
 - **See it work:** `bin/agentflow config show --effective autonomy.residual_findings` prints the setting, and a finding that could not be filed stops the run as `finding_untracked`. With a Boards tracker, `bin/agentflow doctor` has an `ado finding type` row that warns when the project lacks `azure_boards.finding_type`.
@@ -182,6 +183,12 @@ Before a human approves a spec or a plan, a fresh review session reads it, and i
 - **Files:** the spec or plan the round changed, committed by the runner
 - **See it work:** the approval page of a spec or plan lists each finding as `R<round>-F<n>` with its disposition, and the finished run's PR shows the reconcile rounds (`doubt.py` numbers and checks them).
 - **Code:** [doubt.py](../agentflow/doubt.py)
+
+### `late-review`: Review what an agent changes in ship
+A conflict resolution or CI fix that an agent writes after the branch review is reviewed before it is pushed, with fix rounds and then an issue, a carried finding or a stop for a person.
+- **GitHub:** the fix commits of a late round, and the findings still open listed in the PR (`sync-prs` leaves the PR description as it is)
+- **See it work:** `bin/agentflow explain feature` lists `late review` under the `finish` and `ci` steps of a pack on the default phases (this repository's pack has its own `phases:`, so it shows none until the two `review:` entries are added), and a run where an agent changed code records a `late_reviewed` event with its outcome.
+- **Code:** [late_review.py](../agentflow/late_review.py), [late_review_lane.py](../agentflow/late_review_lane.py), [late_change.py](../agentflow/late_change.py)
 
 ### `cross-model-review`: Review on a different agent than build
 A read-only review step can set `agent: codex` in the pack, so a second model reviews what the first built; the runner holds Codex read-only, prices its sessions from `agents.codex.prices`, and falls back to the phase's agent (and says so) when Codex is disabled, missing, fails or times out.
