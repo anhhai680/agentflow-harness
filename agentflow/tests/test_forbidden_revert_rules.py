@@ -7,7 +7,10 @@ from pathlib import Path
 from conftest import run_git
 from test_autonomy import FIXED, GOOD_TEST, RED, begin_bug, go
 from test_autonomy import auto as auto  # `auto` is a fixture these tests share
+from test_bug_eval_security import raised, red_with
+from test_vuln_lane import AUDIT, PATCH, RED_KEY, _build, _done, _vuln_run
 
+from agentflow import hitl
 from agentflow.forbidden_revert import baseline_after_reverts, keep_change, paths_to_put_back
 from agentflow.guards import changed_paths, snapshot
 from agentflow.park import tripped_paths
@@ -44,6 +47,7 @@ def test_the_put_back_change_is_kept_in_a_shelf_ref(auto, git):
     assert git(worktree, "show", f"{event['shelf']}:CONSTRAINTS.md") == "weaker\n"
     [note] = [e["note"] for e in auto.events(run, "step_reopened") if e.get("reason") == "guard"]
     assert "You changed" not in note and "`CONSTRAINTS.md`" in note  # nothing says who changed it
+    assert f"`{event['shelf']}`" in note  # where the change can be got back from
 
 
 def test_nothing_is_put_back_when_no_copy_can_be_kept(auto, monkeypatch):
@@ -116,3 +120,37 @@ def test_a_put_back_that_is_not_this_steps_or_not_newer_moves_nothing(tmp_git):
              reverted(11, "0" * 40, "a.txt")]  # a commit git cannot read: the guard keeps seeing the change
 
     assert baseline_after_reverts(tmp_git, start, since, "build/fix", after=3) == start
+
+
+def test_a_refused_commit_restores_each_file_whatever_its_name(auto):
+    auto.script({RED: [{"write": {"src/keep.py": "x = 1\n"}, **GOOD_TEST}, GOOD_TEST], "build/fix": [FIXED]})
+    run = begin_bug(auto, to="build")
+    worktree = Path(run.state["worktree"])
+    odd = [".claude/a, b.json", ".claude/c d.json"]
+    for name in odd:
+        (worktree / name).parent.mkdir(exist_ok=True)
+        (worktree / name).write_text("{}\n", encoding="utf-8")
+
+    assert go(auto, run) == "done"
+    [event] = auto.events(run, "forbidden_reverted")
+    assert sorted(event["paths"]) == odd
+    assert not any((worktree / name).exists() for name in odd)
+
+
+def test_a_test_command_violation_carries_its_path(flow_repo):
+    (flow_repo.root / "eval").mkdir()
+    run = red_with(flow_repo, "touch eval/baseline.json")
+    raised(flow_repo, run)
+
+    assert tripped_paths(run.events.read(), RED) == ["eval/baseline.json"]
+
+
+def test_both_probe_violations_carry_their_paths(flow_repo, gh_alerts):
+    run = _vuln_run(flow_repo, audit="open('.nsprc', 'w').write('{}')\n" + AUDIT)
+    assert _build(flow_repo, run) == "stopped"  # changed by the probe gate
+    assert tripped_paths(run.events.read(), RED_KEY) == [".nsprc"]
+
+    hitl.approve(run, RED_KEY, by="me")
+    flow_repo.script({PATCH: [_done()]})
+    assert _build(flow_repo, run) == "stopped"  # left uncommitted in the tree
+    assert tripped_paths(run.events.read(), RED_KEY) == [".nsprc"]

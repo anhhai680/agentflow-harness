@@ -777,6 +777,7 @@ class Resolver:
                       summary=f"reverted {', '.join(paths)}; the change is kept in `{shelf}`")
         shown = ", ".join(f"`{p}`" for p in paths)
         self.run.emit("step_reopened", key=key, reason="guard",
-                      note=f"The runner put {shown} back: no agent may touch it in a run. Finish the step without "
-                           "changing it. If the step cannot be done without it, stop as `blocked` and say what you need.")
+                      note=f"The runner put {shown} back: no agent may touch it in a run. The change is kept in "
+                           f"`{shelf}`; leave it there. Finish the step without changing the file. If the step cannot "
+                           "be done without it, stop as `blocked` and say what you need.")
         return True
