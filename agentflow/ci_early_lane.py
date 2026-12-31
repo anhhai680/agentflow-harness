@@ -8,6 +8,8 @@ nothing, every check is waited for.
 A name is handed over once per round, and a round has at most `ci_early.MAX_SESSIONS` sessions. Passing, the CI
 evidence, the dependency review and the auto-merge still need every check to finish.
 
+A failed check whose log can't be read at two polls in a row, while others run, is recorded (`ci_early_blocked`).
+
 What a round has handed over is read from the run's events, so `resume` goes on with it."""
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from typing import TYPE_CHECKING, Literal
 
 from agentflow.ci_early import MAX_SESSIONS, PENDING, Round, failed_checks, failed_names, open_round, ready_early
 from agentflow.ci_gitlab_lane import job_word
+from agentflow.ci_log import plain_log
 from agentflow.config import Config, Phase, Step
 from agentflow.forge import Check, HostError
 from agentflow.gates import gates_ok, run_gates
@@ -32,13 +35,14 @@ FINISHED = ("done", "unchanged")  # the statuses of a session that is not to be 
 
 class CIEarlyLane:
     """For `ci_lane.CILane`; relies on its `cfg`, `run`, `worktree`, `run_agent_step`, `_forge`, `_stale_head`,
-    `_wait`, `_push`, `_evidence_fix` and `_ci_stop`."""
+    `_pushed_sha`, `_wait`, `_push`, `_evidence_fix` and `_ci_stop`."""
 
     cfg: Config
     run: Run
     worktree: Path
     _ci_report: str = ""  # the last fix round's failed-job reports, for its `ci_round` event
     _early_logs: Mapping[str, str] = {}  # by check name: the logs of a failure acted on while other checks still run
+    _unread: frozenset[str] = frozenset()  # the failed checks whose log the last read for an early fix couldn't get
     _settled: tuple[str, list[Check]] | None = None  # the detail and checks that ended an `unchanged` round
 
     def _ci_fix_round(self, phase: Phase, step: Step, key: str, url: str, fixes: int, checks: list[Check]) -> RoundEnd:
@@ -105,13 +109,29 @@ class CIEarlyLane:
             return []
         found: dict[str, Check] = {}
         logs: dict[str, str] = {}
-        for check in ready_early(checks, self._rounds(key)[0], int(self.cfg.ci["fix_rounds"]),
-                                 done.handed if done else ()):
+        ready = ready_early(checks, self._rounds(key)[0], int(self.cfg.ci["fix_rounds"]), done.handed if done else ())
+        for check in ready:
             text = None if check.name in found else self._forge().early_log(self.worktree, check)
             if text is not None:
                 found[check.name], logs[check.name] = check, text
         self._early_logs = logs
+        self._unread = frozenset(c.name for c in ready) - found.keys()
         return list(found.values())
+
+    def _poll_ready(self, key: str, checks: list[Check]) -> list[Check]:
+        """`_early_ready` at a poll of the watch; no `checks` when the poll looks for no early fix. A log unread at two
+        polls in a row is recorded (`ci_early_blocked`), once per check and head: else nothing says why no fix starts."""
+        before, self._unread = self._unread, frozenset()
+        ready = self._early_ready(key, checks) if checks else []
+        again = before & self._unread
+        if again:
+            sha = self._pushed_sha()
+            said = {name for e in self.run.events.read()
+                    if e["type"] == "ci_early_blocked" and e.get("key") == key and e.get("sha") == sha
+                    for name in e.get("names") or ()}
+            if again - said:
+                self.run.emit("ci_early_blocked", key=key, sha=sha, names=sorted(again - said))
+        return ready
 
     def _failed_meanwhile(self, key: str, url: str) -> list[Check]:
         """The checks read once before the push: the new failures a session can still start on. None when the checks
@@ -176,6 +196,7 @@ class CIEarlyLane:
             text = self._early_logs.get(name)  # read while other checks still ran: the host has no other yet
             if text is None:
                 text = host.failed_log(self.worktree, check)
+            text = plain_log(text)  # every host's: a session never reads terminal codes
             (logs / f"ci-{job}.log").write_text(text, encoding="utf-8")
             tail = "\n".join(text.splitlines()[-keep:])
             parts.append(f"### {check.name} (job {job})\n\n```\n{tail}\n```")

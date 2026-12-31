@@ -279,7 +279,7 @@ class CILane(CIEarlyLane, CIGitLabLane):
         error = ""
         deadline: float | None = None  # epoch seconds: the end of the watch, once it started
         held = False  # a `run_held` not ended yet: the `finally` ends it on any way out not already ended
-        self._early_logs = {}
+        self._early_logs, self._unread = {}, frozenset()
         try:
             while True:
                 time.sleep(poll)
@@ -328,7 +328,7 @@ class CILane(CIEarlyLane, CIGitLabLane):
                 if checks and failed and all(c.held for c in pending):  # only a person can move what is left
                     held = self._end_hold(key, held)
                     return "fail", ", ".join(_failed_names(checks)), checks
-                ready = self._early_ready(key, checks) if failed and not settle else []
+                ready = self._poll_ready(key, checks if failed and not settle else [])
                 if ready:  # the fix starts while the others run; the push cancels or outdates them
                     held = self._end_hold(key, held)
                     return "fail", ", ".join(_failed_names(ready)), ready

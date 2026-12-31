@@ -67,6 +67,17 @@ def test_the_report_uses_the_log_read_while_others_run(flow_repo, gh, monkeypatc
     assert (run.gate_log_dir("ship/ci") / "ci-222.log").read_text(encoding="utf-8") == "boom\n"
 
 
+def test_a_coloured_log_still_starts_the_fix_early(flow_repo, gh, monkeypatch):
+    """issue-337: `gh api` refuses a log with terminal colour codes unless it is told to allow them."""
+    monkeypatch.setenv("FAKE_GH_JOB_LOG", "\x1b[31mboom\x1b[0m\n")
+    monkeypatch.setenv("FAKE_GH_FAIL_ON", "run view")  # `gh` refuses while the workflow run is still going
+    gh.play(MIXED, MIXED, PASS)
+    run = to_ship(flow_repo, PATIENT, acts={FIX: [change()]})
+    assert go(flow_repo, run) == "done"
+    assert handed(flow_repo, run) == [(FIX, ["unit"], True)]
+    assert (run.gate_log_dir("ship/ci") / "ci-222.log").read_text(encoding="utf-8") == "boom\n"
+
+
 def test_a_second_failure_meanwhile_joins_the_push(flow_repo, gh):
     gh.play(MIXED, BOTH, PASS)
     run = to_ship(flow_repo, PATIENT, acts={FIX: [change()], FIX2: [change("src/b.py")]})
@@ -121,6 +132,56 @@ def test_no_readable_log_waits(flow_repo, gh, monkeypatch):
     assert go(flow_repo, run) == "done"
     assert handed(flow_repo, run) == [(FIX, ["unit"], False)]
     assert rounds(flow_repo, run) == [("fix", ["unit"], False)]
+    assert not flow_repo.events(run, "ci_early_blocked")  # one miss is normal: a log can appear shortly after its job
+
+
+def blocked(flow, run) -> list[tuple]:
+    return [(e["key"], e["names"]) for e in flow.events(run, "ci_early_blocked")]
+
+
+@pytest.fixture
+def unreadable(monkeypatch):
+    """No read of a job's log works while the workflow run is still going."""
+    monkeypatch.delenv("FAKE_GH_JOB_LOG")
+    monkeypatch.setenv("FAKE_GH_FAIL_ON", "run view")
+
+
+def test_a_log_unreadable_at_two_polls_is_recorded_once_for_each_check(flow_repo, gh, git, unreadable):
+    one = checks(unit="fail", lint="pending", e2e="pending")
+    two = checks(unit="fail", lint="fail", e2e="pending")
+    gh.play(one, one, one, two, two, two, checks(unit="fail", lint="fail", e2e="pass"), PASS)
+    run = to_ship(flow_repo, PATIENT, acts={FIX: [change()]})
+    assert go(flow_repo, run) == "done"
+    assert blocked(flow_repo, run) == [("ship/ci", ["unit"]), ("ship/ci", ["lint"])]
+    [first, second] = flow_repo.events(run, "ci_early_blocked")
+    before_the_fix = git(Path(run.state["worktree"]), "rev-parse", "HEAD~1").strip()
+    assert first["sha"] == second["sha"] == before_the_fix
+
+
+def test_an_unreadable_log_is_recorded_once_for_a_head_over_a_rerun(flow_repo, gh, unreadable):
+    gh.play(MIXED, MIXED, checks(unit="fail", e2e="pass"), MIXED, MIXED, PASS)
+    run = to_ship(flow_repo, PATIENT)
+    assert go(flow_repo, run) == "done"
+    assert rounds(flow_repo, run) == [("rerun", ["unit"], False)]
+    assert blocked(flow_repo, run) == [("ship/ci", ["unit"])]
+
+
+def test_an_unreadable_log_is_recorded_again_for_a_new_head(flow_repo, gh, unreadable):
+    gh.play(MIXED, MIXED, checks(unit="fail", e2e="pass"), MIXED, MIXED, PASS)
+    run = to_ship(flow_repo, PATIENT, acts={FIX: [change()]})
+    assert go(flow_repo, run) == "done"
+    assert blocked(flow_repo, run) == [("ship/ci", ["unit"])] * 2
+    assert len({e["sha"] for e in flow_repo.events(run, "ci_early_blocked")}) == 2
+
+
+def test_the_log_read_after_every_check_settled_is_cleaned_too(flow_repo, gh, monkeypatch):
+    """`failed_log`'s text reaches a session through the same report as the early one, on every host."""
+    monkeypatch.delenv("FAKE_GH_JOB_LOG")
+    monkeypatch.setenv("FAKE_GH_JSON", "\x1b[31mlate boom\x1b[0m\x01")
+    gh.play(checks(unit="cancel", e2e="pass"), PASS)
+    run = to_ship(flow_repo, PATIENT, acts={FIX: [change()]})
+    assert go(flow_repo, run) == "done"
+    assert (run.gate_log_dir("ship/ci") / "ci-222.log").read_text(encoding="utf-8") == "late boom\n"
 
 
 def test_a_cancelled_check_waits(flow_repo, gh):
