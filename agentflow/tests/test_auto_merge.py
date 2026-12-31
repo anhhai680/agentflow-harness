@@ -954,7 +954,8 @@ def tier_of_sync(monkeypatch, evidence, events):
     monkeypatch.setattr(sync_lane, "head", lambda worktree: "abc123")
     monkeypatch.setattr(sync_lane, "probe_before_push", lambda *args: True)
     lane = types.SimpleNamespace(
-        run=types.SimpleNamespace(state={"branch": "flow/x"}, events=types.SimpleNamespace(read=lambda: events)),
+        run=types.SimpleNamespace(state={"branch": "flow/x"}, events=types.SimpleNamespace(read=lambda: events),
+                                  emit=lambda type_, **fields: None),
         cfg=types.SimpleNamespace(verify=types.SimpleNamespace(evidence=evidence)), worktree=None,
         run_sync=lambda phase, step, key: seen.append(step.sync.gate_tier) or "done",
         runner_commits_only=lambda key: True)

@@ -1254,10 +1254,10 @@ def test_a_final_check_failure_with_no_fix_session_is_a_gate_failed_stop(flow_re
     assert flow_repo.events(run, "conformance_checked") == [] and not pushed(git, flow_repo, run)
 
 
-def test_a_final_fix_with_a_reused_gate_keeps_the_earlier_evidence_in_block_mode(flow_repo, gh, git):
+def test_a_final_fix_with_a_reused_gate_keeps_verified_and_needs_a_late_review(flow_repo, gh, git):
     """Verify set `[ok, other]`. `ok` fails only once the review's fix exists and until `fixed.txt` does; `other`'s
     inputs never change, so every later step reuses its first pass. The final fix's commit is verified work (`ok`
-    ran, `other` was reused), so the verify step and the review still count, and block mode lets the push go."""
+    ran, `other` was reused), so the verify step still counts; no review saw it, so block mode stops the push."""
     tiered(flow_repo, run_cmd="test -f fixed.txt || test ! -f src/x.py", patch={
         "gate_sets": {"verify": ["ok", "other"]}, "gates": {"other": {"run": "echo other", "inputs": ["lib/**"]}},
         "policy": {"enforce": "block"}})
@@ -1265,15 +1265,15 @@ def test_a_final_fix_with_a_reused_gate_keeps_the_earlier_evidence_in_block_mode
         f"{FINISH}/final_fix": [{"write": {"fixed.txt": "ok\n"}, "result": {"status": "done", "summary": "fixed"}}]})
     run = start(flow_repo.cfg, flow_repo.root, "feature", {"module": "demo"}, RunOptions(from_phase="verify"))
     run.emit("phase_approved", phase="plan", by="me")
-    assert advance(run, flow_repo.cfg, RunOptions()) == "done", run.state["waiting"]
-    events = run.events.read()
-    fix = f"{FINISH}/final_fix"
+    assert advance(run, flow_repo.cfg, RunOptions()) == "waiting_human", run.state["waiting"]
+    events, fix = run.events.read(), f"{FINISH}/final_fix"
     assert [(e["gate"], e["passed"]) for e in events if e["type"] == "gate_result" and e["key"] == fix] == [("ok", True)]
     assert any(e["type"] == "gates_reused" and e["key"] == fix and e["gates"] == ["other"] for e in events)
     assert [e for e in events if e["type"] == "step_committed" and e["key"] == fix]
-    checked = last(flow_repo, run, "conformance_checked")
-    assert checked["passed"] is True, checked["obligations"]
-    assert pushed(git, flow_repo, run)
+    checked = {o["id"]: o["status"] for o in last(flow_repo, run, "conformance_checked")["obligations"]}
+    assert (checked["verified"], checked["reviewed"]) == ("satisfied", "missing"), checked
+    assert last(flow_repo, run, "hitl_raised")["kind"] == "conformance_failed"
+    assert "fixed.txt" not in git(flow_repo.origin, "ls-tree", "--name-only", run.state["branch"])  # fix not pushed
 
 
 def test_a_stopped_final_fix_resumes_on_approval_and_reaches_a_pull_request(flow_repo, gh, git):

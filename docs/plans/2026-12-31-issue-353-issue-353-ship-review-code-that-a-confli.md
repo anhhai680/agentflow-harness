@@ -122,7 +122,7 @@ Spec: C3 (`uncovered`), Design §6 rules 1 to 7, §7.
 
 **Failure modes, each with a test:** a `late_reviewed` with a missing or unknown `outcome`, `commits` that is not a list, or a `security` that is missing covers nothing. A review that found problems (`filed`, `carried`) is never recorded as a pass.
 
-- [ ] **Step 1: Write the failing tests for `uncovered` in `test_late_review.py`**
+- [x] **Step 1: Write the failing tests for `uncovered` in `test_late_review.py`**
 
 ```python
 A, B = "a" * 40, "b" * 40
@@ -159,7 +159,7 @@ def test_unreadable_commits_cover_nothing(commits):
 
 Also parametrize what counts as a change: merges with `agent_edited` true, false, missing with conflicts and missing without conflicts give 1, 0, 1, 0; `ship/finish/final_fix` and `ship/ci/late_fix-2` give 1; `build/build/task-1`, `backlog_updated` and `commits_accepted` give 0.
 
-- [ ] **Step 2: Write the failing audit tests in `test_late_review_audit.py`** through `conformance.evaluate`, with the `cfg` fixture and the helpers `ev`, `ob`, `finished`, `gates` and `only` of `test_conformance.py`. `branch_review` finishes at seq 10, the change comes at 20, a `late_reviewed` at 30:
+- [x] **Step 2: Write the failing audit tests in `test_late_review_audit.py`** through `conformance.evaluate`, with the `cfg` fixture and the helpers `ev`, `ob`, `finished`, `gates` and `only` of `test_conformance.py`. `branch_review` finishes at seq 10, the change comes at 20, a `late_reviewed` at 30:
 
 | Test | Log | Expected for `ob("reviewed", "step:branch_review")` |
 |---|---|---|
@@ -174,12 +174,12 @@ Also parametrize what counts as a change: merges with `agent_edited` true, false
 | `test_the_security_obligation_needs_the_overlay` | `security=True`, `overlay` false then true, obligation `when="security_path_resolved_by_agent"`; the same with `when="security_path"`, and with `step:security_review` and no `when` | `missing`, then `satisfied` |
 | `test_verified_and_proven_keep_their_rule` | merge with conflicts, `clean`; `ob("verified", "step:verify")` and `ob("proven", "proof:verify")` | both `missing` |
 
-- [ ] **Step 3: Write the auto-merge test** in `test_late_review_audit.py`: `eligibility` on a log that passes every door returns `""`. With a `late_reviewed` of outcome `approved` it returns `"human_override"`; with `clean`, still `""`. Take the arguments from `test_eligibility_order`.
-- [ ] **Step 4: Run** `PYTEST agentflow/tests/test_late_review.py agentflow/tests/test_late_review_audit.py`. Expected: FAIL, no module `agentflow.late_review`.
-- [ ] **Step 5: Implement.** In `conformance.py`, `_step` and `_item` get a keyword `strict: bool = False`. `evaluate` sets it when the obligation's `when` is `security_path` or `security_path_resolved_by_agent`, or the item is `step:security_review`. For `step:<id>` where the pack's step has `role: review` (`policy.phase_where`), the changes are today's `_staling` list, without the changes whose sha is in any `late_reviewed.commits` (a `commits_accepted` always stays), plus `uncovered(events, security=strict)`. A satisfied item that depends on an `approved` review adds its seq and the `HUMAN_OVERRIDE` note. `done:` evidence doesn't change.
-- [ ] **Step 6: Change one old expectation.** `test_a_final_fix_with_a_reused_gate_keeps_the_earlier_evidence_in_block_mode` pins the rule that spec table row 4 ends. Its pack has no `review:` entry, so now `verified` is satisfied, `reviewed` is `missing`, and block mode stops with `conformance_failed` and no push. Rename it to `..._keeps_verified_and_needs_a_late_review`. If another existing test fails, change it only when it pins row 4; otherwise fix the code.
-- [ ] **Step 7: Run** `PYTEST agentflow/tests/test_late_review.py agentflow/tests/test_late_review_audit.py agentflow/tests/test_conformance.py agentflow/tests/test_auto_merge.py`. Expected: PASS.
-- [ ] **Step 8: Commit.** `Make the audit ask for a review of what an agent changed in ship`
+- [x] **Step 3: Write the auto-merge test** in `test_late_review_audit.py`: `eligibility` on a log that passes every door returns `""`. With a `late_reviewed` of outcome `approved` it returns `"human_override"`; with `clean`, still `""`. Take the arguments from `test_eligibility_order`.
+- [x] **Step 4: Run** `PYTEST agentflow/tests/test_late_review.py agentflow/tests/test_late_review_audit.py`. Expected: FAIL, no module `agentflow.late_review`.
+- [x] **Step 5: Implement.** In `conformance.py`, `_step` and `_item` get a keyword `strict: bool = False`. `evaluate` sets it when the obligation's `when` is `security_path` or `security_path_resolved_by_agent`, or the item is `step:security_review`. For `step:<id>` where the pack's step has `role: review` (`policy.phase_where`), the changes are today's `_staling` list, without the changes whose sha is in any `late_reviewed.commits` (a `commits_accepted` always stays), plus `uncovered(events, security=strict)`. A satisfied item that depends on an `approved` review adds its seq and the `HUMAN_OVERRIDE` note. `done:` evidence doesn't change.
+- [x] **Step 6: Change one old expectation.** `test_a_final_fix_with_a_reused_gate_keeps_the_earlier_evidence_in_block_mode` pins the rule that spec table row 4 ends. Its pack has no `review:` entry, so now `verified` is satisfied, `reviewed` is `missing`, and block mode stops with `conformance_failed` and no push. Rename it to `..._keeps_verified_and_needs_a_late_review`. If another existing test fails, change it only when it pins row 4; otherwise fix the code.
+- [x] **Step 7: Run** `PYTEST agentflow/tests/test_late_review.py agentflow/tests/test_late_review_audit.py agentflow/tests/test_conformance.py agentflow/tests/test_auto_merge.py`. Expected: PASS.
+- [x] **Step 8: Commit.** `Make the audit ask for a review of what an agent changed in ship`
 
 ### Task 3: A session can be told that it is a security review
 
