@@ -3,11 +3,14 @@ run them."""
 
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
 from pathlib import Path
 
 import conftest
 import pytest
+import yaml
 from conftest import ROOT
 
 sys.path.insert(0, str(ROOT / ".github" / "scripts"))
@@ -102,3 +105,40 @@ def test_a_shard_out_of_range_is_refused(capsys, shard, of):
         shards.main([f"--shard={shard}", f"--of={of}"])
     assert stop.value.code == 2
     assert capsys.readouterr().out == ""
+
+
+# ---- the jobs of ci.yml ----
+
+JOBS = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))["jobs"]
+
+
+def test_every_shard_of_the_split_has_a_job():
+    """A shard the matrix leaves out, or a number of shards that isn't the matrix's, would drop its files silently."""
+    strategy = JOBS["test-shard"]["strategy"]
+    matrix = strategy["matrix"]
+    assert list(matrix) == ["shard"]
+    assert matrix["shard"] == list(range(1, len(matrix["shard"]) + 1))
+    assert strategy["fail-fast"] is False
+    [pick] = [s["run"] for s in JOBS["test-shard"]["steps"] if "shard_tests.py" in s.get("run", "")]
+    assert "--shard ${{ matrix.shard }} --of ${{ strategy.job-total }}" in pick
+
+
+def test_no_shard_failure_is_ignored():
+    for job in (JOBS["test-shard"], JOBS["test"]):
+        assert not [part for part in (job, *job["steps"]) if "continue-on-error" in part]
+
+
+def test_the_test_check_waits_for_every_shard_and_always_reports():
+    """The pack waits for a check named `test`; a `name` or a matrix would rename it, and a skipped job is no failure."""
+    job = JOBS["test"]
+    assert (job["needs"], job["if"]) == ("test-shard", "always()")
+    assert not {"name", "strategy"} & set(job)
+
+
+@pytest.mark.parametrize("result, passes", [
+    ("success", True), ("failure", False), ("cancelled", False), ("skipped", False), ("", False)])
+def test_the_test_check_passes_only_when_the_shards_succeeded(result, passes):
+    [step] = JOBS["test"]["steps"]
+    assert step["env"] == {"RESULT": "${{ needs.test-shard.result }}"}
+    done = subprocess.run(["bash", "-e", "-c", step["run"]], env={**os.environ, "RESULT": result}, check=False)
+    assert (done.returncode == 0) is passes
