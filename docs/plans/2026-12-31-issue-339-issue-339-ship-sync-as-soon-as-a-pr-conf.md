@@ -55,7 +55,6 @@ Tasks 1, 2 and 3 share no file and can be built together.
 ### Task 1: `merge_preview.py`, what git says about a merge
 
 **Depends on:** none
-**Parallel group:** A
 
 **Files:**
 - Create: `agentflow/merge_preview.py`, `agentflow/tests/test_merge_preview.py`
@@ -132,7 +131,6 @@ Expected: PASS.
 ### Task 2: `ci_conflict.py`, the rule and its words
 
 **Depends on:** none
-**Parallel group:** A
 
 **Files:**
 - Create: `agentflow/ci_conflict.py`, `agentflow/tests/test_ci_conflict.py`
@@ -246,7 +244,6 @@ Expected: PASS.
 ### Task 3: Azure Repos `checks` during a conflict
 
 **Depends on:** none
-**Parallel group:** A
 
 **Files:**
 - Create: `agentflow/tests/test_azure_conflict_checks.py`
