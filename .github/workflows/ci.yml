@@ -44,9 +44,14 @@ jobs:
           PRIVATE_NAMES: ${{ secrets.PRIVATE_NAMES }}
         run: python .github/scripts/policy_checks.py --base "origin/$BASE_REF"
 
-  test:
+  # The full suite in parallel shards. `shard_tests.py` shares the test files out over however many the matrix lists.
+  test-shard:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false  # each shard reports its own failures
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -59,10 +64,35 @@ jobs:
           git config --global user.name "ci"
           git config --global user.email "ci@example.com"
           git config --global init.defaultBranch main
-      # Same command as the pack's `engine_tests` gate (.agentflow/config.yaml), without its JUnit report.
+      - name: Pick this shard's test files
+        run: python .github/scripts/shard_tests.py --shard ${{ matrix.shard }} --of ${{ strategy.job-total }} > "$RUNNER_TEMP/shard.txt"
+      # The pack's `engine_tests` gate (.agentflow/config.yaml) on this shard's files.
       # -n auto (pytest-xdist) runs the tests on every core of the runner.
       - name: pytest
-        run: uv run --no-project --python 3.12 --with pyyaml --with pytest --with pytest-xdist pytest agentflow/tests --import-mode=prepend -q -n auto
+        run: >-
+          uv run --no-project --python 3.12 --with pyyaml --with pytest --with pytest-xdist
+          pytest "@$RUNNER_TEMP/shard.txt" --import-mode=prepend -q -n auto --junitxml="$RUNNER_TEMP/times.xml"
+      # The time of each test, to correct `SLOW` in shard_tests.py when the shards drift apart.
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        continue-on-error: true  # a failed upload is no failed test
+        with:
+          name: test-times-${{ matrix.shard }}
+          path: ${{ runner.temp }}/times.xml
+          retention-days: 7
+
+  # The one check the pack waits for (`verify.ci_checks`): green only when every shard succeeded. `always()`, because
+  # a job skipped after a failed or cancelled shard would not count as a failure everywhere.
+  test:
+    needs: test-shard
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: every shard succeeded
+        env:
+          RESULT: ${{ needs.test-shard.result }}
+        run: test "$RESULT" = success
 
   # Native Windows (issue #237, experimental): the issue #208 §6 subset and one full fake-agent run. No
   # continue-on-error; a human makes it a required check after merge (D19).
