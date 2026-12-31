@@ -41,9 +41,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from agentflow import backlog_writes, forge, late_change, vuln
+from agentflow.agents import make_agents
 from agentflow.backlog_file import EditRefused
 from agentflow.ci_evidence import left_to_ci
-from agentflow.config import Config, Phase, Step, backlog_path, worktrees_root
+from agentflow.config import Config, ConfigError, Phase, Step, backlog_path, worktrees_root
+from agentflow.config_trust import take_gates
 from agentflow.conformance import probe_before_push
 from agentflow.forge import HostError
 from agentflow.gate_report import failed_paths
@@ -100,6 +102,42 @@ class SyncLane:
 
     # ------------------------------------------------------------------ the sync
 
+    def _moved_step(self, phase: Phase, step: Step) -> Step | None:
+        """`step` with the `gates` and `sync` the config holds for it since the merge, keeping its `sync.gate_tier`
+        (`sync_and_push` passes a copy, which `take_gates` does not reach). None when the config has no such step, or
+        it lost its `sync`."""
+        under = list(self.cfg.phases[phase.name].steps)
+        for found in under:  # a `finish` may sit inside a group
+            under.extend(found.steps)
+        now = next((s for s in under if (s.id, s.type, s.lanes) == (step.id, step.type, step.lanes)), None)
+        if now is None or (step.sync is not None and now.sync is None):
+            return None
+        sync = step.sync if step.sync is None else replace(now.sync, gate_tier=step.sync.gate_tier)
+        return replace(step, gates=now.gates, sync=sync)
+
+    def _take_merged_gates(self, phase: Phase, step: Step, key: str) -> Step | None:
+        """Move the run to the gates of the commit just merged (`config_trust.take_gates`), and give the step to check
+        the merge with. None once a stop is raised: a merge is never committed unchecked."""
+        target = self.cfg.project.fork_from
+        abort = ("Nothing was committed or pushed. The merge is left in progress in the run's work tree: once the cause "
+                 "is fixed, run `git merge --abort` there and resume, so the sync starts again.")
+        try:
+            if not take_gates(self.run, self.cfg):
+                return step
+        except ConfigError as exc:
+            why = f"{exc.path}: {exc.message}" if exc.path else exc.message
+            raise_hitl(self.cfg, self.run, "blocked", key, f"Could not take the gates of origin/{target}: {why[:2000]}",
+                       extra=abort)
+            return None
+        self.agents.clear()  # the loop holds this dict too
+        self.agents.update(make_agents(self.cfg))
+        moved = self._moved_step(phase, step)
+        if moved is None:
+            raise_hitl(self.cfg, self.run, "blocked", key,
+                       f"The config taken with origin/{target} has no `sync` for step {step.id}, so the merge cannot be "
+                       "checked.", extra=abort)
+        return moved
+
     def run_sync(self, phase: Phase, step: Step, key: str) -> Outcome:
         """Bring `origin/<fork_from>` into the branch: "done" (up to date, or merged and committed) or "stopped"."""
         target = self.cfg.project.fork_from
@@ -131,6 +169,10 @@ class SyncLane:
         extra = {"backlog_blob": blob} if blob else {}
         self.run.emit("sync_started", key=key, target=target, target_sha=pulled.target_sha, conflicts=pulled.conflicts,
                       **extra)
+        checked = self._take_merged_gates(phase, step, key)  # the tree now holds the target: check it with its gates
+        if checked is None:
+            return "stopped"
+        step = checked
         notes: list[str] = []  # what the resolver said, for the pull request
         # security-overlay paths a session resolved: each is recorded as it happens (so a stop and resume keeps it) and
         # audited by conformance; this list starts from what an earlier pass of the same merge recorded
