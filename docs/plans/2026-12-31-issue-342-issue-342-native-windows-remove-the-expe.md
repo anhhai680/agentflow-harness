@@ -215,18 +215,18 @@ In Step 5 (`:253`), the quoted row `Windows support: experimental`, "a `warn`", 
 
 Re-wrap an edited paragraph to the width its file uses. Below, "342" stands for `` `agentflow-issue-342.md` ``: write the file name out.
 
-- [ ] **Step 1: `agentflow-issue-208.md`**
+- [x] **Step 1: `agentflow-issue-208.md`**
 
 - The D8 row (`:480`): after "(idea q8, answer A)", add "**Superseded** by D34 of 342: on 2026-12-30 the maintainer decided that the label goes once #341 is merged."
 - §7 (`:208`): after the sentence that ends "with each level.", add "D8 is superseded: the row now says "native Windows is supported" (D34 and D40 of 342)."
 - "Ask first" (`:421`) and the deferred item (`:458`): `(D8)` becomes "(D8, superseded by D34 of 342)".
 
-- [ ] **Step 2: `agentflow-issue-237.md`**
+- [x] **Step 2: `agentflow-issue-237.md`**
 
 - `:439`: "and hold here unchanged." becomes "and hold here unchanged, except D8, which D34 of 342 supersedes."
 - "Ask first" (`:388`): `(D8)` becomes "(D8, superseded: see Decisions)".
 
-- [ ] **Step 3: `agentflow-issue-238.md`**
+- [x] **Step 3: `agentflow-issue-238.md`**
 
 These describe the new row or the new docs:
 
@@ -255,13 +255,13 @@ These keep their text and get a note:
 
 The changelog text that the spec quotes (`:166`) stays, because it was released.
 
-- [ ] **Step 4: The other three files**
+- [x] **Step 4: The other three files**
 
 - `agentflow-gitlab.md`, `:61` and `:315`: "and native Windows as experimental" becomes "and native Windows with the weaker guarantees that playbook §12 lists". At `:315`, drop the "(playbook §12)" that follows, which would repeat it.
 - `agentflow-issue-163.md:491`: the parenthesis becomes "(the engine's platforms are macOS, Linux and Windows)".
 - `agentflow-run-friction-proposal.md:287`: "No change may break an existing pack, or make native Windows work less well than today."
 
-- [ ] **Step 5: Run the checks**
+- [x] **Step 5: Run the checks**
 
 - `grep -rni "experimental" docs/specs docs/proposals`: outside `agentflow-issue-342.md`, only these remain, each a quoted decision, a released text or the past:
   - 208: the W3 bullet (`:21`), §7, the success criterion (`:452`), the deferred item and D8

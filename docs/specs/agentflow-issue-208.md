@@ -206,9 +206,10 @@ are counted and never silent. The full suite on Windows is a follow-up (D7).
 ### 7. `doctor` and docs (W3)
 
 `doctor` on Windows prints "Windows support: experimental" (D8) and the guarantee table of section 5 with each
-level. W3 also updates playbook §12 and §13 (supported platforms), `SETUP.md` (on Windows, the entry point is the
-`uv tool install` console script, and there is no `bin/agentflow` shim; D9), `docs/feature-map.md` (the guarantee
-report) and `docs/specs/agentflow-issue-163.md:491`.
+level. D8 is superseded: the row now says "native Windows is supported" (D34 and D40 of
+`agentflow-issue-342.md`). W3 also updates playbook §12 and §13 (supported platforms), `SETUP.md` (on Windows, the
+entry point is the `uv tool install` console script, and there is no `bin/agentflow` shim; D9), `docs/feature-map.md`
+(the guarantee report) and `docs/specs/agentflow-issue-163.md:491`.
 
 ### 8. W1 docs, changelog and version
 
@@ -418,7 +419,7 @@ in W1. Where a change would add a line, the plan finds a matching line to remove
   `guards.py` and `init.py` (the security overlay). Bump the version and add a changelog line.
 - **Ask first:** any POSIX behaviour change, even a "harmless" one (for example, adding `O_NONBLOCK` to a site that
   lacks it); adding a config key; changing which guarantees refuse a run (D1); marking Windows as fully supported
-  (D8).
+  (D8, superseded by D34 of `agentflow-issue-342.md`).
 - **Never:** change `agentflow/tests/fixtures/explain/*.txt`; add a third-party import (no `portalocker` or
   `pywin32`); weaken a symlink, FIFO or TOCTOU check on POSIX; degrade a guarantee on Windows silently; add a
   `noqa`, `type: ignore` or `pragma: no cover`; grow a file that is already over 1,000 lines; import a host module
@@ -455,7 +456,8 @@ W3's own spec, the `doctor` guarantee report and the Windows docs, is `docs/spec
 ## Out of scope (deferred)
 
 - W2 (the Windows backend, `platform_degraded`, the CI job) and W3 (`doctor` report, docs): later backlog items (D6).
-- The full suite on `windows-latest` (D7), which would lift the experimental label (D8).
+- The full suite on `windows-latest` (D7), which would lift the experimental label (D8, superseded by D34 of
+  `agentflow-issue-342.md`).
 - A Windows Credential Manager backend for the `keychain` credential source (D5).
 - Merging the three copies of `_platform()` in `github_auth.py`, `ghe_auth.py` and `ado_auth.py`.
 - Installers, MSI, or a `bin/agentflow.cmd` shim (D9).
@@ -477,7 +479,7 @@ W3's own spec, the `doctor` guarantee report and the Windows docs, is `docs/spec
 | D5 | Credentials on Windows: no keychain (the existing "no supported keychain" message). The `file` source checks the ACL owner SID and refuses a DACL that grants read beyond the owner, SYSTEM and Administrators. `env:` and `gh` are unchanged. Credential Manager is a backlog item. (idea q5, answer A) |
 | D6 | Three slices. This module writes the full spec and builds W1 (the seam, the POSIX backend moved as is, every call replaced, the invariant). W2 (the Windows backend and CI) and W3 (`doctor` report and docs) are dependent backlog items. (idea q6, answer A) |
 | D7 | The required `windows-latest` job runs a named subset and one full fake-agent run, with explicit skips that carry reasons. The full suite there is a follow-up. (idea q7, answer A) |
-| D8 | Windows support is labelled "experimental" in the docs and in `doctor` until the full suite passes on `windows-latest`. (idea q8, answer A) |
+| D8 | Windows support is labelled "experimental" in the docs and in `doctor` until the full suite passes on `windows-latest`. (idea q8, answer A) **Superseded** by D34 of `agentflow-issue-342.md`: on 2026-12-30 the maintainer decided that the label goes once #341 is merged. |
 | D9 | Keep-awake gets the `SetThreadExecutionState` backend in `keepawake.py`. There is no new launcher: on Windows the entry point is the `uv tool install` console script. (idea q9, answer A) |
 | D10 | The spec lives at `docs/specs/agentflow-issue-208.md`, the path the run's define step names for module `issue-208` (where the run's approval check finds it), not at the `docs/specs/agentflow-windows-proposal.md` the issue names. W3's docs point here. Derived from the run's module naming. |
 | D11 | On Windows, folder-relative creation (`create_new_in`) counts as **degraded**, not full. A substitute exists, so the run isn't refused (D1). But it is weaker than `dir_fd`, so D1's "never silently" means it is reported. Derived from D1 and D2. |
