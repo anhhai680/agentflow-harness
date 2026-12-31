@@ -21,18 +21,19 @@ from __future__ import annotations
 import copy
 import hashlib
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from agentflow import forge, pack, slots
-from agentflow.config import Config, ConfigError, layer_files, load_config
+from agentflow.config import FLOOR_IDS, Config, ConfigError, Step, layer_files, load_config, parse_evidence
 from agentflow.gitops import merge_base, merge_in_progress, read_blob, verified_tree_paths
 from agentflow.integrations import FORGES, GITHUB_ONLY, GITLAB_HOST_MOVED, GITLAB_KINDS, TRACKERS, Hosts
 from agentflow.layers import MAX_CONFIG_BYTES, LayerError
 from agentflow.state import Run
 
 __all__ = ["GHE_HOST_MOVED", "ConfigUntrusted", "changed_layers", "config_sha256", "ghe_host_moved", "gitlab_host_moved",
-           "layers_sha256", "pin_gates", "pin_hosts", "pin_or_whole", "run_config_path", "run_hosts", "start_options",
+           "layers_sha256", "pin_and_fit", "pin_gates", "pin_hosts", "run_config_path", "run_hosts", "start_options",
            "take_gates", "taken_sha", "trusted_config_path"]
 
 PACK_FILE = f"{pack.PACK_DIR}/config.yaml"
@@ -183,7 +184,8 @@ def pin_hosts(run: Run, cfg: Config) -> Config:
 
 def taken_sha(run: Run, fork_from: str) -> str:
     """The last `main` commit `run` took in, from the runner's own events: the commit of a merge still in progress in
-    its work tree, else the target of its last finished merge, else its fork commit. "" for a run that records none.
+    its work tree, else the target of its last finished merge (the runner's, or a person's that was accepted), else its
+    fork commit. "" for a run that records none.
 
     A merge's target counts only when it is on `origin/<fork_from>`: the sync picks a half-done merge up from
     `MERGE_HEAD`, which a session can write, and its commit must not choose what the runner runs."""
@@ -195,7 +197,7 @@ def taken_sha(run: Run, fork_from: str) -> str:
     for event in run.events.read():
         if event["type"] == "sync_started":
             merging = str(event.get("target_sha") or "")
-        elif event["type"] in ("base_synced", "auto_merge_synced") and event.get("target"):
+        elif event["type"] in ("base_synced", "auto_merge_synced", "commits_accepted") and event.get("target"):
             target, merging = str(event["target"]), ""
             taken = target if on_target(target) else taken
     worktree = str(run.state.get("worktree") or "")
@@ -204,7 +206,7 @@ def taken_sha(run: Run, fork_from: str) -> str:
     return taken or str(run.state.get("base_sha") or "")
 
 
-def _committed_pack(run: Run, cfg: Config, sha: str, *, user: bool) -> Config | None:
+def _committed_pack(run: Run, cfg: Config, sha: str) -> Config | None:
     """The pack as committed at `sha`, loaded as `cfg.path` is; None when that commit holds no pack. `ConfigError`
     when it holds one that cannot be read or loaded: the main checkout's file never stands in for it."""
     where = f"{PACK_FILE} at {sha[:12]}, the last commit {run.id} took in"
@@ -215,7 +217,7 @@ def _committed_pack(run: Run, cfg: Config, sha: str, *, user: bool) -> Config | 
             return None
         raise ConfigError("", f"cannot read {where}")
     try:
-        return load_config(cfg.path, user=user, data=data)
+        return load_config(cfg.path, user=False, data=data)
     except ConfigError as exc:
         raise ConfigError(exc.path, f"{exc.message} (loading {where})") from exc
 
@@ -229,7 +231,7 @@ def pin_gates(run: Run, cfg: Config) -> Config:
     except (pack.PackError, subprocess.CalledProcessError, OSError):
         return cfg
     sha = taken_sha(run, cfg.project.fork_from)
-    found = _committed_pack(run, cfg, sha, user=False) if sha else None
+    found = _committed_pack(run, cfg, sha) if sha else None
     if found is None or (found.gates, found.gate_sets) == (cfg.gates, cfg.gate_sets):
         return cfg
     pinned = copy.copy(cfg)
@@ -237,10 +239,109 @@ def pin_gates(run: Run, cfg: Config) -> Config:
     return pinned
 
 
-def pin_or_whole(run: Run, cfg: Config) -> Config:
-    """`pin_gates` for a config the run cannot do without (a resume, a merge). When `cfg` names a gate that the
-    committed gates don't have, the run goes on with the whole pack committed at that commit, under the user file,
-    and records `config_reload_skipped`."""
+SESSIONS = ("review", "fix", "sync")  # a step's own sessions, each a `Step` with its own gates
+
+
+def _named(gates: str | list[str] | None) -> list[str]:
+    return [gates] if isinstance(gates, str) else list(gates or [])
+
+
+def _by_place(steps: list[Step], at: tuple[str, ...]):
+    """Each step under `steps`, nested ones and sessions too, with its path of ids."""
+    for step in steps:
+        here = (*at, step.id)
+        yield here, step
+        yield from _by_place(step.steps, here)
+        for slot in SESSIONS:
+            session = getattr(step, slot)
+            if session is not None:
+                yield (*here, slot), session
+
+
+def _fit_steps(steps: list[Step], at: tuple[str, ...], old: dict[tuple[str, ...], list[Step]], known: set[str],
+               changed: list[str]) -> list[Step]:
+    """`steps` (the caller's own copy) with each gate name outside `known` replaced by what the same step names in the
+    old pack (`old`, by place), or dropped. A listed step that the old pack lacks and that is left with no gate is left
+    out; a session is never left without its gates (`ConfigError`)."""
+
+    def fit(step: Step, here: tuple[str, ...], listed: bool) -> bool:
+        step.steps = _fit_steps(step.steps, here, old, known, changed)
+        for slot in SESSIONS:
+            session = getattr(step, slot)
+            if session is not None:
+                fit(session, (*here, slot), False)
+        names = _named(step.gates)
+        if all(name in known for name in names):
+            return True
+        same = old.get(here, [])
+        before = next((s for s in same if s.lanes == step.lanes), same[0] if same else None)
+        gates = before.gates if before is not None else None
+        if gates is None:
+            gates = [name for name in names if name in known] or None
+        where = "/".join(here)
+        if gates is None and not listed:
+            raise ConfigError("", f"step {where}: the run's commit has none of the gates {names}")
+        step.gates = copy.copy(gates)
+        if gates is None and before is None:
+            changed.append(f"step {where} is left out")
+            return False
+        changed.append(f"step {where}: gates {names} -> {_named(gates)}")
+        return True
+
+    return [step for step in steps if fit(step, (*at, step.id), True)]
+
+
+def _fit(pinned: Config, found: Config) -> tuple[Config, list[str]]:
+    """`pinned` with every reference to a gate or gate set that `found` (the run's commit) lacks replaced or left out,
+    and one line for each. Every other setting, fences, approvals and phases included, stays as `pinned` has it."""
+    known = {*found.gates, *found.gate_sets}
+    changed: list[str] = []
+    fitted = copy.copy(pinned)
+    fitted.phases, fitted.policy, fitted.guardrails, fitted.raw = copy.deepcopy(
+        (pinned.phases, pinned.policy, pinned.guardrails, pinned.raw))
+    for name, phase in fitted.phases.items():
+        before = found.phases.get(name)
+        old: dict[tuple[str, ...], list[Step]] = {}
+        for here, step in _by_place(before.steps if before else [], (name,)):
+            old.setdefault(here, []).append(step)
+        phase.steps = _fit_steps(phase.steps, (name,), old, known, changed)
+
+    raw_obligations = (fitted.raw.get("policy") or {}).get("obligations") or {}
+    for key, obligation in list(fitted.policy.obligations.items()):
+        if key in FLOOR_IDS:
+            continue
+        lost = [e for e in obligation.require if e.kind == "gates" and e.arg not in found.gate_sets]
+        if not lost:
+            continue
+        require = tuple(e for e in obligation.require if e not in lost)
+        entry = raw_obligations.get(key)
+        if require:
+            fitted.policy.obligations[key] = replace(obligation, require=require)
+            if isinstance(entry, dict):
+                entry["require"] = [text for text in entry["require"] if parse_evidence(text) not in lost]
+        else:
+            del fitted.policy.obligations[key]
+            raw_obligations.pop(key, None)
+        changed.append(f"obligation {key}: left out {[f'gates:{e.arg}' for e in lost]}")
+
+    guard = fitted.guardrails
+    lifted = [name for name in guard.constraint_gates if name in found.gates]
+    if lifted != guard.constraint_gates:
+        changed.append(f"constraint_override: gates {guard.constraint_gates} -> {lifted}")
+        guard.constraint_gates = lifted
+        block = fitted.raw["guardrails"]
+        if lifted:
+            block["constraint_override"]["gates"] = list(lifted)
+        else:  # the trailer stays in `reject_trailers`, so it stays refused
+            guard.constraint_trailer = ""
+            del block["constraint_override"]
+    return fitted, changed
+
+
+def pin_and_fit(run: Run, cfg: Config) -> Config:
+    """`pin_gates` for a config the run cannot do without (a resume, a merge). Where `cfg` names a gate that the
+    committed gates don't have, only that reference is taken from the pack committed there or left out (`_fit`), and
+    the run records `config_reload_skipped`. `ConfigError` when the result still does not validate."""
     pinned = pin_gates(run, cfg)
     if pinned is cfg:
         return cfg
@@ -253,16 +354,21 @@ def pin_or_whole(run: Run, cfg: Config) -> Config:
     new = [line for line in errors(pinned) if line not in known]
     if not new:
         return pinned
-    whole = _committed_pack(run, cfg, taken_sha(run, cfg.project.fork_from), user=True)
-    whole.hosts = cfg.hosts
-    run.emit("config_reload_skipped", sha256=layers_sha256(layer_files(cfg)), reason="; ".join(new)[:2000])
-    return whole
+    sha = taken_sha(run, cfg.project.fork_from)
+    fitted, changed = _fit(pinned, _committed_pack(run, cfg, sha))
+    left = [line for line in errors(fitted) if line not in known]
+    if left:
+        raise ConfigError("", f"{run.id} cannot use {cfg.path} with the gates of {sha[:12]}, the last commit it took "
+                          f"in: {'; '.join(left)[:2000]}. Fix that file, or pass `--config <path>`.")
+    run.emit("config_reload_skipped", sha256=layers_sha256(layer_files(cfg)), reason="; ".join(new)[:2000],
+             commit=sha, changed="; ".join(changed)[:2000])
+    return fitted
 
 
 def take_gates(run: Run, cfg: Config) -> None:
     """Move a live `cfg` to the gates of the commit just merged in. It is changed in place, so the loop, the executor
     and the resolver, which all hold it, see the same gates."""
-    pinned = pin_or_whole(run, cfg)
+    pinned = pin_and_fit(run, cfg)
     if pinned is not cfg:
         vars(cfg).update(vars(slots.render(pinned, slots.slot_of(run))))
 

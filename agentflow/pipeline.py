@@ -67,7 +67,7 @@ from agentflow import (
 )
 from agentflow.commit_checks import runner_head
 from agentflow.conditions import Ctx, evaluate, fmt, make_ctx
-from agentflow.config_trust import layers_sha256, pin_gates, pin_hosts, pin_or_whole, start_options
+from agentflow.config_trust import layers_sha256, pin_and_fit, pin_gates, pin_hosts, start_options
 from agentflow.config import (
     PR_SYNC_PIPELINE, Config, ConfigError, Phase, Step, check_lane, early_pr_phase, for_lane, layer_files, load_config,
     worktrees_root,
@@ -384,7 +384,7 @@ class _Loop:
     def __init__(self, run: Run, cfg: Config, opts: RunOptions, slot: int) -> None:
         self.run = run
         self.slot = slot
-        self.cfg = slots.render(pin_or_whole(run, cfg), slot)  # the run's own copy, `{slot}` filled in
+        self.cfg = slots.render(pin_and_fit(run, cfg), slot)  # the run's own copy, `{slot}` filled in
         self.opts = opts
         self.agents = make_agents(self.cfg)
         self.config_sha = self._config_sha()
