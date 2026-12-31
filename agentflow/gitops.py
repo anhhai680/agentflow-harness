@@ -46,9 +46,9 @@ class CommitRejected(GitError):
     `kind` is the guard's violation kind (`rejected_trailer`, `forbidden_path` or `agent_commit`).
     """
 
-    def __init__(self, message: str, kind: str = "rejected_trailer") -> None:
+    def __init__(self, message: str, kind: str = "rejected_trailer", paths: Sequence[str] = ()) -> None:
         super().__init__(message)
-        self.kind = kind
+        self.kind, self.paths = kind, tuple(paths)  # `paths`: the refused files, when they may be put back
 
 
 class NothingToCommit(GitError):
@@ -165,7 +165,7 @@ def commit(worktree: Path, message: str, cfg: Config, paths: list[str] | None = 
     forbidden = [p for p in staged if any(path_matches(p, g) for g in patterns)]
     if forbidden:
         _git(worktree, *git, "reset", "-q")
-        raise CommitRejected("commit would include forbidden path(s): " + ", ".join(forbidden), kind="forbidden_path")
+        raise CommitRejected("commit would include forbidden path(s): " + ", ".join(forbidden), "forbidden_path", forbidden)
     if not staged:
         raise NothingToCommit(f"nothing to commit in {worktree}")
     proc = stdin_bytes.run_fed(["git", *git, "commit", "--no-verify", "-q", "-F", "-", *only], text + "\n", cwd=worktree)

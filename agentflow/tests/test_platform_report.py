@@ -70,6 +70,12 @@ def test_unavailable_value_fails_the_row():
     )
 
 
+def test_label_row_does_not_hide_failures():
+    got = report({n: "unavailable" for g in ROWS for n in g.c1}, None, REFUSAL)
+    assert got[0] == ("platform", "ok", "native Windows is supported", "")
+    assert [r[1] for r in got[1:]] == ["fail"] * 9
+
+
 def test_unknown_keys_and_values_count_for_nothing():
     got = report({"keychain": "degraded", "lock": "full", "shell_command": "unavailable"}, SH, None)
     assert [r[1] for r in got[1:]] == ["ok"] * 9
@@ -78,7 +84,7 @@ def test_unknown_keys_and_values_count_for_nothing():
 def test_label_first_then_nine_rows_in_order_each_detail_starting_with_its_level():
     got = report(platform_run.guarantees(), SH, None)
     assert len(got) == 10 and got[0] == LABEL
-    assert LABEL[:3] == ("platform", "warn", "Windows support: experimental")
+    assert LABEL == ("platform", "ok", "native Windows is supported", "")
     assert [r[0] for r in got[1:]] == [
         "locks", "process trees", "safe opens", "folder-relative files", "directory fsync",
         "owner-only files", "cancel identity", "hangup", "gate shell",
@@ -207,4 +213,5 @@ def test_cli_doctor_exits_1_and_names_git_for_windows(doctor_repo, monkeypatch, 
     out = capsys.readouterr().out
     assert "https://gitforwindows.org" in out
     assert REFUSAL in out
-    assert "Windows support: experimental" in out
+    assert "ok platform native Windows is supported" in [" ".join(line.split()) for line in out.splitlines()]
+    assert "experimental" not in out.lower()

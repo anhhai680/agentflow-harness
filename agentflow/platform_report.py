@@ -15,12 +15,11 @@ from agentflow import platform_compat, platform_run
 
 Row = tuple[str, Literal["ok", "warn", "fail"], str, str]  # (name, status, detail, fix)
 
-LABEL_FIX = "WSL gives every guarantee in full; see playbook §12, Windows"
 WSL_FIX = "nothing to do: WSL gives this guarantee in full (playbook §12, Windows)"
 WEAKER = "weaker than on POSIX; the run's platform_degraded event names it"
 INSTALL_SH = "install Git for Windows (https://gitforwindows.org) and keep `git` on PATH; runs are refused until then"
 
-LABEL: Row = ("platform", "warn", "Windows support: experimental", LABEL_FIX)
+LABEL: Row = ("platform", "ok", "native Windows is supported", "")
 
 
 class Guarantee(NamedTuple):

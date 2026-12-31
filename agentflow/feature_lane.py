@@ -654,7 +654,7 @@ class FeatureLane:
         tree = snapshot(self.worktree)
         theirs = self._held_paths(tkey)  # files an older engine's park left in the tree: not this task's
         changed = [p for p in changed_paths(self.worktree, "HEAD^{tree}", tree) if p not in theirs]
-        forbidden = self._forbidden_tripped(events, key) if kind == GUARD_KIND else []
+        forbidden = park.tripped_paths(events, key) if kind == GUARD_KIND else []
         paths = [p for p in changed if p not in forbidden]
         aside = [p for p in changed if p in forbidden]
         shelf, ref = None, ""
@@ -685,15 +685,8 @@ class FeatureLane:
 
     def _set_forbidden_aside(self, key: str, paths: list[str]) -> None:
         """Put a guard park's forbidden paths back as at the runner's `HEAD`, recorded as `Resolver._revert` does."""
-        restore_paths(self.worktree, paths, str(runner_head(self.run) or "HEAD"))
-        self.run.emit("forbidden_reverted", key=key, paths=paths)
-
-    @staticmethod
-    def _forbidden_tripped(events: list[dict], key: str) -> list[str]:
-        """The forbidden paths the last guard trip on `key` named."""
-        tripped = [e for e in events if e["type"] == "guard_tripped" and e.get("key") == key]
-        violations = (tripped[-1].get("violations") or []) if tripped else []
-        return [str(v.get("detail")) for v in violations if isinstance(v, dict) and v.get("kind") == FORBIDDEN]
+        restore_paths(self.worktree, paths, at := str(runner_head(self.run) or "HEAD"))
+        self.run.emit("forbidden_reverted", key=key, paths=paths, at=at)
 
     def _guard_parks(self, events: list[dict], key: str) -> bool:
         """A guard stop parks only when its last trip names forbidden paths alone and `HEAD` is still the one the
@@ -823,8 +816,7 @@ class FeatureLane:
                 restore_paths(self.worktree, stale, "HEAD")
             if item.get("kind") == GUARD_KIND:
                 key = str(item["key"])
-                aside = [p for p in self._forbidden_tripped(self.run.events.read(), key)
-                         if p in differs and p not in moved]
+                aside = [p for p in park.tripped_paths(self.run.events.read(), key) if p in differs and p not in moved]
                 if aside:
                     self._set_forbidden_aside(key, aside)
 
