@@ -40,8 +40,10 @@ from agentflow import finding_issues, preflight, route
 from agentflow.commit_checks import runner_head
 from agentflow.config import FLOOR_BLOCKING, PR_SYNC_PIPELINE, QUESTION_KINDS, RESIDUAL_MODES, Config, Phase, Step
 from agentflow.flow_control import halted
+from agentflow.forbidden_revert import keep_change, paths_to_put_back
 from agentflow.gates import run_gates
 from agentflow.gitops import GitError, restore_paths, tree_state
+from agentflow.guards import snapshot
 from agentflow.hitl import (
     ENVIRONMENT,
     ResultError,
@@ -760,14 +762,21 @@ class Resolver:
         violations = tripped[-1].get("violations") or []
         if not violations or any(v.get("kind") != FORBIDDEN for v in violations):
             return False
-        paths = [str(v.get("detail")) for v in violations]
+        worktree = self.executor.worktree
+        tree = snapshot(worktree)
+        paths = paths_to_put_back(worktree, violations, tree, sha)
+        if paths is None:
+            return False
+        shelf = keep_change(worktree, self.run.id, key, tree, events[-1]["seq"])
+        if shelf is None:  # no copy, no restore: the change may be a person's
+            return False
         self.run.emit("resolve_started", key=key, stop_kind=GUARD_KIND, session_key=None, attempt=reverted + 1)
-        restore_paths(self.executor.worktree, paths, sha)
-        self.run.emit("forbidden_reverted", key=key, paths=paths)
-        self.run.emit("resolve_finished", key=key, stop_kind=GUARD_KIND, summary=f"reverted {', '.join(paths)}")
+        restore_paths(worktree, paths, sha)
+        self.run.emit("forbidden_reverted", key=key, paths=paths, at=sha, shelf=shelf)
+        self.run.emit("resolve_finished", key=key, stop_kind=GUARD_KIND,
+                      summary=f"reverted {', '.join(paths)}; the change is kept in `{shelf}`")
         shown = ", ".join(f"`{p}`" for p in paths)
         self.run.emit("step_reopened", key=key, reason="guard",
-                      note=f"You changed {shown}, which no agent may touch in a run, so the runner put it back. Finish "
-                           "the step without changing it. If the step cannot be done without it, stop as `blocked` "
-                           "and say what you need.")
+                      note=f"The runner put {shown} back: no agent may touch it in a run. Finish the step without "
+                           "changing it. If the step cannot be done without it, stop as `blocked` and say what you need.")
         return True

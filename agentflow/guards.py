@@ -38,6 +38,7 @@ HARDENED = ("--no-replace-objects", "-c", f"core.hooksPath={os.devnull}", "-c", 
 class Violation:
     kind: ViolationKind
     detail: str
+    paths: tuple[str, ...] = ()  # the files it names, when `detail` is a sentence about them
 
 
 def _git(worktree: Path, *args: str, env: dict[str, str] | None = None) -> str:
