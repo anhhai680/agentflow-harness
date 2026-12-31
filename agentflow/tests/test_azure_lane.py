@@ -12,8 +12,9 @@ from pathlib import Path
 import pytest
 from azure_ci_stub import ScriptedForge
 from azure_fixture import setup
+from conflicts import host_conflicts
 from fake_ado import FakeAdo
-from test_ci import AT_FINISH, BIN, EARLY, PASS, URL, conflicting_while_watched, go, to_ship
+from test_ci import AT_FINISH, BIN, EARLY, PASS, URL, go, to_ship
 
 from agentflow import forge
 from agentflow.forge import Check, CommitChecks, HostError, MergeState, Policy, Requeue
@@ -380,9 +381,9 @@ def test_evidence_passes_url_and_records_unproven(flow_repo, scripted):
 
 
 def test_conflicting_pr_syncs(flow_repo, scripted, tmp_path, monkeypatch):
-    scripted.checks_seq = [None, [Check("ci", "pass")]]
+    scripted.checks_seq = [[Check("ci", "pass")]]
     run = to_ship(flow_repo, {**AT_FINISH, **AZURE})
-    conflicting_while_watched(flow_repo, run, tmp_path, monkeypatch, times=1)
+    host_conflicts(flow_repo, run, tmp_path, monkeypatch, times=1)
     assert go(flow_repo, run) == "done"
     [synced] = flow_repo.events(run, "ci_synced")
     assert synced["key"] == KEY and synced["reason"] == "conflicts" and synced["round"] == 1

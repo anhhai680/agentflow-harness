@@ -51,8 +51,8 @@ def after_ready(monkeypatch, act) -> None:
     """Call `act()` each time the `ci` step has marked the pull request ready."""
     real = ci_lane.CILane._ready
 
-    def ready(self, key, url):
-        outcome = real(self, key, url)
+    def ready(self, key, url, **kwargs):
+        outcome = real(self, key, url, **kwargs)
         act()
         return outcome
 

@@ -87,6 +87,21 @@ def test_details_and_other_templates():
     assert sentence(ev(8, "pr_opened", url="https://example.test/1")) == ("Draft pull request opened", "https://example.test/1")
 
 
+def test_a_ready_pull_request_says_when_it_conflicts():
+    url = "https://example.test/1"
+    assert sentence(ev(1, "pr_marked_ready", url=url)) == ("Pull request marked ready", url)
+    headline, detail = sentence(ev(2, "pr_marked_ready", url=url, conflicts=True, conflict_reason="limit",
+                                   conflict_files=["fixed.txt"]))
+    assert headline == "Pull request marked ready, with a conflict"
+    assert url in detail and "the syncs of `ci.sync_rounds` are used up" in detail
+
+
+@pytest.mark.parametrize("fields", [{}, {"conflict_reason": 7}, {"conflict_reason": ["x"]}, {"conflict_reason": "new"}])
+def test_an_odd_conflict_reason_still_reads(fields):
+    headline, detail = sentence(ev(1, "pr_marked_ready", url="u", conflicts=True, **fields))
+    assert headline == "Pull request marked ready, with a conflict" and detail == "u (no reason was recorded)"
+
+
 def test_a_route_profile_reads_as_sized_or_upgraded():
     assert sentence(ev(1, "route_profile", profile="S", proposed_by="rule", upgraded_from=None, reason="small")) == (
         "Sized the route as S (rule)", "small")

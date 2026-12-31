@@ -678,8 +678,8 @@ def land_after_ready(monkeypatch, flow_repo, tmp_path, times: int | None = 1) ->
     real = ci_lane.CILane._ready
     landed = [0]
 
-    def ready(self, key, url):
-        outcome = real(self, key, url)
+    def ready(self, key, url, **kwargs):
+        outcome = real(self, key, url, **kwargs)
         if times is None or landed[0] < times:
             landed[0] += 1
             land_on_origin(flow_repo, tmp_path, {f"docs/landed-{landed[0]}.md": "landed\n"}, fetch=False)

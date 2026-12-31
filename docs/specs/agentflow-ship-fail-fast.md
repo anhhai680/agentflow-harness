@@ -126,6 +126,7 @@ kept in object storage.
 ### 2. Look for a conflict on every poll (cause 2)
 
 Each poll of `_wait` first checks for a conflict, before it queues Azure builds, looks at GitLab's manual jobs or reads a check.
+`docs/specs/agentflow-issue-339.md` is the source of truth for this slice.
 
 **Git decides, not the host.** The hosts work out their verdict at different times, and Azure documents it only for a push to the
 source branch. So the runner asks git, which gives the same answer everywhere:
