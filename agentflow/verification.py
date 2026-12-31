@@ -25,6 +25,10 @@ NO_EVIDENCE = "verify reported no evidence"
 NOT_RUN = "verify did not run"
 UNTESTED_LINE = "Changed files with no local tests: "
 UNACCOUNTED = "- not accounted for: "
+STALE_NOTE = (
+    "Note from the runner, not from verify: this account predates review fix {sha}. Judge whether the review fixes "
+    "made since verify affect evidence that was not run again. Old evidence is not a finding by itself: flag a "
+    "criterion as out of date only when a fix's changes could make its evidence wrong.")
 MAX_ITEMS = 40  # items kept of each list
 MAX_TEXT = 300  # characters of one text
 CMD_MAX = 2000  # characters of a bound command, kept whole or not at all
@@ -198,11 +202,21 @@ def _lines(story: Story, with_gates: bool, suffix: str, show=str, marks: Mapping
     return lines
 
 
-def render_prompt(found: bool, story: Story | None) -> str:
-    """The story for a prompt's placeholder: gates, criteria and gaps, one line each. Empty when verify did not run."""
+def _stale_suffix(stale: str | None) -> str:
+    """The mark of a criterion that ran before the review fix `stale`; empty without one."""
+    return f" (before review fix {stale})" if stale else ""
+
+
+def render_prompt(found: bool, story: Story | None, stale: str | None = None) -> str:
+    """The story for a prompt's placeholder: gates, criteria and gaps, one line each. Empty when verify did not run.
+    `stale` is the sha of a review fix made after verify: a fixed runner line then comes first and every criterion
+    that ran is marked. Without a usable story there is no line."""
     if not found:
         return ""
-    return "\n".join(_lines(story, True, "")) if story else NO_EVIDENCE
+    if not story:
+        return NO_EVIDENCE
+    lines = [STALE_NOTE.format(sha=stale), ""] if stale else []
+    return "\n".join(lines + _lines(story, True, _stale_suffix(stale)))
 
 
 def _claims(proof: Mapping | None) -> list[tuple[str, int, str, str]]:
@@ -254,7 +268,7 @@ def render_pr(found: bool, story: Story | None, stale: str | None, untested: Seq
     else:
         claims = _claims(proof)
         marks = {i: f" ({verdict}: {reason})" for which, i, verdict, reason in claims if which == "criteria"}
-        lines = _lines(story, False, f" (before review fix {stale})" if stale else "", _span, marks)
+        lines = _lines(story, False, _stale_suffix(stale), _span, marks)
         lines += [f"- verify's line for gate {_span(story.gates[i].gate)} is unproven: {reason}"
                   for which, i, verdict, reason in claims
                   if which == "gates" and verdict == "unproven" and 0 <= i < len(story.gates)]
