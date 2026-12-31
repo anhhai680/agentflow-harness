@@ -356,7 +356,7 @@ def _note_changed_layers(run, cfg) -> None:
     changed = changed_layers(run, cfg)
     if changed:
         print(f"note: config layer files changed since {run.id} started: {', '.join(map(str, changed))}; "
-              "the run goes on with the files as they are now.")
+              "the run goes on with the files as they are now, its gates as committed at the last commit it took in.")
 
 
 def _parse_new_module(text: str | None) -> dict | None:

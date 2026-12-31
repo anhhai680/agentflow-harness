@@ -16,7 +16,7 @@ from agentflow.config import (
 from agentflow.step_agent import speculation_writes, step_agent
 from agentflow.config_validate import validate, validate_usage
 from agentflow.flow import main, repo_root
-from conftest import PYTHON_CONFIG, with_doubt
+from conftest import PYTHON_CONFIG, added_issues, with_doubt
 
 CFG = PYTHON_CONFIG
 
@@ -2103,8 +2103,8 @@ def test_conformance_failed_is_never_resolved(tmp_cfg):
 
 
 def test_every_pack_validates_clean(repo_root):
-    for path, root in ((repo_root / ".agentflow" / "config.yaml", repo_root), (PYTHON_CONFIG, repo_root),
-                       (PACKS_NODE, PACKS_NODE.parent.parent)):
+    assert added_issues(repo_root) == []  # this repository's own pack: what the branch added
+    for path, root in ((PYTHON_CONFIG, repo_root), (PACKS_NODE, PACKS_NODE.parent.parent)):
         assert validate(load_config(path), root) == [], path
 
 
@@ -2200,8 +2200,7 @@ def test_a_wrongly_typed_usage_value_is_a_load_error(tmp_cfg, block):
 
 
 def test_validate_takes_the_shipped_usage_block():
-    issues = validate(load_config(ROOT / ".agentflow" / "config.yaml"), ROOT)
-    assert [(i.level, i.path) for i in issues if i.level in ("error", "warning")] == []
+    assert [(i.level, i.path) for i in added_issues(ROOT) if i.level in ("error", "warning")] == []
     assert yaml.safe_load(layers.ENGINE_DEFAULTS.read_text(encoding="utf-8"))["usage"]["governor"] == "on"
 
 
@@ -3714,9 +3713,8 @@ def test_waves_warn_when_the_packs_plan_prompt_never_asks_for_a_group(tmp_cfg):
 
 
 def test_this_repositorys_pack_has_no_wave_warnings_with_waves_on(repo_root):
-    cfg = load_config(repo_root / ".agentflow" / "config.yaml")
-    assert cfg.parallel.max_subagents > 1  # waves are on, so the pack's plan prompt must ask for a Parallel group
-    assert [i for i in validate(cfg, repo_root) if "parallel" in i.path or "plan.md" in i.path] == []
+    assert load_config(repo_root / ".agentflow" / "config.yaml").parallel.max_subagents > 1  # waves on: plan.md must say
+    assert [i for i in added_issues(repo_root) if "parallel" in i.path or "plan.md" in i.path] == []
 
 
 # --------------------------------------------------------------------------- speculation and the approval ramp

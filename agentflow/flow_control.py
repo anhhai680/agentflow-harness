@@ -231,7 +231,7 @@ class StepControl:
     def run_steps(self, phase: Phase, steps: list[Step], prefix: str) -> tuple[Outcome, bool]:
         """Run `steps` in order under `prefix`. Returns `(outcome, any step ran)`; "stopped" means a
         human is needed (or the run ended). In a dry run nothing is called and the outcome is "skipped"."""
-        steps = for_lane(steps, self.ctx.values["lane"])
+        listed, steps = steps, for_lane(steps, self.ctx.values["lane"])
         if self.dry_run:
             return "skipped", self._dry_steps(phase, steps, prefix, "  ")
         ran = False
@@ -244,6 +244,9 @@ class StepControl:
             if outcome == "stopped":
                 return "stopped", ran
             index += 1
+            now = for_lane(listed, self.ctx.values["lane"])  # a merge's `take_gates` changes the list in place
+            if now != steps and step.id in (renewed := [s.id for s in now]):
+                steps, ids, index = now, renewed, renewed.index(step.id) + 1
             if outcome != "done" or not step.next:
                 continue
             target = self._branch(phase, step, prefix)
