@@ -140,12 +140,12 @@ Each must pass:
 
 This task has no code. The spec sets the `grep` of Step 1 as the check for the word (§Testing strategy), so it takes the place of a failing test.
 
-- [ ] **Step 1: See the lines to change**
+- [x] **Step 1: See the lines to change**
 
 Run: `grep -niE "experimental|use wsl" SETUP.md docs/agentflow-playbook.md ARCHITECTURES.md docs/feature-map.md`
 Expected: ten lines: `SETUP.md` `:78`, `:89` and `:253`, the playbook's `:741`, `:860`, `:865` and `:878`, `ARCHITECTURES.md` `:364` and `:370`, and `docs/feature-map.md:11`. All change but `SETUP.md:89`.
 
-- [ ] **Step 2: Playbook §12, the opening of `### Windows` (`:860`)**
+- [x] **Step 2: Playbook §12, the opening of `### Windows` (`:860`)**
 
 Replace the paragraph that starts with "**Use WSL.**" with these three:
 
@@ -157,7 +157,7 @@ Replace the paragraph that starts with "**Use WSL.**" with these three:
 CI runs only part of agentflow's test suite on Windows.
 ```
 
-- [ ] **Step 3: The other playbook lines**
+- [x] **Step 3: The other playbook lines**
 
 - `:741`, the `doctor` row: ``"Windows support: experimental", always `warn` `` becomes ``"native Windows is supported", always `ok` ``. The rest of the cell stays.
 - `:865`, "What is weaker": the quoted row `Windows support: experimental` becomes `native Windows is supported`. The four degraded guarantees, the `full` list and the `platform_degraded` sentence stay.
@@ -167,7 +167,7 @@ CI runs only part of agentflow's test suite on Windows.
 Supported platforms: macOS, Linux, native Windows and Windows under WSL. Native Windows installs with `uv tool install` only, and four guarantees are weaker there (see "Windows" in section 12).
 ```
 
-- [ ] **Step 4: `SETUP.md`**
+- [x] **Step 4: `SETUP.md`**
 
 Q2a keeps its heading and its condition. The question (`:78`) becomes:
 
@@ -182,13 +182,13 @@ The paragraph after it (`:80`) gives the native path first, then the WSL one:
 
 In Step 5 (`:253`), the quoted row `Windows support: experimental`, "a `warn`", becomes `native Windows is supported`, "an `ok`". The nine row names and the `gate shell` note stay.
 
-- [ ] **Step 5: `ARCHITECTURES.md` and the feature map**
+- [x] **Step 5: `ARCHITECTURES.md` and the feature map**
 
 - `ARCHITECTURES.md:364`: `(native Windows, experimental)` becomes `(native Windows)`.
 - `ARCHITECTURES.md:370`: ``a `platform` "experimental" row`` becomes ``a `platform` row``.
 - `docs/feature-map.md:11`: the quoted row `Windows support: experimental` becomes `native Windows is supported`. The feature's id stays.
 
-- [ ] **Step 6: Run the checks**
+- [x] **Step 6: Run the checks**
 
 - the command of Step 1: only `SETUP.md:89`, the Codex line
 - `grep -nE "^### Windows$|keep separate runs and settings|CI runs only part of agentflow" SETUP.md docs/agentflow-playbook.md`: the heading and both sentences in the playbook, and the "separate runs" sentence in `SETUP.md`
