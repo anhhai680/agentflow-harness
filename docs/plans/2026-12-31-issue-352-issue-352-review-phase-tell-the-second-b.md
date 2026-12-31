@@ -331,7 +331,7 @@ Message: `Tell the next branch review which verify evidence predates the review 
 
 **Failure modes:** none apply. The task changes no code.
 
-- [ ] **Step 1: Add the note to §1**
+- [x] **Step 1: Add the note to §1**
 
 Insert as its own paragraph between the last bullet ("All state is an event log …") and "You stay in charge of three things":
 
@@ -339,7 +339,7 @@ Insert as its own paragraph between the last bullet ("All state is an event log 
 **Why `verify` comes before `review`.** `verify` runs the code and repairs it, then `review` judges the repaired code. The other way round, verify's repairs would ship without a review. After a review fix, the affected gates and `branch_review` run again, but verify's own commands do not: the next review and the PR mark that evidence `(before review fix <sha>)`. Changes made in `ship` (merge conflict resolutions and CI fixes) are tested, but normally not reviewed again.
 ```
 
-- [ ] **Step 2: Correct the `proven` rule in §8**
+- [x] **Step 2: Correct the `proven` rule in §8**
 
 In the paragraph that starts "**`proven` and `policy.enforce`.**", replace
 
@@ -351,7 +351,7 @@ with
 
 Leave the rest of the paragraph as it is.
 
-- [ ] **Step 3: Correct the `proof:verify` row in §14**
+- [x] **Step 3: Correct the `proof:verify` row in §14**
 
 Replace
 
@@ -363,7 +363,7 @@ with
 
 Leave the rest of the row, and the `step:<id>` row, as they are.
 
-- [ ] **Step 4: Check the text**
+- [x] **Step 4: Check the text**
 
 Search `docs/agentflow-playbook.md` with Grep:
 
@@ -372,7 +372,7 @@ Search `docs/agentflow-playbook.md` with Grep:
 - `makes the check stale`: one match, in §8.
 - `that makes it stale came after it`: one match, in the `proof:verify` row.
 
-- [ ] **Step 5: Run the tests that read the playbook, and lint**
+- [x] **Step 5: Run the tests that read the playbook, and lint**
 
 Run each on its own:
 
@@ -383,7 +383,7 @@ uvx ruff@0.17.4 check .
 
 Expected: the tests pass and ruff prints `All checks passed!`.
 
-- [ ] **Step 6: Commit** (in a run, the runner does this)
+- [x] **Step 6: Commit** (in a run, the runner does this)
 
 Message: `Explain in the playbook why verify precedes review and when its proof goes stale`
 
