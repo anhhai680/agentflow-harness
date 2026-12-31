@@ -309,7 +309,7 @@ Spec: C3, C4, C7, Design §2 (first row), §3, §4, §5, §8.
 
 **Failure modes, each with a test:** an unreadable result; gates that fail on what a person left; a forbidden path; a git failure; a loop that could go on for ever.
 
-- [ ] **Step 1: Write the failing rule tests in `test_late_review.py`**
+- [x] **Step 1: Write the failing rule tests in `test_late_review.py`**
 
 `next_pass` numbers from 1 and skips every number used; `open_pass` is `None` once its `late_reviewed` exists; `rounds_used` is 0, 0, 1, 2 for 0 to 3 results, and ignores other keys. For `leftover`:
 
@@ -325,7 +325,7 @@ Spec: C3, C4, C7, Design §2 (first row), §3, §4, §5, §8.
 | `issue` and `carry` | medium | no / no / vuln | `stop` |
 | `issue` and `carry` | missing or unknown severity | no / no / feature | `stop` |
 
-- [ ] **Step 2: Write the failing flow tests in `test_late_review_lane.py`** (helpers `begin`, `conflict`, `resolving`, `gh`, `own_work` and `target_moves` from `test_sync.py`)
+- [x] **Step 2: Write the failing flow tests in `test_late_review_lane.py`** (helpers `begin`, `conflict`, `resolving`, `gh`, `own_work` and `target_moves` from `test_sync.py`)
 
 ```python
 def test_a_resolved_conflict_is_reviewed_before_the_push(flow_repo, gh, git):
@@ -360,12 +360,12 @@ Rounds and leftovers:
 
 Resume (Design §8), each with counts of sessions, commits and pushes: stopped after the merge commit; during a review session; during a late fix with edits in the tree (resumed before `clean_tree`); after `late_reviewed`, before the push.
 
-- [ ] **Step 3: Run** `PYTEST agentflow/tests/test_late_review.py agentflow/tests/test_late_review_lane.py`. Expected: FAIL.
-- [ ] **Step 4: Move the final check** into `FinalCheckLane` with no change, and run `PYTEST agentflow/tests/test_conformance.py`. Expected: PASS.
-- [ ] **Step 5: Write `late_review.md`** (C7's four points, in the style of `branch_review.md`), the rules and `LateReviewLane`.
-- [ ] **Step 6: Call it from `run_finish`**: before the first `clean_tree`, finish an open pass; after the final check and before `sha = head(...)`, call `late_review`, then `runner_commits_only`. Move the late text of `review_unresolved` into `way_on`, called for a key that ends in `late_review-<n>` or `ci_late_review-<n>`, or in the review id of a pack's own entry.
-- [ ] **Step 7: Run** `PYTEST agentflow/tests/test_late_review.py agentflow/tests/test_late_review_lane.py agentflow/tests/test_sync.py agentflow/tests/test_conformance.py agentflow/tests/test_finding_issue_lane.py`, then check the five line limits with `wc -l`. Expected: PASS, and no listed file is longer than before.
-- [ ] **Step 8: Commit.** `Review what an agent changed in finish before the push`
+- [x] **Step 3: Run** `PYTEST agentflow/tests/test_late_review.py agentflow/tests/test_late_review_lane.py`. Expected: FAIL.
+- [x] **Step 4: Move the final check** into `FinalCheckLane` with no change, and run `PYTEST agentflow/tests/test_conformance.py`. Expected: PASS.
+- [x] **Step 5: Write `late_review.md`** (C7's four points, in the style of `branch_review.md`), the rules and `LateReviewLane`.
+- [x] **Step 6: Call it from `run_finish`**: before the first `clean_tree`, finish an open pass; after the final check and before `sha = head(...)`, call `late_review`, then `runner_commits_only`. Move the late text of `review_unresolved` into `way_on`, called for a key that ends in `late_review-<n>` or `ci_late_review-<n>`, or in the review id of a pack's own entry.
+- [x] **Step 7: Run** `PYTEST agentflow/tests/test_late_review.py agentflow/tests/test_late_review_lane.py agentflow/tests/test_sync.py agentflow/tests/test_conformance.py agentflow/tests/test_finding_issue_lane.py`, then check the five line limits with `wc -l`. Expected: PASS, and no listed file is longer than before.
+- [x] **Step 8: Commit.** `Review what an agent changed in finish before the push`
 
 ### Task 6: The same review before every other push
 

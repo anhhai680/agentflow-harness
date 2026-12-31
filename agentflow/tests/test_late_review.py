@@ -5,7 +5,18 @@ from __future__ import annotations
 
 import pytest
 
-from agentflow.late_review import LateCommit, late_commits, session_since_commit, uncovered
+from agentflow.config import load_config
+from agentflow.late_review import (
+    LateCommit,
+    late_commits,
+    leftover,
+    next_pass,
+    open_pass,
+    rounds_used,
+    session_since_commit,
+    uncovered,
+)
+from conftest import PYTHON_CONFIG
 
 A, B = "a" * 40, "b" * 40
 
@@ -199,3 +210,57 @@ def test_unreadable_conflicts_are_left_out(conflicts, kept):
 ])
 def test_session_since_commit(events, found):
     assert session_since_commit(events, FINISH) is found
+
+
+# --------------------------------------------------------------------------- passes, rounds and leftovers
+
+REVIEW = "late_review"
+PASS1, PASS2 = f"{FINISH}/late_review-1", f"{FINISH}/late_review-2"
+
+
+def test_the_first_pass_is_number_one():
+    assert next_pass([], FINISH, REVIEW) == PASS1 and open_pass([], FINISH, REVIEW) is None
+
+
+def test_a_new_pass_skips_every_number_used():
+    events = [ev(1, "agent_started", step=PASS1), ev(2, "gate_result", key=f"{PASS2}/left"),
+              ev(3, "review_result", key="ship/ci/late_review-3"), ev(4, "review_result", key=f"{FINISH}/other-3")]
+    assert next_pass(events, FINISH, REVIEW) == f"{FINISH}/late_review-3"
+
+
+def test_a_pass_is_open_until_it_is_recorded_as_reviewed():
+    events = [ev(1, "step_started", key=PASS1)]
+    assert open_pass(events, FINISH, REVIEW) == PASS1
+    events.append(ev(2, "late_reviewed", key=PASS1, step=FINISH, commits=[A], outcome="clean"))
+    assert open_pass(events, FINISH, REVIEW) is None
+    assert open_pass([*events, ev(3, "review_result", key=PASS2)], FINISH, REVIEW) == PASS2
+
+
+@pytest.mark.parametrize("results, used", [(0, 0), (1, 0), (2, 1), (3, 2)])
+def test_the_rounds_used(results, used):
+    events = [ev(n, "review_result", key=PASS1) for n in range(results)]
+    assert rounds_used([*events, ev(9, "review_result", key=PASS2)], PASS1) == used
+
+
+def found(*severities):
+    return [{"severity": s} if s else {"text": "no severity"} for s in severities]
+
+
+@pytest.mark.parametrize("mode, severities, security, sync_prs, lane, result", [
+    ("issue", ("medium", "high"), False, False, "feature", "filed"),
+    ("issue", ("medium", "critical"), False, False, "feature", "stop"),
+    ("carry", ("medium",), False, False, "bug", "carried"),
+    ("carry", ("high",), False, False, "bug", "stop"),
+    ("human", ("medium",), False, False, "feature", "stop"),
+    *[(mode, *rest) for mode in ("issue", "carry") for rest in (
+        (("medium",), True, False, "feature", "stop"),
+        (("medium",), False, True, "feature", "stop"),
+        (("medium",), False, False, "vuln", "stop"),
+        ((None,), False, False, "feature", "stop"),
+        (("urgent",), False, False, "feature", "stop"),
+    )],
+])
+def test_what_happens_to_the_findings_left(mode, severities, security, sync_prs, lane, result):
+    cfg = load_config(PYTHON_CONFIG)
+    cfg.autonomy["residual_findings"] = mode
+    assert leftover(cfg, lane, security=security, sync_prs=sync_prs, blocking=found(*severities)) == result
