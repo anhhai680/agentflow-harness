@@ -30,6 +30,13 @@ PYTHON_SKILLS = PYTHON_PACK / ".claude" / "skills"
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+
+def added_issues(repo: Path) -> list:
+    """`pack_baseline.added_issues`, for `test_config.py`: it is over the size limit, so its import may not add a line."""
+    import pack_baseline  # here: it imports `agentflow`, which needs the path set above
+
+    return pack_baseline.added_issues(repo)
+
 # Isolation that holds before any fixture: a test file run without this directory's autouse fixtures (a copy in a
 # scratch folder that imports a helper from here, or `--noconftest`) still never reaches the developer's own user
 # file, state dir or Claude settings. The autouse fixtures below give each test its own dirs on top of these. A dir

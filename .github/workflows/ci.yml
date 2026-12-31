@@ -53,7 +53,11 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     steps:
+      # The full history: the tests of this repository's pack compare it with the base commit's
+      # (agentflow/tests/pack_baseline.py).
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v6
       - uses: actions/setup-python@v5
         with:
