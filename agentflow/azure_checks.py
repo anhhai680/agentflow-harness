@@ -8,6 +8,7 @@ accepts any input and never raises.
   `forge.Check`, bucketed by the rule of decision D3/D4.
 - `build_link`, `build_of`: a build's web link, made by the engine from the origin and an integer id, and read back.
 - `source_commit`: the sha a build's `parameters` prove it ran for.
+- `all_proven`: whether a conflicting pull request's builds are all there for its head.
 - `requeue_verdict`, `to_queue`: what to do with a refused requeue, and which build policies to requeue now.
 - `merge_state`, `allowed_methods`, `merge_message`: the merge state the policies give, the merge methods a repository
   allows, and the completion commit message.
@@ -20,7 +21,7 @@ import functools
 import json
 import re
 import urllib.parse
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from typing import Literal
 
 from agentflow import forge
@@ -270,6 +271,19 @@ def to_queue(policies: Sequence[forge.Policy], queued: Sequence[str], sha: str) 
         if times == 0 or (one.expired and times < QUEUE_MAX):
             due[one.evaluation] = one
     return [due[evaluation] for evaluation in sorted(due)]
+
+
+@_never_raises(lambda: False)
+def all_proven(policies: Iterable[forge.Policy], proven: Collection[int]) -> bool:
+    """Whether every build policy that applies has a current build in `proven`, the ids of the builds proven for the
+    pull request's head (True with no such policy). A conflicting pull request gets no new build, so one that is
+    missing, expired or for another commit would never come."""
+    proven_ids = set(proven)
+    return all(
+        not one.expired and one.build in proven_ids
+        for one in policies
+        if one.kind == "build" and one.state != "skipping"
+    )
 
 
 @_never_raises(lambda: "UNKNOWN")

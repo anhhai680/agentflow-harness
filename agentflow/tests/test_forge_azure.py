@@ -554,14 +554,6 @@ def test_checks_none_with_only_reviewer_and_unposted_status_policies(azure):
     assert azure.forge().checks(azure.root, URL) is None
 
 
-def test_checks_none_on_conflicts(azure):
-    azure.add_pr(mergeStatus="conflicts")
-    azure.state.add_policy("ci")
-    azure.state.post_status(7, "ext", "scan", "succeeded")
-    assert azure.forge().checks(azure.root, URL) is None
-    assert EVALUATIONS not in azure.paths("GET") and STATUSES not in azure.paths("GET")
-
-
 def test_checks_maps_builds_and_statuses(azure):
     azure.add_pr()
     azure.state.add_policy("ci", results=("failed",))

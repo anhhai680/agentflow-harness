@@ -257,7 +257,7 @@ Expected: PASS.
 
 **Failure modes, each with a test below:** an old green build that counts for a newer head, malformed or oversized `parameters`, a build that can't be read.
 
-- [ ] **Step 1: Write the failing tests in `test_azure_conflict_checks.py`**
+- [x] **Step 1: Write the failing tests in `test_azure_conflict_checks.py`**
 
 ```python
 def test_started_builds_are_returned_during_a_conflict
@@ -277,21 +277,21 @@ def test_no_running_build_is_read_without_a_conflict  # azure.paths("GET") holds
 
 Put the table cases of `all_proven` here as well: no build policy is True; a `skipping` one is ignored; `build` None, `expired`, and an id outside `proven` are False.
 
-- [ ] **Step 2: Run them**
+- [x] **Step 2: Run them**
 
 Run: `PYTEST test_azure_conflict_checks.py`
 Expected: FAIL, no `all_proven`, and `checks` returns None for the started build.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 In `checks`, keep the one PR read. When it says `CONFLICTING`: return None without a head commit, call `_policies(..., head=<that head>, running=True)`, and return None unless `all_proven`. Otherwise go on as today. The path without a conflict sends the same requests as before.
 
-- [ ] **Step 4: Run them, with the files that read the same code**
+- [x] **Step 4: Run them, with the files that read the same code**
 
 Run: `PYTEST test_azure_conflict_checks.py test_forge_azure.py test_azure_checks.py test_azure_lane.py`
 Expected: PASS. `wc -l agentflow/forge_azure.py` is at most 1,000.
 
-- [ ] **Step 5: Leave it for the runner** (interactive: `Read Azure builds proven for the head while a PR conflicts`)
+- [x] **Step 5: Leave it for the runner** (interactive: `Read Azure builds proven for the head while a PR conflicts`)
 
 ---
 
