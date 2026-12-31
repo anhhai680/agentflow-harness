@@ -192,8 +192,8 @@ class BugEvalLane:
                               "Approve to resume the step.")
         touched = self._forbidden_changes(before)
         if touched:
-            return self._fail(sr, [Violation("forbidden_path", f"{path} (changed by the test command `{command}`)")
-                                   for path in touched])
+            why = f"(changed by the test command `{command}`)"
+            return self._fail(sr, [Violation("forbidden_path", f"{path} {why}", (path,)) for path in touched])
         ok = not ran.timed_out and (ran.exit_code != 0 if expect == RED else ran.exit_code == 0)
         self.run.emit("expectation_checked", key=sr.key, expect=expect, command=command, exit_code=ran.exit_code,
                       ok=ok, log=str(ran.log_path), tree=before)
@@ -245,8 +245,9 @@ class BugEvalLane:
 
         def guard(before: str) -> list[str]:
             changed = self._forbidden_changes(before)
-            found.extend(Violation("forbidden_path", f"{path} (changed by the probe gate `{name}`)") for path in changed)
-            found.extend(Violation("forbidden_path", f"{path} (uncommitted in the tree the probe ran on)")
+            found.extend(Violation("forbidden_path", f"{path} (changed by the probe gate `{name}`)", (path,))
+                         for path in changed)
+            found.extend(Violation("forbidden_path", f"{path} (uncommitted in the tree the probe ran on)", (path,))
                          for path in self._uncommitted_forbidden(before) if path not in changed)
             return [v.detail for v in found]
 

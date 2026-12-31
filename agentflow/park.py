@@ -13,6 +13,19 @@ from collections.abc import Collection, Mapping, Sequence
 from agentflow.sources import PlanTask, task_files
 
 
+def named_paths(violation: Mapping) -> list[str]:
+    """The paths a `forbidden_path` violation carries; without them its `detail`, which a guard sets to the path."""
+    paths = violation.get("paths")
+    return [str(p) for p in paths] if paths else [str(violation.get("detail"))]
+
+
+def tripped_paths(events: Sequence[Mapping], key: str) -> list[str]:
+    """The paths the `forbidden_path` violations of the last guard trip on `key` name (a guard park sets them aside)."""
+    tripped = [e for e in events if e["type"] == "guard_tripped" and e.get("key") == key]
+    violations = (tripped[-1].get("violations") or []) if tripped else []
+    return [p for v in violations if isinstance(v, dict) and v.get("kind") == "forbidden_path" for p in named_paths(v)]
+
+
 def waits_on(task: PlanTask, held: Collection[int], by_n: Mapping[int, PlanTask]) -> bool:
     """Whether `task` depends on a held task or names a file a held task names."""
     if any(dep in held for dep in task.depends_on):
