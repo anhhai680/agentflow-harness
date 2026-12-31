@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import test_ci
-from late_review_kit import CI_LATE, verdict
+from late_review_kit import CI_LATE, spent_rounds, verdict
 from late_review_kit import finding as review_finding
 from test_feature_lane import SMALL, begin_finish, gh_calls
 from test_late_review_push import ship_late
@@ -211,7 +211,8 @@ def ci_with_a_finding(flow_repo, log: Path, monkeypatch):
     checks = log.with_name("checks.json")
     monkeypatch.setenv("FAKE_GH_CHECKS", str(checks))
     test_ci.Gh(log, checks).play(test_ci.FAIL, test_ci.PASS)
-    patch = {**test_ci.PIPE, "autonomy": {"finding_rounds": 0, "residual_findings": "issue"}}
+    spent_rounds(monkeypatch)  # no fix round: the finding is left over
+    patch ={**test_ci.PIPE, "autonomy": {"finding_rounds": 0, "residual_findings": "issue"}}
     return ship_late(flow_repo, patch, acts={test_ci.FIX: [test_ci.change()], CI_LATE: [verdict(review_finding("medium"))]})
 
 
