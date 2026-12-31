@@ -14,6 +14,7 @@ import pytest
 from azure_fixture import setup
 from conftest import run_git
 from fake_ado import FakeAdo
+from late_review_kit import late_entries
 from test_azure_boards_run import boards_ship
 from test_azure_ci_run import FAILED_TASK, FIX, FIXED, QUICK, kinds, patches, pushed, seq
 from test_azure_repos_run import PULL, assert_no_leaks, head_of, only_pr, to_ship
@@ -39,8 +40,9 @@ def merging(timeout_min: float = 1) -> dict:
 
 
 def prepare(flow_repo, ado, monkeypatch, *, timeout_min: float = 1, results=("succeeded",), rebuilds: bool = True):
-    """An Azure Repos repository whose `feature` lane merges, with one build policy; returns its `ReposState`."""
-    setup(flow_repo, monkeypatch, ado, patch=merging(timeout_min))
+    """An Azure Repos repository whose `feature` lane merges, with one build policy; returns its `ReposState`. The late
+    review is on, as in the default phases: a CI fix no review saw is never auto-merged."""
+    setup(flow_repo, monkeypatch, ado, patch=merging(timeout_min), edit=late_entries)
     state = ado.repos(head=head_of(flow_repo))
     state.publish_rebuilds = rebuilds  # publishing starts the build again, as Azure does
     state.add_policy("ci", results=results)
@@ -124,6 +126,8 @@ def test_rejected_reevaluation_fix_round_then_merge(flow_repo, ado, monkeypatch)
     assert waiting["reason"] == "failing" and waiting["sha"] != ""
     [fix] = kinds(run, "ci_round")
     assert fix["action"] == "fix" and fix["sha"] != waiting["sha"]
+    [reviewed] = kinds(run, "late_reviewed")
+    assert reviewed["outcome"] == "clean" and reviewed["seq"] < fix["seq"]
     [merged] = kinds(run, "pr_merged")
     assert merged["sha"] == fix["sha"]
     assert seq(run, "pr_marked_ready") < waiting["seq"] < fix["seq"] < merged["seq"]
