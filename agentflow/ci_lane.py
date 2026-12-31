@@ -84,6 +84,7 @@ from agentflow.gitops import (GitError, base_contained, changed_since, delete_re
                               merge_base, only_target_merged_since, push, remote_branch_sha)
 from agentflow.guards import changed_paths, snapshot
 from agentflow.hitl import EVENT_EXTRA_MAX, notify_run, raise_hitl
+from agentflow.pushes import pushed_sha
 from agentflow.sync_lane import DEFAULT_ROUNDS, MERGEABLE_TRIES
 from agentflow.vuln import REVIEW_STOPS, code_change_paths, review_dependencies
 from agentflow.vuln_policy import merge_code_paths
@@ -218,15 +219,11 @@ class CILane(CIEarlyLane, CIGitLabLane):
                    for e in events)
 
     def _pushed_sha(self) -> str:
-        """The sha the runner pushed last to the pull request: of the `pr_updated`, `pr_opened`, `ci_round` and
-        `base_synced` events (the merge `confirm_mergeable` pushes when GitHub calls the PR conflicting),
-        `auto_merge_synced` events (the merge the auto-merge pushes before it merges) and `pr_synced` events (the
-        merge a `pr_sync` run pushes) that carry one, the latest by seq; "" when none does. `finish`'s own merge comes before its `pr_updated`, so it never
-        shadows it. A merge committed but never pushed names a sha GitHub does not show: that is stale, never a pass."""
-        shas = [str(e["sha"]) for e in self.run.events.read()
-                if e["type"] in ("pr_updated", "pr_opened", "ci_round", "base_synced", "auto_merge_synced",
-                                 "pr_synced", "head_adopted")
-                and e.get("sha")]
+        """The sha the runner pushed last to the pull request: of the events `pushes.pushed_sha` takes as proof, the
+        latest by seq; "" when there is none. A sync's push is its `sync_pushed`; a `base_synced` counts only in a log
+        older than `agent_edited`, where a merge committed but never pushed names a sha GitHub does not show: that is
+        stale, never a pass."""
+        shas = [sha for e in self.run.events.read() if (sha := pushed_sha(e))]
         return shas[-1] if shas else ""
 
     def _stale_head(self, url: str) -> str:

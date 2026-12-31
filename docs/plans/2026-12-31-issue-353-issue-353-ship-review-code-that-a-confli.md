@@ -70,7 +70,7 @@ Spec: C2, C6.
 
 **Failure modes, each with a test:** an event with a missing, empty or non-string `sha`; an event from an older log; a push that failed and must not be recorded as one.
 
-- [ ] **Step 1: Write the failing tests in `test_pushes.py`**
+- [x] **Step 1: Write the failing tests in `test_pushes.py`**
 
 ```python
 PROOF = ("pr_updated", "pr_opened", "ci_round", "auto_merge_synced", "pr_synced", "head_adopted", "sync_pushed")
@@ -97,11 +97,11 @@ def test_a_commit_or_an_unknown_event_proves_nothing():
 Add two flow tests, with the `gh`, `conflict` and `resolving` helpers of `test_sync.py`:
 `test_sync_and_push_records_the_push` (GitHub answers `CONFLICTING` once, then `MERGEABLE`; exactly one `sync_pushed` with `key == "ship/finish"`, whose `sha` is origin's branch head) and `test_a_failed_push_records_no_sync_pushed` (monkeypatch `sync_lane.push` to raise `GitError`; the run waits as `blocked` and has no `sync_pushed`).
 
-- [ ] **Step 2: Run them.** `PYTEST agentflow/tests/test_pushes.py`. Expected: FAIL, no module `agentflow.pushes`.
-- [ ] **Step 3: Implement `pushed_sha`** and use it in the four readers. Each reader keeps leaving out what it leaves out today: `ci_early.open_round` still ignores `ci_round`; `pr_sync._RUN_PUSHES` still ignores `pr_synced`; `pr_sync._RECORD_PUSHES` counts `pr_synced`, `ci_round` and now `sync_pushed`; `reverts_run` keeps its 40-hex check. Write each exclusion at its call site with a short comment.
-- [ ] **Step 4: Emit `sync_pushed`** in `sync_and_push`, add the two table rows on existing lines of `state.py`, and list both events in `activity.py` (`sync_pushed` under `commits`, `late_reviewed` under `gates`).
-- [ ] **Step 5: Run** `PYTEST agentflow/tests/test_pushes.py agentflow/tests/test_ci_early.py agentflow/tests/test_reverts_run.py agentflow/tests/test_pr_sync.py agentflow/tests/test_ci.py agentflow/tests/test_sync.py`. Expected: PASS.
-- [ ] **Step 6: Commit.** `Read pushes from one place and record a sync's push`
+- [x] **Step 2: Run them.** `PYTEST agentflow/tests/test_pushes.py`. Expected: FAIL, no module `agentflow.pushes`.
+- [x] **Step 3: Implement `pushed_sha`** and use it in the four readers. Each reader keeps leaving out what it leaves out today: `ci_early.open_round` still ignores `ci_round`; `pr_sync._RUN_PUSHES` still ignores `pr_synced`; `pr_sync._RECORD_PUSHES` counts `pr_synced`, `ci_round` and now `sync_pushed`; `reverts_run` keeps its 40-hex check. Write each exclusion at its call site with a short comment.
+- [x] **Step 4: Emit `sync_pushed`** in `sync_and_push`, add the two table rows on existing lines of `state.py`, and list both events in `activity.py` (`sync_pushed` under `commits`, `late_reviewed` under `gates`).
+- [x] **Step 5: Run** `PYTEST agentflow/tests/test_pushes.py agentflow/tests/test_ci_early.py agentflow/tests/test_reverts_run.py agentflow/tests/test_pr_sync.py agentflow/tests/test_ci.py agentflow/tests/test_sync.py`. Expected: PASS.
+- [x] **Step 6: Commit.** `Read pushes from one place and record a sync's push`
 
 ### Task 2: The audit's rule for a late change
 

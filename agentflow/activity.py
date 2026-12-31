@@ -35,12 +35,12 @@ _BY_KIND = {
     "gates": (
         "gate_result", "gate_cache_hit", "gates_reused", "gates_prerun", "gates_deferred", "fix_attempt",
         "preflight_checked", "conformance_checked", "expectation_checked", "pin_checked", "review_result",
-        "review_skipped", "step_findings",
+        "review_skipped", "step_findings", "late_reviewed",
     ),
     "commits": (
         "step_committed", "task_committed", "module_added", "pr_opened", "pr_updated", "pr_marked_ready",
         "early_pr_failed", "ci_watching", "ci_early_blocked", "ci_handed", "ci_round", "base_synced", "sync_started", "lessons_committed",
-        "checks_committed", "backlog_updated", "backlog_skipped",
+        "checks_committed", "backlog_updated", "backlog_skipped", "sync_pushed",
     ),
     "stops": (
         "hitl_raised", "step_parked", "run_held", "run_hold_ended", "guard_tripped", "watchdog_fired", "runner_error",

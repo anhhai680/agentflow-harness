@@ -10,12 +10,11 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
 from agentflow.forge import Check
+from agentflow.pushes import pushed_sha
 
 MAX_SESSIONS = 3  # fix sessions in one round
 GOOD = ("pass", "skipping")
 PENDING = ("pending",)
-# The events whose `sha` is one the runner pushed to the pull request, or adopted as pushed
-PUSHED = ("pr_updated", "pr_opened", "ci_round", "base_synced", "auto_merge_synced", "pr_synced", "head_adopted")
 
 
 def failed_checks(checks: list[Check]) -> list[Check]:
@@ -47,7 +46,8 @@ def open_round(events: Sequence[Mapping], key: str) -> Round | None:
     start = 0
     for index, event in enumerate(events):
         kind, own = event.get("type"), event.get("key") == key
-        pushed = kind in PUSHED and kind != "ci_round" and event.get("sha")
+        # `ci_round` is left out here: a round ends only with its own step's, below
+        pushed = kind != "ci_round" and pushed_sha(event)
         if pushed or (own and kind in ("ci_round", "hitl_approved")):
             start = index + 1
     mine = [e for e in events[start:] if e.get("type") == "ci_handed" and e.get("key") == key]

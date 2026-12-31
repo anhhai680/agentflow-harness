@@ -462,6 +462,7 @@ class SyncLane:
                 return "moved", ""
             raise_hitl(self.cfg, self.run, "blocked", key, f"Could not push {branch} after syncing it: {exc}")
             return "stopped", ""
+        self.run.emit("sync_pushed", key=key, sha=sha)  # the merge commit alone proves no push (`pushes`)
         return "done", sha
 
     def _mergeable(self, url: str) -> str:
