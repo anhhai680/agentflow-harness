@@ -344,6 +344,14 @@ def _fit(pinned: Config, found: Config) -> tuple[Config, list[str]]:
         else:  # the trailer stays in `reject_trailers`, so it stays refused
             guard.constraint_trailer = ""
             del block["constraint_override"]
+
+    probe = fitted.vuln.probe
+    if probe and probe not in found.gates:
+        # "" is a probe that cannot run, never a clean scan; the Backlog cannot sync alerts without one
+        kept = found.vuln.probe if found.vuln.probe in found.gates else ""
+        fitted.vuln = replace(fitted.vuln, probe=kept, sync=fitted.vuln.sync and bool(kept))
+        fitted.raw["vuln"].update(probe=kept, sync=fitted.vuln.sync)
+        changed.append(f"vuln.probe: gate {probe!r} -> {kept!r}")
     return fitted, changed
 
 

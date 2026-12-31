@@ -183,6 +183,32 @@ def test_what_only_the_newer_pack_has_is_left_out(flow_repo, what):
     assert flow_repo.events(run, "config_reload_skipped")
 
 
+@pytest.mark.parametrize(("had", "sync"), [("", False), ("", True), ("ok", True)])
+def test_a_probe_gate_only_the_newer_pack_has_is_left_out_until_the_merge(flow_repo, git, had, sync):
+    patch = {"vuln": {"probe": had}} if had else {}
+    pack_file, text = committed(flow_repo, patch)
+    run = begin(flow_repo)
+    data = yaml.safe_load(text)
+    data["gates"]["extra"] = {"run": "echo extra"}
+    data["lanes"] = [*data["lanes"], "vuln"]
+    data["vuln"] = {"probe": "extra", "sync": sync}
+    newer = yaml.safe_dump(data, sort_keys=False)
+    pack_file.write_text(newer, encoding="utf-8")
+
+    cfg = resumed(run, pack_file).cfg
+
+    # no probe means the run can't pass the vuln floor; the Backlog can't sync alerts without one
+    kept = (had, sync and bool(had))
+    assert (cfg.vuln.probe, cfg.vuln.sync) == kept
+    assert (cfg.raw["vuln"]["probe"], cfg.raw["vuln"]["sync"]) == kept
+    (skipped,) = flow_repo.events(run, "config_reload_skipped")
+    assert "vuln.probe" in skipped["changed"]
+
+    merged(flow_repo, git, run, newer)
+    assert config_trust.take_gates(run, cfg)
+    assert (cfg.vuln.probe, cfg.vuln.sync) == ("extra", sync)
+
+
 @pytest.mark.parametrize("session", ["review", "fix", "sync"])
 def test_a_session_is_never_left_without_its_gates(flow_repo, session):
     pack_file, text = committed(flow_repo)
