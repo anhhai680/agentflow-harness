@@ -593,6 +593,11 @@ def _model_for(cfg: Config, phase: Phase, step: Step, role: str | None, override
     return resolve_model(cfg, phase, step, role or "build", overrides)[0]
 
 
+def review_label(step: Step) -> str:
+    """What `explain` and the plan view call a step's `review:`: under `finish` and `ci` it is the late review."""
+    return "late review" if step.type in ("finish", "ci") else "per-task review"
+
+
 def _explain_steps(
     cfg: Config, phase: Phase, steps: list[Step], prefix: str, ctx: Ctx, overrides: dict[str, str],
     profile: str | None = None,
@@ -612,7 +617,7 @@ def _explain_steps(
             continue
         if step.review is not None:
             review_model = _model_for(cfg, phase, step.review, step.review.role or "review", overrides)
-            lines.append(ExplainLine(phase.name, f"{key}/review", verdict, "per-task review", review_model))
+            lines.append(ExplainLine(phase.name, f"{key}/review", verdict, review_label(step), review_model))
         if step.steps:
             lines.extend(_explain_steps(cfg, phase, step.steps, key, ctx, overrides))
         if step.foreach == "plan_task":

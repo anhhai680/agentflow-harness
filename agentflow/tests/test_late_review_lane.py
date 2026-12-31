@@ -11,10 +11,12 @@ from pathlib import Path
 import pytest
 
 from agentflow import feature_lane, late_change, late_review_lane
+from agentflow.conditions import explain, make_ctx
 from agentflow.gitops import GitError
 from agentflow.hitl import approve
 from agentflow.late_change import Change
-from late_review_kit import LATE, begin_late, finding, verdict
+from agentflow.views import workflow_view
+from late_review_kit import LATE, begin_late, finding, late_entries, verdict
 from test_sync import (
     BASE,
     SECURITY_PATH,
@@ -153,6 +155,30 @@ def test_no_entry_no_review(flow_repo, gh, git):
     flow_repo.script({SYNC1: [resolving("README.md", "both\n")]})
     assert go(flow_repo, run) == "done"
     assert steps(flow_repo) == [SYNC1] and not flow_repo.events(run, "late_reviewed")
+
+
+def test_the_session_uses_the_review_model(flow_repo, gh, git):
+    def edit(data: dict) -> None:  # the entry names no model; the phase's own is dropped, as for the fixers in `ship`
+        data["phases"]["ship"]["model"] = "opus"
+        data["agents"]["claude"]["models"]["review"] = "haiku"
+
+    run = resolved(flow_repo, git, edit=edit, **{LATE: [verdict()]})
+    assert go(flow_repo, run) == "done", run.state["waiting"]
+    (argv,) = [c["argv"] for c in flow_repo.calls() if c["step"] == LATE]
+    assert argv[argv.index("--model") + 1] == "haiku"
+
+
+def test_explain_and_the_plan_view_say_late_review(flow_repo):
+    flow_repo.configure(autopilot=True, edit=late_entries)  # autopilot keeps the `ci` step
+    cfg = flow_repo.cfg
+    lines = explain(cfg, "feature", make_ctx(cfg, flow_repo.root, "feature", {"module": "demo"}))
+    said = {line.key: line.reason for line in lines}
+    assert (said["ship/finish/review"], said["ship/ci/review"], said["build/build/review"]) == (
+        "late review", "late review", "per-task review")
+    shown = {(phase["name"], step["id"]): step["review"]["id"]
+             for phase in workflow_view(cfg)["phases"] for step in phase["steps"] if step["review"]}
+    assert (shown["ship", "finish"], shown["ship", "ci"], shown["build", "build"]) == (
+        "late review", "late review", "per-task review")
 
 
 # --------------------------------------------------------------------------- what the reviewer gets

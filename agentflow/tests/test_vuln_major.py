@@ -163,7 +163,8 @@ def test_explain_vuln_lists_the_major_steps_as_skipped(sparse_repo):
     running = [k for k, line in lines.items() if line.key != line.phase and not k.endswith("_approved")
                and line.verdict == "run"]
     assert running == ["define/triage", "build/setup", "build/advisory_red", "build/patch", "verify/setup",
-                       "verify/verify", "review/vuln_review", "ship/finish", "ship/ci"]
+                       "verify/verify", "review/vuln_review", "ship/finish", "ship/finish/review", "ship/ci",
+                       "ship/ci/review"]
 
 
 def test_validate_is_clean_with_the_major_steps(tmp_cfg):

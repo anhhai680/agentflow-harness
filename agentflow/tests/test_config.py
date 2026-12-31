@@ -909,7 +909,7 @@ STEP_SKILLS = {  # each default step, by its id path, and the `skills.map` key i
     "build/vuln_build/small_plan": "build_small", "plan/vuln_plan": "plan", "plan/vuln_plan_reconcile": "plan",
     "plan/vuln_plan_review": "doubt", "review/vuln_branch_review": "review", "verify/verify": "verify", "review/plan_fixes": "review_feedback", "review/fix_findings": "review_feedback",
     "review/branch_review": "review", "review/vuln_review": "review", "ship/finish/sync": "debug", "ship/ci/fix": "debug",
-    "record_step": "design_doc", "resolve_step": "debug",
+    "ship/finish/late_review": "review", "ship/ci/ci_late_review": "review", "record_step": "design_doc", "resolve_step": "debug",
 }
 _WHOLE = (("record_step",), ("resolve_step",))
 

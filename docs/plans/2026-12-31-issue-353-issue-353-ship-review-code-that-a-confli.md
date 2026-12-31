@@ -456,7 +456,7 @@ Spec: C1, Design §10.
 
 **Failure modes, each with a test:** two entries with the same id are still refused by `validate`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 - `test_the_defaults_carry_the_two_entries`: a pack with no `phases:` has `late_review` under `finish` and `ci_late_review` under `ci`, both `role == "review"` and `prompt == "late_review.md"`, and validates with no warning.
 - `test_a_pack_without_the_entries_gets_no_warning`: the fixture pack.
@@ -464,10 +464,10 @@ Spec: C1, Design §10.
 - `test_explain_and_the_plan_view_say_late_review`: under `finish` and `ci` both say `late review`; the build step still says `per-task review`.
 - `test_the_session_uses_the_review_model`: with a phase `model` set and none on the entry, the late review runs on `agents.<agent>.models.review`.
 
-- [ ] **Step 2: Run** `PYTEST agentflow/tests/test_config_validate.py agentflow/tests/test_late_review_lane.py`. Expected: FAIL.
-- [ ] **Step 3: Implement.** `views.py` changes on the existing line.
-- [ ] **Step 4: Run** the command of Step 2, then `PYTEST agentflow/tests/test_workflow.py agentflow/tests/test_explain_golden.py agentflow/tests/test_plug_and_play.py`. Expected: PASS, with the golden files unchanged (`git status --short agentflow/tests/fixtures` prints nothing).
-- [ ] **Step 5: Commit.** `Turn the late review on in the default phases`
+- [x] **Step 2: Run** `PYTEST agentflow/tests/test_config_validate.py agentflow/tests/test_late_review_lane.py`. Expected: FAIL.
+- [x] **Step 3: Implement.** `views.py` changes on the existing line.
+- [x] **Step 4: Run** the command of Step 2, then `PYTEST agentflow/tests/test_workflow.py agentflow/tests/test_explain_golden.py agentflow/tests/test_plug_and_play.py`. Expected: PASS, with the golden files unchanged (`git status --short agentflow/tests/fixtures` prints nothing).
+- [x] **Step 5: Commit.** `Turn the late review on in the default phases`
 
 ### Task 9: Documents and the changelog file
 

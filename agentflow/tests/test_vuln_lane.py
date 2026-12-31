@@ -37,7 +37,7 @@ def test_explain_vuln_on_engine_defaults(sparse_repo):
     steps = [line.key for line in lines if line.key != line.phase and not line.key.endswith("_approved")
              and line.verdict == "run"]
     assert steps == ["define/triage", "build/setup", "build/advisory_red", "build/patch", "verify/setup",
-                     "verify/verify", "review/vuln_review", "ship/finish", "ship/ci"]
+                     "verify/verify", "review/vuln_review", "ship/finish", "ship/finish/review", "ship/ci", "ship/ci/review"]
     shown = {line.key for line in lines}  # a step of another lane is not listed at all
     assert not shown & {"review/branch_review", "define/debug", "build/regression_test", "build/fix"}
 

@@ -238,3 +238,36 @@ def test_an_inherited_lane_the_engine_does_not_name_is_an_error(tmp_path, monkey
 def test_a_step_outside_the_phases_is_still_checked(tmp_path):
     path = sparse(tmp_path, lanes=["feature", "bug"], record_step=record_step())
     assert lane_errors(path) == ["record_step.lanes"]
+
+
+# --------------------------------------------------------------------------- the late review's entries in `ship`
+
+
+def test_the_defaults_carry_the_two_entries(tmp_path):
+    run_git(tmp_path, "init", "-q", "-b", "main")
+    (tmp_path / ".claude").mkdir()  # the bug lane's test command needs an allow rule, or that warns instead
+    (tmp_path / ".claude" / "settings.json").write_text('{"permissions": {"allow": ["Bash(uv *)"]}}', encoding="utf-8")
+    cfg = load_config(sparse(tmp_path))  # no `phases:` of its own
+    steps = {step.type: step for step in cfg.phases["ship"].steps}
+    for kind, step_id in (("finish", "late_review"), ("ci", "ci_late_review")):
+        review = steps[kind].review
+        assert (review.id, review.role, review.prompt) == (step_id, "review", "late_review.md")
+    assert [issue for issue in validate(cfg, tmp_path) if issue.level == "warning"] == []
+
+
+def test_a_pack_without_the_entries_gets_no_warning(pack_repo_python):
+    cfg = load_config(pack_repo_python / ".agentflow" / "config.yaml")  # its own `phases:`, no `review:` under `ship`
+    steps = {step.id: step for step in cfg.phases["ship"].steps}
+    assert (steps["finish"].review, steps["ci"].review) == (None, None)
+    assert [issue for issue in validate(cfg, pack_repo_python) if issue.level == "warning"] == []
+
+
+def test_the_same_id_twice_is_refused(tmp_cfg):
+    def both(data: dict) -> None:
+        for step in data["phases"]["ship"]["steps"]:
+            step["review"] = {"id": "late_review", "skill": "requesting-code-review", "role": "review",
+                              "prompt": "late_review.md"}
+
+    path = tmp_cfg(both)
+    errors = [issue.message for issue in validate(load_config(path), path.parent.parent) if issue.level == "error"]
+    assert "duplicate step id 'late_review'" in errors
