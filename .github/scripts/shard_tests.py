@@ -23,7 +23,16 @@ TEST_DEF = re.compile(r"^[ \t]*(?:async[ \t]+)?def test", re.MULTILINE)
 # Test files (by name) whose time is far from what their number of tests suggests, with the weight to use instead:
 # the file's seconds divided by the average seconds per test, from the `test-times-*` reports of a CI run. Update it
 # when the slowest shard takes more than 1.5 times as long as the fastest.
-SLOW: dict[str, int] = {}
+SLOW: dict[str, int] = {  # measured on 2026-12-31 (PR #350)
+    "test_config.py": 908,
+    "test_dashboard_js.py": 22,
+    "test_doctor_gitlab.py": 255,
+    "test_feature_lane.py": 329,
+    "test_gitlab_ci_run.py": 757,
+    "test_gitlab_merge_run.py": 300,
+    "test_gitlab_run.py": 206,
+    "test_graph_workspace.py": 280,
+}
 
 
 def suite_files(root: Path) -> list[str]:
