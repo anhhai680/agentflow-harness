@@ -145,7 +145,7 @@ def test_shell_command_uses_git_for_windows_sh(tmp_path):
 def test_doctor_reports_the_real_windows_guarantees():
     got = platform_report.rows()
     assert platform_run.ON_WINDOWS and len(got) == 10
-    assert got[0][:3] == ("platform", "warn", "Windows support: experimental")
+    assert got[0] == ("platform", "ok", "native Windows is supported", "")
     name, status, detail, _ = got[-1]
     assert (name, status) == ("gate shell", "ok")
     assert Path(detail.removeprefix("full: ").removesuffix(" runs gate and condition commands")).is_file()

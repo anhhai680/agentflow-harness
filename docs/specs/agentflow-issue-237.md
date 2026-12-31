@@ -385,7 +385,7 @@ ARCHITECTURES.md, CHANGELOG.md, pyproject.toml, agentflow/pack.py, docs/specs/ag
   `security-and-hardening` and the `security-auditor` agent (`safeio.py`, `agents.py` and `guards.py` behave
   differently on Windows). Run lint and the touched tests. Bump the version and add the changelog line.
 - **Ask first:** any POSIX behaviour change; adding a C1 name; adding a config key (D3); changing what a run refuses
-  (D1); weakening a refusal on Windows; marking Windows as more than experimental (D8).
+  (D1); weakening a refusal on Windows; marking Windows as more than experimental (D8, superseded: see Decisions).
 - **Never:** change `platform_posix.py` or the golden `explain` files; add a third-party import (`pywin32`,
   `portalocker`, `psutil`); read a process's command line through WMI/CIM or its PEB (D16); use `os.kill(pid, 0)`
   on Windows; degrade a guarantee silently; add a `noqa`, `type: ignore` or `pragma: no cover`; grow a file that is
@@ -436,7 +436,8 @@ ARCHITECTURES.md, CHANGELOG.md, pyproject.toml, agentflow/pack.py, docs/specs/ag
 
 ## Decisions
 
-D1–D17 are in `docs/specs/agentflow-issue-208.md#Decisions` and hold here unchanged.
+D1–D17 are in `docs/specs/agentflow-issue-208.md#Decisions` and hold here unchanged, except D8, which D34 of
+`agentflow-issue-342.md` supersedes.
 
 | # | Decision |
 |---|---|

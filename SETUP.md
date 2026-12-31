@@ -75,9 +75,9 @@ If the target is `<harness>` itself, it already has a pack (`.agentflow/config.y
 Option 2 deletes files. If the user picks it, name `.agentflow/` explicitly in the plan.
 
 **Q2a. Native Windows or WSL** (ask only if Step 1 found native Windows)
-> This is native Windows. 1) Use WSL (recommended: every guarantee in full), or 2) Native Windows (experimental)?
+> This is native Windows. 1) Set up agentflow here, natively (recommended), or 2) use WSL, if you already work in it? The two keep separate runs and settings.
 
-If the user picks WSL, tell them to open their WSL shell and start this guide there, and stop. If they pick native Windows, the native path applies: install `uv`, `gh` (for a GitHub repository) and Git for Windows from their official installers (https://docs.astral.sh/uv/, https://cli.github.com, https://gitforwindows.org); install agentflow only as a `uv` tool (Q4 and the plan don't offer the symlink to `bin/agentflow`); and Step 5 expects the `platform` row and the nine guarantee rows in `doctor`, with `gate shell` `ok`.
+If the user picks native Windows, the native path applies: install `uv`, `gh` (for a GitHub repository) and Git for Windows from their official installers (https://docs.astral.sh/uv/, https://cli.github.com, https://gitforwindows.org); install agentflow only as a `uv` tool (Q4 and the plan don't offer the symlink to `bin/agentflow`); and Step 5 expects the `platform` row and the nine guarantee rows in `doctor`, with `gate shell` `ok`. If they pick WSL, tell them to open their WSL shell and start this guide there, and stop.
 
 **Q3. Missing prerequisites** (ask only if something required is missing)
 > `<tools>` aren't installed. Should I install them with `<brew | the official installer>`? 1) Yes (recommended), 2) No, I'll install them myself.
@@ -250,7 +250,7 @@ agentflow explain feature --module setup-check         # which phases and steps 
 agentflow run feature --module setup-check --dry-run   # the agent and gate commands; creates nothing
 ```
 
-On native Windows, `doctor` also prints a `platform` row (`Windows support: experimental`, a `warn`) and the nine guarantee rows (`locks`, `process trees`, `safe opens`, `folder-relative files`, `directory fsync`, `owner-only files`, `cancel identity`, `hangup`, `gate shell`); expect `gate shell` `ok`. A `fail` there means Git for Windows' `sh` is missing.
+On native Windows, `doctor` also prints a `platform` row (`native Windows is supported`, an `ok`) and the nine guarantee rows (`locks`, `process trees`, `safe opens`, `folder-relative files`, `directory fsync`, `owner-only files`, `cancel identity`, `hangup`, `gate shell`); expect `gate shell` `ok`. A `fail` there means Git for Windows' `sh` is missing.
 
 How to read the results:
 

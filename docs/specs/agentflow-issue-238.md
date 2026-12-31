@@ -13,14 +13,14 @@ by a human (each as recommended); they are D27–D31.
 
 In short:
 
-- On native Windows, `agentflow doctor` prints a `platform` row, "Windows support: experimental" (`warn`), then one
+- On native Windows, `agentflow doctor` prints a `platform` row, "native Windows is supported" (`ok`), then one
   row per platform guarantee with its level: `full` (`ok`), `degraded` (`warn`) or `unavailable` (`fail`).
 - The levels come from the one tuple the run's `platform_degraded` event uses (`platform_windows_rules.DEGRADED`, read
   through `platform_run.guarantees()`), so the report and the event can't disagree (D27).
 - With no Git for Windows `sh`, the `gate shell` row is `fail`, names what to install, and `doctor` exits 1.
 - On macOS and Linux nothing in `doctor`'s output changes, and `doctor.py` doesn't grow.
-- The playbook, `SETUP.md`, the feature map and spec 163 cover Windows: WSL is the recommended way, and native Windows
-  is an experimental alternative (D31).
+- The playbook, `SETUP.md`, the feature map and spec 163 cover Windows: native Windows is supported, and WSL is for
+  people who already work in it (D34 and D37 of `agentflow-issue-342.md`).
 
 ## Objective
 
@@ -98,8 +98,8 @@ Status by level: `full` → `ok` (no fix shown, as today), `degraded` → `warn`
 degraded row says what the operator can do: `hangup` → "start long runs with `--detach`"; the others → "nothing to
 do: WSL gives this guarantee in full (playbook §12, Windows)". The exact wording is the plan's, within these meanings.
 
-Before the rows comes the label row (D8): name `platform`, status `warn`, detail `Windows support: experimental`,
-fix "WSL gives every guarantee in full; see playbook §12, Windows".
+Before the rows comes the label row (D34 and D40 of `agentflow-issue-342.md`, which replace D8): name `platform`,
+status `ok`, detail `native Windows is supported`, and an empty fix.
 
 ### 3. The gate shell
 
@@ -137,28 +137,28 @@ summary line are unchanged; `init`'s doctor table gets the same rows on Windows 
 
 ### 6. Docs (D31)
 
-WSL is the recommended way to run on Windows (it is Linux, so every guarantee is `full`: follow the Linux path).
-Native Windows is documented as experimental.
+Native Windows is documented as supported, with its weaker guarantees named. WSL works too: it is Linux, so every
+guarantee is `full` there and the Linux path applies (D34 and D37 of `agentflow-issue-342.md`).
 
 - **Playbook §8** (`:431`): keep-awake names `SetThreadExecutionState` on Windows.
 - **Playbook §12**: the `doctor` row (`:698`) adds the Windows rows (`platform`, then each guarantee with its level;
   the `gate shell` `fail` without Git for Windows' `sh`), and its `keep awake` text names `SetThreadExecutionState`.
-  A new `### Windows` subsection: WSL (recommended) or native (experimental); native needs Git for Windows, whose
+  A new `### Windows` subsection: native Windows is supported, and WSL works too; native needs Git for Windows, whose
   `sh` runs gate and condition commands, and a run is refused without it; what each degraded guarantee means for the
   operator (the reasons of section 2) and that every native run records them in `platform_degraded`; `--detach` for
   long runs; the entry point is the `uv tool install` console script (no `bin/agentflow`, D9).
-- **Playbook §13**: the supported platforms: macOS, Linux and Windows under WSL (full); native Windows
-  (experimental, `uv tool install` only).
+- **Playbook §13**: the supported platforms: macOS, Linux, native Windows and Windows under WSL; native Windows
+  installs with `uv tool install` only, and four guarantees are weaker there.
 - **`SETUP.md`**: Step 1 recognises Windows (`uname -s` prints `MINGW*`, `MSYS*` or `CYGWIN*` in Git Bash; inside
-  WSL it prints `Linux` and the Linux path applies unchanged). On native Windows the script tells the user WSL is
-  recommended and native is experimental, and asks which. The native path installs `uv`, `gh` and Git for Windows
+  WSL it prints `Linux` and the Linux path applies unchanged). On native Windows the script asks whether to set up
+  natively (first, recommended) or in WSL. The native path installs `uv`, `gh` and Git for Windows
   from their official installers, installs agentflow only as a `uv` tool (the symlink option to `bin/agentflow` is
   not offered), and the verify step expects the `platform` and guarantee rows in `doctor`. The macOS and Linux paths
   don't change.
 - **`docs/feature-map.md`**: the `setup` entry (id unchanged) describes the guarantee report in its **See it work**
   line and lists `platform_report.py` under **Code**.
 - **`docs/specs/agentflow-issue-163.md:491`**: the parenthesis says the engine runs on macOS, Linux and Windows
-  (native Windows experimental), not "macOS and Linux".
+  not "macOS and Linux".
 - **`docs/specs/agentflow-issue-208.md`**: one pointer line under "Success criteria (W2 and W3)" to this spec, as W2
   did (D18).
 - **`ARCHITECTURES.md` §5.1**: a row for `platform_report.py` next to `platform_run.py`.
@@ -184,7 +184,7 @@ No config key, so no Settings field and no playbook §14 line.
   - `ROWS: tuple[Guarantee, ...]`: the nine rows of section 2, in its order. The union of their `c1` is
     `set(platform_compat.__all__) - {"PlatformUnsupported"}` with no name in two rows (a test checks it).
   - `report(guarantees: Mapping[str, str], sh: str | None, refusal: str | None) -> list[Row]`: pure. Exactly ten
-    rows: the label row `("platform", "warn", "Windows support: experimental", <section 2's label fix>)`, then one
+    rows: the label row `("platform", "ok", "native Windows is supported", "")`, then one
     row per `ROWS` entry in order. Every guarantee row's detail is `f"{level}: {reason}"` with `level` one of
     `full`, `degraded`, `unavailable`.
     - A guarantee row other than `gate shell` takes its level from `guarantees` by section 1: a name whose value is
@@ -251,7 +251,7 @@ No other engine file changes. No file over 1,000 lines grows.
     names of the `warn` guarantee rows equals `set(platform_run.guarantees())`, and every other guarantee row but
     `gate shell` is `ok`. With `platform_run.guarantees` monkeypatched to add `"lock": "degraded"`, the `locks` row is
     `warn` (the levels are read, not copied). With `"fsync_dir": "unavailable"`, `directory fsync` is `fail`.
-  - The label row is first: `("platform", "warn", "Windows support: experimental", …)`. There are ten rows in
+  - The label row is first: `("platform", "ok", "native Windows is supported", "")`. There are ten rows in
     section 2's order, and each detail starts with its level.
   - `gate shell`: `ok` and naming the path when `sh` is given; `fail`, with the refusal text in the detail and
     "Git for Windows" in the fix, when `refusal` is given.
@@ -273,7 +273,7 @@ No other engine file changes. No file over 1,000 lines grows.
   `setup` id.
 - **Ask first:** changing `DEGRADED`, the `platform_degraded` payload or any guarantee's level or mechanism (W2's);
   adding a C1 name; adding a config key or a dashboard view of the report; lifting or rewording the "experimental"
-  label (D8); changing `doctor`'s output on macOS or Linux.
+  label (D8; D8 is superseded by D34 of `agentflow-issue-342.md`); changing `doctor`'s output on macOS or Linux.
 - **Never:** import `doctor` from `platform_report`; copy the degraded list into the report; grow `doctor.py` or any
   other file over 1,000 lines; change `platform_posix.py` or the golden `explain` files; add a third-party import or a
   `noqa`, `type: ignore` or `pragma: no cover`; offer the `bin/agentflow` symlink install on native Windows (D9).
@@ -282,7 +282,7 @@ No security-overlay path (`overlays.security.when_paths`) is touched.
 
 ## Success criteria
 
-- [ ] On native Windows, `agentflow doctor` prints `platform` / "Windows support: experimental" (`warn`) and one row
+- [ ] On native Windows, `agentflow doctor` prints `platform` / "native Windows is supported" (`ok`) and one row
       per guarantee of section 2, each `full`, `degraded` or `unavailable`, immediately before `keep awake`.
 - [ ] With no Git for Windows `sh` found, the `gate shell` row is `fail`, names Git for Windows, and `doctor` exits 1.
 - [ ] The levels `doctor` shows equal those in a run's `platform_degraded` event, and a test checks they come from
@@ -291,7 +291,8 @@ No security-overlay path (`overlays.security.when_paths`) is touched.
 - [ ] On macOS and Linux, `doctor`'s output is unchanged, and the existing `doctor` tests pass unmodified.
 - [ ] `doctor.py` doesn't grow (1,340 lines or fewer), and no file over 1,000 lines grows.
 - [ ] Playbook §8, §12 and §13, `SETUP.md`, `docs/feature-map.md` and `docs/specs/agentflow-issue-163.md` describe
-      Windows support (WSL recommended, native experimental), and `test_feature_map.py` passes.
+      Windows support (native Windows supported, WSL for people who already work in it), and `test_feature_map.py`
+      passes.
 - [ ] `test_platform_report.py` and the new `test_windows_e2e.py` case run in the `windows` CI job.
 - [ ] `ARCHITECTURES.md` §5.1, `CHANGELOG.md` and the version are updated, and spec 208 points here.
 - [ ] `uvx ruff@0.17.4 check .` passes and `validate` prints "0 warnings".
@@ -301,7 +302,8 @@ No security-overlay path (`overlays.security.when_paths`) is touched.
 - Changing any guarantee's mechanism or level, or the `platform_degraded` payload: W2 (#237).
 - An `unavailable` entry in the `platform_degraded` event for the gate shell: a run without `sh` is refused before it
   exists, so there is no run to record it in.
-- The full suite on `windows-latest`, and lifting the experimental label (D7, D8).
+- The full suite on `windows-latest`, and lifting the experimental label (D7, D8; D8 is superseded by D34 of
+  `agentflow-issue-342.md`).
 - A Credential Manager `keychain` source, a `bin/agentflow.cmd` shim, installers or MSI (D5, D9).
 - A new config key, or a dashboard tab or view for the report.
 - A `doctor --all` (workspace) change beyond what the shared `run_checks` call gives.
@@ -309,7 +311,8 @@ No security-overlay path (`overlays.security.when_paths`) is touched.
 ## Decisions
 
 D1–D17 are in `docs/specs/agentflow-issue-208.md#Decisions` and D18–D26 in
-`docs/specs/agentflow-issue-237.md#Decisions`; they hold here unchanged.
+`docs/specs/agentflow-issue-237.md#Decisions`; they hold here unchanged, except D8, which D34 of
+`agentflow-issue-342.md` supersedes.
 
 | # | Decision |
 |---|---|
@@ -317,9 +320,9 @@ D1–D17 are in `docs/specs/agentflow-issue-208.md#Decisions` and D18–D26 in
 | D28 | One row per operator-facing guarantee of 208 §5, each with a short reason, from a fixed C1-name-to-row map that a test checks against `DEGRADED` and `platform_compat.__all__`. `rss_mb`, `pid_alive` and `detach_options` go in `process trees`. (idea q2, answer A) |
 | D29 | The existing `keep awake` row is §5's keep-awake guarantee, unchanged on every platform; the report adds no second one. (idea q3, answer A) |
 | D30 | The Windows block (label row, then the guarantee rows) sits immediately before `keep awake`, from the one call `run_checks` gets; that call replaces the `keep awake` append on the same line, so `doctor.py` doesn't grow. (idea q4, answer A) |
-| D31 | The docs recommend WSL on Windows (full guarantees, the Linux path) and document native Windows as experimental, with its own install path (`uv tool install`, Git for Windows) and what each degraded guarantee means. (idea q5, answer A) |
+| D31 | The docs recommend WSL on Windows (full guarantees, the Linux path) and document native Windows as experimental, with its own install path (`uv tool install`, Git for Windows) and what each degraded guarantee means. (idea q5, answer A) **Superseded in part** by D34 and D37 of `agentflow-issue-342.md`: native Windows is supported and comes first, and WSL is for people who already work in it. The install path stays. |
 | D32 | `platform_report` returns plain `(name, status, detail, fix)` tuples and never imports `doctor`, which wraps them in `Check`: `doctor` imports the report, so the reverse import would be a cycle. The rows are built by a pure `report(...)` with a thin `rows()` reader, after the rule-module convention. Derived from D30 and CLAUDE.md's convention. |
-| D33 | Level to status: `full` → `ok`, `degraded` → `warn`, `unavailable` → `fail`. The gate shell's level comes from the `sh` lookup (`unavailable` when it raises `PlatformUnsupported`), because a refused run writes no event. The label row is `warn`. Derived from D1, D3, D8 and D25. |
+| D33 | Level to status: `full` → `ok`, `degraded` → `warn`, `unavailable` → `fail`. The gate shell's level comes from the `sh` lookup (`unavailable` when it raises `PlatformUnsupported`), because a refused run writes no event. The label row is `warn`. Derived from D1, D3, D8 and D25. **Replaced in part** by D40 of `agentflow-issue-342.md`: the label row is `ok`. The rest stays. |
 
 ## Open Questions
 
