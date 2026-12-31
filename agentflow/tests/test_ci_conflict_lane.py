@@ -425,7 +425,7 @@ def test_the_same_commits_are_previewed_once(flow_repo, gh, tmp_path, monkeypatc
     conflicted(flow_repo, tmp_path, monkeypatch, FAKE_GH_MERGEABLE="CONFLICTING" if unknown else "MERGEABLE")
     seen = answers(monkeypatch)
     assert go(flow_repo, run) == "done", run.state.get("waiting")
-    assert len(lefts(seen)) == 5
+    assert len(lefts(seen)) == 6  # five polls, and the question before the pull request is ready
     assert len(previews) == 1 and len(listings) == (1 if unknown else 0)
 
 

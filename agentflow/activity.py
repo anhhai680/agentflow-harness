@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from agentflow import ci_conflict
 from agentflow.events import parse_iso
 
 KINDS = ("decisions", "agents", "gates", "commits", "stops")
@@ -198,7 +199,10 @@ def _sentence(event: dict) -> tuple[str, str]:
     if etype == "pr_opened":
         return "Draft pull request opened", _detail(event.get("url"))
     if etype == "pr_marked_ready":
-        return "Pull request marked ready", _detail(event.get("url"))
+        if not event.get("conflicts"):
+            return "Pull request marked ready", _detail(event.get("url"))
+        return ("Pull request marked ready, with a conflict",
+                f"{_detail(event.get('url'))} ({ci_conflict.words(event.get('conflict_reason'))})")
     words = _text(etype).replace("_", " ")
     headline = words[:1].upper() + words[1:]
     return (f"{headline}: {step}" if event.get("key") or event.get("step") else headline), ""

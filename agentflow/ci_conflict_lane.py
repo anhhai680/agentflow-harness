@@ -3,21 +3,27 @@
 `_conflict` asks git and the host whether the pull request conflicts with its target now; `ci_conflict.py` decides
 whether the runner syncs it or leaves it. A sync is the pipeline's own `finish` sync, pushed (`ci_synced`, with the
 reason `conflicts` or `base_moved`, each counted apart up to `ci.sync_rounds`).
+
+`_before_ready` asks once more right before the pull request is marked ready. A conflict left then flags it: in the
+`pr_marked_ready` event, in the step's summary (`_ready_summary`) and in one notification (`_tell_conflict`).
 """
 
 from __future__ import annotations
 
 import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from agentflow import vuln
-from agentflow.ci_conflict import Answer, Conflict, Left, leave_reason
+from agentflow.ci_conflict import Answer, Conflict, Left, flagged, leave_reason, ready_summary
 from agentflow.config import PR_SYNC_PIPELINE, Config, Phase, Step, backlog_path
-from agentflow.forge import Forge, HostError
+from agentflow.flow_control import halted
+from agentflow.forge import Forge, HostError, MergeState
 from agentflow.gitops import head, is_ancestor, merge_in_progress
 from agentflow.guards import path_matches
+from agentflow.hitl import notify_run
 from agentflow.merge_preview import Preview, both_changed, contained, preview
 from agentflow.repo_context import HOST_LABELS
 from agentflow.sync_lane import DEFAULT_ROUNDS
@@ -28,7 +34,7 @@ if TYPE_CHECKING:
 
 class CIConflictLane:
     """The conflict side of `ci_lane.CILane`; relies on its `cfg`, `run`, `worktree`, `_forge`, `_pushed_sha`,
-    `_syncs_since_approval`, `_sync_for` and `_ci_raise`, and on `SyncLane._human_only`."""
+    `_merge_state`, `_syncs_since_approval`, `_sync_for` and `_ci_raise`, and on `SyncLane._human_only`."""
 
     cfg: Config
     run: Run
@@ -36,6 +42,7 @@ class CIConflictLane:
     # provided by the other mixins of `lanes.Executor`; annotations only, so they never shadow the real methods
     _forge: Callable[[], Forge]
     _pushed_sha: Callable[[], str]
+    _merge_state: Callable[..., MergeState]
     _syncs_since_approval: Callable[..., int]
     _sync_for: Callable[..., Literal["wait", "moved", "stopped"]]
     _ci_raise: Callable[..., None]
@@ -46,8 +53,8 @@ class CIConflictLane:
 
     def _conflict(self, key: str, url: str, *, last: bool = False) -> Answer:
         """Whether the pull request conflicts now, and what the runner does about it. Writes no event and never
-        raises."""
-        del last  # the last question, before the pull request is ready, is asked as any poll's is
+        raises. With `last`, the question asked before the pull request is ready, an `UNKNOWN` host verdict is read
+        again when git can't say: no later poll would find the conflict."""
         if not self._syncs_conflicts():
             return Answer("none")
         pushed = self._pushed_sha()
@@ -60,6 +67,8 @@ class CIConflictLane:
             return Answer("none")
         try:
             state = self._forge().pr_merge_state(self.worktree, url)
+            if last and state.mergeable == "UNKNOWN" and self._preview(pushed, tip).state == "unknown":
+                state = self._merge_state(url)
         except HostError:
             state = None  # git decides alone
         host_says = state is not None and state.mergeable == "CONFLICTING"
@@ -92,6 +101,51 @@ class CIConflictLane:
                               used=self._syncs_since_approval(key, "ci_synced", "conflicts"),
                               limit=int(self.cfg.ci.get("sync_rounds", DEFAULT_ROUNDS)))
         return Answer("sync") if reason is None else Answer("leave", Left(reason, seen.files))
+
+    def _before_ready(self, phase: Phase, key: str,
+                      url: str) -> tuple[Literal["ready", "wait", "stopped"], Left | None]:
+        """The last question, since the CI evidence and the dependency review can take long after the last poll:
+        "ready" with the conflict the runner leaves (None without one), "wait" after a sync (watch again), or
+        "stopped".
+
+        A failed fetch is asked again every `ci.poll_s` for `ci.appear_min` minutes in all; a pause or a cancel ends
+        that wait. Then only the host can say whether there is a conflict. No sync starts for a halted run."""
+        started = time.monotonic()
+        while True:
+            answer = self._conflict(key, url, last=True)
+            if answer.state == "sync":
+                self.run.refresh()  # the evidence and the review since the last poll looked at neither
+                if halted(self.run.state["status"]):
+                    return "stopped", None
+                return self._conflict_sync(phase, key, url), None
+            if answer.state != "unfetched":
+                return "ready", answer.left
+            if time.monotonic() - started >= float(self.cfg.ci["appear_min"]) * 60:
+                return "ready", self._unfetched_left(url)
+            time.sleep(float(self.cfg.ci["poll_s"]))
+            self.run.refresh()
+            if halted(self.run.state["status"]):
+                return "stopped", None
+
+    def _unfetched_left(self, url: str) -> Left | None:
+        """The conflict the host reports for a pull request whose target can't be fetched; None when it reports none or
+        can't be read."""
+        try:
+            state = self._merge_state(url)
+        except HostError:
+            return None
+        if state.state != "OPEN" or state.mergeable != "CONFLICTING":
+            return None
+        return Left("unfetched" if state.head == self._pushed_sha() else "head_moved")
+
+    def _tell_conflict(self, url: str, left: Left) -> None:
+        """The notification for a pull request marked ready with a conflict. It names no file: a file name is text from
+        the repository."""
+        notify_run(self.cfg, self.run, ready_summary(url, self.cfg.project.fork_from, left.reason))
+
+    def _ready_summary(self, url: str) -> str:
+        """The step's summary for the ready pull request, one marked ready with a conflict included."""
+        return ready_summary(url, self.cfg.project.fork_from, flagged(self.run.events.read()))
 
     def _preview(self, ours: str, theirs: str) -> Preview:
         """`merge_preview.preview`, asked once for the same two commits."""

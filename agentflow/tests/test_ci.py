@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 from conflicts import host_conflicts
 
-from agentflow import ci_lane, forge_github
+from agentflow import ci_conflict_lane, ci_lane, forge_github
 from agentflow.forge_github import GhError
 from agentflow.hitl import approve
 from agentflow.pipeline import RunOptions, advance, start
@@ -430,8 +430,8 @@ def test_a_link_that_failed_at_finish_is_tried_again_each_ci_round_until_it_hold
 
 @pytest.fixture
 def clock(monkeypatch):
-    """`ci_lane`'s clock, 60 s on at every reading (`monotonic` and `time` apart) and no sleeping; the global
-    `time` module is untouched."""
+    """The clock of `ci_lane` and `ci_conflict_lane`, 60 s on at every reading (`monotonic` and `time` apart) and no
+    sleeping; the global `time` module is untouched."""
     marks = {"monotonic": 0.0, "time": time.time()}
 
     def reader(name: str):
@@ -440,8 +440,9 @@ def clock(monkeypatch):
             return marks[name]
         return read
 
-    monkeypatch.setattr(ci_lane, "time", SimpleNamespace(monotonic=reader("monotonic"), time=reader("time"),
-                                                         sleep=lambda seconds: None))
+    stopped = SimpleNamespace(monotonic=reader("monotonic"), time=reader("time"), sleep=lambda seconds: None)
+    for module in (ci_lane, ci_conflict_lane):
+        monkeypatch.setattr(module, "time", stopped)
     return marks
 
 

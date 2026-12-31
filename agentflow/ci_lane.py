@@ -25,7 +25,9 @@ step, plus the step's `forbid`. Each round is:
    audit run again. A named check that fails takes the fix path below; one that is still running past
    `ci.timeout_min` is a `ci_failed` stop; one that never reports within `ci.appear_min` is `ci_evidence_missing`,
    and the verify gates run in full on the pushed tree instead (`ci_local_verified`; a failure goes to the fix path).
-   No pull request is marked ready or merged for a commit with neither (`_evidenced`). Then refresh the pull request's body and mark it ready. A run of a lane `ci.auto_merge` lists then merges
+   No pull request is marked ready or merged for a commit with neither (`_evidenced`). The conflict question is asked
+   once more (`_before_ready`): one the runner can sync is synced and the round watched again, one it leaves flags the
+   pull request. Then refresh the pull request's body and mark it ready. A run of a lane `ci.auto_merge` lists then merges
    the pull request itself when it is eligible and mergeable (`_auto_merge`, `auto_merge.py`); every other run, and
    an eligible one that is not mergeable, finishes with the pull request ready for review.
 
@@ -68,7 +70,7 @@ from typing import TYPE_CHECKING, Literal
 
 from agentflow import auto_merge, azure_checks, claim_sync, forge, overlays
 from agentflow.autonomy import AUTO_BY
-from agentflow.ci_conflict import flagged, ready_summary
+from agentflow.ci_conflict import Left, event_fields
 from agentflow.ci_conflict_lane import CIConflictLane, ci_finish_step
 from agentflow.ci_early import PENDING, failed_checks
 from agentflow.ci_early import failed_names as _failed_names
@@ -150,7 +152,10 @@ class CILane(CIConflictLane, CIEarlyLane, CIGitLabLane):
             if review in REVIEW_STOPS:
                 self._ci_raise(review, key, summary)
                 return "stopped"
-            if self._ready(key, url) != "done":
+            answer, left = self._before_ready(phase, key, url)
+            if answer == "wait":  # a conflict was synced: CI must pass on the new head
+                continue
+            if answer == "stopped" or self._ready(key, url, left=left) != "done":
                 return "stopped"
             if not merges:
                 self.run.emit("step_finished", key=key, status="done", summary=self._ready_summary(url))
@@ -578,11 +583,8 @@ class CILane(CIConflictLane, CIEarlyLane, CIGitLabLane):
             self.cfg.hosts.tracker, self.cfg.azure_boards.complete_on_merge, work_item_for(params, self.cfg),
             bool(params.get("issue_epic")))
 
-    def _ready_summary(self, url: str) -> str:
-        """The step's summary for the ready pull request, one marked ready with a conflict included."""
-        return ready_summary(url, self.cfg.project.fork_from, flagged(self.run.events.read()))
-
-    def _ready(self, key: str, url: str) -> Outcome:
+    def _ready(self, key: str, url: str, left: Left | None = None) -> Outcome:
+        """Mark the pull request ready; `left` is a conflict with the target the runner leaves, which flags it."""
         if not self._evidenced():  # never ready on CI's word for another commit, or on none
             return self._no_evidence(key)
         wip = any(e["type"] == "ci_wip_published" for e in self.run.events.read())
@@ -598,7 +600,9 @@ class CILane(CIConflictLane, CIEarlyLane, CIGitLabLane):
                 self._ci_raise("blocked", key, f"CI passed, but {url} could not be marked ready: {exc}")
                 return "stopped"
         if not any(e["type"] == "pr_marked_ready" for e in self.run.events.read()):
-            self.run.emit("pr_marked_ready", by=AUTO_BY, url=url, key=key)
+            self.run.emit("pr_marked_ready", by=AUTO_BY, url=url, key=key, **event_fields(left))
+            if left is not None:
+                self._tell_conflict(url, left)
         self._record_policies(key, url)  # what the reviewers' policies say now that the pull request is out of draft
         return "done"
 

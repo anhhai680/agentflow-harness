@@ -446,7 +446,7 @@ def _ready(self, key: str, url: str, left: Left | None = None) -> Outcome: ...
 
 **Failure modes, each with a test below:** a wait that never ends, a conflict dropped without a word, a stale flag, a notification sent twice.
 
-- [ ] **Step 1: Write the failing tests in `test_ci_conflict_ready.py`** (GitHub, `gh`, `clock` and `notified`)
+- [x] **Step 1: Write the failing tests in `test_ci_conflict_ready.py`** (GitHub, `gh`, `clock` and `notified`)
 
 ```python
 def test_a_conflict_after_the_last_poll_is_synced     # the target gets OURS after watch_ci returned "pass": ci_synced, then watched again
@@ -473,12 +473,12 @@ def test_a_failed_mark_ready_sends_no_notification                # `gh pr ready
 
 In `test_activity.py`: a flagged event reads `Pull request marked ready, with a conflict`, and its detail holds the url and the reason's words. An unflagged one is unchanged. A flagged one with no or an odd `conflict_reason` doesn't raise.
 
-- [ ] **Step 2: Run them**
+- [x] **Step 2: Run them**
 
 Run: `PYTEST test_ci_conflict_ready.py test_activity.py`
 Expected: FAIL. The PR is marked ready without the flag.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 - `_before_ready` asks `_conflict(key, url, last=True)`:
 
@@ -494,13 +494,13 @@ Expected: FAIL. The PR is marked ready without the flag.
 - `_ready` adds `event_fields(left)` to `pr_marked_ready` and calls `_tell_conflict` right after that emit, so both happen once and only when the PR was marked.
 - The three places that write `ready for review: <url>` use `_ready_summary`.
 
-- [ ] **Step 4: Run them, with everything that ends in `_ready`**
+- [x] **Step 4: Run them, with everything that ends in `_ready`**
 
 Run: `PYTEST test_ci_conflict_ready.py test_activity.py test_ci_conflict_lane.py test_ci.py test_ci_early_lane.py test_ci_evidence_lane.py`
 Run: `PYTEST test_auto_merge.py test_azure_merge_run.py test_gitlab_merge_run.py test_gitlab_ci_run.py test_pr_sync.py`
 Expected: PASS. `ci_lane.py` and `test_auto_merge.py` have at most 1,000 lines.
 
-- [ ] **Step 5: Leave it for the runner** (interactive: `Flag a PR that is marked ready with a conflict`)
+- [x] **Step 5: Leave it for the runner** (interactive: `Flag a PR that is marked ready with a conflict`)
 
 ---
 
