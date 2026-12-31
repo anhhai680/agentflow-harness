@@ -335,7 +335,7 @@ def host_conflicts(flow, run, tmp_path, monkeypatch, *, times: int) -> list[int]
 
 **Failure modes, each with a test below:** a failed fetch, host read or preview taken as a conflict or as proof of none; a watch that never ends because a left conflict repeats; a hold that isn't ended.
 
-- [ ] **Step 1: Write `conflicts.py` and the failing tests in `test_ci_conflict_lane.py`** (GitHub, with the `gh`, `clock` and `notified` fixtures of `test_ci.py`)
+- [x] **Step 1: Write `conflicts.py` and the failing tests in `test_ci_conflict_lane.py`** (GitHub, with the `gh`, `clock` and `notified` fixtures of `test_ci.py`)
 
 The sync session is `ship/ci/sync-1`. A script that writes `OURS` settles the conflict.
 
@@ -375,12 +375,12 @@ def test_the_same_commits_are_previewed_once          # preview patched to count
 def test_a_pr_sync_record_is_never_asked              # pipeline == PR_SYNC_PIPELINE: _conflict() is Answer("none"), and no fetch
 ```
 
-- [ ] **Step 2: Run them**
+- [x] **Step 2: Run them**
 
 Run: `PYTEST test_ci_conflict_lane.py`
 Expected: FAIL. The checks decide first, so there is no `ci_synced` while a check is reported.
 
-- [ ] **Step 3: Implement `_conflict` and move the syncs**
+- [x] **Step 3: Implement `_conflict` and move the syncs**
 
 `_conflict` follows spec §1 in order:
 
@@ -399,7 +399,7 @@ The facts for `Conflict`:
 
 `_conflict_sync` names the host with `HOST_LABELS.get(forge, forge)`. The rest of its text, its stop and its limit stay.
 
-- [ ] **Step 4: Wire the watch in `ci_lane.py`**
+- [x] **Step 4: Wire the watch in `ci_lane.py`**
 
 - `_wait`: ask right after the halted check and before `queue_builds`. `sync` ends the hold and returns `("conflict", "", [])`. Any other answer goes on to the checks. `ci_early_lane.py` needs no change: it already ends a settling round on this verdict, and the next watch syncs.
 - `_wait`, no check for `appear_min`: a `leave` from this poll's answer returns `"conflict"` too. This replaces the `_mergeable` call.
@@ -407,17 +407,17 @@ The facts for `Conflict`:
 - `watch_ci`: handle `"conflict"` once, after the evidence block, so both waits reach `_conflict_sync`.
 - Module text: point 1 says that each poll looks for a conflict, and when the runner leaves one.
 
-- [ ] **Step 5: Move the old tests to the new helpers**
+- [x] **Step 5: Move the old tests to the new helpers**
 
 `test_ci.py` and `test_azure_lane.py` use `host_conflicts`. `test_azure_ci_run.py` lands its file before the watch's first poll. In `test_a_conflict_past_the_sync_rounds_names_gitlab` the target must move on first, because a contained target is no conflict. What these tests assert about stops, counts and events stays.
 
-- [ ] **Step 6: Run everything that uses the watch**
+- [x] **Step 6: Run everything that uses the watch**
 
 Run: `PYTEST test_ci_conflict_lane.py test_ci.py test_ci_early_lane.py test_ci_evidence_lane.py test_sync.py`
 Run: `PYTEST test_auto_merge.py test_pr_sync.py test_azure_lane.py test_azure_ci_run.py test_gitlab_ci_run.py`
 Expected: PASS, with `test_pr_sync.py` and `test_auto_merge.py` unchanged. `wc -l agentflow/ci_lane.py` is under 942.
 
-- [ ] **Step 7: Leave it for the runner** (interactive: `Look for a conflict on every CI poll and sync at once`)
+- [x] **Step 7: Leave it for the runner** (interactive: `Look for a conflict on every CI poll and sync at once`)
 
 ---
 

@@ -5,15 +5,17 @@ The runner does every `gh` call and every push; an agent only edits the tree, un
 step, plus the step's `forbid`. Each round is:
 
 1. Poll `gh pr checks` every `ci.poll_s` seconds (the first wait comes before the first poll, so a check that
-   has not restarted yet is not read as this round's). A pause or a cancel ends the wait. GitHub reporting no
-   checks for `ci.appear_min` minutes, or any still pending after `ci.timeout_min`, is a `ci_failed` stop, unless
-   GitHub calls the pull request `CONFLICTING`: it runs no pull-request CI on a branch that cannot merge, so the
-   target is brought in through the pipeline's `finish` sync and pushed (`ci_synced`, at most `ci.sync_rounds` since a
-   human's approval, then a `blocked` stop) and the round is watched again (`_conflict_sync`). With
-   `ci.watch_max_h` above 0, checks still pending at `ci.timeout_min` are watched instead: the run is held
-   (`run_held`, reason `ci_pending`, which frees its queue slot) for up to that many hours of wall-clock time, and
-   a human is told once that nothing is needed. During the watch a `gh` error or no checks is no verdict; past its
-   end the hold ends, then the `ci_failed` stop is raised. Every way out of the watch ends the hold, once.
+   has not restarted yet is not read as this round's). A pause or a cancel ends the wait. Each poll first looks for
+   a conflict with the target (`ci_conflict_lane.py`): one the runner can sync is brought in at once through the
+   pipeline's `finish` sync and pushed (`ci_synced`, at most `ci.sync_rounds` since a human's approval) and the
+   round is watched again. One it leaves (no `sync:`, a head it cannot push over, a file that is a person's or has
+   no markers, the limit) changes nothing while checks are reported. GitHub reporting no checks for `ci.appear_min`
+   minutes, or any still pending after `ci.timeout_min`, is a `ci_failed` stop; with no checks and a conflict left,
+   the sync runs after all, or is a `blocked` stop past the limit. With `ci.watch_max_h` above 0, checks still
+   pending at `ci.timeout_min` are watched instead: the run is held (`run_held`, reason `ci_pending`, which frees
+   its queue slot) for up to that many hours of wall-clock time, and a human is told once that nothing is needed.
+   During the watch a `gh` error or no checks is no verdict; past its end the hold ends, then the `ci_failed` stop
+   is raised. Every way out of the watch ends the hold, once.
    A failed check does not wait for the others while fix rounds are left and its log can be read: the fix starts.
 2. All passing or skipped: in a vuln run with `vuln.dependency_review`, GitHub's dependency review of the pushed head
    must name no new advisory at or above `vuln.min_severity` (`vuln.review_dependencies`); a hit is a `new_advisory`
@@ -67,13 +69,14 @@ from typing import TYPE_CHECKING, Literal
 from agentflow import auto_merge, azure_checks, claim_sync, forge, overlays
 from agentflow.autonomy import AUTO_BY
 from agentflow.ci_conflict import flagged, ready_summary
+from agentflow.ci_conflict_lane import CIConflictLane, ci_finish_step
 from agentflow.ci_early import PENDING, failed_checks
 from agentflow.ci_early import failed_names as _failed_names
 from agentflow.ci_early_lane import CIEarlyLane
 from agentflow.ci_evidence import EVIDENCE_GATE_SET, Judgement, ci_paths_changed, effective_ci_paths, judge, left_to_ci
 from agentflow.ci_gitlab_lane import FAILED_UNSEEN, MERGE_LATE, STATE_UNREAD, CIGitLabLane, host_name, none_yet
 from agentflow.ci_target import target_red_note
-from agentflow.config import PR_SYNC_PIPELINE, Config, Phase, Step
+from agentflow.config import Config, Phase, Step
 from agentflow.conformance import probe_before_push, recheck, satisfied_by_ci
 from agentflow.flow_control import halted
 from agentflow.feature_lane import work_item_for
@@ -85,7 +88,6 @@ from agentflow.gitops import (GitError, base_contained, changed_since, delete_re
                               merge_base, only_target_merged_since, push, remote_branch_sha)
 from agentflow.guards import changed_paths, snapshot
 from agentflow.hitl import EVENT_EXTRA_MAX, notify_run, raise_hitl
-from agentflow.merge_preview import contained
 from agentflow.sync_lane import DEFAULT_ROUNDS, MERGEABLE_TRIES
 from agentflow.vuln import REVIEW_STOPS, code_change_paths, review_dependencies
 from agentflow.vuln_policy import merge_code_paths
@@ -104,7 +106,7 @@ NO_REQUEUE_NOTE = "no code change, and no failed check can be run again on Azure
 POLICIES_SAY = "Azure's policies say a check of"  # the start of the `blocked` stop of a policy that fails with no failed check
 
 
-class CILane(CIEarlyLane, CIGitLabLane):
+class CILane(CIConflictLane, CIEarlyLane, CIGitLabLane):
     """`run_ci` for `lanes.Executor`; relies on its `cfg`, `run`, `worktree`, `run_agent_step` and
     `runner_commits_only` and `write_pr_body`."""
 
@@ -177,15 +179,15 @@ class CILane(CIEarlyLane, CIGitLabLane):
             if verdict == "stopped":
                 return "stopped"
             self._record_policies(key, url)  # Azure Repos: the non-check policies, once per change
-            if verdict == "conflict":  # no CI can start until the target is merged in: sync, push, watch again
-                if self._conflict_sync(phase, key, url) != "wait":
-                    return "stopped"
-                continue
             if verdict == "pass":
                 if self._needs_evidence(self._pushed_sha()):  # CI's named checks stand in for the verify gates
                     verdict, detail, checks = self._evidence(key, url)
                     if verdict == "stopped":
                         return "stopped"
+            if verdict == "conflict":  # bring the target in: sync, push, watch again
+                if self._conflict_sync(phase, key, url) != "wait":
+                    return "stopped"
+                continue
             if verdict == "pass":
                 return "pass"
             moved = self._moved_target_sync(phase, key, url)  # the red may be the target's own, or fixed there since
@@ -269,7 +271,8 @@ class CILane(CIEarlyLane, CIGitLabLane):
 
     def _wait(self, key: str, url: str, *, settle: bool = False) -> tuple[Verdict, str, list[Check]]:
         """Poll until the checks settle: `(verdict, what is wrong, checks)`. Unless `settle`, a failure that a fix
-        can start on (`_early_ready`) is returned while other checks still run, with those checks only.
+        can start on (`_early_ready`) is returned while other checks still run, with those checks only. A conflict
+        the runner can sync ends the wait before any check is read, as `conflict`.
 
         `appear_min` and `timeout_min` are measured on `monotonic`; the watch past `timeout_min` on the wall clock,
         as the runner's other holds are, since `monotonic` stops while the machine sleeps."""
@@ -289,6 +292,10 @@ class CILane(CIEarlyLane, CIGitLabLane):
                 if halted(self.run.state["status"]):
                     held = self._end_hold(key, held)
                     return "stopped", "", []
+                answer = self._conflict(key, url)  # before any check: none decides about a branch that cannot merge
+                if answer.state == "sync":
+                    held = self._end_hold(key, held)
+                    return "conflict", "", []
                 if self._on_azure() and self.queue_builds(key, url) == "stopped":  # a human is needed
                     held = self._end_hold(key, held)
                     return "stopped", "", []
@@ -311,7 +318,7 @@ class CILane(CIEarlyLane, CIGitLabLane):
                     return "stopped", "", []
                 if not checks and not error and deadline is None:  # none yet: the host has not seen the push, or no CI
                     if waited >= float(settings["appear_min"]):
-                        if not stale and self._syncs_conflicts() and self._mergeable(url) == "CONFLICTING":
+                        if answer.state == "leave":  # the host runs no CI on it: sync after all, or stop
                             return "conflict", "", []
                         what, after = none_yet(self.cfg.hosts.forge, url)
                         if stale or unready:
@@ -415,7 +422,8 @@ class CILane(CIEarlyLane, CIGitLabLane):
     def _evidence(self, key: str, url: str = "") -> tuple[Verdict, str, list[Check]]:
         """The verdict on the pushed commit's CI evidence: `pass` (recorded, conformance re-audited), `fail` (a named
         check failed, or the local run that stood in for a check that never reported: the checks are the failures,
-        for the fix round) or `stopped` (still pending after `ci.timeout_min`, or the run was paused)."""
+        for the fix round), `conflict` (one the runner can sync came up while waiting) or `stopped` (still pending
+        after `ci.timeout_min`, or the run was paused)."""
         sha = self._pushed_sha()
         poll, limit = float(self.cfg.ci["poll_s"]), float(self.cfg.ci["timeout_min"]) * 60
         started = time.monotonic()
@@ -451,6 +459,8 @@ class CILane(CIEarlyLane, CIGitLabLane):
             self.run.refresh()
             if halted(self.run.state["status"]):
                 return "stopped", "", []
+            if self._conflict(key, url).state == "sync":
+                return "conflict", "", []
 
     def _local_full_verify(self, key: str) -> bool:
         """Run the verify gates at the full tier on the pushed tree, as the stand-in for a check that never reported.
@@ -756,51 +766,15 @@ class CILane(CIEarlyLane, CIGitLabLane):
         """The syncs the auto-merge made since a human last approved a stop on this step."""
         return self._syncs_since_approval(key, "auto_merge_synced")
 
-    def _syncs_since_approval(self, key: str, event: str) -> int:
-        """The `event` syncs this step made since a human last approved a stop on it."""
+    def _syncs_since_approval(self, key: str, event: str, reason: str | None = None) -> int:
+        """The `event` syncs this step made since a human last approved a stop on it; with `reason`, only those."""
         events = self.run.events.read()
         for index in range(len(events) - 1, -1, -1):
             if events[index]["type"] == "hitl_approved" and events[index].get("key") == key:
                 events = events[index + 1 :]
                 break
-        return sum(1 for e in events if e["type"] == event and e.get("key") == key)
-
-    def _syncs_conflicts(self) -> bool:
-        """Whether the watch syncs a conflicting pull request itself: a run's `ci` step does; a `pr_sync` record
-        keeps its own sync loop and counts (`pr_sync_run`), so its watch stops as before."""
-        return self.run.state.get("pipeline") != PR_SYNC_PIPELINE
-
-    def _conflict_sync(self, phase: Phase, key: str, url: str) -> Literal["wait", "stopped"]:
-        """GitHub runs no pull-request CI on a pull request that conflicts with its target, so no check would ever
-        appear: bring the target in through the pipeline's `finish` sync and push it (`ci_synced`), then watch again
-        ("wait"). At most `ci.sync_rounds` syncs since a human last approved a stop on this step, then a `blocked`
-        stop ("stopped")."""
-        used, limit = self._syncs_since_approval(key, "ci_synced"), int(self.cfg.ci.get("sync_rounds", DEFAULT_ROUNDS))
-        if used >= limit:
-            self._ci_raise("blocked", key, f"{url} still conflicts with origin/{self.cfg.project.fork_from} after "
-                                           f"{used} sync(s), and {host_name(self.cfg.hosts.forge)} runs no CI on a "
-                                           "conflicting pull request.")
-            return "stopped"
-        status = self._sync_for("ci_synced", phase, key, "conflicts", used, url=url)
-        return "wait" if status == "wait" else "stopped"
-
-    def _moved_target_sync(self, phase: Phase, key: str, url: str) -> Literal["wait", "stopped", "none"]:
-        """Issue #197: checks came back red while `origin/<target>` is not in the pushed head, so the failure may be the
-        target's own or already fixed there. Merge the target in and push it (`ci_synced`, `base_moved`) before a fix
-        session or a rerun is spent on the branch: "wait" (watch the new head), "stopped", or "none" when the target is
-        in the head, no sync applies (a `pr_sync` record, no pushed sha, no `sync:` on `finish`) or `ci.sync_rounds`
-        syncs are used up, so the ordinary fix path goes on."""
-        sha = self._pushed_sha()
-        step = _ci_finish_step(self.cfg, phase)
-        if not sha or step is None or not self._syncs_conflicts():
-            return "none"
-        used = self._syncs_since_approval(key, "ci_synced")
-        if used >= int(self.cfg.ci.get("sync_rounds", DEFAULT_ROUNDS)):
-            return "none"
-        if contained(self.worktree, self.cfg.project.fork_from, sha)[1] is True:  # no answer is not "contained"
-            return "none"
-        status = self._sync_for("ci_synced", phase, key, "base_moved", used, url=url)
-        return "wait" if status == "wait" else "stopped"
+        return sum(1 for e in events
+                   if e["type"] == event and e.get("key") == key and (reason is None or e.get("reason") == reason))
 
     def _merge_sync(self, phase: Phase, key: str, url: str, reason: str) -> MergeOutcome:
         """Bring the target in and push it, because the pull request conflicts with it (`conflicts`) or the target
@@ -821,7 +795,7 @@ class CILane(CIEarlyLane, CIGitLabLane):
         """Bring the target in through the pipeline's `finish` sync and push it: "wait" once it is pushed and `event`
         is recorded (CI must pass on the new head), "moved" when `moved_ok` and the remote branch moved, "stopped"
         when a stop is raised, or when the pipeline's `finish` step has no `sync:`."""
-        step = _ci_finish_step(self.cfg, phase)
+        step = ci_finish_step(self.cfg, phase)
         if step is None:
             self._ci_raise("blocked", key, f"{url} needs origin/{self.cfg.project.fork_from} merged in ({reason}), but "
                                            "this pipeline's finish step has no `sync:` to do it.")
@@ -913,23 +887,6 @@ class CILane(CIEarlyLane, CIGitLabLane):
 
     def _ci_raise(self, kind: str, key: str, summary: str, extra: str = "") -> None:
         raise_hitl(self.cfg, self.run, kind, key, summary, extra=extra)
-
-
-def _ci_finish_step(cfg: Config, phase: Phase) -> Step | None:
-    """The phase's first `type: finish` step that has a `sync:` sub-step (inside groups too): the one whose session
-    the pre-merge sync runs. None when the phase has none."""
-    del cfg  # the phase carries its own steps
-
-    def walk(steps: list[Step]) -> Step | None:
-        for step in steps:
-            if step.type == "finish" and step.sync is not None:
-                return step
-            found = walk(step.steps)
-            if found is not None:
-                return found
-        return None
-
-    return walk(phase.steps)
 
 
 def _finish_keys(cfg: Config) -> set[str]:

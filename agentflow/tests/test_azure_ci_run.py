@@ -16,6 +16,7 @@ from fake_ado import FakeAdo
 from test_azure_repos_run import PULL, WATCH_AT_FINISH, WATCH_PIPE, assert_no_leaks, head_of, only_pr, to_ship
 from test_ci import AT_FINISH
 
+from agentflow import ci_lane
 from agentflow.state import Run
 
 FIX = "ship/ci/fix-1"
@@ -138,25 +139,28 @@ def test_conflicting_pr_syncs_and_requeues(flow_repo, ado, monkeypatch, tmp_path
     setup(flow_repo, monkeypatch, ado, patch=QUICK)
     state = ado.repos(head=head_of(flow_repo))
     state.add_policy("ci")
-    holder: dict = {}
     first: dict = {}
+    real = ci_lane.CILane._wait
+
+    def wait(lane, key, url, **kwargs):
+        """The target moves on before the watch's first poll, so the sync has something to merge."""
+        if not first:
+            first["head"] = lane._pushed_sha()
+            land_on_origin(flow_repo, tmp_path, {"docs/later.md": "later\n"})
+        return real(lane, key, url, **kwargs)
 
     def pull(request):
-        """The pull request conflicts once the watch starts, until the branch moves (the sync's push); the target
-        moves on at the first look, so the sync has something to merge."""
+        """The pull request conflicts once the watch starts, until the branch moves (the sync's push)."""
         pr = dict(state.prs[1])
         head = head_of(flow_repo)(str(pr["sourceRefName"]).removeprefix("refs/heads/"))
         pr["lastMergeSourceCommit"] = {"commitId": head}
-        if flow_repo.events(holder["run"], "ci_watching"):
-            if not first:
-                first["head"] = head
-                land_on_origin(flow_repo, tmp_path, {"docs/later.md": "later\n"})
-            if head == first["head"]:
-                pr["mergeStatus"] = "conflicts"
+        if first and head == first["head"]:
+            pr["mergeStatus"] = "conflicts"
         return pr
 
     ado.reply("GET", PULL, 200, pull)
-    run, status = to_ship(flow_repo, on_start=lambda started: holder.update(run=started))
+    monkeypatch.setattr(ci_lane.CILane, "_wait", wait)
+    run, status = to_ship(flow_repo)
     assert status == "done", run.state["waiting"]
     [synced] = kinds(run, "ci_synced")
     assert synced["reason"] == "conflicts" and synced["sha"] != first["head"]
