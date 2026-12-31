@@ -66,6 +66,7 @@ from typing import TYPE_CHECKING, Literal
 
 from agentflow import auto_merge, azure_checks, claim_sync, forge, overlays
 from agentflow.autonomy import AUTO_BY
+from agentflow.ci_conflict import flagged, ready_summary
 from agentflow.ci_early import PENDING, failed_checks
 from agentflow.ci_early import failed_names as _failed_names
 from agentflow.ci_early_lane import CIEarlyLane
@@ -128,7 +129,7 @@ class CILane(CIEarlyLane, CIGitLabLane):
         if ready and not (
             merges and not any(e["type"] in ("pr_merged", "auto_merge_skipped") for e in events[ready[-1] :])
         ):
-            self.run.emit("step_finished", key=key, status="done", summary=f"ready for review: {url}")
+            self.run.emit("step_finished", key=key, status="done", summary=self._ready_summary(url))
             return "done"
         first = True
 
@@ -150,7 +151,7 @@ class CILane(CIEarlyLane, CIGitLabLane):
             if self._ready(key, url) != "done":
                 return "stopped"
             if not merges:
-                self.run.emit("step_finished", key=key, status="done", summary=f"ready for review: {url}")
+                self.run.emit("step_finished", key=key, status="done", summary=self._ready_summary(url))
                 return "done"
             outcome = self._auto_merge(phase, key, url)
             if outcome != "wait":
@@ -567,6 +568,10 @@ class CILane(CIEarlyLane, CIGitLabLane):
             self.cfg.hosts.tracker, self.cfg.azure_boards.complete_on_merge, work_item_for(params, self.cfg),
             bool(params.get("issue_epic")))
 
+    def _ready_summary(self, url: str) -> str:
+        """The step's summary for the ready pull request, one marked ready with a conflict included."""
+        return ready_summary(url, self.cfg.project.fork_from, flagged(self.run.events.read()))
+
     def _ready(self, key: str, url: str) -> Outcome:
         if not self._evidenced():  # never ready on CI's word for another commit, or on none
             return self._no_evidence(key)
@@ -851,7 +856,7 @@ class CILane(CIEarlyLane, CIGitLabLane):
         opened = [e for e in self.run.events.read() if e["type"] == "pr_opened"]
         url = str(opened[-1]["url"]) if opened else ""
         self.run.emit("auto_merge_skipped", key=key, reason=reason, detail=detail[:EVENT_EXTRA_MAX])
-        self.run.emit("step_finished", key=key, status="done", summary=f"ready for review: {url}")
+        self.run.emit("step_finished", key=key, status="done", summary=self._ready_summary(url))
         return "done"
 
     def _vuln_code_paths(self, sha: str, *, merging: bool = False) -> list[str]:

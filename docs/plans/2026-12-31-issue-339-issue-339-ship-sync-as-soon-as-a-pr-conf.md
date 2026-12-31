@@ -168,7 +168,7 @@ def ready_summary(url: str, target: str, reason: str | None) -> str: ...
 
 **Failure modes, each with a test below:** an unknown reason from an old event log, a file name that can't be written as UTF-8, more than 20 files.
 
-- [ ] **Step 1: Write the failing tests in `test_ci_conflict.py`**
+- [x] **Step 1: Write the failing tests in `test_ci_conflict.py`**
 
 ```python
 PLAIN = Conflict(files=("a.py",), reserved=False, unmarked=False, resuming=False)
@@ -210,12 +210,12 @@ def test_ready_summary():
         f"ready for review, but it conflicts with origin/main ({words('limit')}): {URL}")
 ```
 
-- [ ] **Step 2: Run them**
+- [x] **Step 2: Run them**
 
 Run: `PYTEST test_ci_conflict.py`
 Expected: FAIL, `No module named 'agentflow.ci_conflict'`.
 
-- [ ] **Step 3: Implement `ci_conflict.py`**
+- [x] **Step 3: Implement `ci_conflict.py`**
 
 The words are:
 
@@ -232,12 +232,12 @@ The words are:
 
 Replace lone surrogates before `clean_fact`: it keeps them, and the event log is written as UTF-8.
 
-- [ ] **Step 4: Run them again**
+- [x] **Step 4: Run them again**
 
 Run: `PYTEST test_ci_conflict.py`
 Expected: PASS.
 
-- [ ] **Step 5: Leave it for the runner** (interactive: `Add the rule that syncs or leaves a conflict`)
+- [x] **Step 5: Leave it for the runner** (interactive: `Add the rule that syncs or leaves a conflict`)
 
 ---
 
