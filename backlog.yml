@@ -769,6 +769,7 @@ items:
     status: backlog
     spec: docs/specs/agentflow-ship-fail-fast.md
   - id: issue-342
+    spec: docs/specs/agentflow-issue-342.md
     title: "GitHub issue #342"
     status: ready
     issue: 342
