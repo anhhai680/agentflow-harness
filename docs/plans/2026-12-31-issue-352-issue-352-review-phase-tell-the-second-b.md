@@ -48,7 +48,6 @@ Each is pinned by a named test in Task 1.
 ### Task 1: Mark old evidence in the review prompt
 
 **Depends on:** none
-**Parallel group:** A
 
 **Files:**
 - Create: `agentflow/tests/test_verification_prompt.py`, `changelog.d/issue-352.md`
@@ -321,8 +320,7 @@ Message: `Tell the next branch review which verify evidence predates the review 
 
 ### Task 2: Correct the playbook
 
-**Depends on:** none
-**Parallel group:** A
+**Depends on:** Task 1
 
 **Files:**
 - Modify: `docs/agentflow-playbook.md` (§1 after the bullet list, before "You stay in charge of three things" at `:22`; §8 at `:573`; §14 at `:1091`)
