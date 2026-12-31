@@ -17,6 +17,7 @@ from agentflow.config import FLOOR_ID, load_config
 from agentflow.config_validate import validate
 from agentflow.gitops import merge_in_progress
 from agentflow.hitl import approve
+from agentflow.late_change import Change
 from agentflow.pipeline import RunOptions, advance, start
 from agentflow.policy import applicable
 from conftest import PYTHON_CONFIG, run_git
@@ -367,6 +368,109 @@ def test_a_clean_merge_that_breaks_a_gate_is_fixed_before_it_is_committed(flow_r
     assert on_origin(git, flow_repo, run, "fixed.txt") == "ok\n" and on_origin(git, flow_repo, run, "upstream.txt")
     (synced,) = flow_repo.events(run, "base_synced")
     assert synced["notes"] == ["adapted to the new code"] and synced["gates"] == "needs_fix ✓"
+
+
+# --------------------------------------------------------------------------- `base_synced.agent_edited`
+
+
+def agent_edited(flow_repo, run) -> bool:
+    (synced,) = flow_repo.events(run, "base_synced")
+    return synced["agent_edited"]
+
+
+def test_a_conflict_a_session_resolved_is_agent_edited(flow_repo, gh, git):
+    run = begin(flow_repo)
+    conflict(flow_repo, run, git)
+    flow_repo.script({SYNC.format(n=1): [resolving("README.md", "hello from both\n")]})
+    assert go(flow_repo, run) == "done"
+    assert agent_edited(flow_repo, run) is True
+
+
+def test_a_gate_a_session_fixed_on_a_clean_merge_is_agent_edited(flow_repo, gh, git):
+    run = begin(flow_repo, NEEDS_FIX)
+    own_work(flow_repo, run, {"mine.txt": "mine\n"})
+    target_moves(flow_repo, git, {"upstream.txt": "theirs\n"})
+    flow_repo.script({SYNC.format(n=1): [{"write": {"fixed.txt": "ok\n"},
+                                          "result": {"status": "done", "summary": "adapted"}}]})
+    assert go(flow_repo, run) == "done"
+    assert agent_edited(flow_repo, run) is True
+
+
+def test_a_clean_merge_is_not_agent_edited(flow_repo, gh, git):
+    run = begin(flow_repo)
+    own_work(flow_repo, run, {"mine.txt": "mine\n"})
+    target_moves(flow_repo, git, {"upstream.txt": "theirs\n"})
+    assert go(flow_repo, run) == "done"
+    assert agent_edited(flow_repo, run) is False
+
+
+def test_a_merge_a_person_finished_with_no_session_is_not_agent_edited(flow_repo, gh, git):
+    run = begin(flow_repo)
+    own_work(flow_repo, run, {"logo.bin": "branch\x00\n"})
+    target_moves(flow_repo, git, {"logo.bin": "target\x00\n"})
+    assert go(flow_repo, run) == "waiting_human"
+    worktree = Path(run.state["worktree"])
+    write(worktree, {"logo.bin": "settled\x00\n"})
+    git(worktree, "add", "logo.bin")
+    approve(run, "ship/finish", by="me")
+    assert go(flow_repo, run) == "done"
+    assert flow_repo.calls() == [] and agent_edited(flow_repo, run) is False
+
+
+def test_a_merge_a_person_finished_after_a_session_is_agent_edited(flow_repo, gh, git):
+    run = begin(flow_repo)
+    conflict(flow_repo, run, git)
+    marked = resolving("README.md", "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> next\n")
+    flow_repo.script({SYNC.format(n=1): [marked], SYNC.format(n=2): [marked]})
+    assert go(flow_repo, run) == "waiting_human"
+    worktree = Path(run.state["worktree"])
+    write(worktree, {"README.md": "settled by a person\n"})
+    git(worktree, "add", "README.md")
+    approve(run, "ship/finish", by="me")
+    assert go(flow_repo, run) == "done"
+    assert agent_edited(flow_repo, run) is True
+
+
+def flaky_gate(tmp_path) -> dict:
+    """A gate that fails the first time only: a session is called, and it need not change anything."""
+    seen = tmp_path / "gate-ran"
+    return {"gates": {"once": {"run": f"test -f '{seen}' || {{ touch '{seen}'; false; }}"}},
+            "gate_sets": {"verify": ["once"]}}
+
+
+NOTHING = {"result": {"status": "done", "summary": "nothing to change"}}
+
+
+@pytest.mark.parametrize("unreadable", [False, True])
+def test_a_session_that_changed_nothing_counts_only_when_the_merge_cannot_be_read(flow_repo, gh, git, tmp_path,
+                                                                                  monkeypatch, unreadable):
+    if unreadable:
+        monkeypatch.setattr("agentflow.late_change.read", lambda *a, **k: Change(None, ""))
+    run = begin(flow_repo, flaky_gate(tmp_path))
+    own_work(flow_repo, run, {"mine.txt": "mine\n"})
+    target_moves(flow_repo, git, {"upstream.txt": "theirs\n"})
+    flow_repo.script({SYNC.format(n=1): [NOTHING]})
+    assert go(flow_repo, run) == "done", run.state.get("waiting")
+    assert [c["step"] for c in flow_repo.calls()] == [SYNC.format(n=1)]
+    assert agent_edited(flow_repo, run) is unreadable
+
+
+def test_the_backlog_file_the_runner_settled_is_not_an_agents_edit(flow_repo, gh, git, tmp_path, monkeypatch):
+    """Git conflicts on the file and the runner's text differs from git's own merge; the session changed nothing."""
+    def bring_in(cfg, run, worktree, target_sha, conflicts):
+        write(worktree, {"state.yml": "settled by the runner\n"})
+        run_git(worktree, "add", "state.yml")
+        return run_git(worktree, "rev-parse", ":0:state.yml").strip()
+
+    monkeypatch.setattr("agentflow.sync_lane.backlog_path", lambda work_source: "state.yml")
+    monkeypatch.setattr("agentflow.sync_lane.backlog_writes.bring_in", bring_in)
+    run = begin(flow_repo, flaky_gate(tmp_path))
+    own_work(flow_repo, run, {"state.yml": "branch\n"})
+    target_moves(flow_repo, git, {"state.yml": "target\n"})
+    flow_repo.script({SYNC.format(n=1): [NOTHING]})
+    assert go(flow_repo, run) == "done", run.state.get("waiting")
+    assert [c["step"] for c in flow_repo.calls()] == [SYNC.format(n=1)]
+    assert agent_edited(flow_repo, run) is False
 
 
 def test_a_merge_the_gates_never_accept_is_not_committed_or_pushed(flow_repo, gh, git):

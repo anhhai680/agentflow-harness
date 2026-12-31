@@ -40,7 +40,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from agentflow import backlog_writes, forge, vuln
+from agentflow import backlog_writes, forge, late_change, vuln
 from agentflow.backlog_file import EditRefused
 from agentflow.ci_evidence import left_to_ci
 from agentflow.config import Config, Phase, Step, backlog_path, worktrees_root
@@ -69,6 +69,7 @@ from agentflow.gitops import (
 )
 from agentflow.guards import HARDENED, path_matches, snapshot
 from agentflow.hitl import ResultError, raise_hitl, read_result
+from agentflow.late_review import session_since_commit
 from agentflow.merge_stages import had_text_conflict
 from agentflow.sync_baseline import both_sides, split
 
@@ -142,6 +143,7 @@ class SyncLane:
         message = f"Merge origin/{target} into {self.run.state.get('branch') or 'the branch'}"
         if notes:
             message += "\n\n" + "\n".join(notes)
+        session = session_since_commit(self.run.events.read(), key)  # asked before the merge is a recorded commit
         try:
             sha = commit_sync(wt, message, self.cfg, pulled.target_sha, forbid=vuln.run_forbidden(self.cfg, self.run),
                               runner_blob=(backlog, blob) if backlog and blob else None)
@@ -152,8 +154,15 @@ class SyncLane:
             raise_hitl(self.cfg, self.run, "blocked", key, f"Could not commit the merge of origin/{target}: {exc}")
             return "stopped"
         self.run.emit("base_synced", key=key, sha=sha, target=pulled.target_sha, branch=target,
-                      conflicts=pulled.conflicts, notes=notes, gates=self._merge_gates_line(key), security_paths=security)
+                      conflicts=pulled.conflicts, notes=notes, gates=self._merge_gates_line(key), security_paths=security,
+                      agent_edited=session and self._edited(wt, sha, pulled.conflicts, [backlog] if blob else []))
         return "done"
+
+    @staticmethod
+    def _edited(worktree: Path, sha: str, conflicts: list[str], skip: list[str]) -> bool:
+        """Whether the merge `sha` differs from git's own; true when that cannot be read."""
+        change = late_change.read(worktree, sha, merge=True, conflicts=conflicts, skip=skip)
+        return change.paths is None or bool(change.fallback) or bool(change.paths)
 
     def _settled_backlog(self, target_sha: str) -> str:
         """The backlog blob the runner staged for the merge of `target_sha`, read back from the latest `sync_started`

@@ -1,10 +1,11 @@
-"""`late_review.uncovered`: which of an agent's changes in `ship` no late review covers."""
+"""`late_review`: which of an agent's changes in `ship` no late review covers (`uncovered`), and which commits a
+step still owes one (`late_commits`)."""
 
 from __future__ import annotations
 
 import pytest
 
-from agentflow.late_review import uncovered
+from agentflow.late_review import LateCommit, late_commits, session_since_commit, uncovered
 
 A, B = "a" * 40, "b" * 40
 
@@ -84,3 +85,117 @@ def test_only_a_fixers_commit_in_ship_is_a_change(type_, key, count):
 def test_the_changes_come_back_oldest_first():
     merge = ev(3, "base_synced", key="ship/finish", sha=B, agent_edited=True, conflicts=[])
     assert [e["seq"] for e in uncovered([*fix(), merge], security=False)] == [3, 5]
+
+
+# --------------------------------------------------------------------------- late_commits
+
+FINISH = "ship/finish"
+C = "c" * 40
+
+
+def agent(seq, step=f"{FINISH}/sync-1", **over):
+    return ev(seq, "agent_started", **{"step": step, "role": "build", "read_only": False, "sizing": False, **over})
+
+
+def committed(seq, key, sha):
+    return ev(seq, "step_committed", key=key, sha=sha)
+
+
+def accepted(seq, *shas, key=FINISH):
+    return ev(seq, "commits_accepted", key=key, sha=shas[-1], commits=list(shas))
+
+
+def shas(events, step_key=FINISH):
+    return [c.sha for c in late_commits(events, step_key)]
+
+
+@pytest.mark.parametrize("merge, count", [
+    ({"agent_edited": True, "conflicts": []}, 1),
+    ({"agent_edited": False, "conflicts": ["x"]}, 0),
+    ({"conflicts": ["x"]}, 1),
+    ({"conflicts": []}, 0),
+])
+def test_a_merge_is_late_when_an_agent_edited_it_or_may_have(merge, count):
+    assert len(late_commits([ev(5, "base_synced", key=FINISH, sha=A, **merge)], FINISH)) == count
+
+
+def test_a_late_merge_carries_its_conflicts_and_seq():
+    merge = ev(5, "base_synced", key=FINISH, sha=A, agent_edited=True, conflicts=["x", "y"])
+    assert late_commits([merge], FINISH) == [LateCommit(A, True, ("x", "y"), 5)]
+
+
+def test_each_fixers_commit_is_late_oldest_first():
+    events = [committed(3, f"{FINISH}/final_fix", A), committed(7, f"{FINISH}/late_fix-1", B)]
+    assert late_commits(events, FINISH) == [LateCommit(A, False, (), 3), LateCommit(B, False, (), 7)]
+
+
+@pytest.mark.parametrize("outcome", ["clean", "filed", "carried", "approved"])
+def test_a_reviewed_commit_is_no_longer_owed(outcome):
+    events = [committed(3, f"{FINISH}/final_fix", A), committed(7, f"{FINISH}/late_fix-1", B),
+              passed(9, A, key=f"{FINISH}/finish_late_review-1", outcome=outcome)]
+    assert shas(events) == [B]
+
+
+@pytest.mark.parametrize("key", ["ship/finish2/x", "ship/ci/fix-1", "build/own", None, 3])
+def test_a_commit_under_another_key_is_not_this_steps(key):
+    assert shas([committed(3, key, A)]) == []
+
+
+def test_a_backlog_update_is_never_late():
+    assert shas([agent(1), ev(2, "backlog_updated", key=FINISH, sha=A)]) == []
+
+
+def test_accepted_commits_after_an_editing_session_are_late():
+    assert late_commits([agent(1), accepted(4, A, B)], FINISH) == [LateCommit(A, False, (), 4),
+                                                                  LateCommit(B, False, (), 4)]
+
+
+def test_accepted_commits_are_not_late_once_the_session_was_committed():
+    events = [agent(1), committed(2, f"{FINISH}/final_fix", A), accepted(4, B, C)]
+    assert shas(events) == [A]
+
+
+@pytest.mark.parametrize("session", [{"read_only": True}, {"role": "review"}, {"sizer": True}, {"sizing": True},
+                                     {"step": "ship/finish2/x"}, {"step": "build/build"}, {"step": None}])
+def test_accepted_commits_after_no_editing_session_are_not_late(session):
+    assert shas([agent(1, **session), accepted(4, A)]) == []
+
+
+@pytest.mark.parametrize("event", [
+    ev(5, "base_synced", key=FINISH, agent_edited=True),
+    ev(5, "base_synced", key=FINISH, sha=None, agent_edited=True),
+    ev(5, "base_synced", key=FINISH, sha=7, conflicts=["x"]),
+    ev(5, "step_committed", key=f"{FINISH}/final_fix", sha=["a"]),
+    ev(5, "commits_accepted", key=FINISH, commits=A),
+    ev(5, "commits_accepted", key=FINISH, commits=[None, 3]),
+    ev(5, "commits_accepted", key=FINISH),
+    {"seq": 5},
+])
+def test_a_malformed_event_owes_nothing_and_raises_nothing(event):
+    assert late_commits([agent(1), event], FINISH) == []
+
+
+@pytest.mark.parametrize("conflicts, kept", [(None, ()), ("x", ()), (7, ()), (["x", None, 3], ("x",))])
+def test_unreadable_conflicts_are_left_out(conflicts, kept):
+    merge = ev(5, "base_synced", key=FINISH, sha=A, agent_edited=True, conflicts=conflicts)
+    assert [c.conflicts for c in late_commits([merge], FINISH)] == [kept]
+
+
+# --------------------------------------------------------------------------- session_since_commit
+
+
+@pytest.mark.parametrize("events, found", [
+    ([], False),
+    ([agent(1)], True),
+    ([agent(1, step=f"{FINISH}/resolve-1")], True),
+    ([agent(1), committed(2, "build/own", A)], False),
+    ([committed(1, "build/own", A), agent(2)], True),
+    ([agent(1), ev(2, "backlog_updated", key=FINISH, sha=A)], False),
+    ([agent(1, read_only=True)], False),
+    ([agent(1, role="review")], False),
+    ([agent(1, sizer=True)], False),
+    ([agent(1, step="ship/ci/fix-1")], False),
+    ([ev(1, "agent_started")], False),
+])
+def test_session_since_commit(events, found):
+    assert session_since_commit(events, FINISH) is found

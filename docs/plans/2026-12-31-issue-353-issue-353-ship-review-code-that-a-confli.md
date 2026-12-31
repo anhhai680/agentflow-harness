@@ -240,7 +240,7 @@ Spec: C2, C3, C5, Design §1 and §3.
 
 **Failure modes, each with a test:** git fails or refuses the option; a sha that looks like an option; paths with newlines, quotes and non-ASCII letters; malformed events.
 
-- [ ] **Step 1: Write the failing rule tests in `test_late_review.py`** for `late_commits(events, "ship/finish")`:
+- [x] **Step 1: Write the failing rule tests in `test_late_review.py`** for `late_commits(events, "ship/finish")`:
 
 | Log | Shas |
 |---|---|
@@ -254,7 +254,7 @@ Spec: C2, C3, C5, Design §1 and §3.
 | editing session, `step_committed`, then `commits_accepted` | only the step's commit |
 | a read-only, a review or a sizer session, then `commits_accepted` | 0 |
 
-- [ ] **Step 2: Write the failing git tests in `test_late_change.py`** on throwaway repositories (`run_git` from `conftest.py`)
+- [x] **Step 2: Write the failing git tests in `test_late_change.py`** on throwaway repositories (`run_git` from `conftest.py`)
 
 ```python
 def test_a_merge_shows_only_what_differs_from_gits_own(repo):   # both sides edit a.txt; b.txt changes on the target only
@@ -271,11 +271,11 @@ def test_a_sha_that_is_not_one_never_reaches_git(repo, sha, no_git):
 
 Also: `test_a_plain_commit`; `test_a_resolution_that_deletes_or_renames_a_file_is_listed`; `test_odd_names_stay_whole` (`"new\nline.txt"`, `"tệp.txt"`, `"-n.txt"`); `test_skip_leaves_the_backlog_file_out`; `test_a_git_without_remerge_diff_falls_back` (make the module's git call raise `GitError` for `--remerge-diff`: `paths` contains the conflicted files, and `fallback` holds git's message on one line, at most 300 characters); `test_an_unreadable_commit_is_none_not_empty` (a sha the repository doesn't have).
 
-- [ ] **Step 3: Write the failing sync tests in `test_sync.py`**: `agent_edited` on `base_synced` is `True` after a session resolved a conflict; `True` when a session fixed a gate on a merge with no conflicts; `False` for a clean merge; `False` when a person finished the merge and no session ran; `True` when a session ran, stopped, and a person finished the merge; `True` when a session ran and `late_change.read` gives `None`; `False` when only the runner-settled backlog file differs.
-- [ ] **Step 4: Run** `PYTEST agentflow/tests/test_late_review.py agentflow/tests/test_late_change.py agentflow/tests/test_sync.py`. Expected: FAIL.
-- [ ] **Step 5: Implement.** Git calls use `guards.HARDENED`, `--no-ext-diff --no-textconv`, `--name-only -z --format=` and a list of arguments. The fallback reads `git show -c` and adds the conflicted paths. In `run_sync`, ask `session_since_commit` before the commit is recorded and call `read` only when it is true: `agent_edited = session and (paths is None or bool(fallback) or bool(paths))`.
-- [ ] **Step 6: Run** the command of Step 4. Expected: PASS.
-- [ ] **Step 7: Commit.** `Record whether an agent edited a merge, and find what is owed a review`
+- [x] **Step 3: Write the failing sync tests in `test_sync.py`**: `agent_edited` on `base_synced` is `True` after a session resolved a conflict; `True` when a session fixed a gate on a merge with no conflicts; `False` for a clean merge; `False` when a person finished the merge and no session ran; `True` when a session ran, stopped, and a person finished the merge; `True` when a session ran and `late_change.read` gives `None`; `False` when only the runner-settled backlog file differs.
+- [x] **Step 4: Run** `PYTEST agentflow/tests/test_late_review.py agentflow/tests/test_late_change.py agentflow/tests/test_sync.py`. Expected: FAIL.
+- [x] **Step 5: Implement.** Git calls use `guards.HARDENED`, `--no-ext-diff --no-textconv`, `--name-only -z --format=` and a list of arguments. The fallback reads `git show -c` and adds the conflicted paths. In `run_sync`, ask `session_since_commit` before the commit is recorded and call `read` only when it is true: `agent_edited = session and (paths is None or bool(fallback) or bool(paths))`.
+- [x] **Step 6: Run** the command of Step 4. Expected: PASS.
+- [x] **Step 7: Commit.** `Record whether an agent edited a merge, and find what is owed a review`
 
 ### Task 5: The late review itself, in `finish`
 
