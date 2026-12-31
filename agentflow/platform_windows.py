@@ -1,4 +1,4 @@
-"""The native Windows backend of the platform seam (issue #237, W2; experimental, D8).
+"""The native Windows backend of the platform seam (issue #237, W2).
 
 `platform_compat` imports its 26 names from here on `win32`. The contract of each name is C1 of the issue #208 spec and
 its Windows mechanism is section 3 of the issue #237 spec. It is built on stdlib `msvcrt` and `ctypes` only, in

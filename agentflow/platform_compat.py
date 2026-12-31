@@ -4,7 +4,7 @@ Engine modules do `from agentflow import platform_compat` and call `platform_com
 directly. The facade picks one backend at import and holds no logic beyond that choice:
 
 - not `win32`: `agentflow.platform_posix`, the code the engine used to run inline, moved as is.
-- `win32`: `agentflow.platform_windows` (issue #237, experimental), on stdlib `msvcrt` and `ctypes`.
+- `win32`: `agentflow.platform_windows` (issue #237), on stdlib `msvcrt` and `ctypes`.
 
 `test_invariants.py` rule 5 fails an engine module that makes one of these calls itself. The contract of each name
 is C1 of the issue #208 spec.

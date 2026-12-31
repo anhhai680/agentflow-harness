@@ -59,7 +59,7 @@ No module is added. `agentflow/platform_report.py` keeps its job (the Windows ro
 - A failed check hidden by the new `ok` row: `test_label_row_does_not_hide_failures` and `test_cli_doctor_exits_1_and_names_git_for_windows`.
 - A stale fix on an `ok` row: `test_label_first_then_nine_rows_in_order_each_detail_starting_with_its_level`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 In `test_platform_report.py`, replace the `LABEL[:3]` assertion (`:81`):
 
@@ -89,21 +89,21 @@ In `test_windows_e2e.py`, replace the `got[0][:3]` assertion (`:148`):
     assert got[0] == ("platform", "ok", "native Windows is supported", "")
 ```
 
-- [ ] **Step 2: Run them and see them fail**
+- [x] **Step 2: Run them and see them fail**
 
 Run: `uv run --no-project --with pyyaml --with pytest pytest agentflow/tests/test_platform_report.py agentflow/tests/test_windows_e2e.py --import-mode=prepend -q`
 Expected: 3 failed, all in `test_platform_report.py`. `test_windows_e2e.py` is skipped off Windows, so CI's `windows` job is the only proof of its new line.
 
-- [ ] **Step 3: Change the row**
+- [x] **Step 3: Change the row**
 
 In `platform_report.py`, set `LABEL` to the tuple in Produces and delete `LABEL_FIX`. Change nothing else in the file.
 
-- [ ] **Step 4: Update the two docstrings**
+- [x] **Step 4: Update the two docstrings**
 
 - `platform_compat.py:7`: `(issue #237, experimental)` becomes `(issue #237)`.
 - `platform_windows.py:1`: `(issue #237, W2; experimental, D8)` becomes `(issue #237, W2)`.
 
-- [ ] **Step 5: Add `changelog.d/issue-342.md`**
+- [x] **Step 5: Add `changelog.d/issue-342.md`**
 
 ```markdown
 ### Changed
@@ -112,7 +112,7 @@ In `platform_report.py`, set `LABEL` to the tuple in Produces and delete `LABEL_
   "experimental" warning. `SETUP.md` now offers native Windows first.
 ```
 
-- [ ] **Step 6: Run the checks**
+- [x] **Step 6: Run the checks**
 
 Each must pass:
 
