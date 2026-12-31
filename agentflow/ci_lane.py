@@ -84,6 +84,7 @@ from agentflow.gitops import (GitError, base_contained, changed_since, delete_re
                               merge_base, only_target_merged_since, push, remote_branch_sha)
 from agentflow.guards import changed_paths, snapshot
 from agentflow.hitl import EVENT_EXTRA_MAX, notify_run, raise_hitl
+from agentflow.merge_preview import contained
 from agentflow.sync_lane import DEFAULT_ROUNDS, MERGEABLE_TRIES
 from agentflow.vuln import REVIEW_STOPS, code_change_paths, review_dependencies
 from agentflow.vuln_policy import merge_code_paths
@@ -791,7 +792,7 @@ class CILane(CIEarlyLane, CIGitLabLane):
         used = self._syncs_since_approval(key, "ci_synced")
         if used >= int(self.cfg.ci.get("sync_rounds", DEFAULT_ROUNDS)):
             return "none"
-        if base_contained(self.worktree, self.cfg.project.fork_from, sha):
+        if contained(self.worktree, self.cfg.project.fork_from, sha)[1] is True:  # no answer is not "contained"
             return "none"
         status = self._sync_for("ci_synced", phase, key, "base_moved", used, url=url)
         return "wait" if status == "wait" else "stopped"

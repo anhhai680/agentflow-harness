@@ -81,7 +81,7 @@ def both_changed(worktree: Path, ours: str, theirs: str, *, timeout: float = 60)
 
 **Failure modes, each with a test below:** a failed command read as "no conflict", a failed fetch read as "contained", a timeout, too many files, names that aren't UTF-8.
 
-- [ ] **Step 1: Write the failing tests in `test_merge_preview.py`**
+- [x] **Step 1: Write the failing tests in `test_merge_preview.py`**
 
 A `repo` fixture builds a throwaway repository with a git identity and `commit.gpgsign false`. A helper `diverge(repo, base, ours, theirs)` takes three `{path: bytes | None}` maps (None deletes the file) and returns the two commit ids.
 
@@ -107,24 +107,24 @@ def test_both_changed_lists_the_common_files   # the clean, one-sided files are 
 def test_no_merge_base_lists_nothing           # two unrelated roots: None
 ```
 
-- [ ] **Step 2: Run them**
+- [x] **Step 2: Run them**
 
 Run: `PYTEST test_merge_preview.py`
 Expected: FAIL, `No module named 'agentflow.merge_preview'`.
 
-- [ ] **Step 3: Implement `merge_preview.py`**
+- [x] **Step 3: Implement `merge_preview.py`**
 
 - The merge is `git *HARDENED merge-tree --write-tree --name-only -z --no-messages <ours> <theirs>`, with bytes output and no stdin. The output is NUL-separated: the tree id, then the files.
 - Exit 0 is `clean`. Exit 1 is `conflict` only when the first field is a full object id. Everything else is `unknown`: a bad commit also exits 1, but prints no tree id.
 - Decode names with `errors="surrogateescape"`. A file is marked when `git cat-file blob <tree>:<path>` has a line that matches `gitops._MARKER`. A read that fails, a name that isn't valid UTF-8 (the sync can't read those either) and a file reached after the shared time limit all count as unmarked.
 - `both_changed` runs its own `merge-base` and two `diff --name-only --no-renames -z` calls, because `gitops.changed_between` has no time limit and decodes strictly. `both_sides` joins them.
 
-- [ ] **Step 4: Run them again**
+- [x] **Step 4: Run them again**
 
 Run: `PYTEST test_merge_preview.py`
 Expected: PASS.
 
-- [ ] **Step 5: Leave it for the runner** (interactive: `Add a merge preview that touches no work tree`)
+- [x] **Step 5: Leave it for the runner** (interactive: `Add a merge preview that touches no work tree`)
 
 ---
 
