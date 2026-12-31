@@ -123,9 +123,12 @@ def test_every_shard_of_the_split_has_a_job():
     assert "--shard ${{ matrix.shard }} --of ${{ strategy.job-total }}" in pick
 
 
-def test_no_shard_failure_is_ignored():
-    for job in (JOBS["test-shard"], JOBS["test"]):
-        assert not [part for part in (job, *job["steps"]) if "continue-on-error" in part]
+def test_only_a_failed_report_upload_is_ignored():
+    """The report is for balancing the shards: an artifact service error says nothing about the code."""
+    parts = [part for job in (JOBS["test-shard"], JOBS["test"]) for part in (job, *job["steps"])]
+    ignored = [part for part in parts if "continue-on-error" in part]
+    assert [(part.get("uses", "").split("@")[0], part["continue-on-error"]) for part in ignored] == [
+        ("actions/upload-artifact", True)]
 
 
 def test_the_test_check_waits_for_every_shard_and_always_reports():

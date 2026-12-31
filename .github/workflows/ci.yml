@@ -75,6 +75,7 @@ jobs:
       # The time of each test, to correct `SLOW` in shard_tests.py when the shards drift apart.
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
+        continue-on-error: true  # a failed upload is no failed test
         with:
           name: test-times-${{ matrix.shard }}
           path: ${{ runner.temp }}/times.xml
