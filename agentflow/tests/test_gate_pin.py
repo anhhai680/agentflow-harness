@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import copy
 from pathlib import Path
 
 import pytest
@@ -213,6 +214,184 @@ def test_a_merge_a_person_committed_and_accepted_moves_the_gates(flow_repo, gh, 
     assert event["target"] == git(flow_repo.origin, "rev-parse", "next").strip()
     pack_file.write_text(text, encoding="utf-8")
     assert resumed(run, pack_file).cfg.gates["ok"].run == "exit 1"
+
+
+def merged(flow_repo, git, run, pack_text: str) -> None:
+    """`pack_text` lands on `origin` and the run records that it merged it."""
+    target_moves(flow_repo, git, {PACK: pack_text})
+    run.emit("base_synced", key="ship/finish", target=git(flow_repo.origin, "rev-parse", "next").strip())
+
+
+def holds(cfg, what: str) -> bool:
+    """Whether `cfg` holds what `only_on_main(what)` adds."""
+    if what == "step":
+        return "extra_check" in [s.id for s in cfg.phases["build"].steps]
+    if what == "obligation":
+        return "extra_ob" in cfg.policy.obligations
+    return cfg.guardrails.constraint_gates == ["extra"]
+
+
+@pytest.mark.parametrize("live", [False, True])
+@pytest.mark.parametrize("what", ["step", "obligation", "override"])
+def test_what_was_left_out_is_back_after_the_merge(flow_repo, git, what, live):
+    pack_file, text = committed(flow_repo)
+    run = begin(flow_repo)
+    data = yaml.safe_load(text)
+    only_on_main(data, what)
+    newer = yaml.safe_dump(data, sort_keys=False)
+    loop = resumed(run, pack_file) if live else None
+    pack_file.write_text(newer, encoding="utf-8")
+    if loop is None:
+        loop = resumed(run, pack_file)  # left out
+    else:
+        loop.reload()  # skipped
+    assert flow_repo.events(run, "config_reload_skipped") and not holds(loop.cfg, what)
+    pack_file.write_text(text, encoding="utf-8")
+
+    merged(flow_repo, git, run, newer)
+    assert config_trust.take_gates(run, loop.cfg)
+
+    assert holds(loop.cfg, what) and "extra" in loop.cfg.gates and loop.cfg.unfitted is None
+
+
+@pytest.mark.parametrize("edit", ["broken", "phases"])
+def test_a_skipped_reload_that_is_broken_in_itself_is_not_taken_up_at_the_merge(flow_repo, git, edit):
+    pack_file, text = committed(flow_repo)
+    run = begin(flow_repo)
+    loop = resumed(run, pack_file)
+    data = yaml.safe_load(changed(text, extra="extra"))
+    data["phases"]["later"] = copy.deepcopy(data["phases"]["ship"])
+    pack_file.write_text("gates: [\n" if edit == "broken" else yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+    loop.reload()
+
+    assert flow_repo.events(run, "config_reload_skipped") and loop.cfg.unfitted is None
+    merged(flow_repo, git, run, changed(text, run="echo merged"))
+    assert config_trust.take_gates(run, loop.cfg)
+    assert loop.cfg.gates["ok"].run == "echo merged" and "later" not in loop.cfg.phases
+
+
+def test_a_merge_in_one_run_leaves_a_config_two_runs_share_alone(flow_repo, git):
+    pack_file, text = committed(flow_repo)
+    run = begin(flow_repo)
+    shared = load_config(pack_file)
+    first, second = (pipeline._Loop(run, shared, RunOptions(), 0) for _ in range(2))
+    before = copy.deepcopy((shared.phases, shared.gates, second.cfg.phases, second.cfg.gates))
+
+    merged(flow_repo, git, run, listing(text, "lint", "echo lint"))
+    pack_file.write_text(listing(text, "lint", "echo lint"), encoding="utf-8")
+    first.cfg.unfitted = load_config(pack_file)
+    assert config_trust.take_gates(run, first.cfg)
+
+    assert (shared.phases, shared.gates, second.cfg.phases, second.cfg.gates) == before
+
+
+def test_a_merged_pack_that_does_not_load_is_a_stop_that_names_it(flow_repo, gh, git):
+    pack_file, text = committed(flow_repo)
+    run = begin(flow_repo)
+    own_work(flow_repo, run, {"mine.txt": "mine\n"})
+    target_moves(flow_repo, git, {PACK: "gates: [\n"})
+    pack_file.write_text(text, encoding="utf-8")
+
+    assert go(flow_repo, run) == "waiting_human"
+
+    run.refresh()
+    assert run.state["waiting"]["kind"] == "blocked" and "gates of origin/next" in run.state["waiting"]["summary"]
+
+
+def ship_step(data: dict, id: str) -> dict:
+    return next(s for s in data["phases"]["ship"]["steps"] if s["id"] == id)
+
+
+def listing(text: str, name: str, command: str) -> str:
+    """`text` with the gate `name` beside `ok`, listed by the `sync` session and by a gate step after `finish`."""
+    data = yaml.safe_load(text)
+    data["gates"][name] = {"run": command}
+    ship_step(data, "finish")["sync"]["gates"] = ["ok", name]
+    data["phases"]["ship"]["steps"].append({"id": "after", "type": "gate", "gates": ["ok", name]})
+    return yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
+
+
+def test_a_merge_that_renames_a_listed_gate_moves_the_steps_in_hand(flow_repo, gh, git, tmp_path):
+    pack_file, text = committed(flow_repo)
+    commit_pack(flow_repo, listing(text, "lint", "echo lint"))
+    flow_repo.cfg = load_config(pack_file)
+    run = begin(flow_repo)
+    own_work(flow_repo, run, {"mine.txt": "mine\n"})
+    marker = tmp_path / "renamed-gate-ran"
+    target_moves(flow_repo, git, {PACK: listing(text, "ruff", f"echo ruff >> '{marker}'")})
+
+    assert go(flow_repo, run) == "done"
+
+    assert marker.is_file()
+    run.refresh()
+    assert run.state["steps"]["ship/after"]["status"] == "done"  # the step after `finish` in the same walk
+
+
+def test_a_sync_after_the_pull_request_keeps_the_full_tier_and_takes_the_new_names(flow_repo, git, monkeypatch):
+    pack_file, text = committed(flow_repo)
+    commit_pack(flow_repo, listing(text, "lint", "echo lint"))
+    run = begin(flow_repo)
+    own_work(flow_repo, run, {"mine.txt": "mine\n"})
+    target_moves(flow_repo, git, {PACK: listing(text, "ruff", "echo ruff")})
+    loop = resumed(run, pack_file)
+    loop.worktree = Path(run.state["worktree"])
+    executor = loop.executor()
+    phase = executor.cfg.phases["ship"]
+    step = next(s for s in phase.steps if s.id == "finish")
+    step.sync.gate_tier = "affected"
+    ran = []
+    real = executor._run_merge_gates
+    monkeypatch.setattr(executor, "_run_merge_gates",
+                        lambda key, names, **kw: ran.append((names, kw["tier"])) or real(key, names, **kw))
+
+    assert executor.sync_and_push(phase, step, "ship/finish")[0] == "done"
+
+    assert ran == [(["ok", "ruff"], "full")]
+
+
+def test_a_step_held_from_before_the_merge_names_the_new_gates(flow_repo, git):
+    pack_file, text = committed(flow_repo)
+
+    def with_fix(name: str) -> str:
+        data = yaml.safe_load(listing(text, name, f"echo {name}"))
+        data["phases"]["ship"]["steps"].append({"id": "mend", "type": "agent", "prompt": "x", "fix": {
+            "id": "fix", "type": "agent", "gates": ["ok", name]}})
+        return yaml.safe_dump(data, sort_keys=False)
+
+    commit_pack(flow_repo, with_fix("lint"))
+    run = begin(flow_repo)
+    loop = resumed(run, pack_file)
+    held = loop.cfg.phases["ship"].steps[-1]
+    merged(flow_repo, git, run, with_fix("ruff"))
+
+    assert config_trust.take_gates(run, loop.cfg)
+
+    assert held is loop.cfg.phases["ship"].steps[-1] and held.fix.gates == ["ok", "ruff"]
+
+
+def test_what_a_resume_left_out_comes_back_once_the_merge_has_it(flow_repo, gh, git, tmp_path):
+    pack_file, text = committed(flow_repo)
+    run = begin(flow_repo)
+    own_work(flow_repo, run, {"mine.txt": "mine\n"})
+    marker = tmp_path / "extra-gate-ran"
+    data = yaml.safe_load(listing(text, "extra", f"echo extra >> '{marker}'"))
+    data["gate_sets"]["security"] = ["extra"]
+    data.setdefault("policy", {}).setdefault("obligations", {})["extra_ob"] = {"require": ["gates:security"]}
+    data["phases"]["ship"]["steps"].append({"id": "late", "type": "gate", "gates": ["extra"]})
+    target_moves(flow_repo, git, {PACK: yaml.safe_dump(data, sort_keys=False)})
+    flow_repo.cfg = load_config(pack_file)
+
+    assert go(flow_repo, run) == "done"
+
+    assert "extra_ob" in flow_repo.events(run, "config_reload_skipped")[0]["changed"]  # the resume left it out
+    (synced,) = flow_repo.events(run, "base_synced")
+    assert [e for e in flow_repo.events(run, "gate_result") if e["gate"] == "extra" and e["seq"] < synced["seq"]]
+    assert marker.is_file()
+    run.refresh()
+    assert run.state["steps"]["ship/late"]["status"] == "done"  # a step only `main` had, in the same walk
+    checked = flow_repo.events(run, "conformance_checked")[-1]["obligations"]
+    assert "extra_ob" in [finding["id"] for finding in checked]
 
 
 def test_an_acceptance_without_a_merge_keeps_the_fork_commits_gates(flow_repo):

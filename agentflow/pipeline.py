@@ -67,10 +67,9 @@ from agentflow import (
 )
 from agentflow.commit_checks import runner_head
 from agentflow.conditions import Ctx, evaluate, fmt, make_ctx
-from agentflow.config_trust import layers_sha256, pin_and_fit, pin_gates, pin_hosts, start_options
+from agentflow.config_trust import layers_sha256, pin_and_fit, reload_config, start_options
 from agentflow.config import (
-    PR_SYNC_PIPELINE, Config, ConfigError, Phase, Step, check_lane, early_pr_phase, for_lane, layer_files, load_config,
-    worktrees_root,
+    PR_SYNC_PIPELINE, Config, Phase, Step, check_lane, early_pr_phase, for_lane, layer_files, worktrees_root,
 )
 from agentflow.flow_control import condition_label, halted, read_json, writes_triage
 from agentflow.gitops import (
@@ -413,15 +412,7 @@ class _Loop:
         if sha is None or sha == self.config_sha:
             return
         self.config_sha = sha
-        from agentflow.config_validate import validate  # inline: config_validate -> retro -> pipeline
-
-        try:
-            cfg = pin_gates(self.run, pin_hosts(self.run, load_config(self.cfg.path)))
-            errors = [f"{i.path}: {i.message}" for i in validate(cfg, self.run.repo) if i.level == "error"]
-        except ConfigError as exc:
-            errors = [f"{exc.path}: {exc.message}" if exc.path else exc.message]
-        if not errors and list(cfg.phases) != list(self.cfg.phases):
-            errors = ["the phases' names or order changed; a live run keeps its phases (resume to take them)"]
+        cfg, errors = reload_config(self.run, self.cfg)
         if not errors:
             try:  # a run that started with slots off takes its number here when they were turned on
                 slot = slots.acquire(cfg, self.run)

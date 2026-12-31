@@ -511,8 +511,7 @@ class AzureBoardsPolicy:
     sync_tag: str = boards_sync.ALL_ITEMS  # "*" (default) syncs every matching item; a tag syncs the items with it; "" is off
     type_lanes: dict[str, str] = field(default_factory=lambda: {"Bug": "bug"}, hash=False)  # type name: lane
     tag_lanes: dict[str, str] = field(default_factory=lambda: {"agentflow:review-finding": "bug"}, hash=False)  # tag: lane, which beats the type's
-    # issue-162 (A8): the work item type a residual review finding is filed as
-    finding_type: str = "Task"
+    finding_type: str = "Task"  # issue-162 (A8): the work item type a residual review finding is filed as
 
 
 FLOOR_ID = "engine_floor"  # the obligation code adds after the layers merge: no layer can remove or replace it
@@ -703,10 +702,10 @@ class Config:
     verify: VerifyConfig = field(default_factory=VerifyConfig)  # whether CI stands in for the verify step's full suite
     switches: Switches = DEFAULT_SWITCHES  # the host switches as loaded (user and engine layers only; a pack's are ignored)
     hosts: Hosts = GITHUB_ONLY  # the forge and tracker this repository uses (`load_config` fills it from `origin`)
+    unfitted: Config | None = field(default=None, repr=False, compare=False)  # `config_trust.pin_and_fit` sets it
 
 
-def _holds_step(steps: list[Step], kind: str) -> bool:
-    """Whether a step of `kind` is among `steps` or inside one of their groups."""
+def _holds_step(steps: list[Step], kind: str) -> bool:  # a step of `kind` among `steps` or inside their groups
     return any(step.type == kind or _holds_step(step.steps, kind) for step in steps)
 
 

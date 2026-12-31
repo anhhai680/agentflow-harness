@@ -33,8 +33,8 @@ from agentflow.layers import MAX_CONFIG_BYTES, LayerError
 from agentflow.state import Run
 
 __all__ = ["GHE_HOST_MOVED", "ConfigUntrusted", "changed_layers", "config_sha256", "ghe_host_moved", "gitlab_host_moved",
-           "layers_sha256", "pin_and_fit", "pin_gates", "pin_hosts", "run_config_path", "run_hosts", "start_options",
-           "take_gates", "taken_sha", "trusted_config_path"]
+           "layers_sha256", "pin_and_fit", "pin_gates", "pin_hosts", "reload_config", "run_config_path", "run_hosts",
+           "start_options", "take_gates", "taken_sha", "trusted_config_path"]
 
 PACK_FILE = f"{pack.PACK_DIR}/config.yaml"
 
@@ -222,13 +222,18 @@ def _committed_pack(run: Run, cfg: Config, sha: str) -> Config | None:
         raise ConfigError(exc.path, f"{exc.message} (loading {where})") from exc
 
 
+def _repo_pack(run: Run, cfg: Config) -> bool:
+    """Whether `cfg` is the repository's pack, not a `--config` run's file."""
+    try:
+        return Path(cfg.path).resolve() == Path(pack.pack_config(run.repo)).resolve()
+    except (pack.PackError, subprocess.CalledProcessError, OSError):
+        return False
+
+
 def pin_gates(run: Run, cfg: Config) -> Config:
     """`cfg` with `gates` and `gate_sets` of the pack committed at `taken_sha`, as a copy. `cfg` itself when they are
     the same, when it is not the repository's pack (a `--config` run), or when that commit holds no pack."""
-    try:
-        if Path(cfg.path).resolve() != Path(pack.pack_config(run.repo)).resolve():
-            return cfg
-    except (pack.PackError, subprocess.CalledProcessError, OSError):
+    if not _repo_pack(run, cfg):
         return cfg
     sha = taken_sha(run, cfg.project.fork_from)
     found = _committed_pack(run, cfg, sha) if sha else None
@@ -258,6 +263,11 @@ def _by_place(steps: list[Step], at: tuple[str, ...]):
                 yield (*here, slot), session
 
 
+def _same(steps: list[Step], lanes: list[str]) -> Step | None:
+    """Of the steps at one place, the one for `lanes`, else the first."""
+    return next((s for s in steps if s.lanes == lanes), steps[0] if steps else None)
+
+
 def _fit_steps(steps: list[Step], at: tuple[str, ...], old: dict[tuple[str, ...], list[Step]], known: set[str],
                changed: list[str]) -> list[Step]:
     """`steps` (the caller's own copy) with each gate name outside `known` replaced by what the same step names in the
@@ -273,8 +283,7 @@ def _fit_steps(steps: list[Step], at: tuple[str, ...], old: dict[tuple[str, ...]
         names = _named(step.gates)
         if all(name in known for name in names):
             return True
-        same = old.get(here, [])
-        before = next((s for s in same if s.lanes == step.lanes), same[0] if same else None)
+        before = _same(old.get(here, []), step.lanes)
         gates = before.gates if before is not None else None
         if gates is None:
             gates = [name for name in names if name in known] or None
@@ -338,39 +347,96 @@ def _fit(pinned: Config, found: Config) -> tuple[Config, list[str]]:
     return fitted, changed
 
 
-def pin_and_fit(run: Run, cfg: Config) -> Config:
-    """`pin_gates` for a config the run cannot do without (a resume, a merge). Where `cfg` names a gate that the
-    committed gates don't have, only that reference is taken from the pack committed there or left out (`_fit`), and
-    the run records `config_reload_skipped`. `ConfigError` when the result still does not validate."""
-    pinned = pin_gates(run, cfg)
-    if pinned is cfg:
-        return cfg
+def _errors(run: Run, cfg: Config) -> list[str]:
     from agentflow.config_validate import validate  # inline: config_validate -> retro -> pipeline -> this module
 
-    def errors(of: Config) -> list[str]:
-        return [f"{i.path}: {i.message}" for i in validate(of, run.repo) if i.level == "error"]
+    return [f"{i.path}: {i.message}" for i in validate(cfg, run.repo) if i.level == "error"]
 
-    known = errors(cfg)
-    new = [line for line in errors(pinned) if line not in known]
+
+def pin_and_fit(run: Run, cfg: Config) -> Config:
+    """`pin_gates` for a config the run cannot do without (a resume, a merge). Where `cfg` names a gate that the
+    committed gates don't have, only that reference is taken from the pack committed there or left out (`_fit`), the run
+    records `config_reload_skipped`, and the result's `unfitted` is `cfg`, for `take_gates` to fit again. `ConfigError`
+    when the result still does not validate.
+
+    For the repository's pack the result is always the run's own copy, phases included: a merge updates them in place,
+    and several runs may be given one `cfg`. A `--config` run's `cfg` is given back as it is."""
+    if not _repo_pack(run, cfg):
+        return cfg
+    pinned = pin_gates(run, cfg)
+    known: list[str] = []
+    new: list[str] = []
+    if pinned is not cfg:
+        known = _errors(run, cfg)
+        new = [line for line in _errors(run, pinned) if line not in known]
     if not new:
-        return pinned
+        own = copy.copy(pinned)
+        own.phases, own.unfitted = copy.deepcopy(pinned.phases), None
+        return own
     sha = taken_sha(run, cfg.project.fork_from)
     fitted, changed = _fit(pinned, _committed_pack(run, cfg, sha))
-    left = [line for line in errors(fitted) if line not in known]
+    left = [line for line in _errors(run, fitted) if line not in known]
     if left:
         raise ConfigError("", f"{run.id} cannot use {cfg.path} with the gates of {sha[:12]}, the last commit it took "
                           f"in: {'; '.join(left)[:2000]}. Fix that file, or pass `--config <path>`.")
     run.emit("config_reload_skipped", sha256=layers_sha256(layer_files(cfg)), reason="; ".join(new)[:2000],
              commit=sha, changed="; ".join(changed)[:2000])
+    fitted.unfitted = cfg
     return fitted
 
 
-def take_gates(run: Run, cfg: Config) -> None:
-    """Move a live `cfg` to the gates of the commit just merged in. It is changed in place, so the loop, the executor
-    and the resolver, which all hold it, see the same gates."""
-    pinned = pin_and_fit(run, cfg)
-    if pinned is not cfg:
-        vars(cfg).update(vars(slots.render(pinned, slots.slot_of(run))))
+def reload_config(run: Run, live: Config) -> tuple[Config | None, list[str]]:
+    """The file at `live.path` as a live loop takes it between phases: pinned to `run`'s hosts and gates, valid, with
+    the same phases. Else None and why. A file that fails only because of the committed gates is kept as
+    `live.unfitted`, for `take_gates` to fit once a merge brings them."""
+    try:
+        candidate = pin_hosts(run, load_config(live.path))
+        cfg = pin_gates(run, candidate)
+        errors = _errors(run, cfg)
+    except ConfigError as exc:
+        return None, [f"{exc.path}: {exc.message}" if exc.path else exc.message]
+    same = list(cfg.phases) == list(live.phases)
+    if errors and same and cfg is not candidate and not _errors(run, candidate):
+        live.unfitted = candidate
+    if not errors and not same:
+        errors = ["the phases' names or order changed; a live run keeps its phases (resume to take them)"]
+    return (None if errors else cfg), errors
+
+
+def _update_steps(live: list[Step], new: list[Step]) -> list[Step]:
+    """`live`, changed in place to hold what `new` does. A step both have (same id and lanes) stays the object it was,
+    nested steps and sessions too, so a caller that holds it sees the merged commit's gate names."""
+    have = {(step.id, tuple(step.lanes)): step for step in live}
+    pairs = [(have.get((step.id, tuple(step.lanes))), step) for step in new]
+    live[:] = [step if old is None else _update_step(old, step) for old, step in pairs]
+    return live
+
+
+def _update_step(live: Step, new: Step) -> Step:
+    for name in SESSIONS:
+        old, session = getattr(live, name), getattr(new, name)
+        if old is not None and session is not None:
+            vars(new)[name] = _update_step(old, session)
+    vars(live).update(vars(new), steps=_update_steps(live.steps, new.steps))
+    return live
+
+
+def take_gates(run: Run, cfg: Config) -> bool:
+    """Move a live `cfg` to the commit just merged in; True when it changed. It is changed in place, so the loop, the
+    executor and the resolver, which all hold it, see the same config, and its `Phase` and `Step` objects are kept.
+
+    It fits `cfg.unfitted` when a resume or a skipped reload left something out, so that comes back. `ConfigError`, with
+    `cfg` as it was, when the merged commit's pack does not load or the result still does not validate."""
+    source = copy.copy(cfg.unfitted or cfg)
+    source.slots, source.unfitted = cfg.slots, None  # no slot was taken for a skipped reload
+    now = slots.render(pin_and_fit(run, source), slots.slot_of(run))
+    cfg.unfitted = now.unfitted
+    if now == cfg:
+        return False
+    for name, phase in cfg.phases.items():
+        vars(phase).update(vars(now.phases[name]), steps=_update_steps(phase.steps, now.phases[name].steps))
+    vars(cfg).update(vars(now), phases=cfg.phases)
+    return True
 
 
 def run_config_path(run: Run, explicit: str | Path | None = None) -> Path:
