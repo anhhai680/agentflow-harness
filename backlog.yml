@@ -768,3 +768,7 @@ items:
     title: "Spec: Ship reacts to the first failure — V1"
     status: backlog
     spec: docs/specs/agentflow-ship-fail-fast.md
+  - id: issue-342
+    title: "GitHub issue #342"
+    status: ready
+    issue: 342
