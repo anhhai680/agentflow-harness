@@ -2,7 +2,7 @@
 
 - A late review: what an agent changes in `ship` (a conflict resolution, a final gate fix, a CI fix) is reviewed
   before it is pushed, also in `agentflow sync-prs`. It is on in the default phases, as a `review:` entry on the
-  `finish` and `ci` steps.
+  `finish` and `ci` steps. Findings you approve pushing in `sync-prs` are posted as a PR comment first.
 
 ### Changed
 

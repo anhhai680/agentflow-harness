@@ -489,6 +489,56 @@ def test_any_leftover_stops_there(flow_repo, gh, git, monkeypatch, tmp_path):
     assert not flow_repo.events(record, "sync_pushed") and not flow_repo.events(record, "late_reviewed")
     (merge,) = flow_repo.events(record, "base_synced")
     assert origin_head(git, flow_repo, run) != merge["sha"]
+    text = Path(flow_repo.events(record, "hitl_raised")[-1]["inbox"]).read_text(encoding="utf-8")
+    assert "comment on the pull request" in text and "ends this record" in text
+    assert "refine round" not in text and "earns fresh sync rounds" not in text
+
+
+def comments(gh) -> list[list[str]]:
+    return [c for c in gh.calls() if c[:2] == ["pr", "comment"]]
+
+
+def stopped_record(flow_repo, gh, monkeypatch, tmp_path):
+    """A `sync-prs` record stopped on its late review, with GitHub still seeing the conflict."""
+    run, record = synced_record(flow_repo, gh, monkeypatch, tmp_path, {CI_LATE: [BAD]},
+                                {"autonomy": HUMAN["autonomy"]})
+    assert record.state["waiting"]["key"] == CI_LATE
+    hub(monkeypatch, flow_repo, run, CONFLICT, CLEAN)  # nothing was pushed
+    return run, record
+
+
+def approve_record(flow_repo, record) -> None:
+    assert main(["approve", record.id, CI_LATE, "--config", str(flow_repo.cfg.path)]) == 0
+    record.refresh()
+
+
+def test_findings_that_cannot_be_listed_are_not_pushed(flow_repo, gh, git, monkeypatch, tmp_path):
+    run, record = stopped_record(flow_repo, gh, monkeypatch, tmp_path)
+    (merge,) = flow_repo.events(record, "base_synced")
+    flow_repo.script({CI_LATE: [BAD]})
+    monkeypatch.setenv("FAKE_GH_FAIL_ON", "pr comment")
+    approve_record(flow_repo, record)
+    assert record.state["status"] == "waiting_human"
+    assert record.state["waiting"]["kind"] == "blocked" and record.state["waiting"]["key"] == CI_LATE
+    assert not flow_repo.events(record, "sync_pushed") and not flow_repo.events(record, "late_reviewed")
+    assert origin_head(git, flow_repo, run) != merge["sha"]
+    looks = len(flow_repo.events(record, "review_result"))
+    monkeypatch.delenv("FAKE_GH_FAIL_ON")
+    hub(monkeypatch, flow_repo, run, CONFLICT, CLEAN)
+    pushes = count_pushes(flow_repo, record)
+    approve_record(flow_repo, record)
+    assert record.state["status"] == "done", record.state["waiting"]
+    assert len(flow_repo.events(record, "review_result")) == looks
+    assert len(pushes.read_text().splitlines()) == 1
+    assert origin_head(git, flow_repo, run) == merge["sha"]
+
+
+def test_a_clean_last_look_makes_no_comment(flow_repo, gh, git, monkeypatch, tmp_path):
+    run, record = stopped_record(flow_repo, gh, monkeypatch, tmp_path)
+    flow_repo.script({CI_LATE: [verdict()]})
+    approve_record(flow_repo, record)
+    assert record.state["status"] == "done", record.state["waiting"]
+    assert not comments(gh)
 
 
 def test_after_approve_the_next_pass_goes_on_from_the_review(flow_repo, gh, git, monkeypatch, tmp_path):
@@ -505,6 +555,9 @@ def test_after_approve_the_next_pass_goes_on_from_the_review(flow_repo, gh, git,
     assert record.state["status"] == "done", record.state["waiting"]
     assert not [s for s in steps(flow_repo) if "late_fix" in s]
     assert sum(c[:2] == ["pr", "edit"] for c in gh.calls()) == edits
+    (posted,) = comments(gh)
+    assert posted[2] == record.state["params"]["url"]
+    assert "one side's change was lost" in posted[3] and merge["sha"] in posted[3]
     assert flow_repo.events(record, "late_reviewed")[-1]["outcome"] == "approved"
     assert len(flow_repo.events(record, "base_synced")) == 1
     assert len(pushes.read_text().splitlines()) == 1

@@ -16,15 +16,15 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from agentflow import late_change, overlays, vuln
-from agentflow.autonomy import AUTO_BY, finding_line, round_limit
+from agentflow import finding_issues, forge, late_change, overlays, vuln
+from agentflow.autonomy import AUTO_BY, as_finding, finding_line, round_limit
 from agentflow.ci_evidence import left_to_ci
 from agentflow.commit_checks import runner_head
 from agentflow.config import PR_SYNC_PIPELINE, Config, Phase, Step
 from agentflow.gates import gates_ok, record_results, run_gates, run_gates_reusing
 from agentflow.gitops import CommitRejected, GitError, commit, dirty_paths, head
 from agentflow.guards import snapshot
-from agentflow.hitl import raise_hitl
+from agentflow.hitl import EVENT_EXTRA_MAX, raise_hitl
 from agentflow.late_review import LateCommit, late_commits, leftover, next_pass, open_pass, rounds_used
 from agentflow.pushes import pushed_sha
 
@@ -211,9 +211,29 @@ class LateReviewLane:
         reviews = sum(e["type"] == "review_result" and e.get("key") == pass_key and e["seq"] < approval for e in events)
         if not self._commit_left(owner, key, pass_key):
             return "stopped"
-        if self._late_round(phase, owner, key, pass_key, reviews + 1) is None:
+        if self._late_round(phase, owner, key, pass_key, reviews + 1) is None or not self._list_on_pr(pass_key):
             return "stopped"
         return self._late_reviewed(key, pass_key, "approved", max(0, reviews - 1))
+
+    def _list_on_pr(self, pass_key: str) -> bool:
+        """A `sync-prs` record writes no pull request description, so what the last look left open goes into a comment
+        before the push; False = stopped, so that nothing goes through unlisted."""
+        if self.run.state.get("pipeline") != PR_SYNC_PIPELINE:
+            return True
+        last = [e for e in self.run.events.read() if e["type"] == "review_result" and e.get("key") == pass_key][-1]
+        findings = [as_finding(f) for f in last.get("findings") or []]
+        if not findings:
+            return True
+        url = str(self.run.state["params"]["url"])
+        try:
+            body = finding_issues.open_comment(self.run.id, head(self.worktree), findings)
+            forge.for_repo(self.run.repo, self.cfg).comment(self.worktree, url, body)
+        except (forge.HostError, GitError, subprocess.CalledProcessError) as exc:
+            raise_hitl(self.cfg, self.run, "blocked", pass_key,
+                       f"Could not list the open findings on {url}, so nothing was pushed: "
+                       f"{str(exc)[:EVENT_EXTRA_MAX]}. Approve to try again.")
+            return False
+        return True
 
     def _commit_left(self, owner: Step, key: str, pass_key: str) -> bool:
         """Commit a person's edits, once the fixer's gates pass on them; False = stopped."""
@@ -304,6 +324,11 @@ def _fixer(owner: Step) -> Step | None:
 
 def way_on(run: Run, key: str, reject: str) -> str:
     """The way out of a `review_unresolved` stop of the late review: nothing here commits a task."""
+    if run.state.get("pipeline") == PR_SYNC_PIPELINE:
+        return (f"Fix the code yourself if you want, then `agentflow approve {run.id} {key}` runs the gates on what you "
+                f"left and commits it, gives the reviewer one last look, lists any finding still open in a comment on "
+                f"the pull request, then pushes; `agentflow reject {run.id} {key} --note \"...\"` ends this record and "
+                f"leaves the pull request alone until a person pushes to it.")
     return (f"Fix the code yourself if you want, then `agentflow approve {run.id} {key}` runs the gates on what you "
             f"left and commits it, gives the reviewer one last look and goes on: any finding still open is listed in "
             f"the pull request. All of that happens before the push; {reject}")

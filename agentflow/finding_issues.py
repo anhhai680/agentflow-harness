@@ -17,6 +17,7 @@ FILED_SEVERITIES = ("medium", "high")  # `critical` always goes to a human; lowe
 LABEL = "agentflow:review-finding"
 TEXT_CAP = 4000  # characters of the finding's text an issue quotes
 TITLE_CAP = 80  # characters of an issue's title
+COMMENT_CAP = 60_000  # characters of `open_comment`; GitHub refuses a comment over 65,536
 MARKER = "<!-- agentflow-finding: {run_id} {digest} -->"
 # what `gh issue create` prints on success on github.com: the new issue's URL and nothing else; a GitHub Enterprise
 # host's pattern is `issue_url(hostname)`
@@ -67,6 +68,24 @@ def _place(finding: dict) -> str:
         return ""
     line = _inline(finding.get("line") if finding.get("line") is not None else "")
     return f"{file}:{line}" if line else file
+
+
+def open_comment(run_id: str, sha: str, findings: list[dict]) -> str:
+    """The pull request comment for findings a person approved pushing: a `sync-prs` record writes no description, so
+    this is where they show. One plain line each; the rows that would pass `COMMENT_CAP` are counted, not written."""
+    run = _inline(run_id)
+    lines = [f"A person approved pushing the sync commit `{_inline(sha)}` (agentflow {run}) with these review findings "
+             f"still open:", ""]
+    size = len("\n".join(lines))
+    for number, finding in enumerate(findings):
+        label = " ".join(p for p in (_inline(_severity(finding)) or "unknown", _place(finding)) if p)
+        row = f"- {label}: {_inline(_text(finding), TEXT_CAP)}"
+        size += len(row) + 1
+        if size > COMMENT_CAP - 200:  # room for the line that counts what is left out
+            lines.append(f"and {len(findings) - number} more, in the record {run}")
+            break
+        lines.append(row)
+    return "\n".join(lines)
 
 
 def title(finding: dict) -> str:

@@ -291,7 +291,9 @@ Today's code has two gaps that a stop between commit and push now makes likely. 
 
 `pr_sync_run.py` syncs through `sync_and_push`, so it gets the review from §2 with the `ci` step's entry. The pass, its
 rounds and its stop are recorded in the PR's own sync log, where every stop is already a person's. After `approve`, the
-next `sync-prs` goes on from the review. It doesn't audit again, and it still skips `vuln` PRs.
+next `sync-prs` goes on from the review. It doesn't audit again, and it still skips `vuln` PRs. A sync record writes no
+PR description, so findings still open after the approval go on the PR as a comment before the push; if the comment
+can't be posted, nothing is pushed.
 
 ### 10. What an operator sees
 

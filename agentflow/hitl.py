@@ -837,7 +837,7 @@ def _way_on(run: Run, kind: str, key: str, has_questions: bool, cfg: Config, tim
                 f"add the rest as a new task.\n"
                 f"- Descope: `agentflow approve {run.id} {key} --note \"Drop <part>: <why>\"`.\n"
                 f"- Start over: `agentflow retry {run.id} {key}` starts a fresh session.")
-    if pipeline == PR_SYNC_PIPELINE:
+    if pipeline == PR_SYNC_PIPELINE and kind != "review_unresolved":
         return (f"- `agentflow approve {run.id} {key}` earns fresh sync rounds and goes on.\n"
                 f"- `agentflow retry {run.id} {key}` goes on with the same rounds.\n"
                 f"- `agentflow reject {run.id} {key} --note \"...\"` ends this record and leaves the pull request alone "

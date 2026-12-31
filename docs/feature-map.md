@@ -116,7 +116,7 @@ Merge the target branch into a finished run's ready PR when GitHub reports a con
 It skips the PRs of `vuln` runs, whose fix it can't check, so a person resolves their conflicts.
 What an agent changes is reviewed before the push (`late-review`), and a finding left open stops for a person.
 - **Commands:** `agentflow sync-prs`
-- **GitHub:** a sync commit on the branch of a ready PR that had a conflict
+- **GitHub:** a sync commit on the branch of a ready PR that had a conflict, and a comment listing the late-review findings you approved pushing
 - **See it work:** `bin/agentflow sync-prs --dry-run` prints one line per ready PR with the verdict it would reach and why, or `ci.keep_mergeable lists no lane: nothing to keep mergeable` when the pack lists none, and it writes nothing.
 - **Code:** [pr_sync.py](../agentflow/pr_sync.py), [pr_sync_run.py](../agentflow/pr_sync_run.py)
 
@@ -186,7 +186,7 @@ Before a human approves a spec or a plan, a fresh review session reads it, and i
 
 ### `late-review`: Review what an agent changes in ship
 A conflict resolution or CI fix that an agent writes after the branch review is reviewed before it is pushed, with fix rounds and then an issue, a carried finding or a stop for a person.
-- **GitHub:** the fix commits of a late round, and the findings still open listed in the PR (`sync-prs` leaves the PR description as it is)
+- **GitHub:** the fix commits of a late round, and the findings still open listed in the PR (`sync-prs` posts them as a PR comment)
 - **See it work:** `bin/agentflow explain feature` lists `late review` under the `finish` and `ci` steps of a pack on the default phases (this repository's pack has its own `phases:`, so it shows none until the two `review:` entries are added), and a run where an agent changed code records a `late_reviewed` event with its outcome.
 - **Code:** [late_review.py](../agentflow/late_review.py), [late_review_lane.py](../agentflow/late_review_lane.py), [late_change.py](../agentflow/late_change.py)
 
