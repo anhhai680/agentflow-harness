@@ -772,5 +772,5 @@ items:
     plan: docs/plans/2026-12-31-issue-342-issue-342-native-windows-remove-the-expe.md
     spec: docs/specs/agentflow-issue-342.md
     title: "GitHub issue #342"
-    status: ready
+    status: done
     issue: 342
