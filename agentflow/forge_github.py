@@ -184,19 +184,44 @@ def job_log(worktree: Path, job_id: str, *, host: GhHost = GITHUB_COM) -> str:
     return proc.stdout if proc.returncode == 0 else f"(gh could not fetch this log: {proc.stderr.strip()})"
 
 
+_ALLOW_ESCAPES = "--allow-escape-sequences"  # without it `gh api` refuses a log with terminal colour codes
+
+
+def _try_gh(args: list[str], worktree: Path, host: GhHost) -> subprocess.CompletedProcess | None:
+    try:
+        return _gh(args, Path(worktree), timeout=180, host=host)
+    except (GhError, ValueError):  # ValueError: a log that is not UTF-8
+        return None
+
+
+def _log_of(proc: subprocess.CompletedProcess | None) -> str | None:
+    """What a log read printed; None when it failed or printed only blanks."""
+    if proc is None or proc.returncode != 0 or not proc.stdout.removeprefix("\ufeff").strip():
+        return None
+    return proc.stdout
+
+
+def _through_last_error(text: str) -> str:
+    """`text` up to the end of its last `##[error]` line, else all of it. REST returns the whole job, and the cleanup
+    steps after a failure would fill the lines a session gets."""
+    at = text.rfind("##[error]")
+    end = text.find("\n", at) if at >= 0 else -1
+    return text if end < 0 else text[: end + 1]
+
+
 def early_job_log(worktree: Path, job_id: str, *, host: GhHost = GITHUB_COM) -> str | None:
     """One Actions job's log while its workflow run may still be going, or None when it can't be read yet; never
-    raises. REST gives the job's whole log. When it gives nothing, the read of `job_log` is tried, which `gh` answers
-    only once the run has finished. Like `job_log`, it cuts nothing: the caller does."""
-    for args in (["api", f"repos/{{owner}}/{{repo}}/actions/jobs/{job_id}/logs"],
-                 ["run", "view", "--job", job_id, "--log-failed"]):
-        try:
-            proc = _gh(args, Path(worktree), timeout=180, host=host)
-        except (GhError, ValueError):  # ValueError: a log that is not UTF-8
-            continue
-        if proc.returncode == 0 and proc.stdout.removeprefix("\ufeff").strip():
-            return proc.stdout
-    return None
+    raises. REST gives the job's whole log, cut after its last error line, with its terminal codes (`ci_log.plain_log`
+    removes them). When it gives nothing, the read of `job_log` is tried, which `gh` answers only once the run has
+    finished."""
+    rest = ["api", f"repos/{{owner}}/{{repo}}/actions/jobs/{job_id}/logs"]
+    proc = _try_gh([*rest, _ALLOW_ESCAPES], worktree, host)
+    if proc is not None and proc.returncode != 0 and f"unknown flag: {_ALLOW_ESCAPES}" in proc.stderr:
+        proc = _try_gh(rest, worktree, host)  # an older `gh`, which prints any log as it is
+    text = _log_of(proc)
+    if text is not None:
+        return _through_last_error(text)
+    return _log_of(_try_gh(["run", "view", "--job", job_id, "--log-failed"], worktree, host))
 
 
 def rerun_failed(worktree: Path, run_id: str, *, host: GhHost = GITHUB_COM) -> None:

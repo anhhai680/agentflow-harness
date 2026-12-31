@@ -43,6 +43,8 @@ exits 1. `api advisories?<query>` (the query URL-decoded) prints the advisories 
 JSON object per line) and `.../commits/<sha>/status` prints `$FAKE_GH_STATUSES_DIR/<sha>`; nothing when the file is
 missing, else the file `ANY` of that folder when there is one. `$FAKE_GH_FAIL_COMMITS` makes both fail with exit 1.
 `api repos/{owner}/{repo}/actions/jobs/<id>/logs` prints `$FAKE_GH_JOB_LOG`, or exits 1 with a 404 line when unset.
+A log with an escape code is refused unless `--allow-escape-sequences` is given. `$FAKE_GH_NO_ESCAPE_FLAG` is an older
+`gh`: it answers `unknown flag` to that flag, and refuses no log.
 `$FAKE_GH_VIEW_JSON`, when set, is the whole reply of every `pr view` (it replaces what is described above). The
 `pr view ... --json mergeable,...` reply is `{"mergeable", "mergeStateStatus", "headRefOid", "title", "number",
 "state", "isDraft", "headRefName"}` (`isDraft` is true when `$FAKE_GH_DRAFT` is `1`; `headRefName` is `$FAKE_GH_HEAD_REF`,
@@ -194,10 +196,17 @@ if args[:1] == ["api"] and any(a.startswith("repos/{owner}/{repo}/commits/") for
     if folder and os.path.exists(named):
         sys.stdout.write(open(named, encoding="utf-8").read())
     sys.exit(0)
-if args[:1] == ["api"] and len(args) > 1 and args[1].startswith("repos/{owner}/{repo}/actions/jobs/"):
+if args[:1] == ["api"] and any(a.startswith("repos/{owner}/{repo}/actions/jobs/") for a in args[1:]):
+    old = bool(os.environ.get("FAKE_GH_NO_ESCAPE_FLAG"))  # an older `gh`: no such flag, and no refusal
+    if old and "--allow-escape-sequences" in args:
+        sys.stderr.write("unknown flag: --allow-escape-sequences\n\nUsage:  gh api <endpoint> [flags]\n")
+        sys.exit(1)
     text = os.environ.get("FAKE_GH_JOB_LOG")
     if text is None:
         sys.stderr.write("gh: Not Found (HTTP 404)\n")
+        sys.exit(1)
+    if not old and "\x1b" in text and "--allow-escape-sequences" not in args:  # as the real `gh`: nothing on stdout
+        sys.stderr.write("fake gh: the response has terminal escape sequences; pass --allow-escape-sequences\n")
         sys.exit(1)
     sys.stdout.buffer.write(os.fsencode(text))  # bytes, so a test can send a log that is not UTF-8
     sys.exit(0)
