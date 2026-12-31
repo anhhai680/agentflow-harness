@@ -12,6 +12,7 @@ from agentflow import backlog_file, backlog_writes, step_state, vuln
 from agentflow.commit_checks import accepted, runner_commits, runner_head
 from agentflow.conditions import fmt
 from agentflow.flow_control import current_refine, refine_note_block, refine_subject
+from agentflow.forbidden_revert import baseline_after_reverts
 from agentflow.gitops import (CommitRejected, GitError, NothingToCommit, commit, commit_artifact, commits_between,
                               git_state_changes, head, head_tree, outside_only, reconcile_baseline, shown)
 from agentflow.guards import Violation, changed_paths, path_matches, snapshot
@@ -68,7 +69,7 @@ class StepOutput:
                     sha = commit(self.worktree, message, self.cfg, expected_head=runner_head(self.run),
                                  forbid=self._forbid(sr))
             except CommitRejected as exc:
-                return self._fail(sr, [Violation(exc.kind, str(exc))])
+                return self._fail(sr, [Violation(exc.kind, str(exc), exc.paths)])
             except NothingToCommit:
                 sha = None
             if sha:
@@ -204,7 +205,8 @@ class StepOutput:
                         "the whole work tree.")
         if any(v.kind == "read_only_edit" for v in violations):
             summary += f". {READ_ONLY_REVERT}"
-        self.run.emit("guard_tripped", key=sr.key, violations=[{"kind": v.kind, "detail": v.detail} for v in violations])
+        self.run.emit("guard_tripped", key=sr.key, violations=[
+            {"kind": v.kind, "detail": v.detail, **({"paths": list(v.paths)} if v.paths else {})} for v in violations])
         raise_hitl(self.cfg, self.run, "guard_violation", sr.key, summary)
         self.run.emit("step_finished", key=sr.key, status="failed", summary=summary)
         return "stopped"
@@ -228,6 +230,9 @@ class StepOutput:
         `HEAD`'s own, so uncommitted edits stay in the guards' view. A rebase is refused when a commit since the start
         is neither recorded nor accepted (an agent committed), or when the tree holds an uncommitted change to a
         forbidden path: adopting either would hide it from the guards.
+
+        A path the runner put back since the start (`forbidden_reverted`) is moved in the start tree alone, to what it
+        was put back to: otherwise the restore would read as the step's own change of that path.
         """
         head_sha = started.get("start_head") or head(self.worktree)
         tree = started.get("start_tree") or snapshot(self.worktree)
@@ -235,6 +240,7 @@ class StepOutput:
         for event in since:
             if event["type"] == "step_rebased" and event.get("key") == key:
                 head_sha, tree, rebased = event["start_head"], event["start_tree"], event["seq"]
+        tree = baseline_after_reverts(self.worktree, tree, since, key, rebased)
         others = [e for e in since if e.get("sha") and e["seq"] > rebased
                   and ((e["type"] == "step_committed" and e.get("key") != key)
                        or e["type"] in ("constraint_approved", "commits_accepted"))]
