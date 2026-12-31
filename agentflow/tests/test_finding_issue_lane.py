@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import test_ci
+from late_review_kit import CI_LATE, verdict
+from late_review_kit import finding as review_finding
 from test_feature_lane import SMALL, begin_finish, gh_calls
+from test_late_review_push import ship_late
 
 from agentflow import finding_issues, overlays, run_control, tracker, tracker_github
 from agentflow.autonomy import finding_line
@@ -200,6 +204,41 @@ def test_a_security_run_at_filing_files_nothing(flow_repo, gh, monkeypatch):
     (item,) = [i for i in inbox_items(flow_repo.root) if i["run_id"] == run.id]
     text = run.inbox_path(item["key"]).read_text(encoding="utf-8")
     assert all(finding_line(q) in text for q in queued)
+
+
+def ci_with_a_finding(flow_repo, log: Path, monkeypatch):
+    """A bug run whose CI fix's late review leaves one medium finding to be filed."""
+    checks = log.with_name("checks.json")
+    monkeypatch.setenv("FAKE_GH_CHECKS", str(checks))
+    test_ci.Gh(log, checks).play(test_ci.FAIL, test_ci.PASS)
+    patch = {**test_ci.PIPE, "autonomy": {"finding_rounds": 0, "residual_findings": "issue"}}
+    return ship_late(flow_repo, patch, acts={test_ci.FIX: [test_ci.change()], CI_LATE: [verdict(review_finding("medium"))]})
+
+
+def readies(log: Path) -> list[int]:
+    """Where in the fake `gh`'s log each `pr ready` call is."""
+    return [i for i, call in enumerate(gh_calls(log)) if call[:2] == ["pr", "ready"]]
+
+
+def test_ci_files_its_findings_before_ready(flow_repo, gh, monkeypatch):
+    run = ci_with_a_finding(flow_repo, gh, monkeypatch)
+    monkeypatch.setenv("FAKE_GH_FAIL_ONCE", "pr ready")  # a second pass over the ready mark
+    assert test_ci.go(flow_repo, run) == "waiting_human"
+    assert waiting_kind(run) == "blocked"
+    approve(run, "ship/ci", by="me")
+    assert test_ci.go(flow_repo, run) == "done", run.state["waiting"]
+    (created,) = [i for i, call in enumerate(gh_calls(gh)) if call[:2] == ["issue", "create"]]
+    assert len(readies(gh)) == 2 and created < readies(gh)[0]
+    (opened,) = flow_repo.events(run, "finding_issue_opened")
+    assert f"[#{opened['issue']}]" in (run.dir / "pr.md").read_text(encoding="utf-8")
+
+
+def test_a_finding_ci_cannot_file_stops_before_ready(flow_repo, gh, monkeypatch):
+    run = ci_with_a_finding(flow_repo, gh, monkeypatch)
+    monkeypatch.setenv("FAKE_GH_FAIL_ON", "issue create")
+    assert test_ci.go(flow_repo, run) == "waiting_human"
+    assert waiting_kind(run) == "finding_untracked" and run.state["waiting"]["key"] == "ship/ci"
+    assert not readies(gh) and not flow_repo.events(run, "pr_marked_ready")
 
 
 def test_no_queued_findings_files_nothing(flow_repo, gh):

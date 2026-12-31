@@ -426,7 +426,7 @@ Spec: Design §5 "Filing", §6 "The audit runs again after a CI fix", D14, D35.
 
 **Failure modes, each with a test:** a finding that can't be filed is a stop, not a ready PR; a missing obligation is shown, never hidden.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 - `audit_due`: false with no `conformance_checked`; false when the check is the last event; true after a `late_reviewed`; true after a CI fix with no review.
 - `test_a_ci_fix_is_audited_again_before_ready`: `verify.evidence: local`; the second `conformance_checked` comes before `pr_marked_ready`, and the PR body shows its result.
@@ -436,10 +436,10 @@ Spec: Design §5 "Filing", §6 "The audit runs again after a CI fix", D14, D35.
 - `test_ci_files_its_findings_before_ready` in `test_finding_issue_lane.py`: one issue, created before `gh pr ready`; a second pass files nothing.
 - `test_a_finding_ci_cannot_file_stops_before_ready`: kind `finding_untracked`, no `gh pr ready`.
 
-- [ ] **Step 2: Run** `PYTEST agentflow/tests/test_late_review.py agentflow/tests/test_late_review_push.py agentflow/tests/test_finding_issue_lane.py`. Expected: FAIL.
-- [ ] **Step 3: Implement in `_ready`**, after the evidence check: recheck when `audit_due` (`ci_sha` is the pushed sha when a `ci_evidence` event names it, else `""`), then `file_findings(key)`, then the body and the ready mark. `sync-prs` never reaches `_ready`.
-- [ ] **Step 4: Run** the command of Step 2, then `PYTEST agentflow/tests/test_ci.py agentflow/tests/test_auto_merge.py`. Expected: PASS.
-- [ ] **Step 5: Commit.** `Audit again and file findings before the PR is marked ready`
+- [x] **Step 2: Run** `PYTEST agentflow/tests/test_late_review.py agentflow/tests/test_late_review_push.py agentflow/tests/test_finding_issue_lane.py`. Expected: FAIL.
+- [x] **Step 3: Implement in `_ready`**, after the evidence check: recheck when `audit_due` (`ci_sha` is the pushed sha when a `ci_evidence` event names it, else `""`), then `file_findings(key)`, then the body and the ready mark. `sync-prs` never reaches `_ready`.
+- [x] **Step 4: Run** the command of Step 2, then `PYTEST agentflow/tests/test_ci.py agentflow/tests/test_auto_merge.py`. Expected: PASS.
+- [x] **Step 5: Commit.** `Audit again and file findings before the PR is marked ready`
 
 ### Task 8: Turn it on by default, and name it in the views
 

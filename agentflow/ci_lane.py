@@ -23,9 +23,12 @@ step, plus the step's `forbid`. Each round is:
    audit run again. A named check that fails takes the fix path below; one that is still running past
    `ci.timeout_min` is a `ci_failed` stop; one that never reports within `ci.appear_min` is `ci_evidence_missing`,
    and the verify gates run in full on the pushed tree instead (`ci_local_verified`; a failure goes to the fix path).
-   No pull request is marked ready or merged for a commit with neither (`_evidenced`). Then refresh the pull request's body and mark it ready. A run of a lane `ci.auto_merge` lists then merges
-   the pull request itself when it is eligible and mergeable (`_auto_merge`, `auto_merge.py`); every other run, and
-   an eligible one that is not mergeable, finishes with the pull request ready for review.
+   No pull request is marked ready or merged for a commit with neither (`_evidenced`). Then, if an agent changed code
+   since the last audit, audit again (it stops nothing, `late_review.audit_due`), file the queued findings as issues (a
+   finding that cannot be filed is a stop), refresh the pull request's body and mark it ready. A run of a lane
+   `ci.auto_merge` lists then merges the pull request itself when it is eligible and mergeable (`_auto_merge`,
+   `auto_merge.py`); every other run, and an eligible one that is not mergeable, finishes with the pull request ready
+   for review.
 
 A draft opened early (`ci.early_pr_after`, `pr_opened` with `early`) is watched only once `finish` has audited and
 updated it (`pr_updated`); before that the step stops as if no pull request were open. Its checks are read only while
@@ -84,6 +87,7 @@ from agentflow.gitops import (GitError, base_contained, changed_since, delete_re
                               merge_base, only_target_merged_since, push, remote_branch_sha)
 from agentflow.guards import changed_paths, snapshot
 from agentflow.hitl import EVENT_EXTRA_MAX, notify_run, raise_hitl
+from agentflow.late_review import audit_due
 from agentflow.pushes import pushed_sha
 from agentflow.sync_lane import DEFAULT_ROUNDS, MERGEABLE_TRIES
 from agentflow.vuln import REVIEW_STOPS, code_change_paths, review_dependencies
@@ -571,6 +575,12 @@ class CILane(CIEarlyLane, CIGitLabLane):
     def _ready(self, key: str, url: str) -> Outcome:
         if not self._evidenced():  # never ready on CI's word for another commit, or on none
             return self._no_evidence(key)
+        events = self.run.events.read()
+        if audit_due(events):  # the body shows what holds now; a missing obligation stops nothing here
+            sha = self._pushed_sha()
+            self._recheck(key, sha if satisfied_by_ci(events, sha) else "")
+        if self.file_findings(key) != "done":  # filed before the pull request is marked ready
+            return "stopped"
         wip = any(e["type"] == "ci_wip_published" for e in self.run.events.read())
         try:
             host = self._forge()

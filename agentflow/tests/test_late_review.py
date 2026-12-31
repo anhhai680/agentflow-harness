@@ -8,6 +8,7 @@ import pytest
 from agentflow.config import load_config
 from agentflow.late_review import (
     LateCommit,
+    audit_due,
     late_commits,
     leftover,
     next_pass,
@@ -96,6 +97,35 @@ def test_only_a_fixers_commit_in_ship_is_a_change(type_, key, count):
 def test_the_changes_come_back_oldest_first():
     merge = ev(3, "base_synced", key="ship/finish", sha=B, agent_edited=True, conflicts=[])
     assert [e["seq"] for e in uncovered([*fix(), merge], security=False)] == [3, 5]
+
+
+# --------------------------------------------------------------------------- audit_due
+
+
+def audited(seq):
+    return ev(seq, "conformance_checked", key="ship/finish", passed=True)
+
+
+def test_no_audit_is_due_in_a_run_that_was_never_audited():
+    assert not audit_due([*fix(), passed(9, A)])
+
+
+def test_no_audit_is_due_when_the_audit_came_last():
+    assert not audit_due([*fix(), passed(9, A), audited(10)])
+    assert not audit_due([audited(1), *fix(), audited(10)])  # only the last audit counts
+
+
+def test_an_audit_is_due_after_a_late_review():
+    assert audit_due([audited(3), passed(9)])
+
+
+def test_an_audit_is_due_after_a_fix_with_no_review():
+    assert audit_due([audited(3), *fix()])
+
+
+def test_no_audit_is_due_after_a_merge_no_agent_edited():
+    merge = ev(5, "base_synced", key="ship/ci", sha=A, agent_edited=False, conflicts=[])
+    assert not audit_due([audited(3), merge])
 
 
 # --------------------------------------------------------------------------- late_commits

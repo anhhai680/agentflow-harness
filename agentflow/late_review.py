@@ -164,6 +164,16 @@ def uncovered(events: list[dict], *, security: bool) -> list[dict]:
     return [e for e in _agent_changes(events) if e.get("sha") not in covered]
 
 
+def audit_due(events: list[dict]) -> bool:
+    """Whether an agent changed code since the run's last `conformance_checked`: a `late_reviewed`, or a change no
+    review covers, came after it. False in a run that was never audited."""
+    checked = [e["seq"] for e in events if e.get("type") == "conformance_checked"]
+    if not checked:
+        return False
+    changes = [e for e in events if e.get("type") == "late_reviewed"] + uncovered(events, security=False)
+    return any(e["seq"] > checked[-1] for e in changes)
+
+
 def approvals(events: list[dict], *, after: int, security: bool) -> list[dict]:
     """The `approved` late reviews that cover an agent change after seq `after` which no `clean` one does: what a
     person's approval, not a review, lets through."""

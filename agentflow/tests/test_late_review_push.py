@@ -11,6 +11,8 @@ from pathlib import Path
 import pytest
 
 import test_ci
+from agentflow.ci_lane import CILane
+from agentflow.conformance import render_section
 from agentflow.flow import main
 from agentflow.hitl import approve
 from agentflow.pipeline import RunOptions, start
@@ -33,6 +35,8 @@ from test_ci import (
     position,
 )
 from test_ci import FIXED as GREEN
+from test_ci_evidence_lane import CI, Api
+from test_ci_evidence_lane import check as named_check
 from test_pr_sync import CLEAN, CONFLICT, KEPT, RESOLVE, hub, records, sync_prs
 from test_sync import on_origin, own_work, target_moves
 
@@ -266,6 +270,87 @@ def test_a_pack_with_no_sync_still_pushes_what_a_stop_left(flow_repo, gh, git):
     assert steps(flow_repo).count(CI_LATE) == 1 and not flow_repo.events(run, "base_synced")
     (synced,) = flow_repo.events(run, "ci_synced")
     assert synced["reason"] == "unpushed"
+
+
+# --------------------------------------------------------------------------- the audit before the ready mark
+
+
+def no_entries(data: dict) -> None:
+    """The `ship` steps with no `review:` entry, whatever the defaults carry."""
+    for step in data["phases"]["ship"]["steps"]:
+        step.pop("review", None)
+
+
+def body_shows(run, check: dict) -> None:
+    assert "\n".join(render_section(check, run.id)) in (run.dir / "pr.md").read_text(encoding="utf-8")
+
+
+def reviewed(check: dict) -> str:
+    return next(o["status"] for o in check["obligations"] if o["id"] == "reviewed")
+
+
+def test_a_ci_fix_is_audited_again_before_ready(flow_repo, gh):
+    gh.play(FAIL, PASS)
+    run = ship_late(flow_repo, acts={FIX: [change()], CI_LATE: [verdict()]})
+    assert go(flow_repo, run) == "done", run.state["waiting"]
+    _, again = flow_repo.events(run, "conformance_checked")
+    assert position(run, "ci_round") < position(run, "conformance_checked", seq=again["seq"])
+    assert position(run, "conformance_checked", seq=again["seq"]) < position(run, "pr_marked_ready")
+    body_shows(run, again)
+
+
+def test_the_audit_is_not_repeated_after_ci_evidence(flow_repo, gh, tmp_path, monkeypatch):
+    Api(tmp_path, monkeypatch).runs(named_check())
+    gh.play(FAIL, PASS)
+    run = ship_late(flow_repo, CI, acts={FIX: [change()], CI_LATE: [verdict()]})
+    assert go(flow_repo, run) == "done", run.state["waiting"]
+    fixed = position(run, "ci_round")
+    after = [e for e in flow_repo.events(run, "conformance_checked")
+             if position(run, "conformance_checked", seq=e["seq"]) > fixed]
+    assert len(after) == 1 and flow_repo.events(run, "ci_evidence")
+
+
+def test_an_audit_a_stop_left_out_still_reads_the_ci_evidence(flow_repo, gh, tmp_path, monkeypatch):
+    Api(tmp_path, monkeypatch).runs(named_check())
+    gh.play(FAIL, PASS)
+    real, asked = CILane._recheck, []
+
+    def lost_once(self, key, ci_sha):  # the first audit after the evidence never happens
+        asked.append(ci_sha)
+        if len(asked) > 1:
+            real(self, key, ci_sha)
+
+    monkeypatch.setattr(CILane, "_recheck", lost_once)
+    run = ship_late(flow_repo, CI, acts={FIX: [change()], CI_LATE: [verdict()]})
+    assert go(flow_repo, run) == "done", run.state["waiting"]
+    sha = fix_rounds(flow_repo, run)[0]["sha"]
+    assert asked == [sha, sha]
+
+
+def test_a_missing_review_never_stops_ci(flow_repo, gh):
+    gh.play(FAIL, PASS)
+    run = ship_late(flow_repo, {**PIPE, "policy": {"enforce": "block"}}, acts={FIX: [change()]}, edit=no_entries)
+    assert go(flow_repo, run) == "done", run.state["waiting"]
+    check = flow_repo.events(run, "conformance_checked")[-1]
+    assert check["enforce"] == "block" and not check["passed"] and reviewed(check) == "missing"
+    assert flow_repo.events(run, "pr_marked_ready")
+    body_shows(run, check)
+
+
+@pytest.mark.usefixtures("eligible_rates")  # a lane that lists `ci.auto_merge` needs its revert rate
+@pytest.mark.parametrize("case, reason", [("no_entry", "conformance"), ("clean", None), ("approved", "human_override")])
+def test_auto_merge_leaves_an_unreviewed_ci_fix(flow_repo, gh, case, reason):
+    gh.play(FAIL, PASS)
+    patch = {**(HUMAN if case == "approved" else PIPE), "ci": {**PIPE["ci"], "auto_merge": ["bug"]}}
+    acts = {FIX: [change()], CI_LATE: [BAD if case == "approved" else verdict()]}
+    run = ship_late(flow_repo, patch, acts=acts, edit=no_entries if case == "no_entry" else late_entries)
+    if case == "approved":
+        assert go(flow_repo, run) == "waiting_human"
+        approve_late(flow_repo, run)
+        flow_repo.script({CI_LATE: [verdict()]})
+    assert go(flow_repo, run) == "done", run.state["waiting"]
+    assert [e["reason"] for e in flow_repo.events(run, "auto_merge_skipped")] == ([reason] if reason else [])
+    assert gh.did("pr", "merge") is (reason is None)
 
 
 # --------------------------------------------------------------------------- `finish`, with the pull request open
