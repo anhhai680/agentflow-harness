@@ -518,7 +518,7 @@ Expected: PASS. `ci_lane.py` and `test_auto_merge.py` have at most 1,000 lines.
 
 **Failure modes:** each scenario proves that a stand-in's stale or missing answer isn't read as a pass or as a reason to sync.
 
-- [ ] **Step 1: Write the six scenarios, each run once per integration**
+- [x] **Step 1: Write the six scenarios, each run once per integration**
 
 A feature run from `test_azure_repos_run.to_ship`. `test_sync.own_work` in `on_start` gives the branch `shared.txt` or `uv.lock`, and `land_on_origin(..., fetch=False)` gives the target its own version.
 
@@ -535,17 +535,17 @@ def test_a_reserved_file_is_left_and_flagged                     # uv.lock: the 
 
 With `older_head`, GitLab never reads checks of a head that isn't the pushed one, so that run ends in today's `ci_failed` stop. Assert only that no `ci_synced` exists there.
 
-- [ ] **Step 2: Run them**
+- [x] **Step 2: Run them**
 
 Run: `PYTEST test_ci_conflict_hosts.py`
 Expected: PASS, 35 tests: the behaviour exists since Task 5. For each scenario, check that the test can fail: make `_conflict` return `Answer("none")`, see scenarios 1, 2, 4, 5 and 6 fail, and undo it. A failure on one integration is a bug of Tasks 3 to 5: fix it there, with a test in that task's file.
 
-- [ ] **Step 3: Run the neighbours**
+- [x] **Step 3: Run the neighbours**
 
 Run: `PYTEST test_ci_early_hosts.py test_azure_lane.py test_azure_ci_run.py test_gitlab_ci_run.py`
 Expected: PASS.
 
-- [ ] **Step 4: Leave it for the runner** (interactive: `Test the conflict sync on every integration`)
+- [x] **Step 4: Leave it for the runner** (interactive: `Test the conflict sync on every integration`)
 
 ---
 

@@ -52,6 +52,19 @@ def during_checks(monkeypatch, forge_class: type, act: Callable[[], None]) -> li
     return after
 
 
+def reads_at_sync(monkeypatch, reads: list[int]) -> list[int]:
+    """What `reads`, the list `during_checks` returns, holds at each conflict sync of the `ci` step."""
+    real = ci_lane.CILane._conflict_sync
+    seen: list[int] = []
+
+    def conflict_sync(lane, phase, key, url):
+        seen.append(reads[0])
+        return real(lane, phase, key, url)
+
+    monkeypatch.setattr(ci_lane.CILane, "_conflict_sync", conflict_sync)
+    return seen
+
+
 class _Conflicting:
     """The run's forge, whose pull request conflicts at the commit the runner pushed."""
 
