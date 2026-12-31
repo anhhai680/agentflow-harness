@@ -8,9 +8,11 @@ from typing import get_args
 
 import pytest
 
+from agentflow import pack
 from agentflow.ci_conflict import (Conflict, Left, Reason, event_fields, flagged, leave_reason, ready_summary,
                                    words)
 from agentflow.ci_lane import CILane
+from test_config_edit import _fields
 
 PLAIN = Conflict(files=("a.py",), reserved=False, unmarked=False, resuming=False)
 OPEN = {"has_sync": True, "can_push": True, "used": 0, "limit": 2}
@@ -122,3 +124,10 @@ def test_the_ci_step_says_a_ready_pr_still_conflicts():
     assert CILane._ready_summary(lane, URL) == ready_summary(URL, "develop", "limit")
     events.append({"type": "ci_synced"})
     assert CILane._ready_summary(lane, URL) == f"ready for review: {URL}"
+
+
+def test_the_settings_help_of_sync_rounds(sparse_repo):
+    field = _fields(pack.pack_config(sparse_repo))[("ci", "sync_rounds")]  # a pack that states no `ci.sync_rounds`
+    assert (field["value"], field["present"]) == (2, False)
+    for named in ("finish", "conflict", "moved target"):
+        assert named in field["help"]

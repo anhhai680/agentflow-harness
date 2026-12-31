@@ -564,7 +564,7 @@ Expected: PASS.
 
 **Failure mode, with its test below:** the help text is lost or attached to another key.
 
-- [ ] **Step 1: Write the failing test in `test_ci_conflict.py`** (`test_config_edit.py` may not grow)
+- [x] **Step 1: Write the failing test in `test_ci_conflict.py`** (`test_config_edit.py` may not grow)
 
 ```python
 def test_the_settings_help_of_sync_rounds(tmp_cfg):
@@ -575,11 +575,11 @@ def test_the_settings_help_of_sync_rounds(tmp_cfg):
 Run: `PYTEST test_ci_conflict.py`
 Expected: FAIL, the help is empty.
 
-- [ ] **Step 2: Add the comment beside `sync_rounds: 2`**
+- [x] **Step 2: Add the comment beside `sync_rounds: 2`**
 
 `# resolver sessions at finish; in ci the limit for syncs of a conflict and, counted apart, of a moved target`
 
-- [ ] **Step 3: Write the docs**
+- [x] **Step 3: Write the docs**
 
 - **Feature map, `ci-watch`** (the id stays): the check on every poll, a PR that is ready but flagged, and links to the three new files under **Code**.
 - **`ARCHITECTURES.md`:** a §5 row for `ci_conflict.py` with `ci_conflict_lane.py`, and one for `merge_preview.py`; `ci_conflict_lane` in the mixin list at `:174`. In §6.5, an edge `C1 -->|"conflict"| M2` and one paragraph, "A conflict during the watch". It says who decides (git, then the host at the pushed head), when it is left, and the last question.
@@ -587,7 +587,7 @@ Expected: FAIL, the help is empty.
 - **Parent spec, S2:** one sentence: `docs/specs/agentflow-issue-339.md` is the source of truth for this slice.
 - **`changelog.d/issue-339.md`:** under `### Changed`: the check on every poll, the flag with its notification, the separate counts. Under `### Fixed`: a stale host verdict no longer starts a sync, Azure Repos builds that ran before a conflict are read to the end, and the conflict stop names Azure Repos.
 
-- [ ] **Step 4: Run the final checks**
+- [x] **Step 4: Run the final checks**
 
 Run: `PYTEST test_ci_conflict.py test_config_edit.py test_feature_map.py test_portability.py test_invariants.py`
 Run: `python3 .github/scripts/policy_checks.py --base origin/main --worktree --changelog`
@@ -596,7 +596,7 @@ Run: `uvx ruff@0.17.4 check .`
 Run: `git diff --stat origin/main -- agentflow/tests/fixtures/explain CHANGELOG.md pyproject.toml .agentflow/config.yaml`
 Expected: tests pass, both policy checks report no failure, `All checks passed!`, and the last command prints nothing.
 
-- [ ] **Step 5: Leave it for the runner** (interactive: `Document the conflict check of the ci step`)
+- [x] **Step 5: Leave it for the runner** (interactive: `Document the conflict check of the ci step`)
 
 ---
 

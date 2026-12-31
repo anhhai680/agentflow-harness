@@ -142,11 +142,11 @@ Before the verify step finishes, the runner checks its account against the gate 
 - **Code:** [feature_map.py](../agentflow/feature_map.py), [verification.py](../agentflow/verification.py), [conformance.py](../agentflow/conformance.py), [verify_proof.py](../agentflow/verify_proof.py), [proof_lane.py](../agentflow/proof_lane.py)
 
 ### `ci-watch`: Wait for CI and fix it
-After the PR is open the `ci` step polls the PR's checks, gives failures to a fix session, syncs a PR GitHub calls conflicting, and marks the PR ready when the checks pass.
+After the PR is open the `ci` step polls the PR's checks, gives failures to a fix session, and marks the PR ready when the checks pass. Every poll, and once more before "ready", it asks git and the host whether the PR conflicts with its target: a conflict is synced at once, or left, and then the PR is marked ready with a flag, a notification and the reason.
 - **GitHub:** the checks on the PR, a fix commit per CI round, a sync commit for a conflict, and the PR marked ready for review. In `finish`'s sync a conflict in a security-overlay path goes to the `sync` session and is recorded (`security_path_resolved_by_agent`, a line in the merge message), and a `human_paths` or forbidden-path conflict stays a human's, even when the phase resolves its own stops.
 - **See it work:** `bin/agentflow config show --effective ci` prints the polling, timeout and round limits the step uses, and the PR's CI section lists one `round N` line per fix round.
 - **Early fix:** a fix can start when one check has failed while others still run; one push counts as one round, with at most three fix sessions in a round. A failed check whose log can't be read at two polls in a row is recorded as `ci_early_blocked`.
-- **Code:** [ci_lane.py](../agentflow/ci_lane.py), [ci_early.py](../agentflow/ci_early.py), [ci_early_lane.py](../agentflow/ci_early_lane.py), [ci_log.py](../agentflow/ci_log.py), [ci_evidence.py](../agentflow/ci_evidence.py)
+- **Code:** [ci_lane.py](../agentflow/ci_lane.py), [ci_early.py](../agentflow/ci_early.py), [ci_early_lane.py](../agentflow/ci_early_lane.py), [ci_log.py](../agentflow/ci_log.py), [ci_evidence.py](../agentflow/ci_evidence.py), [ci_conflict.py](../agentflow/ci_conflict.py), [ci_conflict_lane.py](../agentflow/ci_conflict_lane.py), [merge_preview.py](../agentflow/merge_preview.py)
 
 ### `auto-merge`: Merge a ready PR by itself
 For the lanes `ci.auto_merge` lists, the `ci` step merges the PR when every check passed and every obligation holds, pinned to the pushed commit; a refusal stops the run as `merge_failed`. A listed lane merges only after 20 settled merged PRs at a revert rate of at most `ci.max_revert_rate`, and never when the PR changes a CI path or a `ci.auto_merge_exclude` glob.

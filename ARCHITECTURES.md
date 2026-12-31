@@ -171,7 +171,7 @@ flowchart TB
         pipeline["pipeline.py<br/>phase loop (_Loop)"]
         flowctl["flow_control.py<br/>StepControl: next step, step kinds"]
         lanes["lanes.py<br/>Executor: agent step lifecycle"]
-        mixins["Executor mixins:<br/>feature_lane · wave_lane · bug_eval · sync_lane · ci_lane · ci_early_lane<br/>sizing_lane · route_lane · governor_lane · graph_lane · precedent_lane · pin_lane · prompt_lane · brief_lane · step_gates_lane · step_output_lane"]
+        mixins["Executor mixins:<br/>feature_lane · wave_lane · bug_eval · sync_lane · ci_lane · ci_conflict_lane · ci_early_lane<br/>sizing_lane · route_lane · governor_lane · graph_lane · precedent_lane · pin_lane · prompt_lane · brief_lane · step_gates_lane · step_output_lane"]
         autonomy["autonomy.py<br/>Resolver, refine rounds"]
         doubt["doubt.py<br/>spec/plan doubt review"]
         overlays["overlays.py<br/>security overlay"]
@@ -303,6 +303,8 @@ A command's argparse declaration lives in the module that holds its handler, as 
 | | `ci_target.py` | `target_red_note`: the sentence a `ci_failed` stop adds when `origin/<target>` fails the same checks. |
 | | `merge_stages.py` | Reads a merge's index stages: whether an unmerged path had a text conflict, so a settled, unstaged file is staged by the runner. |
 | | `ci_lane.py` | Waits for CI, fixes failures, marks the PR ready. It merges only for a lane `ci.auto_merge` lists, inside the `ci` step (rules in `auto_merge.py`). |
+| | `ci_conflict.py`, `ci_conflict_lane.py` | A conflict with the target during the watch (issue-339). `ci_conflict.py` is pure: whether to sync or leave one, the reasons and their words, and the flag. `ci_conflict_lane.py` is the mixin of `ci_lane.py` that asks on each poll and before "ready", runs the `conflicts` and `base_moved` syncs, and flags and notifies. |
+| | `merge_preview.py` | `git merge-tree` of two commits with no work tree (clean, conflict or unknown, and the conflicted files without markers), whether the fetched target is in a commit, and the files both sides changed. |
 | | `ci_early.py`, `ci_early_lane.py` | The fix round of the `ci` step (issue-306). `ci_early.py` is pure: which failed checks a session can start on while others still run, and what the round in progress has handed over. `ci_early_lane.py` is the mixin that runs the round's sessions and writes their report; one push is one round, with at most three sessions. |
 | | `ci_log.py` | Pure: `plain_log` removes escape sequences and control characters (all but tab and newline) from a CI log. `ci_early_lane.py` applies it to every host's log before a session reads it. |
 | | `ci_tools.py`, `doctor_ci.py`, `detect_folders.py` | CI compared with this machine and the pack (issue-306). `ci_tools.py` reads the tool versions workflows state and `packageManager` pins; `doctor_ci.py` makes `doctor`'s three rows (tool versions, CI steps with no gate, lockfiles with no frozen install); `detect_folders.py` is what `init` proposes for them: `inputs` for subfolder gates and the frozen-install gates. |
@@ -630,6 +632,7 @@ flowchart LR
     C3 -->|lane not in ci.auto_merge| Done(["Human reviews and merges"])
     C3 -->|lane in ci.auto_merge| M1{"eligible and<br/>mergeable?"}
     M1 -->|conflicts or base moved| M2["sync_and_push, back to CI"]
+    C1 -->|"conflict"| M2
     M2 --> C1
     M1 -->|skip: reason in auto_merge_skipped| Done
     M1 -->|yes| M3["gh pr merge --match-head-commit<br/>(runner only)"]
@@ -638,6 +641,8 @@ flowchart LR
 ```
 
 The runner merges **only** for a lane that `ci.auto_merge` lists (default none), inside the `ci` step, after CI passed on the current base and the conformance audit passed (`auto_merge.py` holds the pure rules). Everything else is a skip with a reason (`auto_merge_skipped`): the PR stays ready for a human. The merge is pinned to the pushed sha, never uses `--admin`, `--auto` or `--delete-branch`, and a refusal stops the run as `merge_failed` (a human decides). Without the setting, merging is always a human decision. On GitLab the same doors apply: `_settled_state` waits through `ci_gitlab_lane._settled_on_gitlab`, and `forge_gitlab.merge` reads the project's settings (`gitlab_merge.py`) right before the call, so a misfit or a merge train is a skip (`project_settings`, `merge_train`).
+
+**A conflict during the watch.** Each poll first asks whether the PR conflicts with its target (`ci_conflict_lane.py`; a `pr_sync` record skips this). Git decides first: the target is fetched, one already in the pushed head means no conflict whatever the host says, and else `merge_preview.py` merges the two commits. The host's verdict counts as a second opinion, and only for an open PR at the pushed head. A conflict is synced at once through `finish`'s sync, or left (`ci_conflict.py`): no `sync:`, a head the runner can't push over, a conflicted file that is a person's, has no markers or can't be named, or `ci.sync_rounds` conflict syncs used. A left one changes nothing while checks are reported; with none for `ci.appear_min` minutes the sync runs after all, or is a `blocked` stop past the limit. The last question is asked right before the PR is marked ready, after the CI evidence and the dependency review: a left conflict then flags `pr_marked_ready` and notifies once.
 
 **The early CI fix.** The `C1 → C2` edge doesn't wait for every check: a fix session starts once a check has failed, fix rounds are left and that check's log can be read. One push is one round, with at most three sessions, and each failed check is handed over once. A log that can't be read at two polls in a row is recorded as `ci_early_blocked`, once per check and head. Passing, the CI evidence, the dependency review and the auto-merge still need every check to finish (`ci_early.py`, `ci_early_lane.py`).
 
