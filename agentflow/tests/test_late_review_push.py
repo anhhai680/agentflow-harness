@@ -501,7 +501,9 @@ def stopped_record(flow_repo, gh, monkeypatch, tmp_path):
 
 
 def approve_record(flow_repo, record) -> None:
-    assert main(["approve", record.id, CI_LATE, "--config", str(flow_repo.cfg.path)]) == 0
+    # `--by` names a person: the default is the OS user, which on CI's hosted machines is `runner`, the name of the
+    # runner's own approvals (`autonomy.AUTO_BY`), and those never accept open findings.
+    assert main(["approve", record.id, CI_LATE, "--by", "me", "--config", str(flow_repo.cfg.path)]) == 0
     record.refresh()
 
 
@@ -543,8 +545,7 @@ def test_after_approve_the_next_pass_goes_on_from_the_review(flow_repo, gh, git,
     hub(monkeypatch, flow_repo, run, CONFLICT, CLEAN)  # GitHub still sees the conflict: nothing was pushed
     flow_repo.script({CI_LATE: [BAD]})  # the last look still finds it
     edits = sum(c[:2] == ["pr", "edit"] for c in gh.calls())
-    assert main(["approve", record.id, CI_LATE, "--config", str(flow_repo.cfg.path)]) == 0
-    record.refresh()
+    approve_record(flow_repo, record)
     assert record.state["status"] == "done", record.state["waiting"]
     assert not [s for s in steps(flow_repo) if "late_fix" in s]
     assert sum(c[:2] == ["pr", "edit"] for c in gh.calls()) == edits
