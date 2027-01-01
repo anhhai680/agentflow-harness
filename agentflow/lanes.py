@@ -39,6 +39,7 @@ from agentflow.commit_checks import runner_head
 from agentflow.conditions import Ctx
 from agentflow.config import (RUNNER_FLAGS, Config, Phase, Step, resolve_turn_cap, session_budget)
 from agentflow.feature_lane import FeatureLane
+from agentflow.final_check_lane import FinalCheckLane
 from agentflow.finding_issue_lane import FindingIssueLane
 from agentflow.flow_control import (
     StepControl,
@@ -57,6 +58,7 @@ from agentflow.guards import Violation, changed_paths, check_step, snapshot
 from agentflow.hitl import ResultError, StepResult, clean_fact, notify_run, raise_hitl, read_result
 from agentflow.precedent_lane import STOPPED as PRECEDENT_STOPPED
 from agentflow.precedent_lane import PrecedentLane
+from agentflow.late_review_lane import LateReviewLane
 from agentflow.proof_lane import ProofLane
 from agentflow.prompt_lane import StepPrompts
 from agentflow.route_lane import RouteLane
@@ -85,7 +87,7 @@ UNSTARTED_STEP = (None, "pending")
 
 class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane, CIQueueLane, FindingIssueLane, SizingLane,
                RouteLane, GovernorLane, HostLane, GraphLane, PrecedentLane, ProofLane, cross_review_lane.CrossReviewLane, pin_lane.PinLane,
-               StepPrompts, StepBrief, step_gates_lane.StepGates, StepOutput, IssueLinkLane):
+               StepPrompts, StepBrief, step_gates_lane.StepGates, StepOutput, IssueLinkLane, FinalCheckLane, LateReviewLane):
     """Runs a run's steps: `run_steps`/`run_step` (control flow, in `flow_control`), plan tasks and
     `finish` (in `feature_lane`), test expectations and fix-looping gate steps (in `bug_eval`) and the
     agent step lifecycle here. `dry_run` prints each agent's command line and calls nothing."""
@@ -188,7 +190,7 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         sr = StepRun(
             phase=phase, step=step, key=key, mode=mode, role=role, agent_name=agent_name, agent=agent,
             model=model, effort=rec.get("effort") or self.cfg.effort.default, extra=extra, session=session,
-            agent_profile=overlays.agent_profile(self.cfg, step),
+            agent_profile=overlays.agent_profile(self.cfg, step, security=bool(extra.get(overlays.SECURITY_EXTRA))),
         )
         self._set_caps(sr, turn_cap)
         judgement = sizing.is_judgement(phase.name, role)
@@ -337,7 +339,8 @@ class Executor(BugEvalLane, StepControl, FeatureLane, WaveLane, SyncLane, CILane
         sr = StepRun(
             phase=phase, step=step, key=key, mode="first", role=role, agent_name=agent_name, agent=agent,
             model=model, effort=effort, extra=self._step_extra(key, extra), session=None,
-            agent_profile=overlays.agent_profile(self.cfg, step), dry=True,
+            agent_profile=overlays.agent_profile(self.cfg, step, security=bool((extra or {}).get(overlays.SECURITY_EXTRA))),
+            dry=True,
         )
         self._set_caps(sr, None)
         turn = Turn(self._prompt(sr), None)

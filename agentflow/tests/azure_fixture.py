@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 from conftest import user_config_file
@@ -30,10 +31,12 @@ def setup(
     git_auth: str = "credential_manager",
     patch: dict | None = None,
     token: str = "env",
+    edit: Callable[[dict], None] | None = None,
 ):
     """Make `flow` (a `FlowRepo`) an Azure Repos repository served by `fake`: the user file (both switches, one
     connection), the token and the seam in the environment, an Azure `origin` URL for host detection, empty
-    `forge_azure` caches, and the `feature` lane as shipped (autopilot) with `forge.host: azure_repos`.
+    `forge_azure` caches, and the `feature` lane as shipped (autopilot) with `forge.host: azure_repos`. `edit` changes
+    the config last, as in `FlowRepo.configure`.
 
     `token="env"` (the default) gives the connection `token: env:<TOKEN_ENV>` and the PAT sentinel in that variable.
     `token="az_cli"` writes `token: az_cli`, sets no token variable, puts the fake `az` (scripted to hand out
@@ -64,5 +67,5 @@ def setup(
             for name in names:
                 if hasattr(module, name):
                     monkeypatch.setattr(module, name, {})
-    flow.configure({"forge": {"host": "azure_repos"}, **(patch or {})}, autopilot=True)
+    flow.configure({"forge": {"host": "azure_repos"}, **(patch or {})}, autopilot=True, edit=edit)
     return fake_az

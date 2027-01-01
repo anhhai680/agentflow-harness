@@ -27,9 +27,11 @@ step, plus the step's `forbid`. Each round is:
    and the verify gates run in full on the pushed tree instead (`ci_local_verified`; a failure goes to the fix path).
    No pull request is marked ready or merged for a commit with neither (`_evidenced`). The conflict question is asked
    once more (`_before_ready`): one the runner can sync is synced and the round watched again, one it leaves flags the
-   pull request. Then refresh the pull request's body and mark it ready. A run of a lane `ci.auto_merge` lists then merges
-   the pull request itself when it is eligible and mergeable (`_auto_merge`, `auto_merge.py`); every other run, and
-   an eligible one that is not mergeable, finishes with the pull request ready for review.
+   pull request. Then, if an agent changed code since the last audit, audit again (it stops nothing,
+   `late_review.audit_due`), file the queued findings as issues (a finding that cannot be filed is a stop), refresh the
+   pull request's body and mark it ready. A run of a lane `ci.auto_merge` lists then merges the pull request itself when
+   it is eligible and mergeable (`_auto_merge`, `auto_merge.py`); every other run, and an eligible one that is not
+   mergeable, finishes with the pull request ready for review.
 
 A draft opened early (`ci.early_pr_after`, `pr_opened` with `early`) is watched only once `finish` has audited and
 updated it (`pr_updated`); before that the step stops as if no pull request were open. Its checks are read only while
@@ -90,6 +92,8 @@ from agentflow.gitops import (GitError, base_contained, changed_since, delete_re
                               merge_base, only_target_merged_since, push, remote_branch_sha)
 from agentflow.guards import changed_paths, snapshot
 from agentflow.hitl import EVENT_EXTRA_MAX, notify_run, raise_hitl
+from agentflow.late_review import audit_due
+from agentflow.pushes import pushed_sha
 from agentflow.sync_lane import DEFAULT_ROUNDS, MERGEABLE_TRIES
 from agentflow.vuln import REVIEW_STOPS, code_change_paths, review_dependencies
 from agentflow.vuln_policy import merge_code_paths
@@ -109,8 +113,8 @@ POLICIES_SAY = "Azure's policies say a check of"  # the start of the `blocked` s
 
 
 class CILane(CIConflictLane, CIEarlyLane, CIGitLabLane):
-    """`run_ci` for `lanes.Executor`; relies on its `cfg`, `run`, `worktree`, `run_agent_step` and
-    `runner_commits_only` and `write_pr_body`."""
+    """`run_ci` for `lanes.Executor`; relies on its `cfg`, `run`, `worktree`, `run_agent_step`, `sync_and_push`,
+    `late_review`, `unpushed_late_change`, `runner_commits_only` and `write_pr_body`."""
 
     cfg: Config
     run: Run
@@ -179,6 +183,11 @@ class CILane(CIConflictLane, CIEarlyLane, CIGitLabLane):
                 if self._ci_fix_round(phase, step, key, url, fixes, []) == "stopped":
                     return "stopped"
                 continue
+            if self.unpushed_late_change(key):  # likewise a merge, or a late fix, that a stop kept from its push
+                used = self._syncs_since_approval(key, "ci_synced", "unpushed")
+                if self._sync_for("ci_synced", phase, key, "unpushed", used, url=url) != "wait":
+                    return "stopped"
+                continue
             self.run.emit("ci_watching", url=url, round=fixes + reruns)
             verdict, detail, checks = self._wait(key, url)
             if verdict == "stopped":
@@ -227,15 +236,11 @@ class CILane(CIConflictLane, CIEarlyLane, CIGitLabLane):
                    for e in events)
 
     def _pushed_sha(self) -> str:
-        """The sha the runner pushed last to the pull request: of the `pr_updated`, `pr_opened`, `ci_round` and
-        `base_synced` events (the merge `confirm_mergeable` pushes when GitHub calls the PR conflicting),
-        `auto_merge_synced` events (the merge the auto-merge pushes before it merges) and `pr_synced` events (the
-        merge a `pr_sync` run pushes) that carry one, the latest by seq; "" when none does. `finish`'s own merge comes before its `pr_updated`, so it never
-        shadows it. A merge committed but never pushed names a sha GitHub does not show: that is stale, never a pass."""
-        shas = [str(e["sha"]) for e in self.run.events.read()
-                if e["type"] in ("pr_updated", "pr_opened", "ci_round", "base_synced", "auto_merge_synced",
-                                 "pr_synced", "head_adopted")
-                and e.get("sha")]
+        """The sha the runner pushed last to the pull request: of the events `pushes.pushed_sha` takes as proof, the
+        latest by seq; "" when there is none. A sync's push is its `sync_pushed`; a `base_synced` counts only in a log
+        older than `agent_edited`, where a merge committed but never pushed names a sha GitHub does not show: that is
+        stale, never a pass."""
+        shas = [sha for e in self.run.events.read() if (sha := pushed_sha(e))]
         return shas[-1] if shas else ""
 
     def _stale_head(self, url: str) -> str:
@@ -509,10 +514,10 @@ class CILane(CIConflictLane, CIEarlyLane, CIGitLabLane):
         named = failed_paths(None, report, self._tracked_paths(), patterns) if patterns else []
         return list(dict.fromkeys([*changed, *named]))
 
-    def _push(self, key: str, round_: int, checks: list[Check]) -> bool:
-        """Push the fix commit; in a vuln run only once the probe on it passed (`probe_before_push`): the commit
-        probed is the commit pushed."""
-        if not self.runner_commits_only(key):
+    def _push(self, phase: Phase, step: Step, key: str, round_: int, checks: list[Check]) -> bool:
+        """Push the fix commit once the late review of the round's fix sessions is done; in a vuln run only once the
+        probe on it passed (`probe_before_push`): the commit probed is the commit pushed."""
+        if self.late_review(phase, step, key) != "done" or not self.runner_commits_only(key):
             return False
         branch = str(self.run.state.get("branch") or "")
         try:
@@ -587,6 +592,12 @@ class CILane(CIConflictLane, CIEarlyLane, CIGitLabLane):
         """Mark the pull request ready; `left` is a conflict with the target the runner leaves, which flags it."""
         if not self._evidenced():  # never ready on CI's word for another commit, or on none
             return self._no_evidence(key)
+        events = self.run.events.read()
+        if audit_due(events):  # the body shows what holds now; a missing obligation stops nothing here
+            sha = self._pushed_sha()
+            self._recheck(key, sha if satisfied_by_ci(events, sha) else "")
+        if self.file_findings(key) != "done":  # filed before the pull request is marked ready
+            return "stopped"
         wip = any(e["type"] == "ci_wip_published" for e in self.run.events.read())
         try:
             host = self._forge()
@@ -798,9 +809,10 @@ class CILane(CIConflictLane, CIEarlyLane, CIGitLabLane):
                   url: str = "") -> Literal["wait", "moved", "stopped"]:
         """Bring the target in through the pipeline's `finish` sync and push it: "wait" once it is pushed and `event`
         is recorded (CI must pass on the new head), "moved" when `moved_ok` and the remote branch moved, "stopped"
-        when a stop is raised, or when the pipeline's `finish` step has no `sync:`."""
+        when a stop is raised, or when a merge is needed and the pipeline's `finish` step has no `sync:`. The
+        "unpushed" reason needs no merge, so without that step the branch is reviewed and pushed as it is."""
         step = ci_finish_step(self.cfg, phase)
-        if step is None:
+        if step is None and reason != "unpushed":
             self._ci_raise("blocked", key, f"{url} needs origin/{self.cfg.project.fork_from} merged in ({reason}), but "
                                            "this pipeline's finish step has no `sync:` to do it.")
             return "stopped"

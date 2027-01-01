@@ -3,9 +3,9 @@ clock, runs no process and no `gh`.
 
 It reads each run's `(state, events)` (events as dicts, the run's own log) and the events of the pass's own
 records, one list per record in creation order. A run's events it uses are `pr_opened` (`url`, `sha`),
-`pr_marked_ready`, `pr_merged`, `pr_updated`, `ci_round`, `base_synced` and `auto_merge_synced` (`sha`). A
-record's are `pr_synced` (`sha`), `ci_round` (`sha`), `pr_sync_finished` (`outcome`), `hitl_approved` and
-`run_cancelled` (`reason`). `pr_sync_run` acts on what it decides; `forge_github` supplies the `MergeState` it judges.
+`pr_marked_ready`, `pr_merged` and those that prove a push (`pushes.pushed_sha`). A record's are `pr_synced` (`sha`),
+`ci_round` (`sha`), `sync_pushed` (`sha`), `pr_sync_finished` (`outcome`), `hitl_approved` and `run_cancelled`
+(`reason`). `pr_sync_run` acts on what it decides; `forge_github` supplies the `MergeState` it judges.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from agentflow.config import ASK_PIPELINE, RETRO_PIPELINE
+from agentflow.pushes import pushed_sha
 
 if TYPE_CHECKING:
     from agentflow.config import Config
@@ -22,9 +23,7 @@ if TYPE_CHECKING:
 SKIP_REASONS = ("closed", "draft", "branch", "head_moved", "declined", "unknown", "mergeable", "waiting", "vuln")
 
 _ENGINE = (RETRO_PIPELINE, ASK_PIPELINE)  # the engine's own pipelines are never a lane a pass keeps mergeable
-_RUN_PUSHES = ("pr_updated", "pr_opened", "ci_round", "base_synced", "auto_merge_synced",
-              "head_adopted")  # a run's events that carry a pushed sha
-_RECORD_PUSHES = ("pr_synced", "ci_round")  # a record's
+_RECORD_PUSHES = ("pr_synced", "ci_round", "sync_pushed")  # a record's: its own merge's push and its CI fixes'
 
 
 @dataclass(frozen=True)
@@ -74,14 +73,14 @@ def candidates(cfg: Config, runs: list[tuple[dict, list[dict]]]) -> list[Candida
 
 
 def last_pushed(run_events: list[dict], record_events: list[list[dict]]) -> str:
-    """The sha the runner pushed to the pull request last: of the run's `pr_updated`, `pr_opened`, `ci_round`,
-    `base_synced` and `auto_merge_synced` events and the records' `pr_synced` and `ci_round` events that carry one,
-    the latest by `ts` (the later one in log order on a tie); "" when none does. GitHub's head must equal it, or
-    someone else pushed and the pass leaves the branch alone."""
-    pushes = [e for e in run_events if e.get("type") in _RUN_PUSHES]
+    """The sha the runner pushed to the pull request last: of the run's events and the records' `pr_synced`,
+    `ci_round` and `sync_pushed` ones that prove a push (`pushes.pushed_sha`), the latest by `ts` (the later one in
+    log order on a tie); "" when none does. GitHub's head must equal it, or someone else pushed and the pass leaves
+    the branch alone."""
+    pushes = [e for e in run_events if e.get("type") != "pr_synced"]  # a record's event, never read from the run
     for events in record_events:
         pushes += [e for e in events if e.get("type") in _RECORD_PUSHES]
-    pushes = [e for e in pushes if e.get("sha")]
+    pushes = [e for e in pushes if pushed_sha(e)]
     if not pushes:
         return ""
     newest = max(enumerate(pushes), key=lambda p: (str(p[1].get("ts") or ""), p[0]))

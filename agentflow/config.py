@@ -168,7 +168,7 @@ PROMPT_PLACEHOLDERS = frozenset(
         "effort_reason",
         "diff_range",
         "task_start_sha",
-        "earlier_findings",
+        "earlier_findings", "late_change",  # `late_change`: the commits and paths a late review reads
         "gate_evidence",
         "features",  # the touched features of `verify.feature_map` (`proof_lane.set_features`); "" when it is off
         "read_only_note",  # a read-only session's note and gate table (`prompt_build.READ_ONLY_NOTE`); "" for any other

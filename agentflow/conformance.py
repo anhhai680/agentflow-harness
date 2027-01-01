@@ -2,7 +2,8 @@
 
 `evaluate` is pure: nothing in it reads a file or the clock. It takes the run's events, the obligations that apply
 and the tree that will be pushed, and returns one finding per obligation. Evidence counts only when it comes after
-the last code change that makes it stale (steps, expectations; see `_staling`) or was made on exactly the final
+the last code change that makes it stale (steps, expectations; see `_staling`, and for a review step also
+`_review_changes`) or was made on exactly the final
 tree (gates, and the vuln lane's `advisory_cleared` and `transitive_pinned`; a gate's pass also on the tree just before
 the runner's own `status: done` commit, `gates.carried_trees`), or by a gate whose `input_hash` there equals the one on
 the result (the files it declares as `inputs` are the same). An affected-tier result (`tier: "affected"`, passed or
@@ -24,7 +25,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal
 
-from agentflow import overlays, transitive_pin, vuln
+from agentflow import late_review, overlays, transitive_pin, vuln
 from agentflow.autonomy import AUTO_BY, blocking_of
 from agentflow.ci_evidence import ci_paths_changed, effective_ci_paths
 from agentflow.conditions import Ctx
@@ -48,6 +49,7 @@ from agentflow.verify_proof import UNPROVEN
 Status = Literal["satisfied", "waived", "missing", "not_applicable", "waiting_ci"]
 
 HUMAN_OVERRIDE = "human override"
+SECURITY_WHENS = ("security_path", "security_path_resolved_by_agent")  # an obligation that is about security
 ON_BASE = "on base"
 RAMP_APPROVAL = "approval ramp"
 GREEN, RED = "green", "red"
@@ -111,10 +113,20 @@ def _staling(cfg: Config, events: list[dict]) -> list[dict]:
     """The code changes that make earlier `step:` and `expect:` evidence stale. A commit whose step ran the whole
     verify gate set (a refine-round fix, say) does not: today's bar re-checks such a fix with those gates, not with
     a fresh review or a fresh verify step, and the floor still needs them on the final tree. A conflicted merge and a
-    person's accepted commits always do: theirs is code no review has seen, whatever gates ran under their key."""
+    person's accepted commits always do: theirs is code no review has seen, whatever gates ran under their key. A
+    review step's evidence reads this list through `_review_changes`, where gates never stand in for a late review."""
     covered = _verify_covered(cfg, events)
     return [e for e in events if _is_code_change(e)
             and not (e.get("type") not in ("base_synced", "commits_accepted") and str(e.get("key") or "") in covered)]
+
+
+def _review_changes(events: list[dict], changes: list[dict], security: bool) -> list[dict]:
+    """What makes a review step's evidence stale: `changes` (`_staling`) less the commits a late review names, plus
+    every agent change in `ship` that no clean or approved one covers, whatever gates ran on it
+    (`late_review.uncovered`). A person's accepted commits always stay."""
+    named = set().union(*(late_review.commits_of(e) for e in events if e.get("type") == "late_reviewed"))
+    kept = [c for c in changes if c.get("type") == "commits_accepted" or c.get("sha") not in named]
+    return kept + late_review.uncovered(events, security=security)
 
 
 def _stale_by(changes: list[dict], evidence: dict) -> int:
@@ -165,10 +177,15 @@ def _skipped_on_base(events: list[dict], phase: str | None) -> dict | None:
                   and e.get("via") == "skip_if" and e.get("decided_by") != "agent"])
 
 
-def _step(cfg: Config, events: list[dict], step_id: str, changes: list[dict], *, fresh: bool = True) -> _Item:
+def _step(cfg: Config, events: list[dict], step_id: str, changes: list[dict], *, fresh: bool = True,
+          strict: bool = False) -> _Item:
     """`step:<id>` (`fresh`: it finished after the last code change) or `done:<id>` (it finished, whenever, or its
     phase was skipped because the artifact is on base). Both take the findings rule: no blocking finding left, or a
-    human approved the phase after them."""
+    human approved the phase after them.
+
+    A `step:` item of a `role: review` step reads the changes through the late reviews (`_review_changes`; `strict`:
+    one counts only if it had the security overlay where its paths needed it). One met only because a person approved
+    a late review is a human override."""
     phase = step_phase(cfg, step_id)
     finish = _last([e for e in events if e.get("type") == "step_finished" and e.get("status") == "done"
                     and str(e.get("key") or "").split("/")[-1] == step_id])
@@ -177,6 +194,10 @@ def _step(cfg: Config, events: list[dict], step_id: str, changes: list[dict], *,
         if skipped is not None:
             return _Item(True, [skipped["seq"]], ON_BASE)
         return _Item(False, note=f"step {step_id} never finished", phase=phase)
+    approved: list[int] = []
+    if fresh and phase_where(cfg, lambda step: step.id == step_id and step.role == "review"):
+        changes = _review_changes(events, changes, strict)
+        approved = [e["seq"] for e in late_review.approvals(events, after=finish["seq"], security=strict)]
     change = _stale_by(changes, finish) if fresh else 0
     if change:
         return _Item(False, note=f"step {step_id} finished at {finish['seq']}, before the last code change at {change}",
@@ -186,12 +207,12 @@ def _step(cfg: Config, events: list[dict], step_id: str, changes: list[dict], *,
                       and e["seq"] > finish["seq"]])
     blocking = blocking_of(cfg, list(findings.get("findings") or [])) if findings else []
     if not blocking:
-        return _Item(True, [finish["seq"]])
+        return _Item(True, [finish["seq"], *approved], HUMAN_OVERRIDE if approved else "")
     holder = str(key).split("/")[0]
     approval = _last([e for e in events if e.get("type") == "phase_approved" and e.get("phase") == holder
                       and e.get("by") != AUTO_BY and e["seq"] > findings["seq"]])
     if approval is not None:
-        return _Item(True, [finish["seq"], approval["seq"]], HUMAN_OVERRIDE)
+        return _Item(True, [finish["seq"], approval["seq"], *approved], HUMAN_OVERRIDE)
     return _Item(False, note=f"step {step_id} has {len(blocking)} blocking finding(s) and no human approved {holder}",
                  phase=phase)
 
@@ -360,13 +381,13 @@ def _waiting_gates(events: list[dict], ci_sha: str) -> _Item:
 
 def _item(cfg: Config, events: list[dict], evidence: Evidence, final_tree: str, changes: list[dict],
           hashes: Mapping[str, str] | None = None, security: bool = False, waiting: Collection[str] = (),
-          ci_sha: str = "") -> _Item:
+          ci_sha: str = "", *, strict: bool = False) -> _Item:
     if evidence.kind == "gates" and evidence.arg in waiting:
         return _waiting_gates(events, ci_sha)
     if evidence.kind == "gates":
         return _gates(cfg, events, evidence.arg, final_tree, hashes)
     if evidence.kind == "step":
-        return _step(cfg, events, evidence.arg, changes)
+        return _step(cfg, events, evidence.arg, changes, strict=strict)
     if evidence.kind == "done":
         return _step(cfg, events, evidence.arg, changes, fresh=False)
     if evidence.kind == "approval":
@@ -422,7 +443,8 @@ def evaluate(cfg: Config, events: list[dict], obligations: list[Obligation], fin
         if not obligation.require:
             findings.append(Finding(obligation.id, require, "missing", [], "no evidence items"))
             continue
-        items = [_item(cfg, events, evidence, final_tree, changes, input_hashes, security, waiting, ci_sha)
+        items = [_item(cfg, events, evidence, final_tree, changes, input_hashes, security, waiting, ci_sha,
+                       strict=obligation.when in SECURITY_WHENS or str(evidence) == f"step:{overlays.REVIEW_STEP}")
                  for evidence in obligation.require]
         unmet = [item for item in items if not item.ok]
         evidence = sorted({seq for item in items for seq in item.evidence})

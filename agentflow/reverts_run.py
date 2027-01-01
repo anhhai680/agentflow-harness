@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from agentflow import auto_merge, events, guards, lessons, retro, reverts
+from agentflow.pushes import pushed_sha
 
 if TYPE_CHECKING:
     from agentflow.config import Config
@@ -24,8 +25,6 @@ if TYPE_CHECKING:
 _HEX40 = re.compile(r"[0-9a-f]{40}")
 _PATCH_ID = re.compile(r"[0-9a-f]{40,64}")
 _EPOCH = re.compile(r"[0-9]{1,12}")
-_PUSHES = ("pr_updated", "pr_opened", "ci_round", "base_synced", "auto_merge_synced", "pr_synced",
-           "head_adopted")
 _GIT_ERRORS = (OSError, subprocess.CalledProcessError, ValueError)
 _LOG_FORMAT = "--format=%H%x1f%P%x1f%ct%x1f%s"
 _SCAN_FORMAT = "--format=%H%x1f%ct%x1f%B"
@@ -96,8 +95,7 @@ def _entry(run, lane: str) -> _Entry | None:
         return None
     number = reverts.pr_number(opened[-1].get("url"))
     stamp = events.parse_iso(opened[0].get("ts"))
-    pushed = [e["sha"] for e in log if e.get("type") in _PUSHES and isinstance(e.get("sha"), str)
-              and _HEX40.fullmatch(e["sha"])]
+    pushed = [sha for e in log if (sha := pushed_sha(e)) and _HEX40.fullmatch(sha)]  # a commit's full sha only
     if number is None or stamp is None or not pushed:
         return None  # a run with no PR number, open time or pushed sha is not counted
     base = run.state.get("base_sha")

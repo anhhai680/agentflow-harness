@@ -86,12 +86,17 @@ def event_fields(left: Left | None) -> dict[str, object]:
 
 def flagged(events: list[dict]) -> str | None:
     """The reason of the last `pr_marked_ready` when it has `conflicts` and no later `ci_synced` or `auto_merge_synced`
-    ended the conflict."""
+    ended the conflict. The push of a commit a stop left (`ci_synced`, reason `unpushed`) merges nothing in a pipeline
+    with no `sync:`, so it doesn't end a `no_sync` conflict."""
+    resent = False
     for event in reversed(events):
-        if event["type"] in ("ci_synced", "auto_merge_synced"):
+        if event["type"] == "ci_synced" and event.get("reason") == "unpushed":
+            resent = True
+        elif event["type"] in ("ci_synced", "auto_merge_synced"):
             return None
-        if event["type"] == "pr_marked_ready":
-            return str(event.get("conflict_reason") or "") if event.get("conflicts") else None
+        elif event["type"] == "pr_marked_ready":
+            reason = str(event.get("conflict_reason") or "")
+            return reason if event.get("conflicts") and not (resent and reason != "no_sync") else None
     return None
 
 

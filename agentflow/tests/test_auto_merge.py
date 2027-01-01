@@ -911,7 +911,8 @@ def stub_sync(monkeypatch, error):
     monkeypatch.setattr(sync_lane, "probe_before_push", lambda *args: True)
     monkeypatch.setattr(sync_lane, "raise_hitl", lambda cfg, run, kind, key, text: stops.append((kind, text)))
     lane = types.SimpleNamespace(run=types.SimpleNamespace(state={"branch": "flow/x"}), cfg=None, worktree=None,
-                                 run_sync=lambda phase, step, key: "done", runner_commits_only=lambda key: True)
+                                 run_sync=lambda phase, step, key: "done", runner_commits_only=lambda key: True,
+                                 _late_open=lambda key: False, late_review=lambda phase, step, key: "done")
     step = types.SimpleNamespace(sync=None)
     return lambda **kw: sync_lane.SyncLane.sync_and_push(lane, None, step, "ship/ci", **kw), stops
 
@@ -954,10 +955,12 @@ def tier_of_sync(monkeypatch, evidence, events):
     monkeypatch.setattr(sync_lane, "head", lambda worktree: "abc123")
     monkeypatch.setattr(sync_lane, "probe_before_push", lambda *args: True)
     lane = types.SimpleNamespace(
-        run=types.SimpleNamespace(state={"branch": "flow/x"}, events=types.SimpleNamespace(read=lambda: events)),
+        run=types.SimpleNamespace(state={"branch": "flow/x"}, events=types.SimpleNamespace(read=lambda: events),
+                                  emit=lambda type_, **fields: None),
         cfg=types.SimpleNamespace(verify=types.SimpleNamespace(evidence=evidence)), worktree=None,
         run_sync=lambda phase, step, key: seen.append(step.sync.gate_tier) or "done",
-        runner_commits_only=lambda key: True)
+        runner_commits_only=lambda key: True, _late_open=lambda key: False,
+        late_review=lambda phase, step, key: "done")
     assert sync_lane.SyncLane.sync_and_push(lane, None, Step(), "ship/ci") == ("done", "abc123")
     return seen[0]
 

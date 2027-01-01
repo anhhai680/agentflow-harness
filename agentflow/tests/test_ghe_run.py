@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 import test_ci
 from conftest import run_git
+from late_review_kit import late_entries
 from test_azure_repos_run import to_ship
 from test_ci import AT_FINISH, FIX, change
 from test_git_auth import GH_SENTINEL, _recording, write_gh_user
@@ -79,7 +80,7 @@ def world(flow_repo, gh, monkeypatch, tmp_path, host: str, origin: str, patch: d
     monkeypatch.setenv("MY_GHE", SENTINEL)
     gh.play(*checks(host))
     monkeypatch.setattr(integrations_run, "_origin_url", lambda repo: origin)
-    flow_repo.configure(patch, autopilot=True)
+    flow_repo.configure(patch, autopilot=True, edit=late_entries)  # an unreviewed CI fix is never auto-merged
     headers: list[str] = []
     real = git_auth.env_for
 
@@ -117,6 +118,7 @@ def test_feature_run_on_ghe_ships(flow_repo, gh, monkeypatch, tmp_path, host, va
     [opened] = flow_repo.events(run, "pr_opened")
     assert opened["url"] == pr_url(host)
     assert flow_repo.events(run, "ci_round")[0]["action"] == "fix"
+    assert [e["outcome"] for e in flow_repo.events(run, "late_reviewed")] == ["clean"]
     assert flow_repo.events(run, "pr_marked_ready")[0]["url"] == pr_url(host)
     [merged] = flow_repo.events(run, "pr_merged")
     assert merged["url"] == pr_url(host)
@@ -194,7 +196,7 @@ def test_same_events_as_github_com(flow_repo, gh, monkeypatch, tmp_path):
     monkeypatch.setattr(integrations_run, "_origin_url", lambda repo: COM_ORIGIN)
     monkeypatch.setenv("FAKE_GH_URL", pr_url("github.com"))
     gh.play(*checks("github.com"))
-    flow_repo.configure(MERGING, autopilot=True)
+    flow_repo.configure(MERGING, autopilot=True, edit=late_entries)
     com_run, status = ship(flow_repo)
     assert status == "done", com_run.state["waiting"]
     assert event_types(flow_repo, com_run) == ghe_types

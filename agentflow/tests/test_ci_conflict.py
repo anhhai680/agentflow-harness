@@ -105,6 +105,15 @@ def test_flagged():
         assert flagged([{"type": ended}, ready(**FLAG)]) == "limit"
 
 
+def test_a_resent_push_ends_only_a_conflict_it_could_merge():
+    resent = {"type": "ci_synced", "reason": "unpushed"}
+    assert flagged([ready(**FLAG), resent]) is None
+    no_sync = ready(**{**FLAG, "conflict_reason": "no_sync"})
+    assert flagged([no_sync, resent]) == "no_sync"
+    assert flagged([no_sync, {"type": "auto_merge_synced"}, resent]) is None
+    assert flagged([ready(), resent]) is None
+
+
 def test_a_flag_without_a_reason_is_still_a_flag():
     reason = flagged([ready(conflicts=True)])
     assert reason is not None

@@ -102,6 +102,28 @@ def test_body_place_cannot_carry_a_link_or_a_mention():
     assert "](" not in place and "@org" not in place and "://" not in place
 
 
+def test_open_comment_names_the_run_the_commit_and_each_finding():
+    text = finding_issues.open_comment("run-1", "abc123", [{"severity": "high", "file": "a.py", "line": 3,
+                                                            "text": "the change was lost"}])
+    assert "run-1" in text and "`abc123`" in text
+    assert "- high a.py:3: the change was lost" in text.splitlines()
+
+
+def test_open_comment_keeps_hostile_text_to_one_plain_line():
+    hostile = {"severity": "high", "file": "@org", "text": "@team see\n[x](https://evil.example) <b>"}
+    text = finding_issues.open_comment("run-1", "abc123", [hostile])
+    (row,) = [ln for ln in text.splitlines() if ln.startswith("- ")]
+    assert "@team" not in row and "@org" not in row and "://" not in row and "](" not in row and "<b>" not in row
+
+
+def test_open_comment_stays_under_the_hosts_limit():
+    many = [{"severity": "high", "text": "x" * 100_000}] * 100
+    text = finding_issues.open_comment("run-1", "abc123", many)
+    rows = [ln for ln in text.splitlines() if ln.startswith("- ")]
+    assert len(text) <= finding_issues.COMMENT_CAP
+    assert text.splitlines()[-1] == f"and {100 - len(rows)} more, in the record run-1"
+
+
 def test_labels_and_argv():
     assert finding_issues.labels(MEDIUM) == ["agentflow:review-finding", "severity:medium"]
     assert finding_issues.labels({**MEDIUM, "severity": "HIGH"})[1] == "severity:high"

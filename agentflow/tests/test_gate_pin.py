@@ -15,8 +15,9 @@ from agentflow.gitops import merge_in_progress
 from agentflow.pipeline import RunOptions, start
 import test_sync
 from conftest import run_git
+from late_review_kit import LATE, finding, late_entries, verdict
 from test_pipeline import _user_file
-from test_sync import BASE, go, own_work, target_moves
+from test_sync import BASE, SYNC, go, own_work, resolving, target_moves
 
 PACK = ".agentflow/config.yaml"
 gh = test_sync.gh  # the fake `gh` fixture, under its own name here
@@ -352,6 +353,31 @@ def test_a_merge_that_renames_a_listed_gate_moves_the_steps_in_hand(flow_repo, g
     assert marker.is_file()
     run.refresh()
     assert run.state["steps"]["ship/after"]["status"] == "done"  # the step after `finish` in the same walk
+
+
+def test_a_late_fix_after_a_merge_that_renames_a_gate_runs_the_new_gates(flow_repo, gh, git):
+    pack_file, text = committed(flow_repo)
+
+    def reviewed(name: str) -> str:
+        data = yaml.safe_load(listing(text, name, f"echo {name}"))
+        late_entries(data)
+        return yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
+
+    commit_pack(flow_repo, reviewed("lint"))
+    flow_repo.cfg = load_config(pack_file)
+    run = begin(flow_repo)
+    own_work(flow_repo, run, {"README.md": "mine\n"})
+    target_moves(flow_repo, git, {"README.md": "theirs\n", PACK: reviewed("ruff")})
+    late_fix = "ship/finish/late_fix-1"
+    flow_repo.script({
+        SYNC.format(n=1): [resolving("README.md", "both\n")],
+        LATE: [verdict(finding("high")), verdict()],
+        late_fix: [{"write": {"fixed.txt": "x\n"}, "result": {"status": "done", "summary": "fixed it"}}]})
+
+    assert go(flow_repo, run) == "done", run.state["waiting"]
+
+    assert [e["gate"] for e in flow_repo.events(run, "gate_result") if e["key"] == late_fix] == ["ok", "ruff"]
+    assert flow_repo.events(run, "late_reviewed")[0]["outcome"] == "clean"
 
 
 def test_a_sync_after_the_pull_request_keeps_the_full_tier_and_takes_the_new_names(flow_repo, git, monkeypatch):

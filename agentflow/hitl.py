@@ -837,7 +837,7 @@ def _way_on(run: Run, kind: str, key: str, has_questions: bool, cfg: Config, tim
                 f"add the rest as a new task.\n"
                 f"- Descope: `agentflow approve {run.id} {key} --note \"Drop <part>: <why>\"`.\n"
                 f"- Start over: `agentflow retry {run.id} {key}` starts a fresh session.")
-    if pipeline == PR_SYNC_PIPELINE:
+    if pipeline == PR_SYNC_PIPELINE and kind != "review_unresolved":
         return (f"- `agentflow approve {run.id} {key}` earns fresh sync rounds and goes on.\n"
                 f"- `agentflow retry {run.id} {key}` goes on with the same rounds.\n"
                 f"- `agentflow reject {run.id} {key} --note \"...\"` ends this record and leaves the pull request alone "
@@ -906,9 +906,8 @@ def _way_on(run: Run, kind: str, key: str, has_questions: bool, cfg: Config, tim
                 f"naming the new claimant, if the item is not free); `agentflow backlog release {item}` frees "
                 f"another claim that is in the way; `agentflow cancel {run.id}` ends the run.")
     if kind == "review_unresolved":
-        return (f"Fix the code yourself if you want, then `agentflow approve {run.id} {key}` gives the reviewer one last "
-                f"look, runs the gates again and commits the task, with any finding still open listed in the commit body; "
-                f"{reject}")
+        from agentflow.late_review_lane import unresolved_way_on  # it imports this module
+        return unresolved_way_on(cfg, run, key, reject)
     if kind == "finding_untracked":
         return (f"Some findings could not be filed as issues or work items.`agentflow approve {run.id} {key}` ships them as "
                 f"text in the pull request; `agentflow retry {run.id} {key}` files the ones still unfiled; {reject}")

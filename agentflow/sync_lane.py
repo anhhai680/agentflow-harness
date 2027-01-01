@@ -40,7 +40,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from agentflow import backlog_writes, forge, vuln
+from agentflow import backlog_writes, forge, late_change, vuln
 from agentflow.agents import make_agents
 from agentflow.backlog_file import EditRefused
 from agentflow.ci_evidence import left_to_ci
@@ -71,6 +71,7 @@ from agentflow.gitops import (
 )
 from agentflow.guards import HARDENED, path_matches, snapshot
 from agentflow.hitl import ResultError, raise_hitl, read_result
+from agentflow.late_review import session_since_commit
 from agentflow.merge_stages import had_text_conflict
 from agentflow.sync_baseline import both_sides, split
 
@@ -85,7 +86,7 @@ MERGEABLE_TRIES = 4
 
 class SyncLane:
     """`run_sync` and `confirm_mergeable` for `lanes.Executor`; relies on its `cfg`, `run`, `ctx`, `worktree`,
-    `run_agent_step`, `decide`, `_gate_report` and `runner_commits_only`."""
+    `run_agent_step`, `decide`, `_gate_report`, `runner_commits_only`, and `late_review` and `_late_open`."""
 
     cfg: Config
     run: Run
@@ -96,6 +97,8 @@ class SyncLane:
     decide: Callable[[Phase, Any, str], tuple[bool | None, str]]
     runner_commits_only: Callable[[str], bool]
     _gate_report: Callable[[list[GateResult]], str]
+    late_review: Callable[[Phase, Step | None, str], Outcome]
+    _late_open: Callable[[str], bool]
 
     # ------------------------------------------------------------------ the sync
 
@@ -184,6 +187,7 @@ class SyncLane:
         message = f"Merge origin/{target} into {self.run.state.get('branch') or 'the branch'}"
         if notes:
             message += "\n\n" + "\n".join(notes)
+        session = session_since_commit(self.run.events.read(), key)  # asked before the merge is a recorded commit
         try:
             sha = commit_sync(wt, message, self.cfg, pulled.target_sha, forbid=vuln.run_forbidden(self.cfg, self.run),
                               runner_blob=(backlog, blob) if backlog and blob else None)
@@ -194,8 +198,15 @@ class SyncLane:
             raise_hitl(self.cfg, self.run, "blocked", key, f"Could not commit the merge of origin/{target}: {exc}")
             return "stopped"
         self.run.emit("base_synced", key=key, sha=sha, target=pulled.target_sha, branch=target,
-                      conflicts=pulled.conflicts, notes=notes, gates=self._merge_gates_line(key), security_paths=security)
+                      conflicts=pulled.conflicts, notes=notes, gates=self._merge_gates_line(key), security_paths=security,
+                      agent_edited=session and self._edited(wt, sha, pulled.conflicts, [backlog] if blob else []))
         return "done"
+
+    @staticmethod
+    def _edited(worktree: Path, sha: str, conflicts: list[str], skip: list[str]) -> bool:
+        """Whether the merge `sha` differs from git's own; true when that cannot be read."""
+        change = late_change.read(worktree, sha, merge=True, conflicts=conflicts, skip=skip)
+        return change.paths is None or bool(change.fallback) or bool(change.paths)
 
     def _settled_backlog(self, target_sha: str) -> str:
         """The backlog blob the runner staged for the merge of `target_sha`, read back from the latest `sync_started`
@@ -474,21 +485,28 @@ class SyncLane:
                    f"{url} still conflicts with origin/{self.cfg.project.fork_from} after {rounds} sync(s).")
         return "stopped"
 
-    def sync_and_push(self, phase: Phase, step: Step, key: str, *, moved_ok: bool = False) -> tuple[str, str]:
-        """One round of bringing the target in and pushing the result, with the `sync` gates at the full tier and the
-        vuln probe before the push. Returns `("done", pushed sha)`, or `("stopped", "")` once a stop is raised.
+    def sync_and_push(self, phase: Phase, step: Step | None, key: str, *,
+                      moved_ok: bool = False) -> tuple[str, str]:
+        """One round of bringing the target in and pushing the result, with the `sync` gates at the full tier, the
+        late review of what an agent changed, and the vuln probe before the push. A review pass an earlier stop left
+        open goes on first: it may hold edits that would stop the pull. With no `step` (a pipeline with no `sync:`,
+        for a commit a stop left unpushed) nothing is merged. Returns `("done", pushed sha)`, or `("stopped", "")`
+        once a stop is raised.
         With `moved_ok`, a push git refused because the remote branch moved returns `("moved", "")` with no stop and
         no event; any other push failure is still a stop."""
         # Under `verify.evidence: ci` the run's own audit left the verify set to CI, and the `ci` step holds the pull
         # request back until the pushed commit has its evidence, so the sync keeps its own tier. A log with no such
         # audit (an `evidence: local` run, a fallback, a `pr_sync` record) is not covered: it stays at the full tier.
         full = step
-        if step.sync is not None and not (self.cfg.verify.evidence == "ci" and left_to_ci(self.run.events.read())):
-            full = replace(step, sync=replace(step.sync, gate_tier="full"))
+        sync = step.sync if step is not None else None
+        if sync is not None and not (self.cfg.verify.evidence == "ci" and left_to_ci(self.run.events.read())):
+            full = replace(step, sync=replace(sync, gate_tier="full"))
         branch = str(self.run.state.get("branch") or "")
-        if self.run_sync(phase, full, key) != "done":
+        if self._late_open(key) and self.late_review(phase, step, key) != "done":
             return "stopped", ""
-        if not self.runner_commits_only(key):
+        if full is not None and self.run_sync(phase, full, key) != "done":
+            return "stopped", ""
+        if self.late_review(phase, step, key) != "done" or not self.runner_commits_only(key):
             return "stopped", ""
         try:
             sha = head(self.worktree)
@@ -504,6 +522,7 @@ class SyncLane:
                 return "moved", ""
             raise_hitl(self.cfg, self.run, "blocked", key, f"Could not push {branch} after syncing it: {exc}")
             return "stopped", ""
+        self.run.emit("sync_pushed", key=key, sha=sha)  # the merge commit alone proves no push (`pushes`)
         return "done", sha
 
     def _mergeable(self, url: str) -> str:

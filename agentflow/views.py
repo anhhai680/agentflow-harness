@@ -37,9 +37,9 @@ from agentflow.activity import activity_page
 from agentflow.artifacts import artifact_tabs
 from agentflow.azure_checks import waiting_line
 from agentflow.config import ASK_PIPELINE, PR_SYNC_PIPELINE, RETRO_PIPELINE, Config, Phase, Step, check_lane, for_lane, resolve_model
-from agentflow import forge, safeio
+from agentflow import forge, governor, platform_compat, safeio
+from agentflow.conditions import review_label
 from agentflow.events import lock_state, parse_iso
-from agentflow import governor, platform_compat
 from agentflow import lessons as lessons_mod
 from agentflow.hitl import inbox_items
 from agentflow.metrics import BUCKETS, aggregate, run_metrics, slow_gate_text, slow_gates_of
@@ -623,7 +623,7 @@ def _step_view(cfg: Config, phase: Phase, step: Step, inherited: list[str] | Non
         "model": resolve_model(cfg, phase, step, step.role or "build", {})[0] if agent_call else None,
         "runs_when": _runs_when(step),
         "gates": gates,
-        "review": {**_step_view(cfg, phase, step.review, lanes), "id": "per-task review"} if step.review else None,
+        "review": {**_step_view(cfg, phase, step.review, lanes), "id": review_label(step)} if step.review else None,
         "steps": [_step_view(cfg, phase, child, lanes) for child in step.steps],
     }
 
