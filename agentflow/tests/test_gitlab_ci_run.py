@@ -13,6 +13,7 @@ from pathlib import Path
 
 import gitlab_fixture
 import pytest
+from conflicts import once_before_ci
 from conftest import land_on_origin, run_git
 from fake_gitlab import FakeGitLab, _Reply, job, state
 from test_azure_repos_run import to_ship
@@ -70,20 +71,6 @@ def watched(flow, monkeypatch, served, *, kind: str = "gitlab", patch: dict | No
     polls = Polls(served, monkeypatch)
     gitlab_fixture.clock(monkeypatch, served)
     return polls
-
-
-def once_before_ci(monkeypatch, act) -> None:
-    """Call `act(lane, key)` the first time the `ci` step starts."""
-    real = ci_lane.CILane.run_ci
-    done = []
-
-    def run_ci(lane, phase, step, key):
-        if not done:
-            done.append(key)
-            act(lane, key)
-        return real(lane, phase, step, key)
-
-    monkeypatch.setattr(ci_lane.CILane, "run_ci", run_ci)
 
 
 def fix_prompt(flow) -> str:
@@ -207,10 +194,15 @@ def test_a_conflicting_mr_takes_the_conflict_path(flow_repo, monkeypatch, served
     assert_ready(served)
 
 
-def test_a_conflict_past_the_sync_rounds_names_gitlab(flow_repo, monkeypatch, served):
+def test_a_conflict_past_the_sync_rounds_names_gitlab(flow_repo, monkeypatch, served, tmp_path):
     watched(flow_repo, monkeypatch, served, patch={"ci": {**TIMED["ci"], "sync_rounds": 0}})
     served.plan(state(job("test"), sha=OTHER))
-    once_before_ci(monkeypatch, lambda lane, key: served.mrs[0].update(has_conflicts=True))
+
+    def conflict(lane, key) -> None:
+        land_on_origin(flow_repo, tmp_path, {"docs/later.md": "later\n"})  # a target in the head is no conflict
+        served.mrs[0]["has_conflicts"] = True
+
+    once_before_ci(monkeypatch, conflict)
     run, _ = to_ship(flow_repo)
     waiting = run.state["waiting"]
     assert waiting["kind"] == "blocked", waiting

@@ -9,8 +9,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from conflicts import host_conflicts
 
-from agentflow import ci_lane, forge_github
+from agentflow import ci_conflict_lane, ci_lane, forge_github
 from agentflow.forge_github import GhError
 from agentflow.hitl import approve
 from agentflow.pipeline import RunOptions, advance, start
@@ -221,33 +222,13 @@ def test_no_checks_at_all_stops(flow_repo, gh):
     assert not flow_repo.events(run, "ci_synced")  # a mergeable pull request with no checks is not synced
 
 
-def conflicting_while_watched(flow, run, tmp_path, monkeypatch, *, times: int) -> None:
-    """GitHub calls the pull request `CONFLICTING` the first `times` looks the `ci` step takes (each time the target
-    moves on, so a sync has something to merge), and `MERGEABLE` before the watch and after."""
-    from conftest import land_on_origin
-    from agentflow.sync_lane import SyncLane
-
-    looks = iter(range(times))
-
-    def mergeable(self, url):
-        if not flow.events(run, "ci_watching"):  # `finish`'s own look, before the watch
-            return "MERGEABLE"
-        n = next(looks, None)
-        if n is None:
-            return "MERGEABLE"
-        land_on_origin(flow, tmp_path, {f"docs/later{n}.md": f"later {n}\n"})
-        return "CONFLICTING"
-
-    monkeypatch.setattr(SyncLane, "_mergeable", mergeable)
-
-
 def test_a_conflicting_pull_request_with_no_checks_is_synced_and_watched_again(flow_repo, gh, git, tmp_path,
                                                                                 monkeypatch):
     """GitHub runs no pull-request CI on a branch that cannot merge: the `ci` step brings the target in and pushes,
     and the checks of the merge decide, with no human in between."""
-    gh.play(NONE, PASS)
+    gh.play(PASS)  # the only read: no check of a branch that cannot merge is waited for
     run = to_ship(flow_repo)
-    conflicting_while_watched(flow_repo, run, tmp_path, monkeypatch, times=1)
+    host_conflicts(flow_repo, run, tmp_path, monkeypatch, times=1)
     assert go(flow_repo, run) == "done"
     (synced,) = flow_repo.events(run, "ci_synced")
     merged = [e for e in flow_repo.events(run, "base_synced") if e["key"] == "ship/ci"]
@@ -263,7 +244,7 @@ def test_a_pull_request_that_stays_conflicting_with_no_checks_is_a_humans(flow_r
 
     gh.play(NONE)
     run = to_ship(flow_repo)
-    conflicting_while_watched(flow_repo, run, tmp_path, monkeypatch, times=99)
+    conflicting = host_conflicts(flow_repo, run, tmp_path, monkeypatch, times=99)
     assert go(flow_repo, run) == "waiting_human"
     waiting = run.state["waiting"]
     assert waiting["key"] == "ship/ci" and waiting["kind"] == "blocked" and "still conflicts" in waiting["summary"]
@@ -272,7 +253,7 @@ def test_a_pull_request_that_stays_conflicting_with_no_checks_is_a_humans(flow_r
     assert not gh.did("pr", "ready", URL)
     gh.play(PASS)
     approve(run, "ship/ci", by="me")
-    monkeypatch.setattr("agentflow.sync_lane.SyncLane._mergeable", lambda self, url: "MERGEABLE")
+    conflicting[0] = 0
     assert go(flow_repo, run) == "done" and gh.did("pr", "ready", URL)
 
 
@@ -449,8 +430,8 @@ def test_a_link_that_failed_at_finish_is_tried_again_each_ci_round_until_it_hold
 
 @pytest.fixture
 def clock(monkeypatch):
-    """`ci_lane`'s clock, 60 s on at every reading (`monotonic` and `time` apart) and no sleeping; the global
-    `time` module is untouched."""
+    """The clock of `ci_lane` and `ci_conflict_lane`, 60 s on at every reading (`monotonic` and `time` apart) and no
+    sleeping; the global `time` module is untouched."""
     marks = {"monotonic": 0.0, "time": time.time()}
 
     def reader(name: str):
@@ -459,8 +440,9 @@ def clock(monkeypatch):
             return marks[name]
         return read
 
-    monkeypatch.setattr(ci_lane, "time", SimpleNamespace(monotonic=reader("monotonic"), time=reader("time"),
-                                                         sleep=lambda seconds: None))
+    stopped = SimpleNamespace(monotonic=reader("monotonic"), time=reader("time"), sleep=lambda seconds: None)
+    for module in (ci_lane, ci_conflict_lane):
+        monkeypatch.setattr(module, "time", stopped)
     return marks
 
 

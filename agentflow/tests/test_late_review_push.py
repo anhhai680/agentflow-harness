@@ -17,6 +17,7 @@ from agentflow.flow import main
 from agentflow.hitl import approve
 from agentflow.pipeline import RunOptions, start
 from agentflow.sync_lane import SyncLane
+from conflicts import OURS, host_conflicts, once_before_ci
 from conftest import land_on_origin
 from late_review_kit import CI_LATE, LATE, begin_late, finding, late_entries, spent_rounds, verdict
 from test_ci import (
@@ -150,9 +151,9 @@ def test_no_new_fix_session_starts_while_a_pass_is_open(flow_repo, gh):
 
 
 def test_a_merge_made_by_ci_uses_the_ci_entry(flow_repo, gh, git, tmp_path, monkeypatch):
-    gh.play(test_ci.NONE, PASS)
+    gh.play(PASS)
     run = ship_late(flow_repo, acts={CI_SYNC: [RESOLVE], CI_LATE: [verdict()]})
-    conflicting_once(flow_repo, run, git, tmp_path, monkeypatch)
+    conflicting_once(flow_repo, tmp_path, monkeypatch)
     assert go(flow_repo, run) == "done", run.state["waiting"]
     (seen,) = flow_repo.events(run, "late_reviewed")
     assert seen["key"] == CI_LATE
@@ -160,17 +161,9 @@ def test_a_merge_made_by_ci_uses_the_ci_entry(flow_repo, gh, git, tmp_path, monk
     assert seen["head"] == origin_head(git, flow_repo, run)
 
 
-def conflicting_once(flow, run, git, tmp_path, monkeypatch, path: str = "fixed.txt") -> None:
-    """The `ci` watch finds the pull request conflicting once: the target changed `path`, and the branch `fixed.txt`."""
-    looks = iter([True])
-
-    def mergeable(self, url):
-        if not flow.events(run, "ci_watching") or next(looks, None) is None:
-            return "MERGEABLE"
-        land_on_origin(flow, tmp_path, {path: "theirs\n"})
-        return "CONFLICTING"
-
-    monkeypatch.setattr(SyncLane, "_mergeable", mergeable)
+def conflicting_once(flow, tmp_path, monkeypatch) -> None:
+    """The target gets the branch's own file as the `ci` step first starts, so git itself finds a conflict there."""
+    once_before_ci(monkeypatch, lambda lane, key: land_on_origin(flow, tmp_path, {OURS: "theirs\n"}))
 
 
 def test_a_stop_before_the_push_pushes_nothing(flow_repo, gh, git):
@@ -187,9 +180,9 @@ def test_a_stop_before_the_push_pushes_nothing(flow_repo, gh, git):
 
 
 def test_an_unpushed_merge_goes_first_on_resume(flow_repo, gh, git, tmp_path, monkeypatch):
-    gh.play(test_ci.NONE, PASS)
+    gh.play(PASS)
     run = ship_late(flow_repo, HUMAN, acts={CI_SYNC: [RESOLVE], CI_LATE: [BAD]})
-    conflicting_once(flow_repo, run, git, tmp_path, monkeypatch)
+    conflicting_once(flow_repo, tmp_path, monkeypatch)
     assert go(flow_repo, run) == "waiting_human"
     (merge,) = [e for e in flow_repo.events(run, "base_synced") if e["key"] == "ship/ci"]
     assert origin_head(git, flow_repo, run) != merge["sha"]
@@ -241,9 +234,9 @@ def refused_clean_merge(flow, git, run, key: str) -> dict:
 
 def test_a_refused_push_of_a_clean_merge_goes_first_on_resume(flow_repo, gh, git, tmp_path, monkeypatch):
     """The old head's checks pass: read before the push, they would mark the pull request ready without the merge."""
-    gh.play(test_ci.NONE, PASS)
+    gh.play(PASS)
     run = ship_late(flow_repo)
-    conflicting_once(flow_repo, run, git, tmp_path, monkeypatch, "upstream.txt")
+    host_conflicts(flow_repo, run, tmp_path, monkeypatch, times=1)
     refuse_updates(flow_repo, run)
     assert go(flow_repo, run) == "waiting_human"
     merge = refused_clean_merge(flow_repo, git, run, "ship/ci")

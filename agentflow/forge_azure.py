@@ -574,11 +574,20 @@ class AzureForge:
         return azure_checks.build_link(remote, number)
 
     def _policies(
-        self, conn: Connection, token: str, remote: Remote, pr_id: int, head: str | None = None
+        self,
+        conn: Connection,
+        token: str,
+        remote: Remote,
+        pr_id: int,
+        head: str | None = None,
+        *,
+        running: bool = False,
     ) -> tuple[list[Policy], frozenset[int]]:
         """The pull request's policy evaluations in Azure's order, each build evaluation that has ended with the
         `result` of its build (one `GET` each; a build that cannot be read is `UNREAD`, never a raise), and the ids of
-        the builds whose source commit is `head` (case-blind; none when `head` is None)."""
+        the builds whose source commit is `head` (case-blind; none when `head` is None). With `running`, a build that
+        has not ended is read too, for its proof only: its state stays the evaluation's."""
+        read = ("approved", "rejected", "broken") + (("queued", "running") if running else ())
         project_id = self._project_id(conn, token, remote)
         artifact = f"vstfs:///CodeReview/CodeReviewId/{project_id}/{pr_id}"
         rows = ado_http.pages(conn, token, ["policy", "evaluations"], query={"artifactId": artifact})
@@ -594,7 +603,7 @@ class AzureForge:
                 one.kind == "build"
                 and number is not None
                 and isinstance(row, dict)
-                and row.get("status") in ("approved", "rejected", "broken")
+                and row.get("status") in read
             ):
                 result, source = self._build_read(conn, token, number)
                 one = azure_checks.policy(row, result)
@@ -630,9 +639,16 @@ class AzureForge:
     def checks(self, wt: Path, url: str) -> list[Check] | None:
         conn, token, repo_id, pr_id = self._open(url)
         remote = self._where()[0]
-        if self._merge_state_of(self._read_pr(conn, token, repo_id, pr_id), pr_id).mergeable == "CONFLICTING":
-            return None  # Azure runs no pull request build while the merge conflicts
-        found = self._policies(conn, token, remote, pr_id)[0]
+        pr = self._read_pr(conn, token, repo_id, pr_id)
+        if pr.get("mergeStatus") == "conflicts" and _commit(pr) is None:
+            return None  # no head commit: no build can be proven for it
+        state = self._merge_state_of(pr, pr_id)
+        # Azure starts no build while the merge conflicts, so then every build must already be there, for this head
+        conflicting = state.mergeable == "CONFLICTING"
+        head = state.head if conflicting else None
+        found, proven = self._policies(conn, token, remote, pr_id, head, running=conflicting)
+        if conflicting and not azure_checks.all_proven(found, proven):
+            return None
         rows = ado_http.pages(conn, token, ["git", "repositories", repo_id, "pullrequests", str(pr_id), "statuses"])
         built = [
             Check(one.name, one.state, self._build_url(remote, conn, one.build) if one.build is not None else "")
